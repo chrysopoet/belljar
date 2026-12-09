@@ -2,12 +2,14 @@
 number: 0001
 title: "belljar: a process VM, with no guest kernel, as a product of its own"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-09
 amends: []
 needs: []
 ---
 # ADR 0001: belljar: a process VM, with no guest kernel, as a product of its own
+
+Approved by the owner on 2026-12-09.
 
 ## Context
 
