@@ -2,7 +2,7 @@
 
 Process VM. Runs an untrusted Linux program in a hardware-isolated process with no guest kernel, on macOS, Linux and Windows: a small sentry of its own answers the program's system calls, and a running world can be cloned.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: not started.
+Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating.
 
 ## Decisions
 
