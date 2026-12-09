@@ -37,6 +37,16 @@ Spike 1 ([ADR 0003](0003-spike-1-is-a-go.md)) already runs its guest with a 4 Ki
 
 **Spike 1 with the tree figure.** Spike 1's start was re-measured with `tree_peak_footprint` (ledgerbook `belljar-spike-1-start`, batch `20261209T222238-6d02`, ten runs a cell). The process-VM took 114.1 ms (113.7–115.0) with a tree of 2.08 MiB. The microVM took 243.7 ms (219.0–271.3) with a tree of 126.8 MiB (124.8–129.9). Against spike 2's gvx start, 22.7 ms with a tree of 15.5 MiB ([ADR 0005](0005-spike-2-gvx-against-the-microvm-recorded.md)), spike 1 holds less memory, about seven times less, and takes longer to start. The two starts are not the same work: spike 1's guest makes 1,100,000 system calls, and gvx ran `true`, so the start time is not compared here.
 
+**Start, against gvx and the microVM, running nothing.** Ledgerbook `belljar-start-compare`, batch `20261209T222820-8ae9`, ten runs a cell, interleaved, after a warm-up. Spike 3's exit-only guest (`spike-3 start`) runs the same work as the other two: a world is made, one program exits, and the world is torn down.
+
+| Cell | Wall time, median (range) | Resident peak, median | Tree footprint, median |
+|---|---|---|---|
+| spike 3, exit-only guest | 9.5 ms (9.1–10.0) | 6.1 MiB | 0.08 MiB (sampled too little, see below) |
+| gvx, `true` in alpine:3.20 | 21.4 ms (20.4–23.6) | 39.3 MiB | 15.6 MiB (15.3–18.1) |
+| ampoule microVM, `true` | 237.5 ms (216.4–255.0) | 158.6 MiB | 126.7 MiB (125.5–129.4) |
+
+The spike's start is the fastest of the three, and its spreads do not overlap with either of the others. Its tree figure is not a usable measure of its memory. The tree is sampled every 5 ms, and a run of about 9 ms gives it few samples, so the figure misses the memory the program holds while it starts. For this run, the resident peak is the figure to compare, and it is 6.1 MiB, the smallest of the three. The resident peaks of the three are different measures, so the memory comparison is only as good as that.
+
 **Decision for the definition:**
 
 1. The page-size row keeps one size, 4 KiB, for the guest. It is the size the probe ran under.
@@ -46,7 +56,7 @@ Spike 1 ([ADR 0003](0003-spike-1-is-a-go.md)) already runs its guest with a 4 Ki
 ## Consequences
 
 - Step 3 is done as a spike. The definition's table gains the masks above as its CPU-features rows, with the claim left out until it is measured.
-- The start-time comparison of spike 1 against gvx needs a guest that runs `true`-equivalent work, so that the workloads match. That is a new measurement.
+- The start of a world that runs nothing is now measured against gvx and the microVM (see above). A tree footprint of a run shorter than a few samples is not a reading, so a short-run comparison of memory needs a different sampling (sampling at the spawn and at the end) before it is claimed. That is a change to sequester's measure, and it needs its own ADR.
 - Step 4, static programs over an image, is next, as [ADR 0001](0001-belljar-product.md) orders the steps.
 
 ## Alternatives considered
@@ -59,3 +69,4 @@ Spike 1 ([ADR 0003](0003-spike-1-is-a-go.md)) already runs its guest with a 4 Ki
 
 - Does the host's 16 KiB page size show through to the guest in any way the probe did not test (for example, in memory the guest maps at a granule other than 4 KiB)?
 - Does a claimed feature trap or fault when a program uses it, and how would the guest see that?
+- How should a tree footprint be read for a run shorter than the sampling period (see the start comparison above)?
