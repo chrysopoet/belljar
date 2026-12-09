@@ -2,14 +2,14 @@
 number: 0004
 title: "Speed, memory and image reads after spike 1: a kept VM, a ring to the host, images and clones mapped from files, and file calls through carboy's crate"
 type: decision
-status: Proposed
+status: Approved
 date: 2026-12-09
 amends: [0001]
 needs: [0001, 0003]
 ---
 # ADR 0004: Speed, memory and image reads after spike 1: a kept VM, a ring to the host, images and clones mapped from files, and file calls through carboy's crate
 
-Decisions 1 to 7 were approved by the owner on 2026-12-09. Decisions 8 to 16, on reading an image in a world, were added later the same day from carboy's ADR 0004 and a review of the two ADRs together. The owner chose to keep them in this ADR rather than a new one, which sets aside the rule that an approved ADR is not edited (general principle 0007), so the whole ADR is Proposed again until the owner approves it.
+Decisions 1 to 7 were approved by the owner on 2026-12-09. Decisions 8 to 16, on reading an image in a world, were added later the same day from carboy's ADR 0004 and a review of the two ADRs together. The owner chose to keep them in this ADR rather than a new one, which sets aside the rule that an approved ADR is not edited (general principle 0007), so the whole ADR was Proposed again; the owner approved it, with decisions 8 to 16, on 2026-12-09.
 
 A second sitting of probes, the same evening, measured what the first left to step 4 or to an open question: the floor of a system call, a ring whose host thread parks, handing freed memory out again, the host's touch of guest pages, and decision 9's probe of files read or mapped ([The second sitting](#the-second-sitting)). It changes decisions 2, 4, 5 and 9, and the improvements recommended for implementation, with the step and the phase of the organisation's ADR 0003 that builds each, are in [What is implemented](#what-is-implemented).
 
