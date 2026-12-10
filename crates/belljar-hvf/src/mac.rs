@@ -198,7 +198,36 @@ const ID_AA64MMFR1_EL1: u16 = 0xc039;
 const TCR: u64 = 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (1 << 32);
 /// The sentry's EL1 stack is 64 KiB, below its top; the program's stack is at the region's end.
 const AT_NULL: u64 = 0;
+const AT_PHDR: u64 = 3;
+const AT_PHENT: u64 = 4;
+const AT_PHNUM: u64 = 5;
 const AT_PAGESZ: u64 = 6;
+const AT_BASE: u64 = 7;
+const AT_FLAGS: u64 = 8;
+const AT_ENTRY: u64 = 9;
+const AT_UID: u64 = 11;
+const AT_EUID: u64 = 12;
+const AT_GID: u64 = 13;
+const AT_EGID: u64 = 14;
+const AT_PLATFORM: u64 = 15;
+const AT_HWCAP: u64 = 16;
+const AT_CLKTCK: u64 = 17;
+const AT_SECURE: u64 = 23;
+const AT_RANDOM: u64 = 25;
+const AT_HWCAP2: u64 = 26;
+const AT_EXECFN: u64 = 31;
+/// The page the program is told of: Linux's 4 KiB, the sentry's own page (ADR 0027).
+const PAGE: u64 = 4096;
+
+/// Fills `buf` with random bytes from the system.
+fn getrandom(buf: &mut [u8]) -> Result<(), Error> {
+    use std::io::Read;
+    File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .map_err(|_| Error::Host {
+            call: "reading random bytes",
+        })
+}
 
 fn hv(call: &'static str, code: i32) -> Result<(), Error> {
     if code == 0 {
@@ -463,8 +492,23 @@ impl Platform for HvfPlatform {
             }
             self.checked.push(key);
         }
-        let program = elf::parse(&world.program, PROGRAM)?;
+        // The program is checked before the image is mapped: a file that is not one is refused
+        // first. Its interpreter, if it names one, is read from the image (ADR 0027).
+        elf::read(&world.program, elf::From::Program)?;
         self.keep_image(&file, key, len)?;
+        let (program, interp) = {
+            let kept = self.image.as_ref().ok_or(Error::Host {
+                call: "no kept image",
+            })?;
+            let bytes = &kept.mapping.bytes()[..len as usize];
+            let image = carboy::Image::open(bytes).map_err(|e| Error::ImageDamaged {
+                path: image_path.to_path_buf(),
+                reason: e.to_string(),
+            })?;
+            let (program, interp) =
+                elf::load(&world.program, PROGRAM, |path| interpreter_in(&image, path))?;
+            (program, interp.map(<[u8]>::to_vec))
+        };
         // The image as carboy reads it, for the layer made over it (ADR 0023). It was checked.
         let host_image =
             match &world.layer {
@@ -496,7 +540,14 @@ impl Platform for HvfPlatform {
         if let (Some(probe), Some(_)) = (self.probe, &layer) {
             probe("layer-made", crate::footprint::process_footprint());
         }
-        let outcome = self.run_world(&mut region, world, &program, len, layer.as_mut());
+        let outcome = self.run_world(
+            &mut region,
+            world,
+            &program,
+            interp.as_deref(),
+            len,
+            layer.as_mut(),
+        );
         if let Some(layer) = layer {
             // The VM stops mapping the layer before its memory goes. A run that failed leaves no
             // layer file: its contents are not those of a whole run.
@@ -580,12 +631,14 @@ impl HvfPlatform {
         region: &mut Mapping,
         world: &World,
         program: &elf::Program,
+        interp: Option<&[u8]>,
         len: u64,
         mut layer: Option<&mut LayerHost<'_, '_>>,
     ) -> Result<Outcome, Error> {
         let sp = load_region(
             region.bytes_mut(),
             &world.program,
+            interp,
             program,
             &world.args,
             len,
@@ -744,17 +797,13 @@ impl<'i, 'a> LayerHost<'i, 'a> {
     /// Writes the layer's words of the control block (see `belljar-sentry`).
     fn write_control(&self, region: &mut [u8]) {
         let at = (CONTROL - REGION_BASE) as usize + 64;
-        let epoch_ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos().min(i64::MAX as u128) as u64);
         let words = [
             LAYER_BASE,
             self.file.layout().total,
             u64::from(LAYER_BUDGET),
             LAYER_BASE + self.paths_at,
-            epoch_ns,
         ];
-        region[at..at + 40].copy_from_slice(&words.map(u64::to_le_bytes).concat());
+        region[at..at + 32].copy_from_slice(&words.map(u64::to_le_bytes).concat());
     }
 
     /// Spills the data pages the sentry names, then maps them back from the file, privately and
@@ -872,6 +921,7 @@ fn read_result(region: &[u8]) -> Result<Record, Error> {
 fn load_region(
     region: &mut [u8],
     file: &[u8],
+    interp: Option<&[u8]>,
     program: &elf::Program,
     args: &[Vec<u8>],
     image_len: u64,
@@ -894,27 +944,116 @@ fn load_region(
     );
     for seg in &program.segments {
         let at = layout::offset(seg.vaddr).ok_or(Error::SegmentOutside)?;
+        let source = match seg.from {
+            elf::From::Program => file,
+            elf::From::Interpreter => interp.ok_or(Error::Host {
+                call: "a segment of an interpreter that was not read",
+            })?,
+        };
         let from = seg.offset as usize;
         region[at..at + seg.filesz as usize]
-            .copy_from_slice(&file[from..from + seg.filesz as usize]);
+            .copy_from_slice(&source[from..from + seg.filesz as usize]);
     }
     layout::write_tables(region, image_len, layer_len)?;
     // No layer unless the platform writes its words after this (ADR 0023).
     let layer_words = (CONTROL - REGION_BASE) as usize + 64;
     region[layer_words..layer_words + 40].fill(0);
+    // The wall clock at the run's start, which every clock the program reads counts from (ADR 0027).
+    let epoch_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos().min(i64::MAX as u128) as u64);
+    let epoch_at = (CONTROL - REGION_BASE) as usize + 56;
+    region[epoch_at..epoch_at + 8].copy_from_slice(&epoch_ns.to_le_bytes());
     let default_args = [b"program".to_vec()];
     let args = if args.is_empty() {
         &default_args[..]
     } else {
         args
     };
-    write_stack(region, args)
+    write_stack(region, args, &program.aux)
+}
+
+/// The most symbolic links followed to find an interpreter, as Linux's own limit.
+const MAX_LINKS: usize = 40;
+
+/// The bytes of the interpreter at `path` in the image, following its symbolic links as Linux does:
+/// a link's target is taken from the root when absolute, from the link's folder otherwise.
+fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8], Error> {
+    let missing = || Error::InterpreterNotFound {
+        path: String::from_utf8_lossy(path).into_owned(),
+    };
+    // The folders walked so far, as entries from the root; a file ends the walk.
+    let root = image.root().map_err(|_| missing())?;
+    let mut stack = vec![root];
+    let mut rest: Vec<Vec<u8>> = path
+        .split(|b| *b == b'/')
+        .filter(|p| !p.is_empty())
+        .rev()
+        .map(<[u8]>::to_vec)
+        .collect();
+    let mut links = 0;
+    while let Some(name) = rest.pop() {
+        match name.as_slice() {
+            b"." => continue,
+            b".." => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let folder = stack.last().ok_or_else(missing)?;
+        if folder.kind() != carboy::Kind::Folder {
+            return Err(missing());
+        }
+        let entry = image
+            .find_child(folder, &name)
+            .map_err(|_| missing())?
+            .ok_or_else(missing)?;
+        match entry.kind() {
+            carboy::Kind::Symlink => {
+                links += 1;
+                if links > MAX_LINKS {
+                    return Err(missing());
+                }
+                let target = image.link_target(&entry).map_err(|_| missing())?;
+                if target.first() == Some(&b'/') {
+                    stack.truncate(1);
+                }
+                rest.extend(
+                    target
+                        .split(|b| *b == b'/')
+                        .filter(|p| !p.is_empty())
+                        .rev()
+                        .map(<[u8]>::to_vec),
+                );
+            }
+            _ => stack.push(entry),
+        }
+    }
+    let file = stack.last().ok_or_else(missing)?;
+    if file.kind() != carboy::Kind::File {
+        return Err(missing());
+    }
+    image.content(file).map_err(|_| missing())
 }
 
 /// Writes the program's arguments and its initial stack at the top of its memory, the way Linux
 /// lays out `argc`, `argv`, `envp` and `auxv`. Gives the stack pointer.
-fn write_stack(region: &mut [u8], args: &[Vec<u8>]) -> Result<u64, Error> {
+fn write_stack(region: &mut [u8], args: &[Vec<u8>], aux: &elf::Aux) -> Result<u64, Error> {
     let mut top = PROGRAM.1 - 64;
+    let mut put = |top: &mut u64, bytes: &[u8]| -> Result<u64, Error> {
+        *top -= bytes.len() as u64;
+        let at = layout::offset(*top).ok_or(Error::SegmentOutside)?;
+        region[at..at + bytes.len()].copy_from_slice(bytes);
+        Ok(*top)
+    };
+    // AT_RANDOM's 16 bytes, which the C library seeds its stack guard and pointer guard from.
+    let mut random = [0u8; 16];
+    getrandom(&mut random)?;
+    let random_at = put(&mut top, &random)?;
+    let platform_at = put(&mut top, b"aarch64\0")?;
     let mut pointers = Vec::with_capacity(args.len());
     for arg in args {
         top -= arg.len() as u64 + 1;
@@ -923,10 +1062,52 @@ fn write_stack(region: &mut [u8], args: &[Vec<u8>]) -> Result<u64, Error> {
         region[at + arg.len()] = 0;
         pointers.push(top);
     }
-    // argc, argv[], NULL, envp[] (empty), NULL, then auxv: AT_PAGESZ and AT_NULL.
+    // argc, argv[], NULL, envp[] (empty), NULL, then auxv, as Linux gives it (ADR 0027). The
+    // hardware capabilities are 0, so the C library takes its generic routines.
     let mut words = vec![args.len() as u64];
+    let execfn = pointers.first().copied().unwrap_or(0);
     words.extend(pointers);
-    words.extend([0, 0, AT_PAGESZ, HOST_PAGE, AT_NULL, 0]);
+    words.extend([0, 0]);
+    words.extend([
+        AT_PHDR,
+        aux.phdr,
+        AT_PHENT,
+        56,
+        AT_PHNUM,
+        aux.phnum,
+        AT_PAGESZ,
+        PAGE,
+        AT_BASE,
+        aux.base,
+        AT_FLAGS,
+        0,
+        AT_ENTRY,
+        aux.entry,
+        AT_UID,
+        0,
+        AT_EUID,
+        0,
+        AT_GID,
+        0,
+        AT_EGID,
+        0,
+        AT_PLATFORM,
+        platform_at,
+        AT_HWCAP,
+        0,
+        AT_CLKTCK,
+        100,
+        AT_SECURE,
+        0,
+        AT_RANDOM,
+        random_at,
+        AT_HWCAP2,
+        0,
+        AT_EXECFN,
+        execfn,
+        AT_NULL,
+        0,
+    ]);
     let sp = (top - words.len() as u64 * 8) & !15;
     let at = layout::offset(sp).ok_or(Error::SegmentOutside)?;
     for (i, w) in words.iter().enumerate() {
@@ -1114,7 +1295,52 @@ impl HvfPlatform {
                         }
                         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
                     }
-                    nr::EXIT_GROUP => {
+                    nr::GETRANDOM => {
+                        // The host's random bytes, into the program's memory (ADR 0027).
+                        let (buf, len) = (args[0], args[1].min(256 << 10));
+                        let at = program_range(buf, len)?;
+                        let mut bytes = vec![0u8; len as usize];
+                        getrandom(&mut bytes)?;
+                        // SAFETY: `[at, at + len)` lies in the region, which the vCPU does not
+                        // touch while it is stopped here, and no reference to it is live.
+                        std::ptr::copy_nonoverlapping(
+                            bytes.as_ptr(),
+                            region.ptr.add(at),
+                            bytes.len(),
+                        );
+                        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
+                    }
+                    nr::WRITEV => {
+                        // A gathered write to descriptor 1 or 2: each piece in turn, as one write
+                        // (ADR 0027). The sentry forwards only those two descriptors.
+                        let (iov, count) = (args[1], args[2]);
+                        if count > 1024 {
+                            hv(
+                                "hv_vcpu_set_reg",
+                                hv_vcpu_set_reg(vcpu, X0, (-22i64) as u64),
+                            )?;
+                            continue;
+                        }
+                        let table = program_range(iov, count * 16)?;
+                        let mut total = 0u64;
+                        let mut pieces = Vec::with_capacity(count as usize);
+                        for i in 0..count as usize {
+                            let word = |n: usize| {
+                                let at = table + i * 16 + n;
+                                u64::from_le_bytes(region.bytes()[at..at + 8].try_into().unwrap())
+                            };
+                            let (base, len) = (word(0), word(8));
+                            pieces.push((program_range(base, len)?, len as usize));
+                            total += len;
+                        }
+                        let mut sink = out.lock().expect("the output lock");
+                        for (at, len) in pieces {
+                            sink.extend_from_slice(&region.bytes()[at..at + len]);
+                        }
+                        drop(sink);
+                        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, total))?;
+                    }
+                    nr::EXIT_GROUP | nr::EXIT => {
                         // Stop the ring's thread before the output is taken: it may still be
                         // answering a request whose bytes are in `out`.
                         self.last_ring = match responder.take() {
@@ -1140,6 +1366,18 @@ impl HvfPlatform {
             }
         }
     }
+}
+
+/// The offset in the region of `[addr, addr + len)`, which must lie in the program's memory: a
+/// buffer the program names is checked by the host too.
+fn program_range(addr: u64, len: u64) -> Result<usize, Error> {
+    let inside = addr >= PROGRAM.0 && addr.checked_add(len).is_some_and(|e| e <= PROGRAM.1);
+    layout::offset(addr)
+        .filter(|_| inside)
+        .ok_or(Error::GuestFault {
+            syndrome: 0,
+            far: addr,
+        })
 }
 
 unsafe fn sys(vcpu: u64, reg: u16, value: u64) -> Result<(), Error> {

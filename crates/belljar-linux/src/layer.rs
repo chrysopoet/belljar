@@ -35,12 +35,6 @@ pub struct LayerZone<'a> {
     pub budget: u32,
     /// The paths of open descriptors: `PATH_MAX` bytes for each of the `FDS` descriptors.
     pub paths: &'a mut [u8],
-    /// The wall clock at the counter's `start`, in nanoseconds since the Unix epoch.
-    pub epoch_ns: i64,
-    /// The guest counter at `epoch_ns`.
-    pub start: u64,
-    /// The counter's frequency, in ticks per second.
-    pub frequency: u64,
 }
 
 impl<'a> LayerZone<'a> {
@@ -236,12 +230,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The world's wall clock now, in nanoseconds since the Unix epoch.
     pub(crate) fn clock_ns(&self) -> i64 {
-        let Some(zone) = self.layer.as_ref() else {
-            return 0;
-        };
-        let ticks = self.now.saturating_sub(zone.start) as u128;
-        let ns = ticks * 1_000_000_000 / u128::from(zone.frequency.max(1));
-        zone.epoch_ns
+        let clock = self.clock;
+        let ticks = self.now.saturating_sub(clock.start) as u128;
+        let ns = ticks * 1_000_000_000 / u128::from(clock.frequency.max(1));
+        clock
+            .epoch_ns
             .saturating_add(ns.min(i64::MAX as u128) as i64)
     }
 
@@ -782,6 +775,30 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let mut path = PathBuf::root();
         match self.lookup_in_layer(dirfd, addr, follow, &mut path) {
             Ok(Found { stat: Some(st), .. }) => self.write_layer_stat(&st, buf),
+            Ok(Found { stat: None, .. }) => -errno::ENOENT,
+            Err(e) => -e,
+        }
+    }
+
+    /// `faccessat` through the layer: what the path is now, for uid 0 (ADR 0027).
+    pub(crate) fn l_faccessat(&mut self, dirfd: u64, addr: u64, mode: u64, at_flags: u64) -> i64 {
+        if mode & !7 != 0 {
+            return -errno::EINVAL;
+        }
+        let follow = at_flags & flags::AT_SYMLINK_NOFOLLOW == 0;
+        let mut path = PathBuf::root();
+        match self.lookup_in_layer(dirfd, addr, follow, &mut path) {
+            Ok(Found { stat: Some(st), .. }) => crate::access_answer(st.kind, st.mode, mode, false),
+            Ok(Found { stat: None, .. }) => -errno::ENOENT,
+            Err(e) => -e,
+        }
+    }
+
+    /// `statfs` through the layer: the world's one file system, when the path exists now.
+    pub(crate) fn l_statfs(&mut self, addr: u64, buf: u64) -> i64 {
+        let mut path = PathBuf::root();
+        match self.lookup_in_layer(flags::AT_FDCWD, addr, true, &mut path) {
+            Ok(Found { stat: Some(_), .. }) => self.write_statfs(buf),
             Ok(Found { stat: None, .. }) => -errno::ENOENT,
             Err(e) => -e,
         }

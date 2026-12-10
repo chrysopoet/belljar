@@ -116,10 +116,11 @@ pub fn write_tables(region: &mut [u8], image_len: u64, layer_len: u64) -> Result
         let addr = REGION_BASE + (i as u64) * (2 << 20);
         put(region, l2_region, i, block(addr, AP_EL0 | PXN));
     }
-    // The image: read-only for both, never run.
+    // The image: read-only for both; the program may run it, as a library's code mapped from it
+    // runs in place (ADR 0027); the sentry never does.
     for i in 0..image_len.div_ceil(2 << 20) as usize {
         let addr = IMAGE_BASE + (i as u64) * (2 << 20);
-        put(region, l2_image, i, block(addr, AP_EL0 | AP_RO | PXN | UXN));
+        put(region, l2_image, i, block(addr, AP_EL0 | AP_RO | PXN));
     }
     Ok(TABLES)
 }
@@ -170,7 +171,8 @@ mod tests {
         let img = (TABLES + 0x2000 - REGION_BASE) as usize;
         let first = entry(img, 0);
         assert_eq!(first & AP_RO, AP_RO, "the image is read-only");
-        assert_eq!(first & (UXN | PXN), UXN | PXN, "the image is never run");
+        assert_eq!(first & PXN, PXN, "the sentry never runs the image");
+        assert_eq!(first & UXN, 0, "the program may run the image (ADR 0027)");
         assert_eq!(first & 0x0000_ffff_ffe0_0000, IMAGE_BASE);
         assert_eq!(
             entry(img, 2) & 0x0000_ffff_ffe0_0000,

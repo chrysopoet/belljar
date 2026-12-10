@@ -34,10 +34,11 @@ void c_main(i64 argc, char **argv) {
     check("MADV_FREE is accepted", xmadvise(b, 4096, MADV_FREE) == 0);
     check("an unknown advice is EINVAL", xmadvise(b, 4096, 99) == -22);
 
-    /* A protection other than read and write is not enforced, so it is refused. */
+    /* Every protection is accepted and none is enforced (ADR 0027): the pages stay writable. */
     check("mprotect to read-write is accepted", xmprotect(b, 4096, PROT_READ | PROT_WRITE) == 0);
-    check("mprotect to read-only is ENOSYS", xmprotect(b, 4096, PROT_READ) == -38);
-    check("mmap with read-only is ENOSYS", xmmap(4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1) == -38);
+    check("mprotect to read-only is accepted", xmprotect(b, 4096, PROT_READ) == 0);
+    check("mmap with read-only gives an address", xmmap(4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1) > 0);
+    check("a protection Linux does not have is EINVAL", xmprotect(b, 4096, 8) == -22);
 
     /* A file mapping needs an open file (ADR 0026): descriptor 3 is not open. */
     check("a file mapping of a descriptor not open is EBADF", xmmap(4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, 3) == -9);

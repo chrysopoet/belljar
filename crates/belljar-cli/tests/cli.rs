@@ -215,7 +215,7 @@ fn a_program_that_is_not_an_executable_is_refused_with_exit_2() {
         not_a_program.to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(2));
-    assert_eq!(stderr_json(&out)["code"], "not_static_aarch64");
+    assert_eq!(stderr_json(&out)["code"], "not_aarch64_program");
 }
 
 #[test]

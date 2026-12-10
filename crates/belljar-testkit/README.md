@@ -2,7 +2,7 @@
 
 Test programs, a scripted platform, and the contract every platform passes.
 
-- **The programs** are C with raw system calls, built with `clang` for `aarch64-linux-gnu` and linked statically with `ld.lld` by `build.rs`, only in a build for macOS on Apple silicon, the one platform that runs them ([ADR 0009](../../docs/adr/0009-step-4a-the-walk-meets-its-gate.md)). Elsewhere the crate has no programs and needs neither tool.
+- **The programs** are C with raw system calls, built with `clang` for `aarch64-linux-gnu` and linked statically with `ld.lld` by `build.rs` (`pie_interp` and `pie_main` position-independent, the second naming the first as its interpreter, ADR 0027), only in a build for macOS on Apple silicon, the one platform that runs them ([ADR 0009](../../docs/adr/0009-step-4a-the-walk-meets-its-gate.md)). Elsewhere the crate has no programs and needs neither tool.
 
   | Program | Does |
   |---|---|

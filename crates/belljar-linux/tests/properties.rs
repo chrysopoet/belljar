@@ -62,6 +62,19 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::MUNMAP,
             nr::MPROTECT,
             nr::MADVISE,
+            // The calls of a dynamically linked program's start-up (ADR 0027).
+            nr::FACCESSAT,
+            nr::STATX,
+            nr::STATFS,
+            nr::FCNTL,
+            nr::PRLIMIT64,
+            nr::UNAME,
+            nr::CLOCK_GETTIME,
+            nr::GETCWD,
+            nr::RT_SIGACTION,
+            nr::GETXATTR,
+            nr::LLISTXATTR,
+            nr::PRCTL,
             999,
         ];
         for _ in 0..2_000 {
@@ -78,13 +91,13 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             match s.syscall(call, args) {
                 Step::Return(v) => {
                     assert!(
-                        v >= 0 || (-v) <= 80,
+                        v >= 0 || (-v) <= 133,
                         "seed {seed}: a call returned {v}, not a result or an errno"
                     );
                 }
                 Step::Forward { nr: forwarded, .. } => {
                     assert!(
-                        matches!(forwarded, nr::WRITE | nr::EXIT_GROUP | 999),
+                        matches!(forwarded, nr::WRITE | nr::EXIT_GROUP | nr::GETRANDOM | 999),
                         "seed {seed}: forwarded {forwarded}"
                     );
                 }

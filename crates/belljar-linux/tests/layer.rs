@@ -4,7 +4,7 @@
 
 use std::sync::atomic::AtomicU64;
 
-use belljar_linux::{LayerZone, Memory, Sentry, SliceMemory, Step, errno, nr};
+use belljar_linux::{Clock, LayerZone, Memory, Sentry, SliceMemory, Step, errno, nr};
 use carboy::layer::{Capacity, Layer, LayerLayout, LayerView};
 use carboy::{DEFAULT_MISSES, Image, ReadSet};
 use carboy_testkit::FakeTree;
@@ -103,9 +103,6 @@ impl Rig {
             mem: &mut self.layer,
             budget: self.budget,
             paths: &mut self.paths,
-            epoch_ns: 1_700_000_000_000_000_000,
-            start: 0,
-            frequency: 24_000_000,
         };
         Sentry::new(
             Image::open(&self.image).expect("image"),
@@ -113,6 +110,11 @@ impl Rig {
             ReadSet::new(&self.bits, &self.misses),
         )
         .with_layer(zone)
+        .with_clock(Clock {
+            epoch_ns: 1_700_000_000_000_000_000,
+            start: 0,
+            frequency: 24_000_000,
+        })
     }
 
     /// As `sentry`, with an arena in the second half of the program's memory for mappings.

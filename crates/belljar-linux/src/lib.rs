@@ -10,8 +10,12 @@
 //! `newfstatat` and `readlinkat`. A world with a layer (ADR 0023, the `layer` module) also
 //! answers the writes: `write` and `pwrite64` to a file, `ftruncate`, `mkdirat`, `unlinkat`,
 //! `renameat`, `renameat2`, `symlinkat`, `fchmod`, `fchmodat`, `utimensat`, `fsync` and
-//! `fdatasync`; a world without one answers them with `EROFS`. A `write` to descriptor 1 or 2 and
-//! `exit_group` are forwarded to the host. Any other call is forwarded too, and the host refuses
+//! `fdatasync`; a world without one answers them with `EROFS`. The calls a C library makes at start
+//! are answered too (ADR 0027): the process calls (`process` module: ids, limits, `uname`, the
+//! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
+//! `faccessat`, `statx`, `statfs`, `fcntl`, `flock`, `fadvise64` and the xattr calls. A `write`
+//! or `writev` to descriptor 1 or 2, `getrandom`, `exit` and `exit_group` are forwarded to the
+//! host. Any other call is forwarded too, and the host refuses
 //! the run with its number: nothing answers it with a guess.
 //!
 //! # Start here
@@ -33,12 +37,16 @@
 
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
+mod device;
 mod filemap;
 pub mod heap;
 pub mod layer;
+mod process;
+pub use device::Device;
 pub use heap::{Heap, Release};
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
+pub use process::PID;
 
 /// Linux system call numbers for aarch64 (the generic table).
 pub mod nr {
@@ -100,6 +108,98 @@ pub mod nr {
     pub const MPROTECT: u64 = 226;
     /// `madvise`.
     pub const MADVISE: u64 = 233;
+    /// `faccessat(dirfd, path, mode)`.
+    pub const FACCESSAT: u64 = 48;
+    /// `faccessat2(dirfd, path, mode, flags)`.
+    pub const FACCESSAT2: u64 = 439;
+    /// `ioctl(fd, request, arg)`.
+    pub const IOCTL: u64 = 29;
+    /// `set_tid_address(tidptr)`.
+    pub const SET_TID_ADDRESS: u64 = 96;
+    /// `set_robust_list(head, len)`.
+    pub const SET_ROBUST_LIST: u64 = 99;
+    /// `sched_getaffinity(pid, len, mask)`.
+    pub const SCHED_GETAFFINITY: u64 = 123;
+    /// `sigaltstack(ss, old_ss)`.
+    pub const SIGALTSTACK: u64 = 132;
+    /// `rt_sigaction(sig, act, oact, sigsetsize)`.
+    pub const RT_SIGACTION: u64 = 134;
+    /// `rt_sigprocmask(how, set, oset, sigsetsize)`.
+    pub const RT_SIGPROCMASK: u64 = 135;
+    /// `uname(buf)`.
+    pub const UNAME: u64 = 160;
+    /// `getpid()`.
+    pub const GETPID: u64 = 172;
+    /// `getppid()`.
+    pub const GETPPID: u64 = 173;
+    /// `getuid()`.
+    pub const GETUID: u64 = 174;
+    /// `geteuid()`.
+    pub const GETEUID: u64 = 175;
+    /// `getgid()`.
+    pub const GETGID: u64 = 176;
+    /// `getegid()`.
+    pub const GETEGID: u64 = 177;
+    /// `gettid()`.
+    pub const GETTID: u64 = 178;
+    /// `prlimit64(pid, resource, new, old)`.
+    pub const PRLIMIT64: u64 = 261;
+    /// `getrandom(buf, len, flags)`: answered by the host, which has a source of random bytes.
+    pub const GETRANDOM: u64 = 278;
+    /// `rseq(rseq, len, flags, sig)`.
+    pub const RSEQ: u64 = 293;
+    /// `writev(fd, iov, iovcnt)`: to descriptors 1 and 2, answered by the host.
+    pub const WRITEV: u64 = 66;
+    /// `exit(status)`: the one thread's end, which is the process's.
+    pub const EXIT: u64 = 93;
+    /// `prctl(option, arg2, arg3, arg4, arg5)`.
+    pub const PRCTL: u64 = 167;
+    /// `statfs(path, buf)`.
+    pub const STATFS: u64 = 43;
+    /// `fstatfs(fd, buf)`.
+    pub const FSTATFS: u64 = 44;
+    /// `clock_gettime(clock, tp)`.
+    pub const CLOCK_GETTIME: u64 = 113;
+    /// `clock_getres(clock, res)`.
+    pub const CLOCK_GETRES: u64 = 114;
+    /// `gettimeofday(tv, tz)`.
+    pub const GETTIMEOFDAY: u64 = 169;
+    /// `setxattr`, `lsetxattr` and `fsetxattr`: 5, 6 and 7.
+    pub const SETXATTR: u64 = 5;
+    /// `lsetxattr(path, name, value, size, flags)`.
+    pub const LSETXATTR: u64 = 6;
+    /// `fsetxattr(fd, name, value, size, flags)`.
+    pub const FSETXATTR: u64 = 7;
+    /// `getxattr(path, name, value, size)`.
+    pub const GETXATTR: u64 = 8;
+    /// `lgetxattr(path, name, value, size)`.
+    pub const LGETXATTR: u64 = 9;
+    /// `fgetxattr(fd, name, value, size)`.
+    pub const FGETXATTR: u64 = 10;
+    /// `listxattr(path, list, size)`.
+    pub const LISTXATTR: u64 = 11;
+    /// `llistxattr(path, list, size)`.
+    pub const LLISTXATTR: u64 = 12;
+    /// `flistxattr(fd, list, size)`.
+    pub const FLISTXATTR: u64 = 13;
+    /// `removexattr(path, name)`.
+    pub const REMOVEXATTR: u64 = 14;
+    /// `lremovexattr(path, name)`.
+    pub const LREMOVEXATTR: u64 = 15;
+    /// `fremovexattr(fd, name)`.
+    pub const FREMOVEXATTR: u64 = 16;
+    /// `socket(domain, type, protocol)`.
+    pub const SOCKET: u64 = 198;
+    /// `socketpair(domain, type, protocol, sv)`.
+    pub const SOCKETPAIR: u64 = 199;
+    /// `fadvise64(fd, offset, len, advice)`.
+    pub const FADVISE64: u64 = 223;
+    /// `statx(dirfd, path, flags, mask, buf)`.
+    pub const STATX: u64 = 291;
+    /// `fcntl(fd, cmd, arg)`.
+    pub const FCNTL: u64 = 25;
+    /// `flock(fd, operation)`.
+    pub const FLOCK: u64 = 32;
 }
 
 /// Linux error numbers, returned negated.
@@ -148,6 +248,14 @@ pub mod errno {
     pub const ENOSYS: i64 = 38;
     /// Bad descriptor for the directory: the folder is not one the descriptor names.
     pub const EBADFD: i64 = 77;
+    /// No such process.
+    pub const ESRCH: i64 = 3;
+    /// No data: the attribute asked for is not there.
+    pub const ENODATA: i64 = 61;
+    /// The operation is not supported on this file system.
+    pub const ENOTSUP: i64 = 95;
+    /// The result is too large for the buffer.
+    pub const ERANGE: i64 = 34;
 }
 
 /// `openat` flags, from Linux's `fcntl.h`.
@@ -256,6 +364,8 @@ enum Slot<'a> {
         /// The image's bytes of the file, used while the layer has had no change.
         image_data: Option<&'a [u8]>,
     },
+    /// A device the program opened by name (ADR 0027).
+    Device(Device),
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -272,6 +382,20 @@ pub struct Sentry<'a, M: Memory> {
     layer: Option<LayerZone<'a>>,
     /// The changes made to the layer in this world.
     changes: u64,
+    /// The wall clock, read from the guest counter (ADR 0027).
+    clock: Clock,
+}
+
+/// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
+/// clock a program reads is answered from it, with no host call (ADR 0027).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// The wall clock at the counter's `start`, in nanoseconds since the Unix epoch.
+    pub epoch_ns: i64,
+    /// The guest counter at `epoch_ns`.
+    pub start: u64,
+    /// The counter's frequency, in ticks per second.
+    pub frequency: u64,
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
@@ -288,7 +412,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
             now: 0,
             layer: None,
             changes: 0,
+            clock: Clock::default(),
         }
+    }
+
+    /// The same sentry with the world's wall clock.
+    pub fn with_clock(mut self, clock: Clock) -> Sentry<'a, M> {
+        self.clock = clock;
+        self
     }
 
     /// Gives the sentry its arena (ADR 0010). Until then, every call that needs memory is `ENOMEM`.
@@ -321,12 +452,41 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Answers one system call from the program.
     pub fn syscall(&mut self, nr: u64, args: [u64; 6]) -> Step {
+        // The calls about the process, its standard streams and its devices are the same in every
+        // world.
+        if let Some(value) = self.process_call(nr, args) {
+            return Step::Return(value);
+        }
+        if let Some(step) = self.device_call(nr, args) {
+            return step;
+        }
+        self.syscall_on_slot(nr, args)
+    }
+
+    /// Answers a call about the image or the layer: every call but the process's and the devices'.
+    fn syscall_on_slot(&mut self, nr: u64, args: [u64; 6]) -> Step {
         if self.layer.is_some() {
             if let Some(step) = self.layer_call(nr, args) {
                 return step;
             }
         }
         let value = match nr {
+            nr::FCNTL => self.fcntl(args[0], args[1], args[2]),
+            nr::FLOCK => match args[0] {
+                0..=2 => 0,
+                fd => self.slot(fd).map_or_else(|e| -e, |_| 0),
+            },
+            nr::STATFS => self.statfs(args[0], args[1]),
+            nr::FADVISE64 => match args[0] {
+                0..=2 => -errno::ESPIPE,
+                fd => self.slot(fd).map_or_else(|e| -e, |_| 0),
+            },
+            nr::FSTATFS => match self.slot(args[0]) {
+                Ok(_) => self.write_statfs(args[1]),
+                Err(e) => -e,
+            },
+            nr::FACCESSAT => self.faccessat(args[0], args[1], args[2], 0),
+            nr::FACCESSAT2 => self.faccessat(args[0], args[1], args[2], args[3]),
             nr::OPENAT => self.openat(args[0], args[1], args[2]),
             nr::CLOSE => self.close(args[0]),
             nr::READ => self.read(args[0], args[1], args[2]),
@@ -334,7 +494,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::GETDENTS64 => self.getdents(args[0], args[1], args[2]),
             nr::FSTAT => self.fstat(args[0], args[1]),
             nr::BRK => self.heap_brk(args[0]),
-            nr::MMAP => self.heap_mmap(args[1], args[2], args[3], args[4], args[5]),
+            nr::MMAP => self.heap_mmap(args[0], args[1], args[2], args[3], args[4], args[5]),
             nr::MUNMAP if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
             nr::MUNMAP => self.heap.munmap(args[0], args[1], self.now),
             nr::MPROTECT if self.in_image(args[0], args[1]) => match args[2] & heap::prot::WRITE {
@@ -386,6 +546,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 nr::FSTAT => Some(self.fstat(a[0], a[1])),
                 nr::READLINKAT => Some(self.readlinkat(a[0], a[1], a[2], a[3])),
                 nr::GETDENTS64 => Some(self.l_getdents_image(a[0], a[1], a[2])),
+                nr::FACCESSAT => Some(self.faccessat(a[0], a[1], a[2], 0)),
+                nr::STATFS => Some(self.statfs(a[0], a[1])),
+                nr::FACCESSAT2 => Some(self.faccessat(a[0], a[1], a[2], a[3])),
                 _ => None,
             };
             if let Some(v) = r {
@@ -409,6 +572,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             nr::NEWFSTATAT => Ok(self.l_newfstatat(a[0], a[1], a[2], a[3])),
             nr::READLINKAT => Ok(self.l_readlinkat(a[0], a[1], a[2], a[3])),
+            nr::FACCESSAT => Ok(self.l_faccessat(a[0], a[1], a[2], 0)),
+            nr::STATFS => Ok(self.l_statfs(a[0], a[1])),
+            nr::FACCESSAT2 => Ok(self.l_faccessat(a[0], a[1], a[2], a[3])),
             nr::MKDIRAT => self.l_mkdirat(a[0], a[1], a[2]),
             nr::UNLINKAT => self.l_unlinkat(a[0], a[1], a[2]),
             nr::RENAMEAT => self.l_renameat2(a[0], a[1], a[2], a[3], 0),
@@ -437,14 +603,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.heap.brk(&mut self.mem, addr, self.now) as i64
     }
 
-    fn heap_mmap(&mut self, len: u64, prot: u64, flags: u64, fd: u64, offset: u64) -> i64 {
+    fn heap_mmap(
+        &mut self,
+        addr: u64,
+        len: u64,
+        prot: u64,
+        flags: u64,
+        fd: u64,
+        offset: u64,
+    ) -> i64 {
         // A mapping that is not anonymous maps the file `fd` (ADR 0026).
         if flags & heap::map::ANONYMOUS == 0 {
             return self
-                .file_mmap(len, prot, flags, fd, offset)
+                .file_mmap(addr, len, prot, flags, fd, offset)
                 .map_or_else(|e| -e, |addr| addr as i64);
         }
-        match self.heap.mmap(&mut self.mem, len, prot, flags) {
+        match self.heap.mmap(&mut self.mem, addr, len, prot, flags) {
             Ok(addr) => addr as i64,
             Err(e) => -e,
         }
@@ -555,7 +729,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 number,
                 ..
             } if self.changes == 0 => Ok(number),
-            Slot::File { .. } | Slot::Node { .. } => Err(errno::ENOTDIR),
+            Slot::File { .. } | Slot::Node { .. } | Slot::Device(_) => Err(errno::ENOTDIR),
         }
     }
 
@@ -612,7 +786,73 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
+    /// `fcntl` (ADR 0027). The descriptor's flags are kept by nobody: no `exec` exists to close
+    /// one. A lock always succeeds, as a world is one process. A duplicate of an image file or
+    /// folder is a new descriptor with its own offset, where Linux shares one; a duplicate of
+    /// another descriptor is `ENOSYS`.
+    fn fcntl(&mut self, fd: u64, cmd: u64, arg: u64) -> i64 {
+        let slot = match fd {
+            0..=2 => None,
+            _ => match self.slot(fd) {
+                Ok(slot) => Some(slot),
+                Err(e) => return -e,
+            },
+        };
+        match (cmd, slot) {
+            (F_GETFD | F_SETFD | F_SETFL, _) => 0,
+            (F_GETFL, None) => i64::from(fd != 0),
+            (F_GETFL, Some(Slot::File { .. })) => 0,
+            (F_GETFL, Some(Slot::Device(_))) => 2,
+            (F_GETFL, Some(Slot::Folder { .. })) => flags::DIRECTORY as i64,
+            (
+                F_GETFL,
+                Some(Slot::Node {
+                    read,
+                    write,
+                    append,
+                    folder,
+                    ..
+                }),
+            ) => {
+                let mode = match (read, write) {
+                    (_, false) => 0,
+                    (false, true) => 1,
+                    (true, true) => 2,
+                };
+                let append = if append { flags::APPEND } else { 0 };
+                let folder = if folder { flags::DIRECTORY } else { 0 };
+                (mode | append | folder) as i64
+            }
+            (F_DUPFD | F_DUPFD_CLOEXEC, Some(slot @ (Slot::File { .. } | Slot::Folder { .. }))) => {
+                let from = (arg as usize).max(FIRST_FD);
+                match self.fds.iter().skip(from).position(Option::is_none) {
+                    Some(i) => {
+                        self.fds[from + i] = Some(slot);
+                        (from + i) as i64
+                    }
+                    None => -errno::EMFILE,
+                }
+            }
+            (F_DUPFD | F_DUPFD_CLOEXEC, _) => -errno::ENOSYS,
+            (F_GETLK, _) => match self.mem.bytes_mut(arg, 2) {
+                // `struct flock` starts with `l_type`: F_UNLCK, as no other process holds a lock.
+                Some(out) => {
+                    out.copy_from_slice(&F_UNLCK.to_le_bytes());
+                    0
+                }
+                None => -errno::EFAULT,
+            },
+            (F_SETLK | F_SETLKW | F_OFD_SETLK | F_OFD_SETLKW, _) => 0,
+            _ => -errno::EINVAL,
+        }
+    }
+
     fn close(&mut self, fd: u64) -> i64 {
+        // The standard descriptors are the host's: a program closes them at its end, as `ls`
+        // closes its output to check it was written, and Linux answers 0 (ADR 0027).
+        if fd < FIRST_FD as u64 {
+            return 0;
+        }
         match self.fds.get_mut(fd as usize) {
             Some(slot @ Some(_)) if fd as usize >= FIRST_FD => {
                 *slot = None;
@@ -818,6 +1058,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(Slot::File { number, .. }) | Ok(Slot::Folder { number, .. }) => number,
             Ok(Slot::Node { number, .. }) if self.changes == 0 => number,
             Ok(Slot::Node { .. }) => return -errno::EBADF,
+            // A device's stat is the device call's; this is not reached.
+            Ok(Slot::Device(_)) => return -errno::EBADF,
             Err(e) => return -e,
         };
         match self.entry(number) {
@@ -848,6 +1090,63 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
+    /// `faccessat`: whether the path exists and the world's user, uid 0, may use it as `mode`
+    /// asks. A write is refused with `EROFS` in a sealed world; running needs an execute bit.
+    fn faccessat(&mut self, dirfd: u64, path_addr: u64, mode: u64, at_flags: u64) -> i64 {
+        if mode & !7 != 0 {
+            return -errno::EINVAL;
+        }
+        let last = if at_flags & flags::AT_SYMLINK_NOFOLLOW != 0 {
+            Last::NoFollow
+        } else {
+            Last::Follow
+        };
+        let result = (|| -> Result<(Kind, u32), i64> {
+            let path = self.path(path_addr)?;
+            let from = self.base(dirfd)?;
+            let entry = self.lookup(from, path, last)?;
+            self.reads.record(Access::Stat, entry.number());
+            Ok((entry.kind(), entry.mode()))
+        })();
+        match result {
+            Ok((kind, perm)) => access_answer(kind, perm, mode, self.layer.is_none()),
+            Err(e) => -e,
+        }
+    }
+
+    /// `statfs` of a path: the world's one file system, when the path exists.
+    fn statfs(&mut self, path_addr: u64, buf: u64) -> i64 {
+        let found = (|| -> Result<(), i64> {
+            let path = self.path(path_addr)?;
+            let from = self.root;
+            let entry = self.lookup(from, path, Last::Follow)?;
+            self.reads.record(Access::Stat, entry.number());
+            Ok(())
+        })();
+        match found {
+            Ok(()) => self.write_statfs(buf),
+            Err(e) => -e,
+        }
+    }
+
+    /// Writes `struct statfs` of the world's one file system at `buf` (ADR 0027): the image, read
+    /// only, when the world is sealed; an overlay of it when the world has a layer.
+    pub(crate) fn write_statfs(&mut self, buf: u64) -> i64 {
+        let sealed = self.layer.is_none();
+        let blocks = self.mem.image_span().map_or(0, |(lo, hi)| (hi - lo) / 4096);
+        let Some(out) = self.mem.bytes_mut(buf, STATFS_SIZE) else {
+            return -errno::EFAULT;
+        };
+        out.fill(0);
+        put_u64(out, 0, if sealed { EROFS_MAGIC } else { OVERLAY_MAGIC }); // f_type
+        put_u64(out, 8, 4096); // f_bsize
+        put_u64(out, 16, blocks); // f_blocks
+        put_u64(out, 64, 255); // f_namelen
+        put_u64(out, 72, 4096); // f_frsize
+        put_u64(out, 80, if sealed { ST_RDONLY } else { 0 }); // f_flags
+        0
+    }
+
     /// Writes `struct stat` for `entry` at `buf`.
     fn write_stat(&mut self, entry: &Entry<'a>, buf: u64) -> i64 {
         let out = match self.mem.bytes_mut(buf, STAT_SIZE) {
@@ -876,6 +1175,40 @@ impl<'a, M: Memory> Sentry<'a, M> {
         0
     }
 }
+
+/// `faccessat`'s answer for a path of `kind` with permission bits `perm`, to `mode` (`R_OK` 4,
+/// `W_OK` 2, `X_OK` 1), for uid 0. A write to a sealed world is `EROFS`.
+pub(crate) fn access_answer(kind: Kind, perm: u32, mode: u64, sealed: bool) -> i64 {
+    if mode & 2 != 0 && sealed {
+        return -errno::EROFS;
+    }
+    if mode & 1 != 0 && kind != Kind::Folder && perm & 0o111 == 0 {
+        return -errno::EACCES;
+    }
+    0
+}
+
+const F_DUPFD: u64 = 0;
+const F_GETFD: u64 = 1;
+const F_SETFD: u64 = 2;
+const F_GETFL: u64 = 3;
+const F_SETFL: u64 = 4;
+const F_GETLK: u64 = 5;
+const F_SETLK: u64 = 6;
+const F_SETLKW: u64 = 7;
+const F_OFD_SETLK: u64 = 37;
+const F_OFD_SETLKW: u64 = 38;
+const F_DUPFD_CLOEXEC: u64 = 1030;
+const F_UNLCK: i16 = 2;
+
+/// `struct statfs` on aarch64: eleven 8-byte fields, then four spare.
+const STATFS_SIZE: usize = 120;
+/// The file system type of a sealed world: Linux's EROFS, a read-only image.
+const EROFS_MAGIC: u64 = 0xE0F5_E1E2;
+/// The file system type of a world with a layer: Linux's overlay.
+const OVERLAY_MAGIC: u64 = 0x794C_7630;
+/// `ST_RDONLY`.
+const ST_RDONLY: u64 = 1;
 
 /// The length of a `linux_dirent64` record for a name of `name_len` bytes.
 pub fn dirent_len(name_len: usize) -> usize {

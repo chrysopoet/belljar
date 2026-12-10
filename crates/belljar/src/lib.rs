@@ -29,7 +29,8 @@ use std::path::{Path, PathBuf};
 /// A world: the program to run and the zones it may read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct World {
-    /// The program, a static aarch64 Linux executable.
+    /// The program, an aarch64 Linux executable: static, or with an interpreter in the image
+    /// (ADR 0027).
     pub program: Vec<u8>,
     /// Its arguments, the first being its name.
     pub args: Vec<Vec<u8>>,
@@ -134,10 +135,17 @@ pub enum Error {
         /// The file.
         path: PathBuf,
     },
-    /// The program is not a static aarch64 Linux executable.
-    NotStaticAarch64 {
+    /// The program is not an aarch64 Linux executable that belljar loads: a static one, a
+    /// position-independent one, or one with an interpreter (ADR 0027).
+    NotAarch64Program {
         /// What is wrong with it.
         reason: &'static str,
+    },
+    /// The program names an interpreter that the image does not hold, or no image is given
+    /// (ADR 0027).
+    InterpreterNotFound {
+        /// The interpreter's path, as the program names it.
+        path: String,
     },
     /// A segment of the program falls outside the memory the platform gives it.
     SegmentOutside,
@@ -185,11 +193,14 @@ impl fmt::Display for Error {
             Error::LayerUnwritable { path } => {
                 write!(f, "cannot write the layer {}", path.display())
             }
-            Error::NotStaticAarch64 { reason } => {
+            Error::NotAarch64Program { reason } => {
                 write!(
                     f,
-                    "the program is not a static aarch64 Linux executable: {reason}"
+                    "the program is not an aarch64 Linux executable: {reason}"
                 )
+            }
+            Error::InterpreterNotFound { path } => {
+                write!(f, "the program's interpreter {path} is not in the image")
             }
             Error::SegmentOutside => {
                 write!(f, "a segment of the program does not fit in its memory")
