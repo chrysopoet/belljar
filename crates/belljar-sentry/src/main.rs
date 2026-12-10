@@ -1,8 +1,10 @@
 //! belljar's sentry: the guest's kernel privilege. The vectors (`vectors.S`) call in here for each
 //! system call the program makes, and `belljar-linux` answers the file calls from the image.
 //!
-//! The host writes the control block before the run and reads the result block after it. The
-//! sentry runs on one vCPU and one thread, so its state is a single static, with no lock.
+//! The host writes the control block before the run and reads the result block after it. Each of
+//! the program's threads runs on a vCPU of its own (ADR 0030), so the sentry's state is a single
+//! static behind a lock that every call and every fault takes. A call that waits (a futex, a
+//! sleep) or starts a thread lets go of the lock first, and the host carries it out.
 //!
 //! The program's memory is backed on first touch (ADR 0029): the sentry hands a block of the pool
 //! to each 2 MiB block of the program's address space the first time the program or the sentry
@@ -15,9 +17,9 @@
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{nr, Clock, Heap, LayerZone, Memory, Pool, Release, Sentry, Step};
+use belljar_linux::{errno, nr, Clock, Heap, LayerZone, Memory, NewThread, Pool, Release, Sentry, Step};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -46,6 +48,12 @@ const IMAGE_BASE: u64 = 0x8000_0000;
 const LAYER_BASE: u64 = 0xC000_0000;
 /// The most the layer and the paths take: one level 1 entry.
 const LAYER_MAX: u64 = 1 << 30;
+/// Where the frame of a thread's `clone` is copied for the host, 256 bytes a slot (ADR 0030).
+const CLONE_FRAMES: u64 = 0x4010_2000;
+/// The frame: x0 to x30, 8 bytes each, and a word of padding.
+const FRAME_WORDS: usize = 32;
+/// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
+const CONTROL_CPUS: u64 = CONTROL + 120;
 /// The control block the host writes: a magic, the image's address and its length.
 const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end: the magic, the ticks and the read set.
@@ -66,12 +74,59 @@ const AF: u64 = 1 << 10;
 const SH_INNER: u64 = 0b11 << 8;
 const AP_EL0: u64 = 1 << 6;
 const PXN: u64 = 1 << 53;
+const UXN: u64 = 1 << 54;
+/// The attributes of a block of the program's memory, and of a thread's sentry stack, which only
+/// the sentry reaches (ADR 0030).
+const PROGRAM_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN;
+const STACK_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | PXN | UXN;
 const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
 
 /// The pool, made in place (it is about 140 KiB, more than the sentry's stack).
 struct PoolCell(UnsafeCell<Pool>);
-// SAFETY: one thread of execution, as `Cell`.
+// SAFETY: touched only under `LOCK`, as `Cell`.
 unsafe impl Sync for PoolCell {}
+
+/// The sentry's lock (ADR 0030): held by the vCPU whose call or fault the sentry is answering. A
+/// vCPU that finds it held spins, as every holder lets go within a call.
+static LOCK: AtomicBool = AtomicBool::new(false);
+/// The threads the world runs, stored before the lock is let go. While there is one, no other vCPU
+/// runs and only the caller can start one, so the lock is not taken: a call costs what it did
+/// before threads.
+static THREADS_LIVE: AtomicU64 = AtomicU64::new(1);
+
+struct Guard;
+
+/// Takes the lock, or nothing when the caller is the world's only thread.
+fn lock() -> Option<Guard> {
+    if THREADS_LIVE.load(Ordering::Acquire) <= 1 {
+        return None;
+    }
+    while LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        while LOCK.load(Ordering::Relaxed) {
+            core::hint::spin_loop();
+        }
+    }
+    Some(Guard)
+}
+
+/// Records how many threads the world runs, the last change to the state before the lock goes.
+fn count_threads(sentry: &Sentry<'static, GuestMemory>) {
+    THREADS_LIVE.store(sentry.threads() as u64, Ordering::Release);
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        LOCK.store(false, Ordering::Release);
+    }
+}
+
+/// The slot of the thread this vCPU runs, which the host keeps in `TPIDR_EL1`.
+fn slot() -> u32 {
+    let v: u64;
+    // SAFETY: reading TPIDR_EL1 has no effect.
+    unsafe { asm!("mrs {}, tpidr_el1", out(reg) v, options(nomem, nostack)) };
+    v as u32
+}
 static POOL: PoolCell = PoolCell(UnsafeCell::new(Pool::EMPTY));
 /// The tables written so far: the host's, then the sentry's.
 static TABLES_USED: AtomicU64 = AtomicU64::new(0);
@@ -80,7 +135,7 @@ static TABLES_USED: AtomicU64 = AtomicU64::new(0);
 static LAST_BACKED: AtomicU64 = AtomicU64::new(0);
 
 fn pool() -> &'static mut Pool {
-    // SAFETY: one thread of execution; no reference to the pool outlives the call that takes it.
+    // SAFETY: called under `LOCK`; no reference to the pool outlives the call that takes it.
     unsafe { &mut *POOL.0.get() }
 }
 
@@ -129,9 +184,14 @@ fn backed(va: u64) -> bool {
     entry(va, false).is_some_and(|e| unsafe { core::ptr::read_volatile(e) } & 0b11 == BLOCK_DESC)
 }
 
-/// Backs the block of `va` with a block of the pool, zeroed if it was used before. `None` when
-/// the pool or the tables are full.
+/// Backs the block of `va` with a block of the pool, for the program, zeroed if it was used before.
+/// `None` when the pool or the tables are full.
 fn back(va: u64) -> Option<()> {
+    back_as(va, PROGRAM_ATTRS)
+}
+
+/// Backs the block of `va` with `attrs`.
+fn back_as(va: u64, attrs: u64) -> Option<()> {
     let block_va = va / BLOCK * BLOCK;
     if LAST_BACKED.load(Ordering::Relaxed) == block_va + 1 {
         return Some(());
@@ -149,7 +209,7 @@ fn back(va: u64) -> Option<()> {
     // walker after the barrier; an entry that was invalid is never in a TLB.
     unsafe {
         core::ptr::write_volatile(dirty, core::ptr::read_volatile(dirty) | 1 << (block % 64));
-        core::ptr::write_volatile(e, (POOL_BASE + block * BLOCK) | BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN);
+        core::ptr::write_volatile(e, (POOL_BASE + block * BLOCK) | attrs);
         asm!("dsb ishst", "isb", options(nostack));
     }
     if taken.zero {
@@ -282,9 +342,9 @@ struct State {
     ring_seq: u64,
 }
 
-/// The sentry's state. One vCPU runs one thread, so only the vectors and `start` touch it.
+/// The sentry's state, touched only under `LOCK` (and by `start`, before any other thread).
 struct Cell(UnsafeCell<State>);
-// SAFETY: see the type's doc comment: a single thread of execution, no interrupts taken.
+// SAFETY: see the type's doc comment; no interrupts are taken.
 unsafe impl Sync for Cell {}
 
 static STATE: Cell = Cell(UnsafeCell::new(State {
@@ -365,7 +425,8 @@ extern "C" fn sentry_start() {
     else {
         fault();
     };
-    let mut sentry = Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap);
+    let cpus = read_u64(CONTROL_CPUS).min(64) as u32;
+    let mut sentry = Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap).with_cpus(cpus);
     // The layer, when the world writes one (ADR 0023): the host made it empty with carboy, in
     // memory the program cannot reach, with the descriptors' paths after it.
     let layer_base = read_u64(CONTROL + 64);
@@ -405,7 +466,8 @@ extern "C" fn sentry_start() {
         frequency: frequency(),
     });
     let state = STATE.0.get();
-    // SAFETY: the single thread of execution owns the state (see `Cell`).
+    let _guard = lock();
+    // SAFETY: under the lock (see `Cell`).
     unsafe {
         (*state).sentry = Some(sentry);
         (*state).frequency = frequency();
@@ -430,50 +492,147 @@ fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u6
 /// call, and the answer goes in x0. Gives 0 when answered here, 1 when the host must answer.
 #[unsafe(no_mangle)]
 extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
-    // SAFETY: the vectors pass the frame they saved on this thread's stack, 24 slots long.
-    let f = unsafe { core::slice::from_raw_parts_mut(frame, 24) };
+    // SAFETY: the vectors pass the frame they saved on this thread's stack, 32 words long.
+    let f = unsafe { core::slice::from_raw_parts_mut(frame, FRAME_WORDS) };
     let args = [f[0], f[1], f[2], f[3], f[4], f[5]];
-    let state = STATE.0.get();
-    // SAFETY: the single thread of execution owns the state (see `Cell`).
-    let state = unsafe { &mut *state };
-    let (start, frequency) = (state.start, state.frequency);
-    let Some(sentry) = state.sentry.as_mut() else {
-        fault();
-    };
-    sentry.at(ticks());
-    let mut step = sentry.syscall(f[8], args);
-    // The layer asks for a spill (ADR 0023): the host writes those pages to the layer's file and
-    // maps them back, and the same call is made again, which nothing has changed yet.
-    while let Step::Spill { first, count } = step {
-        spill(first, count);
-        step = sentry.syscall(f[8], args);
-    }
-    match step {
-        Step::Return(value) => {
-            f[0] = value as u64;
-            // Memory the call freed may be due to go back to the host (ADR 0010): one call each.
-            while let Some(release) = sentry.release_due() {
-                give_back(release);
-            }
-            0
+    let slot = slot();
+    // What the host carries out after the lock is let go: a thread to start, a wait, a sleep.
+    let later = {
+        let _guard = lock();
+        let state = STATE.0.get();
+        // SAFETY: under the lock (see `Cell`).
+        let state = unsafe { &mut *state };
+        let (start, frequency) = (state.start, state.frequency);
+        let Some(sentry) = state.sentry.as_mut() else {
+            fault();
+        };
+        sentry.on_thread(slot);
+        sentry.at(ticks());
+        let mut step = sentry.syscall(f[8], args);
+        // The layer asks for a spill (ADR 0023): the host writes those pages to the layer's file
+        // and maps them back, and the same call is made again, which nothing has changed yet.
+        while let Step::Spill { first, count } = step {
+            spill(first, count);
+            step = sentry.syscall(f[8], args);
         }
-        Step::Spill { .. } => fault(),
-        Step::Forward { nr: call, args: fwd } => {
-            if call == nr::EXIT_GROUP {
-                write_result(sentry, start, frequency);
+        match step {
+            Step::Start(t) if back_as(stack_base(t.slot), STACK_ATTRS).is_none() => {
+                // No pool block for the thread's sentry stack: the slot is free again.
+                sentry.thread_failed(t.slot);
+                count_threads(sentry);
+                f[0] = (-errno::EAGAIN) as u64;
+                return 0;
+            }
+            Step::Return(_) => {}
+            _ => count_threads(sentry),
+        }
+        match step {
+            Step::Return(value) => {
+                f[0] = value as u64;
+                // Memory the call freed may be due to go back to the host (ADR 0010): one call each.
+                while let Some(release) = sentry.release_due() {
+                    give_back(release);
+                }
+                return 0;
+            }
+            // The thread's own sentry stack was backed above, a pool block only EL1 reaches, kept
+            // for the slot; the parent's registers are copied for the host.
+            Step::Start(t) => {
+                let copy = (CLONE_FRAMES + u64::from(t.slot) * (FRAME_WORDS as u64 * 8)) as *mut u64;
+                // SAFETY: the slot's frame lies in the sentry's block, below the tables.
+                unsafe { core::ptr::copy_nonoverlapping(f.as_ptr(), copy, FRAME_WORDS) };
+                step
+            }
+            Step::Spill { .. } => fault(),
+            Step::Forward { nr: call, args: fwd } => {
+                if call == nr::EXIT_GROUP {
+                    // The last thread's `exit` ends the world as `exit_group` (ADR 0030): the
+                    // vectors forward the frame, so it names the call the host must see.
+                    f[8] = call;
+                    f[0] = fwd[0];
+                    write_result(sentry, start, frequency);
+                    return 1;
+                }
+                // A write to descriptor 1 or 2 goes through the ring when the host turned it on
+                // (ADR 0021). The host checks the request again; the sentry only chooses the route.
+                if state.ring_on && call == ring::WRITE && (fwd[0] == 1 || fwd[0] == 2) && fwd[2] <= ring::MAX_WRITE {
+                    if let Some(result) = ring_write(&mut state.ring_seq, fwd) {
+                        f[0] = result;
+                        return 0;
+                    }
+                }
                 return 1;
             }
-            // A write to descriptor 1 or 2 goes through the ring when the host turned it on
-            // (ADR 0021). The host checks the request again; the sentry only chooses the route.
-            if state.ring_on && call == ring::WRITE && (fwd[0] == 1 || fwd[0] == 2) && fwd[2] <= ring::MAX_WRITE {
-                if let Some(result) = ring_write(&mut state.ring_seq, fwd) {
-                    f[0] = result;
-                    return 0;
-                }
-            }
-            1
+            other => other,
         }
+    };
+    f[0] = match later {
+        Step::Start(t) => match start_thread(t) {
+            0 => t.tid as u64,
+            refused => {
+                let _guard = lock();
+                // SAFETY: under the lock (see `Cell`).
+                if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
+                    sentry.thread_failed(t.slot);
+                    count_threads(sentry);
+                }
+                refused
+            }
+        },
+        Step::Wait(w) => host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), w.timeout_ns.unwrap_or(u64::MAX)]),
+        Step::Wake(w) => host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]),
+        Step::Sleep(ns) => host_thread_call(2, [ns, 0, 0, 0]),
+        Step::ExitThread(e) => {
+            host_thread_call(3, [e.status as u64, e.clear_tid, 0, 0]);
+            // The host never runs an ended thread again.
+            fault();
+        }
+        _ => fault(),
+    };
+    0
+}
+
+/// The base of the sentry's stack for the thread in `slot`, 1 and up: a 2 MiB block at
+/// `slot * 2 MiB`, below the program's memory (ADR 0030). The first thread's is in the block.
+fn stack_base(slot: u32) -> u64 {
+    u64::from(slot) * BLOCK
+}
+
+/// Asks the host to start the thread `t` on a new vCPU: `hvc #5`, with its slot, stack and thread
+/// pointer. The frame to copy is at the slot's place. The host answers 0, or a negative errno.
+fn start_thread(t: NewThread) -> u64 {
+    let answer: u64;
+    // SAFETY: `hvc #5` is the host's thread start; it answers in x0.
+    unsafe {
+        asm!(
+            "hvc #5",
+            inout("x0") u64::from(t.slot) => answer,
+            in("x1") t.stack,
+            in("x2") t.tls.unwrap_or(0),
+            in("x3") u64::from(t.tls.is_some()),
+            options(nostack),
+        );
     }
+    answer
+}
+
+/// A call about this thread the host carries out, without the lock: `hvc #6`, with `kind` (0 a
+/// futex wait, 1 a futex wake, 2 a sleep, 3 the thread's end) and its words (ADR 0030).
+fn host_thread_call(kind: u64, words: [u64; 4]) -> u64 {
+    let answer: u64;
+    // SAFETY: `hvc #6` is the host's thread call; it answers in x0.
+    unsafe {
+        asm!(
+            "hvc #6",
+            inout("x0") kind => answer,
+            in("x1") words[0],
+            in("x2") words[1],
+            in("x3") words[2],
+            in("x4") words[3],
+            options(nostack),
+        );
+    }
+    answer
 }
 
 /// The ring's word at `offset` from `RING`, in the sentry's block (ADR 0021).
@@ -569,8 +728,9 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     if !(ec == 0x24 || ec == 0x20) || !translation {
         return 1;
     }
+    let _guard = lock();
     let state = STATE.0.get();
-    // SAFETY: the single thread of execution owns the state (see `Cell`).
+    // SAFETY: under the lock (see `Cell`).
     let Some(sentry) = (unsafe { (*state).sentry.as_ref() }) else {
         return 1;
     };

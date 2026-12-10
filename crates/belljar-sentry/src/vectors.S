@@ -6,7 +6,9 @@
 // abort from the program on memory it mapped and never touched is backed by `sentry_abort` and the
 // instruction runs again (ADR 0029).
 //
-// The frame is 24 slots of 8 bytes: x0 to x18 at 0 to 144, x29 at 152, x30 at 160.
+// The frame is 32 slots of 8 bytes: x0 to x30 at 0 to 240, all of them, so a thread's `clone` can
+// copy the parent's registers for the host (ADR 0030). x19 to x28 are the callee's to keep, so
+// they are saved but not restored.
 
     .section .text.vectors, "ax"
     .global start
@@ -58,7 +60,7 @@ start:
 
     .balign 0x80
 sync_lower:
-    sub sp, sp, #192
+    sub sp, sp, #256
     stp x0, x1, [sp, #0]
     stp x2, x3, [sp, #16]
     stp x4, x5, [sp, #32]
@@ -68,8 +70,13 @@ sync_lower:
     stp x12, x13, [sp, #96]
     stp x14, x15, [sp, #112]
     stp x16, x17, [sp, #128]
-    stp x18, x29, [sp, #144]
-    str x30, [sp, #160]
+    stp x18, x19, [sp, #144]
+    stp x20, x21, [sp, #160]
+    stp x22, x23, [sp, #176]
+    stp x24, x25, [sp, #192]
+    stp x26, x27, [sp, #208]
+    stp x28, x29, [sp, #224]
+    str x30, [sp, #240]
     mrs x9, esr_el1
     lsr x10, x9, #26
     cmp x10, #0x15              // EC: SVC from AArch64
@@ -98,10 +105,11 @@ sync_lower:
     ldp x12, x13, [sp, #96]
     ldp x14, x15, [sp, #112]
     ldp x16, x17, [sp, #128]
-    ldp x18, x29, [sp, #144]
-    ldr x30, [sp, #160]
+    ldr x18, [sp, #144]
+    ldr x29, [sp, #232]
+    ldr x30, [sp, #240]
     ldp x0, x1, [sp, #0]
-    add sp, sp, #192
+    add sp, sp, #256
     eret
 fault:
     hvc #1                      // the host reads ESR_EL1, ELR_EL1 and FAR_EL1 and ends the run

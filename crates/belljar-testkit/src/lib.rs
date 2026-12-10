@@ -78,6 +78,10 @@ pub const MAP_FILES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_files
 /// reads an address nothing maps, which must fault (ADR 0029).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const TOUCH_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch_big.elf"));
+/// Starts threads with raw `clone`, joins them through the futex, and ends the world from a
+/// thread (ADR 0030); its first argument names the case, listed in `programs/threads.c`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const THREADS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/threads.elf"));
 
 /// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
 /// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
@@ -109,6 +113,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("write_big", WRITE_BIG),
     ("write_small", WRITE_SMALL),
     ("touch_big", TOUCH_BIG),
+    ("threads", THREADS),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),
