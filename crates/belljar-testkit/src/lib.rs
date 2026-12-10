@@ -1,0 +1,143 @@
+//! Test doubles and test programs for belljar.
+//!
+//! The programs are static aarch64 Linux executables, built by `build.rs` from `programs/*.c`
+//! with raw system calls, so they need no C library. They, and the contract that runs them, exist
+//! only in a build for macOS on Apple silicon, the one platform that runs them now; the fake
+//! platform exists everywhere.
+
+#![warn(missing_docs)]
+
+/// Reads every file under the working directory, the whole of each, and prints the file count,
+/// the bytes and a checksum: `files=N bytes=N sum=N`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const READ_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/read_tree.elf"));
+/// Writes the file named by its first argument to standard output.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const CAT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cat.elf"));
+/// Writes one line, and ends with status 42.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const EXIT_STATUS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exit_status.elf"));
+/// Makes system call 1000, which no part of belljar answers.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const UNKNOWN_CALL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unknown_call.elf"));
+/// Writes to the sentry's own memory, and so faults.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const FAULT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fault.elf"));
+/// Makes 400,000 calls that the sentry answers at once, and prints their ticks.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const BENCH_CALLS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bench_calls.elf"));
+/// Fills the SIMD registers, makes system calls, and ends with status 10 if any register changed,
+/// or 0 and the line `simd kept` if all were kept.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const SIMD_KEPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/simd_kept.elf"));
+
+/// Every program, by the name its source has.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PROGRAMS: &[(&str, &[u8])] = &[
+    ("read_tree", READ_TREE),
+    ("cat", CAT),
+    ("exit_status", EXIT_STATUS),
+    ("unknown_call", UNKNOWN_CALL),
+    ("fault", FAULT),
+    ("bench_calls", BENCH_CALLS),
+    ("simd_kept", SIMD_KEPT),
+];
+
+use std::collections::VecDeque;
+
+use belljar::{Error, Outcome, Platform, ReadSummary, World};
+
+/// A platform that gives back what it is told, and fails on demand: the test double of the port.
+/// Each `run` takes the next scripted answer; a run with none left is an error the test sees.
+#[derive(Default)]
+pub struct ScriptedPlatform {
+    answers: VecDeque<Result<Outcome, Error>>,
+    /// Each world the platform was asked to run, in order.
+    pub runs: Vec<World>,
+}
+
+impl ScriptedPlatform {
+    /// A platform with no answers yet.
+    pub fn new() -> ScriptedPlatform {
+        ScriptedPlatform::default()
+    }
+
+    /// Queues the answer of the next run.
+    pub fn then(mut self, answer: Result<Outcome, Error>) -> ScriptedPlatform {
+        self.answers.push_back(answer);
+        self
+    }
+
+    /// A successful outcome with this status and output.
+    pub fn ok(status: i32, output: &[u8]) -> Result<Outcome, Error> {
+        Ok(Outcome {
+            status,
+            output: output.to_vec(),
+            exits: 2,
+            reads: ReadSummary::default(),
+            elapsed_ticks: 1000,
+            frequency_hz: 24_000_000,
+        })
+    }
+}
+
+impl Platform for ScriptedPlatform {
+    fn run(&mut self, world: &World) -> Result<Outcome, Error> {
+        self.runs.push(world.clone());
+        self.answers.pop_front().unwrap_or(Err(Error::Host {
+            call: "no scripted answer",
+        }))
+    }
+}
+
+/// The contract every platform passes: the same world gives the same answers on each. Runs the
+/// programs of this crate with the image at `image`, and checks what each must give. A platform
+/// that fails any of these is not a platform of belljar.
+///
+/// `image` is a carboy image of a tree holding `README.md` with the bytes `hello\n`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::Path) {
+    let echo = World::new(EXIT_STATUS.to_vec()).image(image);
+    let out = platform.run(&echo).expect("the exit-status program runs");
+    assert_eq!(out.status, 42, "the program's status is the run's status");
+    assert_eq!(
+        out.output, b"exiting\n",
+        "the program's output is what it wrote"
+    );
+
+    let cat = World::new(CAT.to_vec())
+        .image(image)
+        .args(vec![b"cat".to_vec(), b"README.md".to_vec()]);
+    let out = platform.run(&cat).expect("cat runs");
+    assert_eq!(
+        out.output, b"hello\n",
+        "a file of the image reads as its bytes"
+    );
+    assert_eq!(out.status, 0);
+
+    let simd = World::new(SIMD_KEPT.to_vec()).image(image);
+    let out = platform.run(&simd).expect("the SIMD program runs");
+    assert_eq!(
+        (out.status, out.output.as_slice()),
+        (0, &b"simd kept\n"[..]),
+        "a system call keeps the program's SIMD registers, as Linux does"
+    );
+
+    let unknown = World::new(UNKNOWN_CALL.to_vec()).image(image);
+    assert!(
+        matches!(platform.run(&unknown), Err(Error::UnknownCall { nr: 1000 })),
+        "a call no part answers is refused by its number"
+    );
+
+    let fault = World::new(FAULT.to_vec()).image(image);
+    assert!(
+        matches!(platform.run(&fault), Err(Error::GuestFault { .. })),
+        "a write to the sentry's memory is a fault"
+    );
+
+    let missing = World::new(EXIT_STATUS.to_vec()).image(image.with_extension("missing"));
+    assert!(
+        matches!(platform.run(&missing), Err(Error::ImageUnreadable { .. })),
+        "an image that does not exist is refused, not run with nothing"
+    );
+}

@@ -1,0 +1,3 @@
+# Binaries on macOS are signed with the hypervisor entitlement before they run (see sign-and-run.sh).
+[target.aarch64-apple-darwin]
+runner = ".cargo/sign-and-run.sh"

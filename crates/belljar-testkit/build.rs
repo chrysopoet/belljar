@@ -1,0 +1,76 @@
+//! Builds the test programs (`programs/*.c`) as static aarch64 Linux executables, for the tests
+//! and the measurements. Needs `clang` and `ld.lld`; `BELLJAR_TEST_CLANG` and `BELLJAR_TEST_LLD`
+//! name other ones.
+//!
+//! Only a build for macOS on Apple silicon builds them: the programs run only on the platform of
+//! Hypervisor.framework, so a build for another system needs neither tool, and the crate gives no
+//! programs there (ADR 0009).
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The programs, by name. Each is built to `OUT_DIR/<name>.elf`.
+const PROGRAMS: &[&str] = &[
+    "read_tree",
+    "cat",
+    "exit_status",
+    "unknown_call",
+    "fault",
+    "bench_calls",
+    "simd_kept",
+];
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    // A directory's own mtime does not change when a file in it does, so each source is listed.
+    for name in PROGRAMS {
+        println!("cargo:rerun-if-changed=programs/{name}.c");
+    }
+    println!("cargo:rerun-if-changed=programs/sys.h");
+    println!("cargo:rerun-if-changed=programs/program.ld");
+    println!("cargo:rerun-if-env-changed=BELLJAR_TEST_CLANG");
+    println!("cargo:rerun-if-env-changed=BELLJAR_TEST_LLD");
+    if env::var("TARGET").unwrap_or_default() != "aarch64-apple-darwin" {
+        return;
+    }
+    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let clang = env::var("BELLJAR_TEST_CLANG").unwrap_or_else(|_| "clang".into());
+    let lld = env::var("BELLJAR_TEST_LLD").unwrap_or_else(|_| "ld.lld".into());
+    let programs = Path::new("programs");
+    let script = programs.join("program.ld");
+    for name in PROGRAMS {
+        let source = programs.join(format!("{name}.c"));
+        let object = out.join(format!("{name}.o"));
+        let elf = out.join(format!("{name}.elf"));
+        run(Command::new(&clang)
+            .args([
+                "--target=aarch64-linux-gnu",
+                "-O2",
+                "-ffreestanding",
+                "-fno-stack-protector",
+                "-fno-pic",
+                "-mgeneral-regs-only",
+                "-fno-builtin",
+                "-Wall",
+                "-Werror",
+                "-c",
+            ])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object));
+        run(Command::new(&lld)
+            .args(["-static", "-T"])
+            .arg(&script)
+            .arg("-o")
+            .arg(&elf)
+            .arg(&object));
+    }
+}
+
+fn run(cmd: &mut Command) {
+    let status = cmd
+        .status()
+        .unwrap_or_else(|e| panic!("cannot start {cmd:?}: {e}"));
+    assert!(status.success(), "{cmd:?} failed: {status}");
+}

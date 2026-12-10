@@ -1,0 +1,20 @@
+[package]
+name = "belljar-sentry"
+description = "belljar's sentry, the guest's kernel privilege: the vectors and the entry that call belljar-linux. Built for aarch64-unknown-none-softfloat by belljar-hvf's build script, not by the workspace."
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not a member of the workspace: it is built for the guest, and its own lock file is kept here.
+[workspace]
+
+[dependencies]
+belljar-linux = { path = "../belljar-linux" }
+carboy = { path = "../../../../carboy/src/crates/carboy", default-features = false }
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+debug = false
+lto = true
+codegen-units = 1

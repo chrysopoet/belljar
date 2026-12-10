@@ -1,0 +1,492 @@
+//! The platform on Hypervisor.framework: one VM per process, kept for the platform's life, and
+//! one world per run. A run maps the sentry and the program in a fresh region, maps the image
+//! read-only from its file, and steps the vCPU until the program ends.
+
+use std::ffi::c_void;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+
+use belljar::{Error, Outcome, Platform, ReadSummary, World};
+use belljar_linux::nr;
+use carboy_fs::MappedImage;
+
+use crate::elf;
+use crate::layout::{
+    self, CONTROL, HOST_PAGE, IMAGE_BASE, PROGRAM, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE,
+    SENTRY_STACK_TOP, SENTRY_START, TABLES,
+};
+
+/// The sentry, a flat binary built by `build.rs`.
+const SENTRY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sentry.bin"));
+/// The magic the sentry checks in the control block, and the layout the sentry reads.
+const MAGIC_CONTROL: u64 = 0x424a_4354_524c_0001;
+const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
+
+#[repr(C)]
+struct ExitInfo {
+    reason: u32,
+    syndrome: u64,
+    virtual_address: u64,
+    physical_address: u64,
+}
+
+#[link(name = "Hypervisor", kind = "framework")]
+unsafe extern "C" {
+    fn hv_vm_create(config: *mut c_void) -> i32;
+    fn hv_vm_destroy() -> i32;
+    fn hv_vm_map(addr: *mut c_void, ipa: u64, size: usize, flags: u64) -> i32;
+    fn hv_vm_unmap(ipa: u64, size: usize) -> i32;
+    fn hv_vcpu_create(vcpu: *mut u64, exit: *mut *const ExitInfo, config: *mut c_void) -> i32;
+    fn hv_vcpu_destroy(vcpu: u64) -> i32;
+    fn hv_vcpu_run(vcpu: u64) -> i32;
+    fn hv_vcpu_get_reg(vcpu: u64, reg: u32, value: *mut u64) -> i32;
+    fn hv_vcpu_set_reg(vcpu: u64, reg: u32, value: u64) -> i32;
+    fn hv_vcpu_get_sys_reg(vcpu: u64, reg: u16, value: *mut u64) -> i32;
+    fn hv_vcpu_set_sys_reg(vcpu: u64, reg: u16, value: u64) -> i32;
+}
+
+unsafe extern "C" {
+    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, off: i64)
+    -> *mut c_void;
+    fn munmap(addr: *mut c_void, len: usize) -> i32;
+}
+
+const PROT_READ: i32 = 1;
+const PROT_WRITE: i32 = 2;
+const MAP_PRIVATE: i32 = 2;
+const MAP_ANON: i32 = 0x1000;
+const HV_MEMORY_READ: u64 = 1 << 0;
+const HV_MEMORY_RWX: u64 = 0b111;
+const EXIT_EXCEPTION: u32 = 1;
+const EC_HVC64: u64 = 0x16;
+const EC_SHIFT: u32 = 26;
+
+const X0: u32 = 0;
+const X30: u32 = 30;
+const PC: u32 = 31;
+const CPSR: u32 = 34;
+
+const SCTLR_EL1: u16 = 0xc080;
+const CPACR_EL1: u16 = 0xc082;
+const TTBR0_EL1: u16 = 0xc100;
+const TCR_EL1: u16 = 0xc102;
+const SPSR_EL1: u16 = 0xc200;
+const ELR_EL1: u16 = 0xc201;
+const SP_EL0: u16 = 0xc208;
+
+const FAR_EL1: u16 = 0xc300;
+const MAIR_EL1: u16 = 0xc510;
+const VBAR_EL1: u16 = 0xc600;
+const CNTKCTL_EL1: u16 = 0xc708;
+const SP_EL1: u16 = 0xe208;
+
+const ID_AA64MMFR1_EL1: u16 = 0xc039;
+/// T0SZ 25 (39-bit), walks cached write-back, inner shareable, 4 KiB granule, no TTBR1 walks,
+/// 36-bit physical addresses.
+const TCR: u64 = 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (1 << 32);
+/// The sentry's EL1 stack is 64 KiB, below its top; the program's stack is at the region's end.
+const AT_NULL: u64 = 0;
+const AT_PAGESZ: u64 = 6;
+
+fn hv(call: &'static str, code: i32) -> Result<(), Error> {
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(Error::Hypervisor { call, code })
+    }
+}
+
+/// A host mapping, unmapped when dropped.
+struct Mapping {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl Mapping {
+    fn anonymous(len: usize) -> Result<Mapping, Error> {
+        // SAFETY: an anonymous private mapping; checked below.
+        let ptr = unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                len,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        if ptr as isize == -1 {
+            return Err(Error::Host { call: "mmap" });
+        }
+        Ok(Mapping {
+            ptr: ptr.cast(),
+            len,
+        })
+    }
+
+    fn file(file: &File, len: usize) -> Result<Mapping, Error> {
+        // SAFETY: a private read-only mapping of the file; checked below. The length is rounded to
+        // the host page, so the mapping covers the whole image.
+        let ptr = unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                len,
+                PROT_READ,
+                MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr as isize == -1 {
+            return Err(Error::Host { call: "mmap" });
+        }
+        Ok(Mapping {
+            ptr: ptr.cast(),
+            len,
+        })
+    }
+
+    fn bytes_mut(&mut self) -> &mut [u8] {
+        // SAFETY: the mapping is `len` bytes, owned by this value, and not aliased.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: the mapping is `len` bytes, owned by this value.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: the mapping was made with this length, and the VM no longer maps it.
+        unsafe { munmap(self.ptr.cast(), self.len) };
+    }
+}
+
+fn round_up(n: u64, to: u64) -> u64 {
+    n.div_ceil(to) * to
+}
+
+/// The belljar platform on Hypervisor.framework. One per process: the framework allows one VM.
+pub struct HvfPlatform {
+    vcpu: u64,
+    exit: *const ExitInfo,
+    /// SCTLR_EL1 for every world, chosen once from the features the vCPU reports.
+    sctlr: u64,
+}
+
+impl HvfPlatform {
+    /// Creates the process's VM and its vCPU. Fails if another platform already holds the VM.
+    pub fn new() -> Result<HvfPlatform, Error> {
+        // SAFETY: the calls follow Hypervisor.framework's contract: one VM per process, and the
+        // vCPU is used only on this thread, through this value.
+        unsafe {
+            hv("hv_vm_create", hv_vm_create(std::ptr::null_mut()))?;
+            let mut vcpu = 0u64;
+            let mut exit: *const ExitInfo = std::ptr::null();
+            if let Err(e) = hv(
+                "hv_vcpu_create",
+                hv_vcpu_create(&mut vcpu, &mut exit, std::ptr::null_mut()),
+            ) {
+                hv_vm_destroy();
+                return Err(e);
+            }
+            let sctlr = layout::sctlr(get_sys(vcpu, ID_AA64MMFR1_EL1));
+            Ok(HvfPlatform { vcpu, exit, sctlr })
+        }
+    }
+}
+
+impl Drop for HvfPlatform {
+    fn drop(&mut self) {
+        // SAFETY: the vCPU and the VM were created by `new`, and no run is in progress.
+        unsafe {
+            hv_vcpu_destroy(self.vcpu);
+            hv_vm_destroy();
+        }
+    }
+}
+
+impl Platform for HvfPlatform {
+    fn run(&mut self, world: &World) -> Result<Outcome, Error> {
+        let image_path = world
+            .image
+            .as_deref()
+            .ok_or(Error::Host { call: "no image" })?;
+        let file = File::open(image_path).map_err(|_| Error::ImageUnreadable {
+            path: image_path.to_path_buf(),
+        })?;
+        let len = file
+            .metadata()
+            .map_err(|_| Error::ImageUnreadable {
+                path: image_path.to_path_buf(),
+            })?
+            .len();
+        if len > layout::IMAGE_MAX {
+            return Err(Error::ImageTooLarge { len });
+        }
+        // The host verifies the whole image before anything is mapped: a damaged image is refused.
+        if let Err(e) = MappedImage::open(image_path) {
+            return Err(Error::ImageDamaged {
+                path: image_path.to_path_buf(),
+                reason: e.to_string(),
+            });
+        }
+        let program = elf::parse(&world.program, PROGRAM)?;
+
+        let image = Mapping::file(&file, round_up(len, HOST_PAGE) as usize)?;
+        let mut region = Mapping::anonymous(REGION_SIZE as usize)?;
+        let sp = load_region(
+            region.bytes_mut(),
+            &world.program,
+            &program,
+            &world.args,
+            len,
+        )?;
+
+        // SAFETY: both mappings are unmapped from the VM below, before they are dropped, on every
+        // path, so the VM never maps memory that is gone.
+        let ended = unsafe {
+            hv(
+                "hv_vm_map",
+                hv_vm_map(image.ptr.cast(), IMAGE_BASE, image.len, HV_MEMORY_READ),
+            )
+            .and_then(|()| {
+                hv(
+                    "hv_vm_map",
+                    hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
+                )
+            })
+            .and_then(|()| self.step(program.entry, sp, region.bytes()))
+        };
+        // SAFETY: the VM maps these two ranges, and nothing runs now.
+        unsafe {
+            hv_vm_unmap(REGION_BASE, region.len);
+            hv_vm_unmap(IMAGE_BASE, image.len);
+        }
+        let ended = ended?;
+        let record = read_result(region.bytes())?;
+        Ok(Outcome {
+            status: ended.status,
+            output: ended.output,
+            exits: ended.exits,
+            reads: record.reads,
+            // Both ticks are the guest's counter, which the sentry read: the host's counter is
+            // another clock, which stops while the Mac sleeps and the guest's does not.
+            elapsed_ticks: record.end.saturating_sub(record.start),
+            frequency_hz: record.frequency,
+        })
+    }
+}
+
+/// What the sentry wrote at the end of a run.
+struct Record {
+    start: u64,
+    end: u64,
+    frequency: u64,
+    reads: ReadSummary,
+}
+
+/// How the vCPU's run ended: the program's status, its output and the exits.
+struct Ended {
+    status: i32,
+    output: Vec<u8>,
+    exits: u64,
+}
+
+fn read_result(region: &[u8]) -> Result<Record, Error> {
+    let at = (RESULT - REGION_BASE) as usize;
+    let word =
+        |i: usize| u64::from_le_bytes(region[at + i * 8..at + i * 8 + 8].try_into().unwrap());
+    if word(0) != MAGIC_RESULT {
+        return Err(Error::Host {
+            call: "the sentry's result block",
+        });
+    }
+    Ok(Record {
+        start: word(1),
+        end: word(2),
+        frequency: word(3),
+        reads: ReadSummary {
+            entries: word(4),
+            misses: word(5),
+            incomplete: word(6) != 0,
+        },
+    })
+}
+
+/// Puts the sentry, the control block, the program and its stack in the region; gives the
+/// program's stack pointer.
+fn load_region(
+    region: &mut [u8],
+    file: &[u8],
+    program: &elf::Program,
+    args: &[Vec<u8>],
+    image_len: u64,
+) -> Result<u64, Error> {
+    if SENTRY.len() > 0x20_0000 - 0x40_000 {
+        return Err(Error::Host {
+            call: "the sentry does not fit its block",
+        });
+    }
+    region[..SENTRY.len()].copy_from_slice(SENTRY);
+    let control = (CONTROL - REGION_BASE) as usize;
+    region[control..control + 24].copy_from_slice(
+        &[
+            MAGIC_CONTROL.to_le_bytes(),
+            IMAGE_BASE.to_le_bytes(),
+            image_len.to_le_bytes(),
+        ]
+        .concat(),
+    );
+    for seg in &program.segments {
+        let at = layout::offset(seg.vaddr).ok_or(Error::SegmentOutside)?;
+        let from = seg.offset as usize;
+        region[at..at + seg.filesz as usize]
+            .copy_from_slice(&file[from..from + seg.filesz as usize]);
+    }
+    layout::write_tables(region, image_len)?;
+    let default_args = [b"program".to_vec()];
+    let args = if args.is_empty() {
+        &default_args[..]
+    } else {
+        args
+    };
+    write_stack(region, args)
+}
+
+/// Writes the program's arguments and its initial stack at the top of its memory, the way Linux
+/// lays out `argc`, `argv`, `envp` and `auxv`. Gives the stack pointer.
+fn write_stack(region: &mut [u8], args: &[Vec<u8>]) -> Result<u64, Error> {
+    let mut top = PROGRAM.1 - 64;
+    let mut pointers = Vec::with_capacity(args.len());
+    for arg in args {
+        top -= arg.len() as u64 + 1;
+        let at = layout::offset(top).ok_or(Error::SegmentOutside)?;
+        region[at..at + arg.len()].copy_from_slice(arg);
+        region[at + arg.len()] = 0;
+        pointers.push(top);
+    }
+    // argc, argv[], NULL, envp[] (empty), NULL, then auxv: AT_PAGESZ and AT_NULL.
+    let mut words = vec![args.len() as u64];
+    words.extend(pointers);
+    words.extend([0, 0, AT_PAGESZ, HOST_PAGE, AT_NULL, 0]);
+    let sp = (top - words.len() as u64 * 8) & !15;
+    let at = layout::offset(sp).ok_or(Error::SegmentOutside)?;
+    for (i, w) in words.iter().enumerate() {
+        region[at + i * 8..at + i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+    }
+    Ok(sp)
+}
+
+impl HvfPlatform {
+    /// Sets the registers of a run, then steps the vCPU until the program ends.
+    fn step(&mut self, entry: u64, sp: u64, region: &[u8]) -> Result<Ended, Error> {
+        let vcpu = self.vcpu;
+        // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
+        // the run, and the exit information is read after each run returns.
+        unsafe {
+            sys(vcpu, MAIR_EL1, 0xff)?;
+            sys(vcpu, TCR_EL1, TCR)?;
+            sys(vcpu, TTBR0_EL1, TABLES)?;
+            sys(vcpu, VBAR_EL1, SENTRY_BASE)?;
+            sys(vcpu, CPACR_EL1, 3 << 20)?;
+            sys(vcpu, CNTKCTL_EL1, 0b11)?;
+            sys(vcpu, SP_EL1, SENTRY_STACK_TOP)?;
+            sys(vcpu, SP_EL0, sp)?;
+            sys(vcpu, ELR_EL1, entry)?;
+            sys(vcpu, SPSR_EL1, 0x3c0)?;
+            sys(vcpu, SCTLR_EL1, self.sctlr)?;
+            for r in X0..=X30 {
+                hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, r, 0))?;
+            }
+            hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, SENTRY_START))?;
+            hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, 0x3c5))?;
+
+            let mut output = Vec::new();
+            let mut exits = 0u64;
+            loop {
+                hv("hv_vcpu_run", hv_vcpu_run(vcpu))?;
+                exits += 1;
+                let info = &*self.exit;
+                let ec = info.syndrome >> EC_SHIFT;
+                if info.reason != EXIT_EXCEPTION {
+                    return Err(Error::GuestFault {
+                        syndrome: info.reason as u64,
+                        far: info.virtual_address,
+                    });
+                }
+                if ec != EC_HVC64 {
+                    return Err(Error::GuestFault {
+                        syndrome: info.syndrome,
+                        far: info.virtual_address,
+                    });
+                }
+                let imm = info.syndrome & 0xffff;
+                if imm != 0 {
+                    // 1: the program faulted; 2: the sentry met something it did not expect.
+                    return Err(Error::GuestFault {
+                        syndrome: info.syndrome,
+                        far: get_sys(vcpu, FAR_EL1),
+                    });
+                }
+                let call = get(vcpu, 8);
+                let args = [
+                    get(vcpu, 0),
+                    get(vcpu, 1),
+                    get(vcpu, 2),
+                    get(vcpu, 3),
+                    get(vcpu, 4),
+                    get(vcpu, 5),
+                ];
+                match call {
+                    nr::WRITE => {
+                        // The sentry forwards only descriptors 1 and 2. The buffer is checked here
+                        // too: it must lie in the program's memory.
+                        let (buf, len) = (args[1], args[2]);
+                        let inside = buf >= PROGRAM.0
+                            && buf.checked_add(len).is_some_and(|e| e <= PROGRAM.1);
+                        let Some(at) = layout::offset(buf).filter(|_| inside) else {
+                            return Err(Error::GuestFault {
+                                syndrome: 0,
+                                far: buf,
+                            });
+                        };
+                        output.extend_from_slice(&region[at..at + len as usize]);
+                        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
+                    }
+                    nr::EXIT_GROUP => {
+                        return Ok(Ended {
+                            status: args[0] as i32,
+                            output,
+                            exits,
+                        });
+                    }
+                    other => return Err(Error::UnknownCall { nr: other }),
+                }
+            }
+        }
+    }
+}
+
+unsafe fn sys(vcpu: u64, reg: u16, value: u64) -> Result<(), Error> {
+    // SAFETY: the caller owns the vCPU.
+    hv("hv_vcpu_set_sys_reg", unsafe {
+        hv_vcpu_set_sys_reg(vcpu, reg, value)
+    })
+}
+
+unsafe fn get_sys(vcpu: u64, reg: u16) -> u64 {
+    let mut v = 0;
+    // SAFETY: the caller owns the vCPU.
+    unsafe { hv_vcpu_get_sys_reg(vcpu, reg, &mut v) };
+    v
+}
+
+unsafe fn get(vcpu: u64, reg: u32) -> u64 {
+    let mut v = 0;
+    // SAFETY: the caller owns the vCPU.
+    unsafe { hv_vcpu_get_reg(vcpu, reg, &mut v) };
+    v
+}

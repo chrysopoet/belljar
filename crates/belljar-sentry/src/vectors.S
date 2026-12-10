@@ -1,0 +1,100 @@
+// The sentry's vectors and entry (belljar ADR 0007). It runs at the guest's EL1. A system call
+// from the program is answered by `sentry_svc`, which either writes the result into the saved
+// frame, or asks for the host's answer: then the frame's registers go to the host with `hvc #0`,
+// and the host's answer comes back in x0. Anything else the sentry does not expect reports to the
+// host with `hvc #1` (from the program) or `hvc #2` (unexpected), and the host ends the run.
+//
+// The frame is 24 slots of 8 bytes: x0 to x18 at 0 to 144, x29 at 152, x30 at 160.
+
+    .section .text.vectors, "ax"
+    .global start
+    .balign 0x800
+vectors:
+    // Current EL with SP_EL0: sync, irq, fiq, serror
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    // Current EL with SP_ELx
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    // Lower EL, AArch64: sync
+    .balign 0x80
+    b sync_lower
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    // Lower EL, AArch32
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+    .balign 0x80
+    hvc #2
+
+    // The table ends at 0x800. `start` is the first thing after it, at the offset the host uses.
+    .balign 0x80
+start:
+    isb
+    bl sentry_start             // the control block, the state, and the start tick
+    eret                        // to the program's entry, at EL0
+
+    .balign 0x80
+sync_lower:
+    sub sp, sp, #192
+    stp x0, x1, [sp, #0]
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    stp x8, x9, [sp, #64]
+    stp x10, x11, [sp, #80]
+    stp x12, x13, [sp, #96]
+    stp x14, x15, [sp, #112]
+    stp x16, x17, [sp, #128]
+    stp x18, x29, [sp, #144]
+    str x30, [sp, #160]
+    mrs x9, esr_el1
+    lsr x10, x9, #26
+    cmp x10, #0x15              // EC: SVC from AArch64
+    b.ne fault
+    mov x0, sp
+    bl sentry_svc               // 0: answered, the result is in the frame; 1: forward it
+    cbz x0, 1f
+    ldp x0, x1, [sp, #0]
+    ldp x2, x3, [sp, #16]
+    ldp x4, x5, [sp, #32]
+    ldr x8, [sp, #64]
+    hvc #0                      // the host answers in x0
+    str x0, [sp, #0]
+1:
+    ldp x2, x3, [sp, #16]
+    ldp x4, x5, [sp, #32]
+    ldp x6, x7, [sp, #48]
+    ldp x8, x9, [sp, #64]
+    ldp x10, x11, [sp, #80]
+    ldp x12, x13, [sp, #96]
+    ldp x14, x15, [sp, #112]
+    ldp x16, x17, [sp, #128]
+    ldp x18, x29, [sp, #144]
+    ldr x30, [sp, #160]
+    ldp x0, x1, [sp, #0]
+    add sp, sp, #192
+    eret
+fault:
+    hvc #1                      // the host reads ESR_EL1, ELR_EL1 and FAR_EL1 and ends the run
+

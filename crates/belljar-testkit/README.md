@@ -1,0 +1,16 @@
+# belljar-testkit
+
+Test programs, a scripted platform, and the contract every platform passes.
+
+- **The programs** are C with raw system calls, built with `clang` for `aarch64-linux-gnu` and linked statically with `ld.lld` by `build.rs`, only in a build for macOS on Apple silicon, the one platform that runs them ([ADR 0009](../../docs/adr/0009-step-4a-the-walk-meets-its-gate.md)). Elsewhere the crate has no programs and needs neither tool.
+
+  | Program | Does |
+  |---|---|
+  | `read_tree` | Walks the tree and reads every file; prints each pass's ticks, the files, the bytes and a checksum. Arguments: the passes, then the part of the walk (0 whole, 1 one read a file, 2 open and close only, 3 the folders only) |
+  | `cat`, `exit_status`, `unknown_call`, `fault` | One file to standard output; status 42; a call nothing answers; a write to the sentry's memory |
+  | `bench_calls` | 100,000 calls of each kind the sentry answers on `ws-100000`, as one JSON object of ticks |
+  | `simd_kept` | Fills `v0` to `v31`, makes calls, and checks each register is kept |
+
+- **`examples/programs.rs`** writes every program to a folder, `<name>.elf`, so a measurement names a program by a path that does not change: `cargo run -p belljar-testkit --example programs -- DIR`.
+- **`ScriptedPlatform`** answers runs from a script and fails on demand, on every system.
+- **`check_platform_contract`** checks any `Platform` against the same cases, on macOS on Apple silicon.

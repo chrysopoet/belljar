@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/belljar",
+    "crates/belljar-linux",
+    "crates/belljar-testkit",
+    "crates/belljar-hvf",
+    "crates/belljar-cli",
+    "crates/belljar-consumer",
+]
+# The guest's sentry is built for aarch64-unknown-none by belljar-hvf's build script, not by the workspace.
+exclude = ["crates/belljar-sentry"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+license = "UNLICENSED"
+
+[workspace.dependencies]
+belljar = { path = "crates/belljar" }
+belljar-linux = { path = "crates/belljar-linux" }
+belljar-testkit = { path = "crates/belljar-testkit" }
+belljar-hvf = { path = "crates/belljar-hvf" }
+# carboy's core is no_std and allocates nothing; the guest uses it with default-features off.
+carboy = { path = "../../carboy/src/crates/carboy", default-features = false }
+carboy-fs = { path = "../../carboy/src/crates/carboy-fs" }
+carboy-testkit = { path = "../../carboy/src/crates/carboy-testkit" }
