@@ -5,6 +5,7 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::AsRawFd;
+use std::thread::JoinHandle;
 
 use belljar::{Error, Outcome, Platform, ReadSummary, World};
 use belljar_linux::nr;
@@ -113,6 +114,11 @@ struct Mapping {
     len: usize,
 }
 
+// SAFETY: a mapping is owned by one value. It moves to the clearing thread only after a world has
+// ended, and it comes back before the next world runs (ADR 0016, decision 4); no vCPU reads or
+// writes it while it is away.
+unsafe impl Send for Mapping {}
+
 impl Mapping {
     fn anonymous(len: usize) -> Result<Mapping, Error> {
         // SAFETY: an anonymous private mapping; checked below.
@@ -175,6 +181,25 @@ impl Drop for Mapping {
     }
 }
 
+/// Zeroes the whole of a region after a world, and gives its pages back to the host (ADR 0016,
+/// decision 4). Every byte is zeroed, because a world may write anywhere in its range: the
+/// hypervisor does not say which pages it wrote. The pages are released only after that, so
+/// whatever the host keeps or refills on the next touch is zero too.
+fn clear(mut region: Mapping) -> Result<Mapping, Error> {
+    region.bytes_mut().fill(0);
+    // SAFETY: the range is this mapping, which the VM does not run against now.
+    if unsafe { madvise(region.ptr.cast(), region.len, MADV_FREE_REUSABLE) } != 0 {
+        return Err(Error::Host { call: "madvise" });
+    }
+    Ok(region)
+}
+
+/// Waits for a clearing thread. A thread that failed leaves the region's pages in the VM with no
+/// host mapping under them, so the caller unmaps them from the VM before it sees the error.
+fn finish_clear<T>(handle: JoinHandle<Result<T, Error>>) -> Result<T, Error> {
+    handle.join().map_err(|_| Error::Host { call: "clear" })?
+}
+
 fn round_up(n: u64, to: u64) -> u64 {
     n.div_ceil(to) * to
 }
@@ -192,6 +217,11 @@ pub struct HvfPlatform {
     checked: Vec<ImageKey>,
     /// The image the VM maps now, kept while the next world uses the same one (ADR 0013, decision 4).
     image: Option<KeptImage>,
+    /// The region the VM maps at `REGION_BASE`, zeroed and kept between worlds (ADR 0016, decision
+    /// 4). `None` while a world runs or after a clear failed, and the next world maps a new one.
+    region: Option<Mapping>,
+    /// The thread that is zeroing the last world's region. The next world waits for it.
+    clearing: Option<JoinHandle<Result<Mapping, Error>>>,
 }
 
 /// An image mapped in the VM, with the identity it was checked under.
@@ -253,6 +283,8 @@ impl HvfPlatform {
                 warm_reserve: WARM_RESERVE,
                 checked: Vec::new(),
                 image: None,
+                region: None,
+                clearing: None,
             })
         }
     }
@@ -260,6 +292,14 @@ impl HvfPlatform {
 
 impl Drop for HvfPlatform {
     fn drop(&mut self) {
+        // A clear that is still running finishes first; its region is then unmapped from the VM
+        // and dropped, before the VM is destroyed.
+        let _ = self.wait_clear();
+        if let Some(region) = self.region.take() {
+            // SAFETY: the VM maps the region at this address, and no run is in progress.
+            unsafe { hv_vm_unmap(REGION_BASE, region.len) };
+            drop(region);
+        }
         // SAFETY: the vCPU and the VM were created by `new`, and no run is in progress.
         unsafe {
             hv_vcpu_destroy(self.vcpu);
@@ -311,24 +351,54 @@ impl Platform for HvfPlatform {
         }
         let program = elf::parse(&world.program, PROGRAM)?;
         self.keep_image(&file, key, len)?;
-        // A fresh region for each world: its memory is zero when the world starts, so no world
-        // reads what another wrote (ADR 0014, which amends ADR 0013's reset).
-        let mut region = Mapping::anonymous(REGION_SIZE as usize)?;
-        // SAFETY: the region is unmapped from the VM below, before it is dropped, on every path.
+        let mut region = self.take_region()?;
+        let outcome = self.run_world(&mut region, world, &program, len);
+        // The region is cleared after the world, whether it ended or failed: the next world waits
+        // for the clear, so it reads only zeros (ADR 0016, decision 4).
+        self.clearing = Some(std::thread::spawn(move || clear(region)));
+        outcome
+    }
+}
+
+impl HvfPlatform {
+    /// Waits for the last world's clear, and keeps its region for the next world.
+    fn wait_clear(&mut self) -> Result<(), Error> {
+        let Some(handle) = self.clearing.take() else {
+            return Ok(());
+        };
+        match finish_clear(handle) {
+            Ok(region) => {
+                self.region = Some(region);
+                Ok(())
+            }
+            Err(e) => {
+                // SAFETY: a failed clear left its region dropped on the host side; the VM must not
+                // map the freed range, and nothing runs now. An unmapped range is refused, ignored.
+                unsafe { hv_vm_unmap(REGION_BASE, REGION_SIZE as usize) };
+                Err(e)
+            }
+        }
+    }
+
+    /// The region a world runs in: the kept one, zeroed, after the last world's clear has ended,
+    /// or a new one mapped in the VM where none is kept.
+    fn take_region(&mut self) -> Result<Mapping, Error> {
+        self.wait_clear()?;
+        if let Some(region) = self.region.take() {
+            return Ok(region);
+        }
+        let region = Mapping::anonymous(REGION_SIZE as usize)?;
+        // SAFETY: the region is mapped at its address until it is unmapped in `Drop` or after a
+        // failed clear, and it is dropped only after that.
         unsafe {
             hv(
                 "hv_vm_map",
                 hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
             )?;
         }
-        let outcome = self.run_world(&mut region, world, &program, len);
-        // SAFETY: the VM maps the region, and nothing runs now.
-        unsafe { hv_vm_unmap(REGION_BASE, region.len) };
-        outcome
+        Ok(region)
     }
-}
 
-impl HvfPlatform {
     /// Maps `file` in the VM at the image's address, unless the kept image is this one (ADR 0013,
     /// decision 4). A different image is unmapped first, and dropped with its mapping.
     fn keep_image(&mut self, file: &File, key: ImageKey, len: u64) -> Result<(), Error> {
@@ -653,4 +723,29 @@ unsafe fn get(vcpu: u64, reg: u32) -> u64 {
     // SAFETY: the caller owns the vCPU.
     unsafe { hv_vcpu_get_reg(vcpu, reg, &mut v) };
     v
+}
+
+#[cfg(test)]
+mod clear_tests {
+    use super::*;
+
+    /// ADR 0016, decision 4: a clear zeroes every byte of the region, wherever a world wrote.
+    #[test]
+    fn a_clear_zeroes_every_byte_of_the_region() {
+        let mut region = Mapping::anonymous(4 << 20).expect("a region");
+        region.bytes_mut().fill(0xAA);
+        region.bytes_mut()[(3 << 20) + 17] = 0x55;
+        let region = clear(region).expect("the clear");
+        assert!(region.bytes().iter().all(|&b| b == 0));
+    }
+
+    /// ADR 0016, decision 4: a clearing thread that fails is an error the caller sees, with its
+    /// own identity, and no panic reaches the caller.
+    #[test]
+    fn a_failed_clear_is_a_host_error_and_not_a_panic() {
+        let handle: JoinHandle<Result<Mapping, Error>> =
+            std::thread::spawn(|| panic!("clear failed"));
+        let failed = finish_clear(handle);
+        assert!(matches!(failed, Err(Error::Host { call: "clear" })));
+    }
 }
