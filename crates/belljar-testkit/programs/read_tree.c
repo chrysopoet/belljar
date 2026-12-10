@@ -62,7 +62,8 @@ static inline u64 ticks(void) {
 }
 
 /* Walks the tree `passes` times (argv[1], default 1). Each pass's ticks are printed, so a first pass
- * that faults the image's pages in can be told from a later one. */
+ * that faults the image's pages in can be told from a later one. With `w` as argv[3], it first
+ * creates one file, so a world with a layer reads through a layer that holds a change (ADR 0023). */
 void c_main(i64 argc, char **argv) {
     i64 passes = 1;
     if (argc > 1) {
@@ -71,6 +72,11 @@ void c_main(i64 argc, char **argv) {
     }
     if (passes < 1) passes = 1;
     if (argc > 2 && argv[2][0] >= '0' && argv[2][0] <= '3') part = argv[2][0] - '0';
+    if (argc > 3 && argv[3][0] == 'w') {
+        i64 fd = sc(SYS_openat, AT_FDCWD, (i64)"written.txt", 0101, 0644, 0, 0);
+        if (fd < 0) xexit(4);
+        xclose(fd);
+    }
     for (i64 pass = 0; pass < passes; pass++) {
         files = bytes = sum = 0;
         i64 root = xopen(AT_FDCWD, ".", O_DIRECTORY);

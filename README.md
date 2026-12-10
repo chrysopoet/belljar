@@ -1,6 +1,6 @@
 # belljar
 
-belljar runs an untrusted Linux program in a hardware-isolated process with no guest kernel. The program's files are a read-only image of a folder, and it reaches nothing outside that image.
+belljar runs an untrusted Linux program in a hardware-isolated process with no guest kernel. The program's files are a read-only image of a folder, its writes are kept in a layer file beside it, and it reaches nothing else.
 
 Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating (the interface may still change). It is verified in behaviour on macOS on Apple silicon only; Linux and Windows are not verified.
 
@@ -8,6 +8,7 @@ Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubatin
 
 - **Reads every file of a 100,000-file tree in about 15 ms** on an Apple M5 Pro, with its file calls answered inside the machine.
 - **Maps a sealed image read-only from its file,** so reading the whole of a 64 MiB image adds no memory to the host process.
+- **Keeps a program's writes in a layer file,** written inside the machine and spilled to the file past 64 MiB, so written data stops costing the host memory.
 - **Gives back the memory a program frees,** in whole 2 MiB blocks, so the host's memory falls again after the program lets go of it.
 - **Checks an image once and refuses a damaged one** before a program runs, and does not check an unchanged image again on later runs.
 

@@ -35,6 +35,9 @@ pub struct World {
     pub args: Vec<Vec<u8>>,
     /// The sealed read zone: a carboy image. The program sees it as its root.
     pub image: Option<PathBuf>,
+    /// The layer the run writes, over the image: a carboy layer file made new at this path
+    /// (ADR 0023). Without one, the world is read-only and every write is `EROFS`.
+    pub layer: Option<PathBuf>,
 }
 
 impl World {
@@ -44,7 +47,14 @@ impl World {
             program,
             args: Vec::new(),
             image: None,
+            layer: None,
         }
+    }
+
+    /// Has the run write its changes to a new carboy layer file at `path`, over the image.
+    pub fn layer(mut self, path: impl AsRef<Path>) -> World {
+        self.layer = Some(path.as_ref().to_path_buf());
+        self
     }
 
     /// Gives the world the carboy image at `path` as its root.
@@ -86,6 +96,10 @@ pub struct Outcome {
     pub elapsed_ticks: u64,
     /// The counter's frequency, in ticks per second.
     pub frequency_hz: u64,
+    /// The spills of the layer to its file during the run: 0 without a layer (ADR 0023).
+    pub spills: u64,
+    /// The bytes those spills wrote to the layer's file.
+    pub spilled_bytes: u64,
 }
 
 /// A platform: a hypervisor, or a fake in tests. It runs a world in a kept VM when it can.
@@ -111,6 +125,12 @@ pub enum Error {
     },
     /// The image could not be read.
     ImageUnreadable {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The layer's file could not be made or written (ADR 0023). A run that fails leaves no
+    /// layer file.
+    LayerUnwritable {
         /// The file.
         path: PathBuf,
     },
@@ -161,6 +181,9 @@ impl fmt::Display for Error {
             ),
             Error::ImageUnreadable { path } => {
                 write!(f, "cannot read the image {}", path.display())
+            }
+            Error::LayerUnwritable { path } => {
+                write!(f, "cannot write the layer {}", path.display())
             }
             Error::NotStaticAarch64 { reason } => {
                 write!(

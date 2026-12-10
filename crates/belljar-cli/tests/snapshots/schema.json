@@ -4,7 +4,7 @@
   "outputs": {
     "run": {
       "type": "object",
-      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz"],
+      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes"],
       "properties": {
         "status": {"type": "integer", "description": "The status the program ended with"},
         "output": {"type": "string", "description": "The program's standard output, as UTF-8 with invalid bytes replaced"},
@@ -20,7 +20,9 @@
           }
         },
         "elapsed_ticks": {"type": "integer", "minimum": 0, "description": "Ticks of the generic counter from the program's first instruction to its exit"},
-        "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"}
+        "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"},
+        "spills": {"type": "integer", "minimum": 0, "description": "Spills of the layer to its file during the run; 0 without --layer"},
+        "spilled_bytes": {"type": "integer", "minimum": 0, "description": "The bytes those spills wrote"}
       }
     }
   },
@@ -28,7 +30,7 @@
     "type": "object",
     "required": ["code", "message"],
     "properties": {
-      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "not_static_aarch64", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
+      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "not_static_aarch64", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
       "message": {"type": "string"}
     }
   }

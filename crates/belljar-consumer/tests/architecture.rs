@@ -18,7 +18,14 @@ fn allowed(crate_name: &str) -> &'static [&'static str] {
         // ADR 0021: the ring's layout, shared by the sentry and the host, depends on nothing.
         "belljar-ring" => &[],
         // The adapter runs the answers in the guest, and checks an image on the host.
-        "belljar-hvf" => &["belljar", "belljar-linux", "belljar-ring", "carboy-fs"],
+        // ADR 0023: carboy's core for the layer's capacity and the image the layer is made over.
+        "belljar-hvf" => &[
+            "belljar",
+            "belljar-linux",
+            "belljar-ring",
+            "carboy",
+            "carboy-fs",
+        ],
         "belljar-testkit" => &["belljar"],
         // The command is an adapter that nothing depends on.
         "belljar-cli" => &["belljar", "belljar-hvf"],

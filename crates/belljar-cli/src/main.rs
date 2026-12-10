@@ -11,16 +11,20 @@ use belljar::{Error, Outcome, Platform, World};
 use belljar_hvf::HvfPlatform;
 
 const USAGE: &str = "\
-belljar runs a static aarch64 Linux program in a world: its files are a carboy image, read-only.
+belljar runs a static aarch64 Linux program in a world: its files are a carboy image, read-only
+unless the run writes a layer.
 
 Usage:
-  belljar run --image PATH [--json] -- PROGRAM [ARGS...]
+  belljar run --image PATH [--layer PATH] [--json] -- PROGRAM [ARGS...]
   belljar schema
   belljar --help | --version
 
   run     runs PROGRAM with the image as its root. Output is the program's standard output;
           with --json, one object (see `belljar schema`). The program's status is in the output,
           and belljar exits 0 when the run completed.
+          --layer PATH: the program's writes go to a new carboy layer file at PATH, over the image,
+          written when the program ends; a failed run leaves no file. Without it every write is
+          refused (EROFS).
   schema  prints the JSON Schema of the --json output and of the errors.
 
 Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
@@ -36,6 +40,7 @@ image of the project, and nothing outside the image is reachable.
 
   belljar run --image project.img -- ./program arg       run it; its output and status come back
   belljar run --json --image project.img -- ./program    the same, as one JSON object
+  belljar run --image project.img --layer run.layer -- ./program   its writes kept in a layer
   belljar schema                                         the --json output and the error codes
 ";
 
@@ -48,7 +53,7 @@ const SCHEMA: &str = r#"{
   "outputs": {
     "run": {
       "type": "object",
-      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz"],
+      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes"],
       "properties": {
         "status": {"type": "integer", "description": "The status the program ended with"},
         "output": {"type": "string", "description": "The program's standard output, as UTF-8 with invalid bytes replaced"},
@@ -64,7 +69,9 @@ const SCHEMA: &str = r#"{
           }
         },
         "elapsed_ticks": {"type": "integer", "minimum": 0, "description": "Ticks of the generic counter from the program's first instruction to its exit"},
-        "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"}
+        "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"},
+        "spills": {"type": "integer", "minimum": 0, "description": "Spills of the layer to its file during the run; 0 without --layer"},
+        "spilled_bytes": {"type": "integer", "minimum": 0, "description": "The bytes those spills wrote"}
       }
     }
   },
@@ -72,7 +79,7 @@ const SCHEMA: &str = r#"{
     "type": "object",
     "required": ["code", "message"],
     "properties": {
-      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "not_static_aarch64", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
+      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "not_static_aarch64", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
       "message": {"type": "string"}
     }
   }
@@ -85,6 +92,7 @@ fn code(e: &Error) -> &'static str {
         Error::ImageDamaged { .. } => "image_damaged",
         Error::ImageUnreadable { .. } => "image_unreadable",
         Error::ImageTooLarge { .. } => "image_too_large",
+        Error::LayerUnwritable { .. } => "layer_unwritable",
         Error::NotStaticAarch64 { .. } => "not_static_aarch64",
         Error::SegmentOutside => "segment_outside",
         Error::UnknownCall { .. } => "unknown_call",
@@ -128,7 +136,7 @@ fn json_string(s: &str) -> String {
 
 fn run_json(outcome: &Outcome) -> String {
     format!(
-        "{{\"status\":{},\"output\":{},\"output_len\":{},\"exits\":{},\"reads\":{{\"entries\":{},\"misses\":{},\"incomplete\":{}}},\"elapsed_ticks\":{},\"frequency_hz\":{}}}",
+        "{{\"status\":{},\"output\":{},\"output_len\":{},\"exits\":{},\"reads\":{{\"entries\":{},\"misses\":{},\"incomplete\":{}}},\"elapsed_ticks\":{},\"frequency_hz\":{},\"spills\":{},\"spilled_bytes\":{}}}",
         outcome.status,
         json_string(&String::from_utf8_lossy(&outcome.output)),
         outcome.output.len(),
@@ -138,6 +146,8 @@ fn run_json(outcome: &Outcome) -> String {
         outcome.reads.incomplete,
         outcome.elapsed_ticks,
         outcome.frequency_hz,
+        outcome.spills,
+        outcome.spilled_bytes,
     )
 }
 
@@ -145,6 +155,7 @@ fn run_json(outcome: &Outcome) -> String {
 enum Request {
     Run {
         image: String,
+        layer: Option<String>,
         json: bool,
         program: String,
         args: Vec<String>,
@@ -171,6 +182,7 @@ fn parse(args: &[String]) -> Result<Request, Usage> {
 
 fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut image = None;
+    let mut layer = None;
     let mut json = false;
     let mut i = 0;
     while i < args.len() {
@@ -180,6 +192,14 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                 image = Some(
                     args.get(i)
                         .ok_or(Usage("--image needs a path".into()))?
+                        .clone(),
+                );
+            }
+            "--layer" => {
+                i += 1;
+                layer = Some(
+                    args.get(i)
+                        .ok_or(Usage("--layer needs a path".into()))?
                         .clone(),
                 );
             }
@@ -206,6 +226,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
         .clone();
     Ok(Request::Run {
         image,
+        layer,
         json,
         program,
         args: args[i + 1..].to_vec(),
@@ -233,10 +254,11 @@ fn main() -> ExitCode {
         }
         Ok(Request::Run {
             image,
+            layer,
             json,
             program,
             args,
-        }) => run(&image, json, &program, args),
+        }) => run(&image, layer.as_deref(), json, &program, args),
         Err(Usage(message)) => {
             if json_requested {
                 eprintln!(
@@ -251,7 +273,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(image: &str, json: bool, program_path: &str, args: Vec<String>) -> ExitCode {
+fn run(
+    image: &str,
+    layer: Option<&str>,
+    json: bool,
+    program_path: &str,
+    args: Vec<String>,
+) -> ExitCode {
     let fail = |e: Error| {
         if json {
             eprintln!(
@@ -275,7 +303,10 @@ fn run(image: &str, json: bool, program_path: &str, args: Vec<String>) -> ExitCo
     };
     let mut argv = vec![program_path.as_bytes().to_vec()];
     argv.extend(args.into_iter().map(String::into_bytes));
-    let world = World::new(program).image(image).args(argv);
+    let mut world = World::new(program).image(image).args(argv);
+    if let Some(layer) = layer {
+        world = world.layer(layer);
+    }
     let mut platform = match HvfPlatform::new() {
         Ok(p) => p,
         Err(e) => return fail(e),
@@ -317,11 +348,7 @@ mod tests {
                 command.split_whitespace().map(String::from).collect()
             })
             .collect();
-        assert_eq!(
-            commands.len(),
-            3,
-            "the start-here text names three commands"
-        );
+        assert_eq!(commands.len(), 4, "the start-here text names four commands");
         for args in commands {
             match parse(&args) {
                 Ok(Request::Run { .. }) | Ok(Request::Schema) => {}

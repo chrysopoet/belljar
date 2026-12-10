@@ -229,3 +229,41 @@ fn the_schema_is_the_reviewed_snapshot() {
         "the interface changed: update tests/snapshots/schema.json in the same change"
     );
 }
+
+/// ADR 0023: with `--layer`, the program's writes go to a new layer file, and the JSON output
+/// counts the spills.
+#[test]
+fn a_run_with_a_layer_writes_the_layer_file() {
+    let image = image_with_readme();
+    let program = program(belljar_testkit::WRITE_TREE, "write_tree.elf");
+    let layer = scratch("layer").join("run.layer");
+    let _ = std::fs::remove_file(&layer);
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        image.to_str().unwrap(),
+        "--layer",
+        layer.to_str().unwrap(),
+        "--",
+        program.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    assert_eq!(v["status"], 0, "{}", v["output"]);
+    assert_eq!(v["spills"], 0);
+    assert_eq!(v["spilled_bytes"], 0);
+    assert!(layer.exists(), "the layer file is written");
+}
+
+#[test]
+fn a_layer_flag_without_a_path_is_a_usage_error() {
+    let out = belljar(&["run", "--json", "--image", "x.img", "--layer"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["code"], "usage");
+}

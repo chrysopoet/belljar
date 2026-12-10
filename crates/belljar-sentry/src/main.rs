@@ -12,7 +12,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use belljar_linux::{nr, Heap, Memory, Release, Sentry, Step};
+use belljar_linux::{nr, Heap, LayerZone, Memory, Release, Sentry, Step};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -22,6 +22,10 @@ global_asm!(include_str!("vectors.S"));
 const PROGRAM: (u64, u64) = (0x4020_0000, 0x4400_0000);
 /// Where the host maps the image, read-only.
 const IMAGE_BASE: u64 = 0x8000_0000;
+/// Where the host maps a world's layer and the descriptors' paths, for EL1 only (ADR 0023).
+const LAYER_BASE: u64 = 0xC000_0000;
+/// The most the layer and the paths take: one level 1 entry.
+const LAYER_MAX: u64 = 1 << 30;
 /// The control block the host writes: a magic, the image's address and its length.
 const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end: the magic, the ticks and the read set.
@@ -156,10 +160,47 @@ extern "C" fn sentry_start() {
     if heap_limit > PROGRAM.1 {
         fault();
     }
+    let mut sentry = Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap);
+    // The layer, when the world writes one (ADR 0023): the host made it empty with carboy, in
+    // memory the program cannot reach, with the descriptors' paths after it.
+    let layer_base = read_u64(CONTROL + 64);
+    if layer_base != 0 {
+        let (layer_len, budget, paths, epoch_ns) = (
+            read_u64(CONTROL + 72),
+            read_u64(CONTROL + 80),
+            read_u64(CONTROL + 88),
+            read_u64(CONTROL + 96),
+        );
+        if layer_base != LAYER_BASE
+            || layer_len == 0
+            || paths < layer_base + layer_len
+            || paths + LayerZone::PATHS_LEN as u64 > LAYER_BASE + LAYER_MAX
+            || budget == 0
+            || budget > u32::MAX as u64
+        {
+            fault();
+        }
+        // SAFETY: the host maps the layer and the paths at these addresses, for EL1 only, for the
+        // whole run; nothing else in the guest refers to them.
+        let (mem, pool) = unsafe {
+            (
+                core::slice::from_raw_parts_mut(layer_base as *mut u8, layer_len as usize),
+                core::slice::from_raw_parts_mut(paths as *mut u8, LayerZone::PATHS_LEN),
+            )
+        };
+        sentry = sentry.with_layer(LayerZone {
+            mem,
+            budget: budget as u32,
+            paths: pool,
+            epoch_ns: epoch_ns as i64,
+            start: ticks(),
+            frequency: frequency(),
+        });
+    }
     let state = STATE.0.get();
     // SAFETY: the single thread of execution owns the state (see `Cell`).
     unsafe {
-        (*state).sentry = Some(Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap));
+        (*state).sentry = Some(sentry);
         (*state).frequency = frequency();
         (*state).start = ticks();
         (*state).ring_on = read_u64(ring::CONTROL_RING_ON) != 0;
@@ -193,7 +234,14 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         fault();
     };
     sentry.at(ticks());
-    match sentry.syscall(f[8], args) {
+    let mut step = sentry.syscall(f[8], args);
+    // The layer asks for a spill (ADR 0023): the host writes those pages to the layer's file and
+    // maps them back, and the same call is made again, which nothing has changed yet.
+    while let Step::Spill { first, count } = step {
+        spill(first, count);
+        step = sentry.syscall(f[8], args);
+    }
+    match step {
         Step::Return(value) => {
             f[0] = value as u64;
             // Memory the call freed may be due to go back to the host (ADR 0010): one call each.
@@ -202,6 +250,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             }
             0
         }
+        Step::Spill { .. } => fault(),
         Step::Forward { nr: call, args: fwd } => {
             if call == nr::EXIT_GROUP {
                 write_result(sentry, start, frequency);
@@ -299,6 +348,25 @@ fn give_back(release: Release) {
             inout("x1") release.len => _,
             options(nostack),
         );
+    }
+}
+
+/// Asks the host to spill data pages `first..first + count` of the layer (ADR 0023): `hvc #4`.
+/// The host answers 0 in x0 once they are in the file and recorded as spilled; anything else
+/// ends the run.
+fn spill(first: u32, count: u32) {
+    let answer: u64;
+    // SAFETY: `hvc #4` is the host's spill call; it returns its answer in x0.
+    unsafe {
+        asm!(
+            "hvc #4",
+            inout("x0") first as u64 => answer,
+            inout("x1") count as u64 => _,
+            options(nostack),
+        );
+    }
+    if answer != 0 {
+        fault();
     }
 }
 

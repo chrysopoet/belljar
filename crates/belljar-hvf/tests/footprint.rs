@@ -10,7 +10,7 @@ mod support;
 fn reading_a_64_mib_image_adds_under_1_mib_of_footprint() {
     let dir = std::env::temp_dir().join(format!("belljar-footprint-{}", std::process::id()));
     let image = support::write_64_mib_image(&dir);
-    let measured = belljar_hvf::footprint::measure_read(&image, belljar_testkit::READ_TREE)
+    let measured = belljar_hvf::footprint::measure_read(&image, belljar_testkit::READ_TREE, None)
         .expect("measured read");
     eprintln!("{measured:?}");
     assert_eq!(measured.status, 0);

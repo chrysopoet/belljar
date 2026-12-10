@@ -83,6 +83,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                         "seed {seed}: forwarded {forwarded}"
                     );
                 }
+                Step::Spill { .. } => panic!("seed {seed}: a sealed world asked for a spill"),
             }
         }
     }
@@ -171,7 +172,7 @@ fn a_buffer_too_small_for_the_next_record_is_einval_not_the_end() {
     let call =
         |s: &mut Sentry<'_, SliceMemory<'_>>, n: u64, args: [u64; 6]| match s.syscall(n, args) {
             Step::Return(v) => v,
-            Step::Forward { .. } => panic!("not answered"),
+            other => panic!("not answered: {other:?}"),
         };
     let fd = call(
         &mut s,

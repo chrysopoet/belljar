@@ -1,0 +1,219 @@
+//! A world that writes a layer (ADR 0023): a program writes a tree, the layer's file holds what it
+//! did, a run that fails leaves no file, and a write past the layer's budget spills to the file and
+//! is mapped back, so the spilled pages stop costing the process memory. One VM per process, so
+//! the tests of this file take turns.
+
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use belljar::{Error, Platform, World};
+use belljar_hvf::HvfPlatform;
+use carboy::layer::{Change, LayerView};
+
+static TURN: Mutex<()> = Mutex::new(());
+static SEEN: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn probe(step: &'static str, bytes: u64) {
+    SEEN.lock().unwrap().push((step, bytes));
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("belljar-layer-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+fn image(dir: &Path) -> PathBuf {
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.file(b"README.md", b"hello\n");
+    let path = dir.join("tree.img");
+    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    path
+}
+
+fn changes(layer: &Path, image: &Path) -> Vec<(String, String)> {
+    let bytes = carboy_fs::read_layer_file(layer).expect("the layer file");
+    let mapped = carboy_fs::MappedImage::open(image).expect("the image");
+    let img = mapped.image();
+    let view = LayerView::open(&bytes, &img).expect("a layer over the image");
+    view.verify().expect("a whole layer");
+    let mut out = Vec::new();
+    view.changes(&mut |p, c| {
+        let what = match c {
+            Change::File { size, .. } => {
+                let mut b = vec![0u8; size as usize];
+                view.read_at(p, 0, &mut b).unwrap();
+                format!("file {}", String::from_utf8_lossy(&b))
+            }
+            Change::Folder { .. } => "folder".into(),
+            Change::Symlink { target, .. } => format!("link {}", String::from_utf8_lossy(target)),
+            Change::Removed => "removed".into(),
+        };
+        out.push((String::from_utf8_lossy(p).into_owned(), what));
+    })
+    .unwrap();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
+    let _turn = turn();
+    let dir = scratch("tree");
+    let img = image(&dir);
+    let layer = dir.join("run.layer");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::WRITE_TREE.to_vec())
+                .image(&img)
+                .layer(&layer),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(out.status, 0, "{text}");
+    assert!(!text.contains("FAIL"), "{text}");
+    assert_eq!(out.spills, 0);
+    drop(platform);
+    assert_eq!(
+        changes(&layer, &img),
+        vec![
+            ("README.md".into(), "file HELLO".into()),
+            ("link".into(), "link /out/greeting.txt".into()),
+            ("out".into(), "folder".into()),
+            (
+                "out/greeting.txt".into(),
+                "file hello, layer\nagain\n".into()
+            ),
+        ]
+    );
+    // The image the world wrote over is unchanged.
+    let mapped = carboy_fs::MappedImage::open(&img).unwrap();
+    let image = mapped.image();
+    let e = image.find(b"README.md").unwrap().unwrap();
+    assert_eq!(image.content(&e).unwrap(), b"hello\n");
+}
+
+#[test]
+fn a_sealed_world_refuses_the_writes() {
+    let _turn = turn();
+    let dir = scratch("sealed");
+    let img = image(&dir);
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(&World::new(belljar_testkit::WRITE_TREE.to_vec()).image(&img))
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert!(text.contains("mkdir FAIL"), "{text}");
+    assert_ne!(out.status, 0);
+}
+
+#[test]
+fn a_run_that_fails_leaves_no_layer_file() {
+    let _turn = turn();
+    let dir = scratch("failed");
+    let img = image(&dir);
+    let layer = dir.join("run.layer");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let err = platform
+        .run(
+            &World::new(belljar_testkit::UNKNOWN_CALL.to_vec())
+                .image(&img)
+                .layer(&layer),
+        )
+        .expect_err("the call is refused");
+    assert!(matches!(err, Error::UnknownCall { nr: 1000 }), "{err:?}");
+    assert!(!layer.exists(), "no layer file after a failed run");
+}
+
+/// ADR 0004, decision 15, and ADR 0023: 80 MiB written through a budget of 64 MiB spills, every byte
+/// reads back the same, and each spilled range costs the process under 1 MiB once it is mapped
+/// back from the file.
+#[test]
+fn a_write_past_the_budget_spills_and_the_spilled_pages_cost_no_memory() {
+    let _turn = turn();
+    let dir = scratch("spill");
+    let img = image(&dir);
+    let layer = dir.join("run.layer");
+    SEEN.lock().unwrap().clear();
+    let mut platform = HvfPlatform::new()
+        .expect("the hypervisor")
+        .with_footprint_probe(probe);
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::SPILL_BIG.to_vec())
+                .args(vec![b"spill_big".to_vec(), b"80".to_vec()])
+                .image(&img)
+                .layer(&layer),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output).into_owned();
+    assert_eq!(out.status, 0, "{text}");
+    assert!(text.contains("wrote=83886080 checked=83886080"), "{text}");
+    assert!(out.spills >= 1, "80 MiB through 64 MiB in memory spills");
+    drop(platform);
+    let seen = SEEN.lock().unwrap().clone();
+    let spills: Vec<(u64, u64)> = seen
+        .windows(2)
+        .filter(|w| w[0].0 == "before-spill" && w[1].0 == "spilled")
+        .map(|w| (w[0].1, w[1].1))
+        .collect();
+    assert_eq!(spills.len() as u64, out.spills);
+    for (before, after) in &spills {
+        let freed = before.saturating_sub(*after);
+        eprintln!(
+            "spill: footprint {before} -> {after}, freed {} MiB",
+            freed >> 20
+        );
+    }
+    // One spill of nearly the whole budget: pages the guest wrote, charged until the spill. Once
+    // mapped back from the file they cost under 1 MiB.
+    assert_eq!(out.spills, 1);
+    assert!(
+        out.spilled_bytes >= 60 << 20,
+        "spilled {} bytes",
+        out.spilled_bytes
+    );
+    let (before, after) = spills[0];
+    let freed = before.saturating_sub(after);
+    let left = out.spilled_bytes.saturating_sub(freed);
+    eprintln!(
+        "spilled {} bytes; {left} bytes of them still charged",
+        out.spilled_bytes
+    );
+    assert!(
+        left < 1 << 20,
+        "the spilled range costs {left} bytes after the spill"
+    );
+    let changed = changes_sizes(&layer, &img);
+    assert_eq!(changed, vec![("big.bin".to_string(), 80u64 << 20)]);
+}
+
+fn changes_sizes(layer: &Path, image: &Path) -> Vec<(String, u64)> {
+    let bytes = carboy_fs::read_layer_file(layer).expect("the layer file");
+    let mapped = carboy_fs::MappedImage::open(image).expect("the image");
+    let img = mapped.image();
+    let view = LayerView::open(&bytes, &img).expect("a layer over the image");
+    view.verify().expect("a whole layer");
+    let mut out = Vec::new();
+    view.changes(&mut |p, c| {
+        if let Change::File { size, .. } = c {
+            // Every byte the program wrote, read back from the file.
+            let mut b = vec![0u8; size as usize];
+            assert_eq!(view.read_at(p, 0, &mut b).unwrap() as u64, size);
+            for (i, &x) in b.iter().enumerate().step_by(4093) {
+                assert_eq!(x, ((i as u64 * 2654435761u64) >> 13) as u8, "byte {i}");
+            }
+            out.push((String::from_utf8_lossy(p).into_owned(), size));
+        }
+    })
+    .unwrap();
+    out
+}
