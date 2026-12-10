@@ -55,6 +55,13 @@ pub const WRITE_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_big
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const WRITE_SMALL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_small.elf"));
 
+/// A burst of writes through the ring when the host has it on (ADR 0021): `write_ring N [GAP]`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const WRITE_RING: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_ring.elf"));
+/// Writes to the ring's address, which must fault: a program cannot forge a request (ADR 0021).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const RING_FORGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ring_forge.elf"));
+
 /// Every program, by the name its source has.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PROGRAMS: &[(&str, &[u8])] = &[
@@ -64,6 +71,8 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("unknown_call", UNKNOWN_CALL),
     ("fault", FAULT),
     ("bench_calls", BENCH_CALLS),
+    ("write_ring", WRITE_RING),
+    ("ring_forge", RING_FORGE),
     ("residue", RESIDUE),
     ("simd_kept", SIMD_KEPT),
     ("heap", HEAP),

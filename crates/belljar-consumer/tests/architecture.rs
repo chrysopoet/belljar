@@ -15,14 +15,16 @@ fn allowed(crate_name: &str) -> &'static [&'static str] {
         "belljar" => &[],
         // ADR 0007: the answers are no_std and read the image with carboy's core alone.
         "belljar-linux" => &["carboy"],
+        // ADR 0021: the ring's layout, shared by the sentry and the host, depends on nothing.
+        "belljar-ring" => &[],
         // The adapter runs the answers in the guest, and checks an image on the host.
-        "belljar-hvf" => &["belljar", "belljar-linux", "carboy-fs"],
+        "belljar-hvf" => &["belljar", "belljar-linux", "belljar-ring", "carboy-fs"],
         "belljar-testkit" => &["belljar"],
         // The command is an adapter that nothing depends on.
         "belljar-cli" => &["belljar", "belljar-hvf"],
         "belljar-consumer" => &[],
         // The guest's program: the answers, and carboy's core they link.
-        "belljar-sentry" => &["belljar-linux", "carboy"],
+        "belljar-sentry" => &["belljar-linux", "belljar-ring", "carboy"],
         other => panic!("crate '{other}' has no dependency rule; add one with its ADR"),
     }
 }
@@ -80,7 +82,7 @@ fn every_crate_depends_only_on_its_allowed_crates() {
             "{name} depends on crates its rule does not allow"
         );
     }
-    assert_eq!(crates.len(), 7, "every crate in crates/ must have a rule");
+    assert_eq!(crates.len(), 8, "every crate in crates/ must have a rule");
 }
 
 #[test]

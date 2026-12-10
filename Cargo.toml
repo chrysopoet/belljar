@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/belljar",
     "crates/belljar-linux",
+    "crates/belljar-ring",
     "crates/belljar-testkit",
     "crates/belljar-hvf",
     "crates/belljar-cli",

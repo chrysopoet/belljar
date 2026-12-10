@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 belljar-linux = { path = "../belljar-linux" }
+belljar-ring = { path = "../belljar-ring" }
 carboy = { path = "../../../../carboy/src/crates/carboy", default-features = false }
 
 [profile.release]

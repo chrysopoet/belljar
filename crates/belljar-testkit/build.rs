@@ -18,6 +18,8 @@ const PROGRAMS: &[&str] = &[
     "unknown_call",
     "fault",
     "bench_calls",
+    "write_ring",
+    "ring_forge",
     "residue",
     "simd_kept",
     "heap",

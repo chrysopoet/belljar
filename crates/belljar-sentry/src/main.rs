@@ -10,9 +10,10 @@
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
-use core::sync::atomic::AtomicU64;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use belljar_linux::{nr, Heap, Memory, Release, Sentry, Step};
+use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
 global_asm!(include_str!("vectors.S"));
@@ -76,6 +77,10 @@ struct State {
     sentry: Option<Sentry<'static, GuestMemory>>,
     start: u64,
     frequency: u64,
+    /// Whether the host turned the ring on for this world (ADR 0021).
+    ring_on: bool,
+    /// The sequence number of the last request this sentry made on the ring.
+    ring_seq: u64,
 }
 
 /// The sentry's state. One vCPU runs one thread, so only the vectors and `start` touch it.
@@ -87,6 +92,8 @@ static STATE: Cell = Cell(UnsafeCell::new(State {
     sentry: None,
     start: 0,
     frequency: 0,
+    ring_on: false,
+    ring_seq: 0,
 }));
 
 fn read_u64(at: u64) -> u64 {
@@ -155,6 +162,7 @@ extern "C" fn sentry_start() {
         (*state).sentry = Some(Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap));
         (*state).frequency = frequency();
         (*state).start = ticks();
+        (*state).ring_on = read_u64(ring::CONTROL_RING_ON) != 0;
     }
 }
 
@@ -194,13 +202,66 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             }
             0
         }
-        Step::Forward { nr: call, .. } => {
+        Step::Forward { nr: call, args: fwd } => {
             if call == nr::EXIT_GROUP {
                 write_result(sentry, start, frequency);
+                return 1;
+            }
+            // A write to descriptor 1 or 2 goes through the ring when the host turned it on
+            // (ADR 0021). The host checks the request again; the sentry only chooses the route.
+            if state.ring_on && call == ring::WRITE && (fwd[0] == 1 || fwd[0] == 2) && fwd[2] <= ring::MAX_WRITE {
+                if let Some(result) = ring_write(&mut state.ring_seq, fwd) {
+                    f[0] = result;
+                    return 0;
+                }
             }
             1
         }
     }
+}
+
+/// The ring's word at `offset` from `RING`, in the sentry's block (ADR 0021).
+fn ring_word(offset: u64) -> &'static AtomicU64 {
+    // SAFETY: the ring is in the sentry's block, mapped for the sentry for the whole run; every
+    // offset passed is a word of the ring (belljar-ring).
+    unsafe { &*((ring::RING + offset) as *const AtomicU64) }
+}
+
+/// The ring's words, as the sentry reads and writes them: sequentially consistent atomics.
+struct RingWords;
+
+impl Words for RingWords {
+    fn load(&self, offset: u64) -> u64 {
+        ring_word(offset).load(Ordering::SeqCst)
+    }
+    fn store(&self, offset: u64, value: u64) {
+        ring_word(offset).store(value, Ordering::SeqCst)
+    }
+    fn compare_exchange(&self, offset: u64, expect: u64, new: u64) -> Result<u64, u64> {
+        ring_word(offset).compare_exchange(expect, new, Ordering::SeqCst, Ordering::SeqCst)
+    }
+}
+
+/// Sends a write to the host through the ring (ADR 0021). Gives the host's answer when the host
+/// served it. Gives `None` when the sentry claimed the request itself, because the host was
+/// parked: then the sentry makes the ordinary call, and the host does not serve this request.
+fn ring_write(seq: &mut u64, fwd: [u64; 6]) -> Option<u64> {
+    let words = RingWords;
+    *seq += 1;
+    let s = *seq;
+    words.store(ring::NR, ring::WRITE);
+    words.store(ring::A0, fwd[0]);
+    words.store(ring::A1, fwd[1]);
+    words.store(ring::A2, fwd[2]);
+    // The sequence number last: the host reads the request once it sees `seq`.
+    words.store(ring::SEQ, s);
+    if words.load(ring::PARKED) != 0 && ring::claim(&words, s) {
+        return None;
+    }
+    while words.load(ring::DONE) != s {
+        core::hint::spin_loop();
+    }
+    Some(words.load(ring::RESULT))
 }
 
 /// Zeroes `len` bytes at `addr`, a multiple of the cache block with `dc zva`, which clears a whole

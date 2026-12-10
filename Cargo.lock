@@ -33,6 +33,7 @@ version = "0.0.0"
 dependencies = [
  "belljar",
  "belljar-linux",
+ "belljar-ring",
  "belljar-testkit",
  "carboy",
  "carboy-fs",
@@ -46,6 +47,10 @@ dependencies = [
  "carboy",
  "carboy-testkit",
 ]
+
+[[package]]
+name = "belljar-ring"
+version = "0.0.0"
 
 [[package]]
 name = "belljar-testkit"
