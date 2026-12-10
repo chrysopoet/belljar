@@ -76,6 +76,11 @@ fn footprint() -> u64 {
     info.phys_footprint
 }
 
+/// The process's physical footprint now, in bytes: the process's own, as the kernel counts it.
+pub fn process_footprint() -> u64 {
+    footprint()
+}
+
 /// Measures a world's read of `image` running `program`: a first world warms the page cache and
 /// the framework, then the measured one runs. The footprint is the whole process's, so run one
 /// measurement at a time in a process.

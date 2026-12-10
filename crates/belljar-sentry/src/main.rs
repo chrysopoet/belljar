@@ -12,7 +12,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::AtomicU64;
 
-use belljar_linux::{nr, Memory, Sentry, Step};
+use belljar_linux::{nr, Heap, Memory, Release, Sentry, Step};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
 global_asm!(include_str!("vectors.S"));
@@ -62,6 +62,13 @@ impl Memory for GuestMemory {
         } else {
             None
         }
+    }
+    fn zero(&mut self, addr: u64, len: usize) -> Option<()> {
+        if !Self::inside(addr, len, PROGRAM) {
+            return None;
+        }
+        zero_blocks(addr, len);
+        Some(())
     }
 }
 
@@ -133,10 +140,19 @@ extern "C" fn sentry_start() {
         fault();
     }
     let reads = ReadSet::new(&BITS, &MISSES);
+    // The heap's bounds and the warm reserve, from the host (ADR 0010). The hold time is 250 ms.
+    let (heap_base, heap_limit, reserve) = (read_u64(CONTROL + 24), read_u64(CONTROL + 32), read_u64(CONTROL + 40));
+    let hold = frequency() / 4;
+    let Some(heap) = Heap::new(heap_base, heap_limit, reserve, hold) else {
+        fault();
+    };
+    if heap_limit > PROGRAM.1 {
+        fault();
+    }
     let state = STATE.0.get();
     // SAFETY: the single thread of execution owns the state (see `Cell`).
     unsafe {
-        (*state).sentry = Some(Sentry::new(image, GuestMemory { image_len: len }, reads));
+        (*state).sentry = Some(Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap));
         (*state).frequency = frequency();
         (*state).start = ticks();
     }
@@ -168,9 +184,14 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
     let Some(sentry) = state.sentry.as_mut() else {
         fault();
     };
+    sentry.at(ticks());
     match sentry.syscall(f[8], args) {
         Step::Return(value) => {
             f[0] = value as u64;
+            // Memory the call freed may be due to go back to the host (ADR 0010): one call each.
+            while let Some(release) = sentry.release_due() {
+                give_back(release);
+            }
             0
         }
         Step::Forward { nr: call, .. } => {
@@ -179,6 +200,44 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             }
             1
         }
+    }
+}
+
+/// Zeroes `len` bytes at `addr`, a multiple of the cache block with `dc zva`, which clears a whole
+/// block per instruction. The block size is read from DCZID_EL0 (ADR 0010). Any other range is
+/// written byte by byte. The range lies in the program's memory, checked by the caller.
+fn zero_blocks(addr: u64, len: usize) {
+    let dczid: u64;
+    // SAFETY: reading DCZID_EL0 has no effect.
+    unsafe { asm!("mrs {}, dczid_el0", out(reg) dczid, options(nomem, nostack)) };
+    // Bit 4 set: `dc zva` is prohibited; then only the bytes are written.
+    let block = if dczid & (1 << 4) == 0 { 4usize << (dczid & 0xf) } else { 0 };
+    let aligned = block != 0 && addr % block as u64 == 0 && len % block == 0;
+    if !aligned {
+        // SAFETY: the caller checked that the range lies in the program's memory.
+        unsafe { core::ptr::write_bytes(addr as *mut u8, 0, len) };
+        return;
+    }
+    let mut at = addr;
+    let end = addr + len as u64;
+    while at < end {
+        // SAFETY: the block lies in the program's memory, which the caller checked.
+        unsafe { asm!("dc zva, {}", in(reg) at, options(nostack)) };
+        at += block as u64;
+    }
+}
+
+/// Asks the host to give a block of the arena back (ADR 0010): `hvc #3`, with its address and
+/// length. The host unmaps it from the VM and maps it again, so its next use is fresh.
+fn give_back(release: Release) {
+    // SAFETY: `hvc #3` is the host's give-back call; it returns with x0 and x1 unchanged or ignored.
+    unsafe {
+        asm!(
+            "hvc #3",
+            inout("x0") release.addr => _,
+            inout("x1") release.len => _,
+            options(nostack),
+        );
     }
 }
 
