@@ -142,3 +142,40 @@ fn a_program_that_is_not_static_aarch64_is_refused_before_mapping() {
         Err(Error::NotStaticAarch64 { .. })
     ));
 }
+
+#[test]
+fn an_image_damaged_in_place_after_a_passing_world_is_checked_again() {
+    // A world's image is checked once and then mapped without the check (ADR 0012): damage made
+    // in place after that must still be refused, through the change of the file's time.
+    let _turn = turn();
+    let image = write_image(&readme_tree(), "damaged-after");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let world = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&image);
+    platform.run(&world).expect("the first world");
+    let mut bytes = std::fs::read(&image).expect("read image");
+    bytes[0] ^= 0xff;
+    std::fs::write(&image, &bytes).expect("damage image in place");
+    assert!(matches!(
+        platform.run(&world),
+        Err(Error::ImageDamaged { .. })
+    ));
+}
+
+#[test]
+fn a_damaged_image_renamed_over_a_passing_one_is_checked_again() {
+    // Images are renamed into place (carboy), so a new file has a new inode, and its check runs.
+    let _turn = turn();
+    let image = write_image(&readme_tree(), "renamed-over");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let world = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&image);
+    platform.run(&world).expect("the first world");
+    let damaged = scratch("renamed-over").join("damaged.img");
+    let mut bytes = std::fs::read(&image).expect("read image");
+    bytes[0] ^= 0xff;
+    std::fs::write(&damaged, &bytes).expect("write damaged");
+    std::fs::rename(&damaged, &image).expect("rename over");
+    assert!(matches!(
+        platform.run(&world),
+        Err(Error::ImageDamaged { .. })
+    ));
+}
