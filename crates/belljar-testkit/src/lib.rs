@@ -26,6 +26,9 @@ pub const FAULT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fault.elf"));
 /// Makes 400,000 calls that the sentry answers at once, and prints their ticks.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const BENCH_CALLS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bench_calls.elf"));
+/// Writes a marker into its memory, or counts the markers a world finds (ADR 0014, decision 3).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const RESIDUE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/residue.elf"));
 /// Fills the SIMD registers, makes system calls, and ends with status 10 if any register changed,
 /// or 0 and the line `simd kept` if all were kept.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -53,6 +56,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("unknown_call", UNKNOWN_CALL),
     ("fault", FAULT),
     ("bench_calls", BENCH_CALLS),
+    ("residue", RESIDUE),
     ("simd_kept", SIMD_KEPT),
     ("heap", HEAP),
     ("heap_release", HEAP_RELEASE),

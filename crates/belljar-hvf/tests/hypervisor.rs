@@ -179,3 +179,43 @@ fn a_damaged_image_renamed_over_a_passing_one_is_checked_again() {
         Err(Error::ImageDamaged { .. })
     ));
 }
+
+/// ADR 0014: a world writes markers into its stack, its heap and its data; the next world on the
+/// same platform finds none of them, because each world gets a fresh, zeroed region. Fails if a
+/// region is ever kept and reused without being zeroed.
+#[test]
+fn a_world_leaves_no_memory_for_the_next_one() {
+    let _turn = turn();
+    let image = write_image(&readme_tree(), "residue");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    // Both arguments have two bytes, so both worlds start with the same stack pointer.
+    let writer = World::new(belljar_testkit::RESIDUE.to_vec())
+        .image(&image)
+        .args(vec![b"x".to_vec(), b"sc".to_vec()]);
+    let reader = World::new(belljar_testkit::RESIDUE.to_vec())
+        .image(&image)
+        .args(vec![b"x".to_vec(), b"pk".to_vec()]);
+    let wrote = platform.run(&writer).expect("the writing world");
+    assert_eq!(wrote.status, 0);
+    let read = platform.run(&reader).expect("the reading world");
+    assert_eq!(read.status, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&read.output),
+        "0\n",
+        "the reading world found the writer's markers"
+    );
+}
+
+/// ADR 0013, decision 4: a world on another image gets that image, not the kept one.
+#[test]
+fn a_world_on_another_image_after_a_kept_one_reads_its_own() {
+    let _turn = turn();
+    let first = write_image(&readme_tree(), "kept-first");
+    let second = write_image(&readme_tree(), "kept-second");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let a = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&first);
+    let b = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&second);
+    assert_eq!(platform.run(&a).expect("first image").status, 42);
+    assert_eq!(platform.run(&b).expect("second image").status, 42);
+    assert_eq!(platform.run(&a).expect("first image again").status, 42);
+}
