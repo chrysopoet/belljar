@@ -53,6 +53,77 @@ unsafe extern "C" {
     fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
 }
 
+// Mach, for the remap after a boundary call (ADR 0019).
+unsafe extern "C" {
+    fn mach_vm_remap(
+        target: u32,
+        address: *mut u64,
+        size: u64,
+        mask: u64,
+        flags: i32,
+        src_task: u32,
+        src_address: u64,
+        copy: i32,
+        cur_protection: *mut i32,
+        max_protection: *mut i32,
+        inherit: u32,
+    ) -> i32;
+    static mach_task_self_: u32;
+}
+
+/// `VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE`: replace the range in place.
+const VM_FLAGS_FIXED_OVERWRITE: i32 = 0x4000;
+/// `VM_INHERIT_SHARE`: a child process would share these pages, as it does for the mapping.
+const VM_INHERIT_SHARE: u32 = 0;
+
+/// The host pages that cover `[at, at + len)` inside a region of `region_len` bytes, as a range of
+/// offsets: rounded out to the host's page size, and never past the region (ADR 0019, decision 1).
+/// `None` when the range is empty.
+fn touched_pages(at: usize, len: usize, region_len: usize) -> Option<(usize, usize)> {
+    let page = HOST_PAGE as usize;
+    if len == 0 {
+        return None;
+    }
+    let start = at & !(page - 1);
+    let end = at.checked_add(len)?.checked_add(page - 1)? & !(page - 1);
+    let end = end.min(region_len);
+    (end > start).then_some((start, end))
+}
+
+/// Remaps the host pages a boundary call just read onto themselves, so the host's second charge
+/// for them is removed (ADR 0019). Runs on the host thread that served the call, before the next
+/// call is answered.
+fn remap_touched(region: &Mapping, at: usize, len: usize) -> Result<(), Error> {
+    let Some((start, end)) = touched_pages(at, len, region.len) else {
+        return Ok(());
+    };
+    let mut address = region.ptr as u64 + start as u64;
+    let (mut cur, mut max) = (0i32, 0i32);
+    // SAFETY: the range lies inside `region`, which this process maps. The remap replaces the range
+    // with the same pages (no copy), so the contents are unchanged. The VM is not running.
+    let code = unsafe {
+        mach_vm_remap(
+            mach_task_self_,
+            &mut address,
+            (end - start) as u64,
+            0,
+            VM_FLAGS_FIXED_OVERWRITE,
+            mach_task_self_,
+            region.ptr as u64 + start as u64,
+            0,
+            &mut cur,
+            &mut max,
+            VM_INHERIT_SHARE,
+        )
+    };
+    if code != 0 {
+        return Err(Error::Host {
+            call: "mach_vm_remap",
+        });
+    }
+    Ok(())
+}
+
 /// `MADV_FREE_REUSABLE`: the host's pages may be taken back, and the process's footprint no longer
 /// counts them (ADR 0004, decision 5).
 const MADV_FREE_REUSABLE: i32 = 7;
@@ -220,6 +291,12 @@ pub struct HvfPlatform {
     /// The region the VM maps at `REGION_BASE`, zeroed and kept between worlds (ADR 0016, decision
     /// 4). `None` while a world runs or after a clear failed, and the next world maps a new one.
     region: Option<Mapping>,
+    /// Whether a boundary call remaps the pages it read (ADR 0019). On by default; a measurement
+    /// turns it off as its control.
+    remap: bool,
+    /// Called with the process's footprint at each step of a boundary write: `before-read`,
+    /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
+    probe: Option<fn(&'static str, u64)>,
     /// The thread that is zeroing the last world's region. The next world waits for it.
     clearing: Option<JoinHandle<Result<Mapping, Error>>>,
 }
@@ -284,6 +361,8 @@ impl HvfPlatform {
                 checked: Vec::new(),
                 image: None,
                 region: None,
+                remap: true,
+                probe: None,
                 clearing: None,
             })
         }
@@ -609,9 +688,24 @@ impl HvfPlatform {
         self
     }
 
+    /// The same platform with the remap after a boundary call on or off (ADR 0019). Off is the
+    /// control of a measurement: the host's second charge then stays.
+    pub fn with_remap(mut self, on: bool) -> HvfPlatform {
+        self.remap = on;
+        self
+    }
+
+    /// The same platform with a footprint probe, called at `before-read`, `read` and `remapped`
+    /// around each boundary write (ADR 0019). For measurements and tests only.
+    pub fn with_footprint_probe(mut self, probe: fn(&'static str, u64)) -> HvfPlatform {
+        self.probe = Some(probe);
+        self
+    }
+
     /// Sets the registers of a run, then steps the vCPU until the program ends.
     fn step(&mut self, entry: u64, sp: u64, region: &Mapping) -> Result<Ended, Error> {
         let vcpu = self.vcpu;
+        let (remap, probe) = (self.remap, self.probe);
         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
         // the run, and the exit information is read after each run returns.
         unsafe {
@@ -687,7 +781,19 @@ impl HvfPlatform {
                                 far: buf,
                             });
                         };
+                        if let Some(probe) = probe {
+                            probe("before-read", crate::footprint::process_footprint());
+                        }
                         output.extend_from_slice(&region.bytes()[at..at + len as usize]);
+                        if let Some(probe) = probe {
+                            probe("read", crate::footprint::process_footprint());
+                        }
+                        if remap {
+                            remap_touched(region, at, len as usize)?;
+                        }
+                        if let Some(probe) = probe {
+                            probe("remapped", crate::footprint::process_footprint());
+                        }
                         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
                     }
                     nr::EXIT_GROUP => {
@@ -747,5 +853,29 @@ mod clear_tests {
             std::thread::spawn(|| panic!("clear failed"));
         let failed = finish_clear(handle);
         assert!(matches!(failed, Err(Error::Host { call: "clear" })));
+    }
+}
+
+#[cfg(test)]
+mod remap_tests {
+    use super::*;
+
+    #[test]
+    fn a_range_is_rounded_out_to_host_pages_and_kept_in_the_region() {
+        let page = HOST_PAGE as usize;
+        assert_eq!(touched_pages(0, 1, 4 * page), Some((0, page)));
+        assert_eq!(touched_pages(page - 1, 2, 4 * page), Some((0, 2 * page)));
+        assert_eq!(touched_pages(page, page, 4 * page), Some((page, 2 * page)));
+        // A range that runs past the region is cut at its end, never past it.
+        assert_eq!(
+            touched_pages(3 * page, 10 * page, 4 * page),
+            Some((3 * page, 4 * page))
+        );
+    }
+
+    #[test]
+    fn an_empty_range_remaps_nothing() {
+        assert_eq!(touched_pages(0, 0, 1 << 20), None);
+        assert_eq!(touched_pages(1 << 20, 16, 1 << 20), None);
     }
 }
