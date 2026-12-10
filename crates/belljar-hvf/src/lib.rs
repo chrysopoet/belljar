@@ -1,0 +1,51 @@
+//! belljar's platform on Hypervisor.framework (macOS, Apple silicon).
+//!
+//! A world is a kept VM's run: the sentry (`belljar-sentry`, built by `build.rs`) answers the
+//! program's system calls at the guest's EL1, the image is mapped read-only from its file, and
+//! the program's memory is a fresh region. The layout and the ELF loader are platform-neutral
+//! and tested on every system; the run is macOS on Apple silicon only.
+//!
+//! # Start here
+//!
+//! ```no_run
+//! use belljar::{Platform, World};
+//!
+//! # fn demo(program: Vec<u8>) -> Result<(), belljar::Error> {
+//! let mut platform = belljar_hvf::HvfPlatform::new()?;
+//! let outcome = platform.run(&World::new(program).image("project.img"))?;
+//! assert_eq!(outcome.status, 0);
+//! # Ok(())
+//! # }
+//! ```
+
+#![warn(missing_docs)]
+
+pub mod elf;
+pub mod layout;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod footprint;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod mac;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use mac::HvfPlatform;
+
+/// The platform on systems without Hypervisor.framework: it runs no world.
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+pub struct HvfPlatform;
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+impl HvfPlatform {
+    /// Gives the platform. Always fails here: the platform needs macOS on Apple silicon.
+    pub fn new() -> Result<HvfPlatform, belljar::Error> {
+        Err(belljar::Error::NoPlatform)
+    }
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+impl belljar::Platform for HvfPlatform {
+    fn run(&mut self, _world: &belljar::World) -> Result<belljar::Outcome, belljar::Error> {
+        Err(belljar::Error::NoPlatform)
+    }
+}

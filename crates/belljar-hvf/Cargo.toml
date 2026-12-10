@@ -1,0 +1,21 @@
+[package]
+name = "belljar-hvf"
+description = "belljar's platform on Hypervisor.framework (macOS, Apple silicon): a kept VM, a world's memory and page tables, and the run. The layout and the ELF loader are platform-neutral and tested everywhere."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+belljar = { workspace = true }
+
+# The run, which reads the image on the host and the sentry's call numbers, is macOS on Apple silicon only.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+carboy-fs = { workspace = true }
+belljar-linux = { workspace = true }
+
+[dev-dependencies]
+belljar-testkit = { workspace = true }
+carboy = { workspace = true, features = ["std"] }
+carboy-testkit = { workspace = true }

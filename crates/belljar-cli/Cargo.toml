@@ -1,0 +1,21 @@
+[package]
+name = "belljar-cli"
+description = "The belljar command: runs a static aarch64 Linux program in a world, with --json and schema. An adapter: it holds no logic another caller would need."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "belljar"
+path = "src/main.rs"
+
+[dependencies]
+belljar = { workspace = true }
+belljar-hvf = { workspace = true }
+
+[dev-dependencies]
+belljar-testkit = { workspace = true }
+carboy-testkit = { workspace = true }
+serde_json = "1"
