@@ -141,3 +141,46 @@ fn real_dynamically_linked_programs_run() {
     assert_eq!(status, 0);
     assert!(text.starts_with("git version "), "{text}");
 }
+
+/// The userland pack that potion installs (version 2026.12.10, Wolfi's glibc 2.44 and coreutils),
+/// pinned by its carboy digest, which is also its file name in potion's store.
+const USERLAND: &str =
+    "/tmp/potion-step-4/store/5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637.img";
+const USERLAND_DIGEST: &str = "5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637";
+
+/// coreutils from a userland pack: `sort` blocks signals and sizes its buffer with `sysinfo`. It
+/// once stopped on its stack guard, because the old mask of `rt_sigprocmask` was written as a
+/// whole `struct sigaction`. Opt-in: needs potion's pinned userland image.
+#[test]
+#[ignore]
+fn coreutils_sort_from_a_userland_pack_runs() {
+    let _turn = turn();
+    let Ok(bytes) = std::fs::read(USERLAND) else {
+        panic!("no {USERLAND}: install potion's userland pack 2026.12.10 first");
+    };
+    let image = carboy::Image::open(&bytes).expect("the image opens");
+    let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(digest, USERLAND_DIGEST, "the pinned userland");
+    let coreutils = image
+        .find(b"usr/bin/coreutils")
+        .expect("a lookup")
+        .expect("coreutils in the pack");
+    let program = image.content(&coreutils).expect("its bytes").to_vec();
+    let passwd = image
+        .find(b"etc/passwd")
+        .expect("a lookup")
+        .expect("a passwd");
+    let text = String::from_utf8_lossy(image.content(&passwd).expect("its bytes")).into_owned();
+    let mut expected: Vec<&str> = text.lines().collect();
+    expected.sort_unstable();
+
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let argv = ["/usr/bin/coreutils", "--coreutils-prog=sort", "/etc/passwd"];
+    let world = World::new(program)
+        .image(USERLAND)
+        .args(argv.iter().map(|a| a.as_bytes().to_vec()).collect());
+    let out = platform.run(&world).expect("the world runs");
+    let got = String::from_utf8_lossy(&out.output).into_owned();
+    assert_eq!(out.status, 0, "{got}");
+    assert_eq!(got.lines().collect::<Vec<_>>(), expected);
+}

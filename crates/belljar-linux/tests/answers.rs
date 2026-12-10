@@ -701,6 +701,77 @@ fn a_signal_handler_is_accepted_and_the_old_one_reads_as_the_default() {
     assert_eq!(ret(&mut s, nr::RT_SIGPROCMASK, [0, 0, old, 8, 0, 0]), 0);
 }
 
+/// A regression: the old mask of `rt_sigprocmask` is 8 bytes, and the bytes after it are the
+/// program's. The sentry chose the call by its arguments, wrote `struct sigaction`'s 32 bytes there,
+/// and coreutils `sort` stopped on its stack guard.
+#[test]
+fn each_signal_call_writes_only_its_own_old_value() {
+    let mut rig = Rig::new();
+    let mask = rig.put(&[0xAB; 32]);
+    let stack = rig.put(&[0xAB; 32]);
+    let mut s = rig.sentry();
+    // rt_sigprocmask(SIG_BLOCK, set, oset, 8): only the 8 bytes of the old mask.
+    assert_eq!(
+        ret(&mut s, nr::RT_SIGPROCMASK, [0, stack, mask, 8, 0, 0]),
+        0
+    );
+    assert_eq!(at(&s, mask, 8), vec![0; 8], "the old mask is empty");
+    assert_eq!(
+        at(&s, mask + 8, 24),
+        vec![0xAB; 24],
+        "the bytes after it are untouched"
+    );
+    // sigaltstack(ss, old_ss) has two arguments; whatever the others hold, the old stack is
+    // written, 24 bytes with SS_DISABLE.
+    assert_eq!(ret(&mut s, nr::SIGALTSTACK, [0, stack, 7, 8, 0, 0]), 0);
+    let old = at(&s, stack, 32);
+    assert_eq!(old[8], 2, "SS_DISABLE");
+    assert_eq!(&old[24..], &[0xAB; 8], "only 24 bytes");
+    // A size of sigset other than 8 is EINVAL, as Linux answers.
+    assert_eq!(
+        ret(&mut s, nr::RT_SIGPROCMASK, [0, 0, mask, 16, 0, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(
+        ret(&mut s, nr::RT_SIGACTION, [11, 0, mask, 16, 0, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(
+        ret(&mut s, nr::RT_SIGPROCMASK, [3, stack, mask, 8, 0, 0]),
+        -errno::EINVAL,
+        "no such how"
+    );
+}
+
+/// `sysinfo` reports the world's time, its memory and its threads; coreutils `sort` sizes its
+/// buffer from it.
+#[test]
+fn sysinfo_reports_the_worlds_memory_time_and_threads() {
+    let mut rig = Rig::new();
+    let info = rig.put(&[0xAB; 120]);
+    let mut s = rig.sentry().with_clock(belljar_linux::Clock {
+        epoch_ns: 0,
+        start: 0,
+        frequency: 24_000_000,
+    });
+    s.at(24_000_000 * 3);
+    assert_eq!(ret(&mut s, nr::SYSINFO, [info, 0, 0, 0, 0, 0]), 0);
+    let out = at(&s, info, 120);
+    assert_eq!(u64_at(&out, 0), 3, "seconds since the world's start");
+    let total = u64_at(&out, 32);
+    assert!(total > 0, "the memory the world may use");
+    assert!(u64_at(&out, 40) <= total, "free is part of it");
+    assert_eq!(u64_at(&out, 64), 0, "no swap");
+    assert_eq!(u16::from_le_bytes([out[80], out[81]]), 1, "one thread");
+    assert_eq!(
+        u32::from_le_bytes(out[104..108].try_into().unwrap()),
+        1,
+        "in bytes"
+    );
+    assert_eq!(&out[112..], &[0xAB; 8], "112 bytes, no more");
+    assert_eq!(ret(&mut s, nr::SYSINFO, [8, 0, 0, 0, 0, 0]), -errno::EFAULT);
+}
+
 #[test]
 fn the_clocks_count_from_the_worlds_start() {
     let mut rig = Rig::new();

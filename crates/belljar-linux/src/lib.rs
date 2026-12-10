@@ -150,6 +150,8 @@ pub mod nr {
     pub const SCHED_GETAFFINITY: u64 = 123;
     /// `sigaltstack(ss, old_ss)`.
     pub const SIGALTSTACK: u64 = 132;
+    /// `sysinfo(info)`.
+    pub const SYSINFO: u64 = 179;
     /// `rt_sigaction(sig, act, oact, sigsetsize)`.
     pub const RT_SIGACTION: u64 = 134;
     /// `rt_sigprocmask(how, set, oset, sigsetsize)`.
@@ -346,12 +348,26 @@ pub trait Memory {
     fn release(&mut self, addr: u64, len: u64) {
         let _ = self.zero(addr, len as usize);
     }
+    /// The memory the program may use, and how much of it is free, in bytes, for `sysinfo`. The
+    /// default knows none.
+    fn measure_ram(&self) -> Option<Ram> {
+        None
+    }
     /// The next block of memory to give back to the host at counter `now`, if one is due
     /// (ADR 0010, decision 4; ADR 0029). The default holds no blocks.
     fn release_due(&mut self, now: u64) -> Option<Release> {
         let _ = now;
         None
     }
+}
+
+/// The memory a world may use, as `sysinfo` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ram {
+    /// Every byte the program's memory may take.
+    pub total: u64,
+    /// The bytes not in use.
+    pub free: u64,
 }
 
 /// What the sentry does with one system call.
@@ -1421,5 +1437,11 @@ impl Memory for SliceMemory<'_> {
 
     fn image_span(&self) -> Option<(u64, u64)> {
         Some((self.image_base, self.image_base + self.image.len() as u64))
+    }
+
+    /// The program's slice, all of it free: a slice keeps no count of its use.
+    fn measure_ram(&self) -> Option<Ram> {
+        let total = self.program.len() as u64;
+        Some(Ram { total, free: total })
     }
 }

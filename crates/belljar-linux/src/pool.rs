@@ -117,6 +117,11 @@ impl Pool {
         self.blocks
     }
 
+    /// The number of blocks in use.
+    pub fn count_used(&self) -> usize {
+        self.used.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
     /// Hands out the lowest free block, or `None` when every block is in use.
     pub fn take(&mut self) -> Option<Taken> {
         let mut i = self.low;
@@ -215,6 +220,11 @@ mod tests {
     fn the_loaded_blocks_are_in_use_and_the_rest_is_clean() {
         let mut pool = pool(100, 3, 0, 0);
         assert!(pool.in_use(2) && !pool.in_use(3));
+        assert_eq!(
+            pool.count_used(),
+            3,
+            "sysinfo counts the loaded blocks as used"
+        );
         assert_eq!(
             pool.take(),
             Some(Taken {
