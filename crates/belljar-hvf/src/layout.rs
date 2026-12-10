@@ -27,6 +27,10 @@ pub const PROGRAM: (u64, u64) = (0x4020_0000, REGION_BASE + REGION_SIZE);
 pub const IMAGE_BASE: u64 = 0x8000_0000;
 /// The largest image a world maps: one level 1 entry of 2 MiB blocks.
 pub const IMAGE_MAX: u64 = 1 << 30;
+/// Where a world's layer and its descriptors' paths are mapped, for EL1 only (ADR 0023).
+pub const LAYER_BASE: u64 = 0xC000_0000;
+/// The most a layer and its paths take: one level 1 entry of 2 MiB blocks.
+pub const LAYER_MAX: u64 = 1 << 30;
 /// Hypervisor.framework maps in units of the host's page, 16 KiB on Apple silicon.
 pub const HOST_PAGE: u64 = 16 << 10;
 
@@ -76,17 +80,33 @@ pub fn sctlr(mmfr1: u64) -> u64 {
 }
 
 /// Writes the page tables of a world into `region` (the region's bytes, from `REGION_BASE`), for
-/// an image of `image_len` bytes. Gives the root of TTBR0. Refuses an image of more than 1 GiB.
-pub fn write_tables(region: &mut [u8], image_len: u64) -> Result<u64, Error> {
+/// an image of `image_len` bytes and a layer of `layer_len` bytes (0 for none, ADR 0023). Gives
+/// the root of TTBR0. Refuses an image of more than 1 GiB; a layer of more is the platform's
+/// error, as its size is the platform's own.
+pub fn write_tables(region: &mut [u8], image_len: u64, layer_len: u64) -> Result<u64, Error> {
     if image_len > IMAGE_MAX {
         return Err(Error::ImageTooLarge { len: image_len });
+    }
+    if layer_len > LAYER_MAX {
+        return Err(Error::Host {
+            call: "the layer does not fit its address range",
+        });
     }
     let l1 = (TABLES - REGION_BASE) as usize;
     let l2_region = l1 + 0x1000;
     let l2_image = l1 + 0x2000;
-    region[l1..l1 + 0x3000].fill(0);
+    let l2_layer = l1 + 0x3000;
+    region[l1..l1 + 0x4000].fill(0);
     put(region, l1, 1, table(TABLES + 0x1000));
     put(region, l1, 2, table(TABLES + 0x2000));
+    if layer_len > 0 {
+        put(region, l1, 3, table(TABLES + 0x3000));
+    }
+    // The layer: the sentry reads and writes it; the program has no access, and nothing runs it.
+    for i in 0..layer_len.div_ceil(2 << 20) as usize {
+        let addr = LAYER_BASE + (i as u64) * (2 << 20);
+        put(region, l2_layer, i, block(addr, PXN | UXN));
+    }
 
     // The sentry's block: EL1 reads, writes and runs it; EL0 has no access to it.
     put(region, l2_region, 0, block(SENTRY_BASE, UXN));
@@ -126,7 +146,7 @@ mod tests {
     #[test]
     fn the_tables_map_the_sentry_program_and_image_with_the_right_access() {
         let mut region = vec![0u8; REGION_SIZE as usize];
-        let root = write_tables(&mut region, 5 << 20).expect("tables");
+        let root = write_tables(&mut region, 5 << 20, 0).expect("tables");
         assert_eq!(root, TABLES);
         let l2 = (TABLES + 0x1000 - REGION_BASE) as usize;
         let entry = |base: usize, i: usize| {
@@ -172,11 +192,42 @@ mod tests {
         }
     }
 
+    /// ADR 0023: the layer is mapped for the sentry only, and never run; no layer, no table.
+    #[test]
+    fn the_layer_is_the_sentrys_alone() {
+        let mut region = vec![0u8; REGION_SIZE as usize];
+        let l1 = (TABLES - REGION_BASE) as usize;
+        let entry = |region: &[u8], base: usize, i: usize| {
+            u64::from_le_bytes(region[base + i * 8..base + i * 8 + 8].try_into().unwrap())
+        };
+        write_tables(&mut region, 1 << 20, 0).unwrap();
+        assert_eq!(entry(&region, l1, 3), 0, "no layer, no table");
+        write_tables(&mut region, 1 << 20, 3 << 20).unwrap();
+        assert_ne!(entry(&region, l1, 3), 0);
+        let l2 = l1 + 0x3000;
+        for i in 0..2 {
+            let e = entry(&region, l2, i);
+            assert_eq!(e & AP_EL0, 0, "the program cannot reach the layer");
+            assert_eq!(e & AP_RO, 0, "the sentry writes it");
+            assert_eq!(e & (PXN | UXN), PXN | UXN, "nothing runs it");
+            assert_eq!(
+                e & 0x0000_ffff_ffe0_0000,
+                LAYER_BASE + (i as u64) * (2 << 20)
+            );
+        }
+        assert_eq!(
+            entry(&region, l2, 2),
+            0,
+            "a block past the layer is not mapped"
+        );
+        assert!(write_tables(&mut region, 1 << 20, LAYER_MAX + 1).is_err());
+    }
+
     #[test]
     fn an_image_over_one_gib_is_refused() {
         let mut region = vec![0u8; REGION_SIZE as usize];
         assert_eq!(
-            write_tables(&mut region, IMAGE_MAX + 1),
+            write_tables(&mut region, IMAGE_MAX + 1, 0),
             Err(Error::ImageTooLarge { len: IMAGE_MAX + 1 })
         );
     }

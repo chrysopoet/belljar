@@ -20,6 +20,8 @@ const PROGRAMS: &[&str] = &[
     "bench_calls",
     "write_ring",
     "ring_forge",
+    "write_tree",
+    "spill_big",
     "residue",
     "simd_kept",
     "heap",

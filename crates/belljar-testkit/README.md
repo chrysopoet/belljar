@@ -6,7 +6,9 @@ Test programs, a scripted platform, and the contract every platform passes.
 
   | Program | Does |
   |---|---|
-  | `read_tree` | Walks the tree and reads every file; prints each pass's ticks, the files, the bytes and a checksum. Arguments: the passes, then the part of the walk (0 whole, 1 one read a file, 2 open and close only, 3 the folders only) |
+  | `read_tree` | Walks the tree and reads every file; prints each pass's ticks, the files, the bytes and a checksum. Arguments: the passes, then the part of the walk (0 whole, 1 one read a file, 2 open and close only, 3 the folders only), then `w` to write `written.txt` first |
+  | `write_tree` | Creates, writes, renames, links, truncates and removes files and folders through the layer, checking each answer; prints `FAIL` for a check that fails |
+  | `spill_big` | Writes MiB of a pattern to one file (argument: the MiB, 80 by default), then reads it back and checks every byte |
   | `cat`, `exit_status`, `unknown_call`, `fault` | One file to standard output; status 42; a call nothing answers; a write to the sentry's memory |
   | `bench_calls` | 100,000 calls of each kind the sentry answers on `ws-100000`, as one JSON object of ticks |
   | `simd_kept` | Fills `v0` to `v31`, makes calls, and checks each register is kept |

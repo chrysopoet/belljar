@@ -13,10 +13,12 @@ belljar = { workspace = true }
 # The run, which reads the image on the host and the sentry's call numbers, is macOS on Apple silicon only.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 carboy-fs = { workspace = true }
+carboy = { workspace = true }
 belljar-linux = { workspace = true }
 belljar-ring = { path = "../belljar-ring" }
 
 [dev-dependencies]
+carboy-fs = { workspace = true }
 belljar-testkit = { workspace = true }
 carboy = { workspace = true, features = ["std"] }
 carboy-testkit = { workspace = true }

@@ -8,14 +8,15 @@ use std::os::fd::AsRawFd;
 use std::thread::JoinHandle;
 
 use belljar::{Error, Outcome, Platform, ReadSummary, World};
-use belljar_linux::nr;
-use carboy_fs::MappedImage;
+use belljar_linux::{LayerZone, nr};
+use carboy::layer::Capacity;
+use carboy_fs::{LayerFile, MappedImage};
 
 use crate::batch::{Span, TouchedBatch};
 use crate::elf;
 use crate::layout::{
-    self, CONTROL, HOST_PAGE, IMAGE_BASE, PROGRAM, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE,
-    SENTRY_STACK_TOP, SENTRY_START, TABLES,
+    self, CONTROL, HOST_PAGE, IMAGE_BASE, LAYER_BASE, PROGRAM, REGION_BASE, REGION_SIZE, RESULT,
+    SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START, TABLES,
 };
 
 /// The sentry, a flat binary built by `build.rs`.
@@ -152,6 +153,19 @@ const BLOCK: u64 = 2 << 20;
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
 const MAP_PRIVATE: i32 = 2;
+const MAP_FIXED: i32 = 0x10;
+
+/// What a world's layer can hold (ADR 0023): rows, path bytes, extents and data pages. A constant
+/// of the adapter: what is not used costs nothing but the tables carboy clears when it makes the
+/// layer.
+pub const LAYER_CAPACITY: Capacity = Capacity {
+    entries: 1 << 15,
+    path_bytes: 4 << 20,
+    extents: 1 << 16,
+    data_pages: 1 << 15,
+};
+/// The data pages of 16 KiB a layer keeps in memory before a write asks for a spill: 64 MiB.
+pub const LAYER_BUDGET: u32 = 4096;
 const MAP_ANON: i32 = 0x1000;
 const HV_MEMORY_READ: u64 = 1 << 0;
 const HV_MEMORY_RWX: u64 = 0b111;
@@ -451,8 +465,47 @@ impl Platform for HvfPlatform {
         }
         let program = elf::parse(&world.program, PROGRAM)?;
         self.keep_image(&file, key, len)?;
+        // The image as carboy reads it, for the layer made over it (ADR 0023). It was checked.
+        let host_image =
+            match &world.layer {
+                Some(_) => Some(MappedImage::open_unchecked(image_path).map_err(|e| {
+                    Error::ImageDamaged {
+                        path: image_path.to_path_buf(),
+                        reason: e.to_string(),
+                    }
+                })?),
+                None => None,
+            };
+        let image_view = host_image.as_ref().map(|m| m.image());
+        // The region first: it waits for the last world's clear, so nothing else runs meanwhile.
         let mut region = self.take_region()?;
-        let outcome = self.run_world(&mut region, world, &program, len);
+        if let (Some(probe), Some(_)) = (self.probe, &world.layer) {
+            probe("before-layer", crate::footprint::process_footprint());
+        }
+        let mut layer = match (&world.layer, image_view.as_ref()) {
+            (Some(path), Some(image)) => match LayerHost::make(path, image) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    // The region goes back to be cleared, as after any world.
+                    self.clearing = Some(std::thread::spawn(move || clear(region)));
+                    return Err(e);
+                }
+            },
+            _ => None,
+        };
+        if let (Some(probe), Some(_)) = (self.probe, &layer) {
+            probe("layer-made", crate::footprint::process_footprint());
+        }
+        let outcome = self.run_world(&mut region, world, &program, len, layer.as_mut());
+        if let Some(layer) = layer {
+            // The VM stops mapping the layer before its memory goes. A run that failed leaves no
+            // layer file: its contents are not those of a whole run.
+            let path = layer.file.path().to_path_buf();
+            layer.unmap();
+            if outcome.is_err() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
         // The region is cleared after the world, whether it ended or failed: the next world waits
         // for the clear, so it reads only zeros (ADR 0016, decision 4).
         self.clearing = Some(std::thread::spawn(move || clear(region)));
@@ -528,6 +581,7 @@ impl HvfPlatform {
         world: &World,
         program: &elf::Program,
         len: u64,
+        mut layer: Option<&mut LayerHost<'_, '_>>,
     ) -> Result<Outcome, Error> {
         let sp = load_region(
             region.bytes_mut(),
@@ -535,7 +589,11 @@ impl HvfPlatform {
             program,
             &world.args,
             len,
+            layer.as_ref().map_or(0, |l| l.mapping.len as u64),
         )?;
+        if let Some(layer) = layer.as_ref() {
+            layer.write_control(region.bytes_mut());
+        }
         // The heap: from the program's segments, on a 2 MiB boundary, to the stack's reserve (ADR 0010).
         let loaded = program
             .segments
@@ -562,7 +620,11 @@ impl HvfPlatform {
         region.bytes_mut()[flag..flag + 8].copy_from_slice(&u64::from(self.ring).to_le_bytes());
 
         // SAFETY: the VM maps the region and the image, both kept by this platform.
-        let ended = self.step(program.entry, sp, region)?;
+        let ended = self.step(program.entry, sp, region, layer.as_deref_mut())?;
+        if let Some(layer) = layer {
+            // The program has ended: the layer's file is written whole (ADR 0023).
+            layer.flush()?;
+        }
         let record = read_result(region.bytes())?;
         Ok(Outcome {
             status: ended.status,
@@ -573,6 +635,8 @@ impl HvfPlatform {
             // another clock, which stops while the Mac sleeps and the guest's does not.
             elapsed_ticks: record.end.saturating_sub(record.start),
             frequency_hz: record.frequency,
+            spills: ended.spills,
+            spilled_bytes: ended.spilled_bytes,
         })
     }
 }
@@ -585,11 +649,173 @@ struct Record {
     reads: ReadSummary,
 }
 
-/// How the vCPU's run ended: the program's status, its output and the exits.
+/// How the vCPU's run ended: the program's status, its output, the exits and the spills.
 struct Ended {
     status: i32,
     output: Vec<u8>,
     exits: u64,
+    spills: u64,
+    spilled_bytes: u64,
+}
+
+/// The layer's memory as carboy's `LayerFile` sees it: the host's mapping of the guest's layer.
+struct GuestLayer {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl AsRef<[u8]> for GuestLayer {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: `ptr` is a mapping of at least `len` bytes, kept by the `LayerHost` that holds
+        // this value; the guest does not run while the host reads it.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+impl AsMut<[u8]> for GuestLayer {
+    fn as_mut(&mut self) -> &mut [u8] {
+        // SAFETY: as for `as_ref`; the guest does not run while the host writes it.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+
+/// A world's layer on the host (ADR 0023): the mapping the VM sees at `LAYER_BASE`, which holds
+/// the layer and then the descriptors' paths, and carboy's file of the layer over it.
+struct LayerHost<'i, 'a> {
+    mapping: Mapping,
+    file: LayerFile<'i, 'a, GuestLayer>,
+    /// The layer's file opened to read, for the mappings of spilled pages: carboy writes through
+    /// a descriptor of its own, which may not be readable.
+    reader: File,
+    /// Where the paths start, from `LAYER_BASE`.
+    paths_at: u64,
+    mapped: bool,
+}
+
+impl<'i, 'a> LayerHost<'i, 'a> {
+    /// Maps the layer's memory in the VM and makes the empty layer in it, with its file at `path`.
+    fn make(
+        path: &std::path::Path,
+        image: &'i carboy::Image<'a>,
+    ) -> Result<LayerHost<'i, 'a>, Error> {
+        let lay = carboy::layer::LayerLayout::new(LAYER_CAPACITY).ok_or(Error::Host {
+            call: "the layer's layout",
+        })?;
+        let paths_at = round_up(lay.total, HOST_PAGE);
+        let len = round_up(paths_at + LayerZone::PATHS_LEN as u64, BLOCK);
+        let mapping = Mapping::anonymous(len as usize)?;
+        // SAFETY: the mapping is kept by this value until `unmap` takes it out of the VM.
+        unsafe {
+            hv(
+                "hv_vm_map",
+                hv_vm_map(mapping.ptr.cast(), LAYER_BASE, mapping.len, HV_MEMORY_RWX),
+            )?;
+        }
+        let memory = GuestLayer {
+            ptr: mapping.ptr,
+            len: lay.total as usize,
+        };
+        let file = match LayerFile::create_in(path, image, LAYER_CAPACITY, LAYER_BUDGET, memory) {
+            Ok(f) => f,
+            Err(_) => {
+                // SAFETY: mapped just above; nothing runs.
+                unsafe { hv_vm_unmap(LAYER_BASE, mapping.len) };
+                return Err(Error::LayerUnwritable {
+                    path: path.to_path_buf(),
+                });
+            }
+        };
+        let Ok(reader) = File::open(path) else {
+            // SAFETY: mapped just above; nothing runs.
+            unsafe { hv_vm_unmap(LAYER_BASE, mapping.len) };
+            return Err(Error::LayerUnwritable {
+                path: path.to_path_buf(),
+            });
+        };
+        Ok(LayerHost {
+            mapping,
+            file,
+            reader,
+            paths_at,
+            mapped: true,
+        })
+    }
+
+    /// Writes the layer's words of the control block (see `belljar-sentry`).
+    fn write_control(&self, region: &mut [u8]) {
+        let at = (CONTROL - REGION_BASE) as usize + 64;
+        let epoch_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos().min(i64::MAX as u128) as u64);
+        let words = [
+            LAYER_BASE,
+            self.file.layout().total,
+            u64::from(LAYER_BUDGET),
+            LAYER_BASE + self.paths_at,
+            epoch_ns,
+        ];
+        region[at..at + 40].copy_from_slice(&words.map(u64::to_le_bytes).concat());
+    }
+
+    /// Spills the data pages the sentry names, then maps them back from the file, privately and
+    /// read-only, so they are clean file pages the world is not charged for (ADR 0004, decision
+    /// 15). The guest is stopped.
+    /// Gives the bytes spilled.
+    fn spill(&mut self, first: u64, count: u64) -> Result<u64, Error> {
+        let path = self.file.path().to_path_buf();
+        let unwritable = || Error::LayerUnwritable { path: path.clone() };
+        let (first, count) = (
+            u32::try_from(first).map_err(|_| unwritable())?,
+            u32::try_from(count).map_err(|_| unwritable())?,
+        );
+        let range = self.file.spill(first, count).map_err(|_| unwritable())?;
+        let (start, len) = (range.start, range.end - range.start);
+        if start % HOST_PAGE != 0 || len % HOST_PAGE != 0 || range.end > self.paths_at {
+            return Err(Error::Host {
+                call: "a spill that is not whole host pages of the layer",
+            });
+        }
+        // SAFETY: the range lies in this mapping; it leaves the VM, is replaced by the file's
+        // pages at the same offset, and comes back read-only. The guest does not run.
+        unsafe {
+            let at = self.mapping.ptr.add(start as usize);
+            hv("hv_vm_unmap", hv_vm_unmap(LAYER_BASE + start, len as usize))?;
+            let mapped = mmap(
+                at.cast(),
+                len as usize,
+                PROT_READ,
+                MAP_PRIVATE | MAP_FIXED,
+                self.reader.as_raw_fd(),
+                start as i64,
+            );
+            if mapped as isize == -1 || mapped.cast::<u8>() != at {
+                return Err(Error::Host { call: "mmap" });
+            }
+            hv(
+                "hv_vm_map",
+                hv_vm_map(at.cast(), LAYER_BASE + start, len as usize, HV_MEMORY_READ),
+            )?;
+        }
+        Ok(len)
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        self.file
+            .flush()
+            .map(|_| ())
+            .map_err(|_| Error::LayerUnwritable {
+                path: self.file.path().to_path_buf(),
+            })
+    }
+
+    /// Takes the layer out of the VM; its memory goes when this value is dropped.
+    fn unmap(mut self) {
+        if self.mapped {
+            // SAFETY: the VM maps the layer here, and nothing runs.
+            unsafe { hv_vm_unmap(LAYER_BASE, self.mapping.len) };
+            self.mapped = false;
+        }
+    }
 }
 
 /// Gives a block of the region back to the host: unmapped from the VM, its host pages marked
@@ -649,6 +875,7 @@ fn load_region(
     program: &elf::Program,
     args: &[Vec<u8>],
     image_len: u64,
+    layer_len: u64,
 ) -> Result<u64, Error> {
     if SENTRY.len() > 0x20_0000 - 0x40_000 {
         return Err(Error::Host {
@@ -671,7 +898,10 @@ fn load_region(
         region[at..at + seg.filesz as usize]
             .copy_from_slice(&file[from..from + seg.filesz as usize]);
     }
-    layout::write_tables(region, image_len)?;
+    layout::write_tables(region, image_len, layer_len)?;
+    // No layer unless the platform writes its words after this (ADR 0023).
+    let layer_words = (CONTROL - REGION_BASE) as usize + 64;
+    region[layer_words..layer_words + 40].fill(0);
     let default_args = [b"program".to_vec()];
     let args = if args.is_empty() {
         &default_args[..]
@@ -733,14 +963,22 @@ impl HvfPlatform {
     }
 
     /// The same platform with a footprint probe, called at `before-read`, `read` and `remapped`
-    /// around each boundary write (ADR 0019). For measurements and tests only.
+    /// around each boundary write (ADR 0019), at `before-spill` and `spilled` around each spill of
+    /// a layer, and at `before-layer` and `layer-made` around making one (ADR 0023). For
+    /// measurements and tests only.
     pub fn with_footprint_probe(mut self, probe: fn(&'static str, u64)) -> HvfPlatform {
         self.probe = Some(probe);
         self
     }
 
     /// Sets the registers of a run, then steps the vCPU until the program ends.
-    fn step(&mut self, entry: u64, sp: u64, region: &Mapping) -> Result<Ended, Error> {
+    fn step(
+        &mut self,
+        entry: u64,
+        sp: u64,
+        region: &Mapping,
+        mut layer: Option<&mut LayerHost<'_, '_>>,
+    ) -> Result<Ended, Error> {
         let vcpu = self.vcpu;
         let (remap, probe) = (self.remap, self.probe);
         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
@@ -776,6 +1014,8 @@ impl HvfPlatform {
                 None
             };
             let mut exits = 0u64;
+            let mut spills = 0u64;
+            let mut spilled_bytes = 0u64;
             // The vCPU's own writes, remapped in batches (ADR 0022).
             let mut batch = TouchedBatch::default();
             loop {
@@ -799,6 +1039,25 @@ impl HvfPlatform {
                 if imm == 3 {
                     // The sentry gives a block of the arena back to the host (ADR 0010).
                     give_back(region, get(vcpu, 0), get(vcpu, 1))?;
+                    hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, 0))?;
+                    continue;
+                }
+                if imm == 4 {
+                    // The layer asks for a spill (ADR 0023). A world without a layer cannot ask.
+                    let Some(layer) = layer.as_deref_mut() else {
+                        return Err(Error::GuestFault {
+                            syndrome: info.syndrome,
+                            far: 0,
+                        });
+                    };
+                    if let Some(probe) = probe {
+                        probe("before-spill", crate::footprint::process_footprint());
+                    }
+                    spilled_bytes += layer.spill(get(vcpu, 0), get(vcpu, 1))?;
+                    if let Some(probe) = probe {
+                        probe("spilled", crate::footprint::process_footprint());
+                    }
+                    spills += 1;
                     hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, 0))?;
                     continue;
                 }
@@ -872,6 +1131,8 @@ impl HvfPlatform {
                             status: args[0] as i32,
                             output,
                             exits,
+                            spills,
+                            spilled_bytes,
                         });
                     }
                     other => return Err(Error::UnknownCall { nr: other }),

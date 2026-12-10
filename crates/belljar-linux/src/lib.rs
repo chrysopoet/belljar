@@ -6,10 +6,13 @@
 //! (`belljar-sentry`) and in the tests on every system, with a fake guest memory
 //! (`belljar-testkit`).
 //!
-//! The calls answered here: `openat`, `close`, `read`, `lseek`, `getdents64`, `fstat` and
-//! `newfstatat`. A `write` to descriptor 1 or 2 and `exit_group` are forwarded to the host. Any
-//! other call is forwarded too, and the host refuses the run with its number: nothing answers it
-//! with a guess.
+//! The calls answered here: `openat`, `close`, `read`, `pread64`, `lseek`, `getdents64`, `fstat`,
+//! `newfstatat` and `readlinkat`. A world with a layer (ADR 0023, the `layer` module) also
+//! answers the writes: `write` and `pwrite64` to a file, `ftruncate`, `mkdirat`, `unlinkat`,
+//! `renameat`, `renameat2`, `symlinkat`, `fchmod`, `fchmodat`, `utimensat`, `fsync` and
+//! `fdatasync`; a world without one answers them with `EROFS`. A `write` to descriptor 1 or 2 and
+//! `exit_group` are forwarded to the host. Any other call is forwarded too, and the host refuses
+//! the run with its number: nothing answers it with a guess.
 //!
 //! # Start here
 //!
@@ -20,6 +23,7 @@
 //! match sentry.syscall(56 /* openat */, [u64::MAX - 99, 0, 0, 0, 0, 0]) {
 //!     Step::Return(value) => { let _ = value; }
 //!     Step::Forward { nr, args } => { let _ = (nr, args); }
+//!     Step::Spill { first, count } => { let _ = (first, count); }
 //! }
 //! # }
 //! ```
@@ -30,12 +34,43 @@
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
 pub mod heap;
+pub mod layer;
 pub use heap::{Heap, Release};
+use layer::Flow;
+pub use layer::{LayerZone, MAX_WRITE, layer_errno};
 
 /// Linux system call numbers for aarch64 (the generic table).
 pub mod nr {
     /// `getcwd`.
     pub const GETCWD: u64 = 17;
+    /// `mkdirat`.
+    pub const MKDIRAT: u64 = 34;
+    /// `unlinkat`.
+    pub const UNLINKAT: u64 = 35;
+    /// `symlinkat`.
+    pub const SYMLINKAT: u64 = 36;
+    /// `renameat`.
+    pub const RENAMEAT: u64 = 38;
+    /// `ftruncate`.
+    pub const FTRUNCATE: u64 = 46;
+    /// `fchmod`.
+    pub const FCHMOD: u64 = 52;
+    /// `fchmodat`.
+    pub const FCHMODAT: u64 = 53;
+    /// `pread64`.
+    pub const PREAD64: u64 = 67;
+    /// `pwrite64`.
+    pub const PWRITE64: u64 = 68;
+    /// `readlinkat`.
+    pub const READLINKAT: u64 = 78;
+    /// `fsync`.
+    pub const FSYNC: u64 = 82;
+    /// `fdatasync`.
+    pub const FDATASYNC: u64 = 83;
+    /// `utimensat`.
+    pub const UTIMENSAT: u64 = 88;
+    /// `renameat2`.
+    pub const RENAMEAT2: u64 = 276;
     /// `close`.
     pub const CLOSE: u64 = 57;
     /// `getdents64`.
@@ -80,6 +115,16 @@ pub mod errno {
     pub const ENODEV: i64 = 19;
     /// Permission denied.
     pub const EACCES: i64 = 13;
+    /// Device or resource busy: the root cannot be removed.
+    pub const EBUSY: i64 = 16;
+    /// File exists.
+    pub const EEXIST: i64 = 17;
+    /// Cross-device link: a folder the layer does not rename, which a program copies instead.
+    pub const EXDEV: i64 = 18;
+    /// No space left on device: the layer is full.
+    pub const ENOSPC: i64 = 28;
+    /// Directory not empty.
+    pub const ENOTEMPTY: i64 = 39;
     /// Bad address: the pointer is outside the guest's memory.
     pub const EFAULT: i64 = 14;
     /// Not a directory.
@@ -115,6 +160,8 @@ mod flags {
     pub const AT_FDCWD: u64 = (-100i64) as u64;
     /// `AT_SYMLINK_NOFOLLOW` for `newfstatat`.
     pub const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
+    /// `AT_EMPTY_PATH`: an empty path names the descriptor itself, as glibc's `fstat` passes it.
+    pub const AT_EMPTY_PATH: u64 = 0x1000;
     pub const SEEK_SET: u64 = 0;
     pub const SEEK_CUR: u64 = 1;
     pub const SEEK_END: u64 = 2;
@@ -156,6 +203,14 @@ pub enum Step {
         /// The six arguments, `x0` to `x5`.
         args: [u64; 6],
     },
+    /// The layer asks the host to spill these data pages to its file (ADR 0023). Nothing changed:
+    /// once the host has spilled them, the caller makes the same call again.
+    Spill {
+        /// The first data page.
+        first: u32,
+        /// How many.
+        count: u32,
+    },
 }
 
 /// An open descriptor. Small and `Copy`, so opening and closing one moves a few words: a file
@@ -173,6 +228,23 @@ enum Slot<'a> {
         /// 0 for `.`, 1 for `..`, 2 and on for the children, in the order the image lists them.
         position: u64,
     },
+    /// A file or folder of a world with a layer, named by its path (ADR 0023). The path is in the
+    /// layer zone's pool, at the descriptor's place, `path` bytes long.
+    Node {
+        /// The length of the path in the pool, or `PATH_UNKNOWN` for one opened while the layer
+        /// had no change: its path is then the image entry's, worked out when it is needed.
+        path: u16,
+        /// The entry's number: the image's for an image entry.
+        number: Number,
+        folder: bool,
+        read: bool,
+        write: bool,
+        append: bool,
+        /// A file's offset, or a folder's position as in `Folder`.
+        offset: u64,
+        /// The image's bytes of the file, used while the layer has had no change.
+        image_data: Option<&'a [u8]>,
+    },
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -185,6 +257,10 @@ pub struct Sentry<'a, M: Memory> {
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
     now: u64,
+    /// The layer the program writes, if the world has one (ADR 0023).
+    layer: Option<LayerZone<'a>>,
+    /// The changes made to the layer in this world.
+    changes: u64,
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
@@ -199,6 +275,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             root,
             heap: Heap::EMPTY,
             now: 0,
+            layer: None,
+            changes: 0,
         }
     }
 
@@ -232,6 +310,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Answers one system call from the program.
     pub fn syscall(&mut self, nr: u64, args: [u64; 6]) -> Step {
+        if self.layer.is_some() {
+            if let Some(step) = self.layer_call(nr, args) {
+                return step;
+            }
+        }
         let value = match nr {
             nr::OPENAT => self.openat(args[0], args[1], args[2]),
             nr::CLOSE => self.close(args[0]),
@@ -245,14 +328,92 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::MPROTECT => self.heap.mprotect(args[0], args[1], args[2]),
             nr::MADVISE => self.heap_madvise(args[0], args[1], args[2]),
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
-            nr::WRITE => match args[0] {
-                1 | 2 => return Step::Forward { nr, args },
+            nr::PREAD64 => self.pread(args[0], args[1], args[2], args[3]),
+            nr::READLINKAT => self.readlinkat(args[0], args[1], args[2], args[3]),
+            nr::WRITE | nr::PWRITE64 => match args[0] {
+                1 | 2 if nr == nr::WRITE => return Step::Forward { nr, args },
+                fd if self.slot(fd).is_ok() => -errno::EBADF,
                 _ => -errno::EBADF,
+            },
+            // A world without a layer is sealed: every change is refused.
+            nr::MKDIRAT
+            | nr::UNLINKAT
+            | nr::SYMLINKAT
+            | nr::RENAMEAT
+            | nr::RENAMEAT2
+            | nr::FTRUNCATE
+            | nr::FCHMOD
+            | nr::FCHMODAT
+            | nr::UTIMENSAT => -errno::EROFS,
+            nr::FSYNC | nr::FDATASYNC => match self.slot(args[0]) {
+                Ok(_) => 0,
+                Err(e) => -e,
             },
             // Anything else, and the program's end, goes to the host, which refuses an unknown call.
             _ => return Step::Forward { nr, args },
         };
         Step::Return(value)
+    }
+
+    /// Answers a call of a world with a layer, or gives `None` for a call the layer does not
+    /// change: the memory calls and the writes to descriptors 1 and 2.
+    fn layer_call(&mut self, nr: u64, a: [u64; 6]) -> Option<Step> {
+        // While the layer has no change, it shows the image alone: the reads take the sealed
+        // world's paths, by number, and only a change moves the world to paths (ADR 0023).
+        if self.changes == 0 {
+            let read_only =
+                a[2] & (flags::ACCMODE | flags::CREAT | flags::TRUNC | flags::APPEND) == 0;
+            let r = match nr {
+                nr::OPENAT if read_only => Some(self.l_open_image(a[0], a[1], a[2])),
+                nr::NEWFSTATAT => Some(self.newfstatat(a[0], a[1], a[2], a[3])),
+                nr::FSTAT => Some(self.fstat(a[0], a[1])),
+                nr::READLINKAT => Some(self.readlinkat(a[0], a[1], a[2], a[3])),
+                nr::GETDENTS64 => Some(self.l_getdents_image(a[0], a[1], a[2])),
+                _ => None,
+            };
+            if let Some(v) = r {
+                return Some(Step::Return(v));
+            }
+        }
+        let r: Result<i64, Flow> = match nr {
+            nr::OPENAT => self.l_openat(a[0], a[1], a[2], a[3]),
+            nr::CLOSE => Ok(self.close(a[0])),
+            nr::READ => Ok(self.l_read(a[0], a[1], a[2])),
+            nr::PREAD64 => Ok(self.l_pread(a[0], a[1], a[2], a[3])),
+            nr::WRITE if a[0] == 1 || a[0] == 2 => return None,
+            nr::WRITE => self.write_node(a[0], a[1], a[2], None),
+            nr::PWRITE64 if (a[3] as i64) < 0 => Err(Flow::Err(errno::EINVAL)),
+            nr::PWRITE64 => self.write_node(a[0], a[1], a[2], Some(a[3])),
+            nr::LSEEK => Ok(self.l_lseek(a[0], a[1] as i64, a[2])),
+            nr::GETDENTS64 => Ok(self.l_getdents(a[0], a[1], a[2])),
+            nr::FSTAT => Ok(self.l_fstat(a[0], a[1])),
+            nr::NEWFSTATAT if a[3] & flags::AT_EMPTY_PATH != 0 && self.is_empty_path(a[1]) => {
+                Ok(self.l_fstat(a[0], a[2]))
+            }
+            nr::NEWFSTATAT => Ok(self.l_newfstatat(a[0], a[1], a[2], a[3])),
+            nr::READLINKAT => Ok(self.l_readlinkat(a[0], a[1], a[2], a[3])),
+            nr::MKDIRAT => self.l_mkdirat(a[0], a[1], a[2]),
+            nr::UNLINKAT => self.l_unlinkat(a[0], a[1], a[2]),
+            nr::RENAMEAT => self.l_renameat2(a[0], a[1], a[2], a[3], 0),
+            nr::RENAMEAT2 => self.l_renameat2(a[0], a[1], a[2], a[3], a[4]),
+            nr::SYMLINKAT => self.l_symlinkat(a[0], a[1], a[2]),
+            nr::FTRUNCATE => self.l_ftruncate(a[0], a[1]),
+            nr::FCHMOD => self.l_fchmod(a[0], a[1]),
+            nr::FCHMODAT => self.l_fchmodat(a[0], a[1], a[2]),
+            nr::UTIMENSAT => self.l_utimensat(a[0], a[1], a[2], a[3]),
+            nr::FSYNC | nr::FDATASYNC => self.slot(a[0]).map(|_| 0).map_err(Flow::Err),
+            _ => return None,
+        };
+        Some(match r {
+            Ok(v) => Step::Return(v),
+            Err(Flow::Err(e)) => Step::Return(-e),
+            Err(Flow::Spill { first, count }) => Step::Spill { first, count },
+        })
+    }
+
+    /// Whether the program's string at `addr` is empty.
+    fn is_empty_path(&self, addr: u64) -> bool {
+        self.mem.bytes(addr, 1).is_some_and(|b| b[0] == 0)
     }
 
     fn heap_brk(&mut self, addr: u64) -> i64 {
@@ -316,13 +477,40 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // The path is the program's, borrowed for this call; the entry found is the image's.
         match carboy::resolve(&self.image, from, path, last, Some(&self.reads)) {
             Ok(entry) => Ok(entry),
-            Err(Stop::NotFound { .. }) | Err(Stop::AboveRoot) => Err(errno::ENOENT),
+            Err(Stop::NotFound { .. }) => Err(errno::ENOENT),
+            // `..` at the root stays at the root, as on Linux: resolved again by name.
+            Err(Stop::AboveRoot) => self.lookup_by_name(from, path, last),
             Err(Stop::NotAFolder { .. }) => Err(errno::ENOTDIR),
             Err(Stop::Loop) => Err(errno::ELOOP),
-            // A link whose target leaves the image: no other zone exists in this step.
-            Err(Stop::Leaves { .. }) => Err(errno::ENOENT),
+            // An absolute target: the world's root is the image's, so the path is resolved
+            // again from it, by name (ADR 0023, decision 7).
+            Err(Stop::Leaves { .. }) => self.lookup_by_name(from, path, last),
             Err(Stop::Damaged(_)) => Err(errno::EIO),
         }
+    }
+
+    /// Resolves `path` from `from` by name, through every symlink, absolute targets from the
+    /// world's root: the way a path is resolved when carboy's own resolution stops at a symlink
+    /// with an absolute target.
+    fn lookup_by_name(&self, from: Number, path: &[u8], last: Last) -> Result<Entry<'a>, i64> {
+        let base = layer::image_path(&self.image, from)?;
+        let raw = layer::PathBuf::raw_from(path)?;
+        let tree = layer::ImageTree(&self.image);
+        let found = layer::resolve_path(
+            &tree,
+            &base,
+            &raw,
+            last == Last::Follow,
+            &|st| self.reads.record(Access::Stat, st.number),
+            &|p| self.reads.record_miss(&[p]),
+        )?;
+        let path = found.path.as_bytes();
+        let entry = if path.is_empty() {
+            self.image.root().map(Some)
+        } else {
+            self.image.find(path)
+        };
+        entry.map_err(|_| errno::EIO)?.ok_or(errno::ENOENT)
     }
 
     /// The folder `dirfd` names, or the root for `AT_FDCWD`.
@@ -332,7 +520,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         match self.slot(dirfd)? {
             Slot::Folder { number, .. } => Ok(number),
-            Slot::File { .. } => Err(errno::ENOTDIR),
+            // While the layer has no change, its folders are the image's.
+            Slot::Node {
+                folder: true,
+                number,
+                ..
+            } if self.changes == 0 => Ok(number),
+            Slot::File { .. } | Slot::Node { .. } => Err(errno::ENOTDIR),
         }
     }
 
@@ -400,6 +594,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     fn read(&mut self, fd: u64, buf: u64, count: u64) -> i64 {
+        self.read_file(fd, buf, count, None)
+    }
+
+    fn pread(&mut self, fd: u64, buf: u64, count: u64, at: u64) -> i64 {
+        if (at as i64) < 0 {
+            return -errno::EINVAL;
+        }
+        self.read_file(fd, buf, count, Some(at))
+    }
+
+    /// A read of an image file, at `at` or, with `None`, at the descriptor's offset, which then
+    /// moves past what was read.
+    fn read_file(&mut self, fd: u64, buf: u64, count: u64, at: Option<u64>) -> i64 {
         let Some(Some(slot)) = self.fds.get_mut(fd as usize) else {
             return -errno::EBADF;
         };
@@ -411,17 +618,45 @@ impl<'a, M: Memory> Sentry<'a, M> {
         else {
             return -errno::EISDIR;
         };
-        let start = usize::try_from(*offset)
-            .unwrap_or(usize::MAX)
-            .min(data.len());
+        let from = at.unwrap_or(*offset);
+        let start = usize::try_from(from).unwrap_or(usize::MAX).min(data.len());
         let n = (data.len() - start).min(usize::try_from(count).unwrap_or(usize::MAX));
         // Only the bytes copied must be the program's: a read at the end of the file touches none.
         let Some(out) = self.mem.bytes_mut(buf, n) else {
             return -errno::EFAULT;
         };
         out.copy_from_slice(&data[start..start + n]);
-        *offset += n as u64;
+        if at.is_none() {
+            *offset = from + n as u64;
+        }
         self.reads.record(Access::Read, *number);
+        n as i64
+    }
+
+    /// `readlinkat` of a sealed world: the target of a symlink in the image.
+    fn readlinkat(&mut self, dirfd: u64, path_addr: u64, buf: u64, size: u64) -> i64 {
+        if (size as i64) <= 0 {
+            return -errno::EINVAL;
+        }
+        let result = (|| -> Result<&'a [u8], i64> {
+            let path = self.path(path_addr)?;
+            let from = self.base(dirfd)?;
+            let entry = self.lookup(from, path, Last::NoFollow)?;
+            if entry.kind() != Kind::Symlink {
+                return Err(errno::EINVAL);
+            }
+            self.reads.record(Access::Stat, entry.number());
+            self.image.link_target(&entry).map_err(|_| errno::EIO)
+        })();
+        let target = match result {
+            Ok(t) => t,
+            Err(e) => return -e,
+        };
+        let n = target.len().min(size as usize);
+        let Some(out) = self.mem.bytes_mut(buf, n) else {
+            return -errno::EFAULT;
+        };
+        out.copy_from_slice(&target[..n]);
         n as i64
     }
 
@@ -437,6 +672,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         else {
             return -errno::ESPIPE;
         };
+        let current: &mut u64 = current;
         let base = match whence {
             flags::SEEK_SET => 0i64,
             flags::SEEK_CUR => *current as i64,
@@ -453,26 +689,42 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     fn getdents(&mut self, fd: u64, buf: u64, count: u64) -> i64 {
-        let (number, mut position) = match self.fds.get(fd as usize) {
+        let (number, position) = match self.fds.get(fd as usize) {
             Some(Some(Slot::Folder { number, position })) => (*number, *position),
-            Some(Some(Slot::File { .. })) => return -errno::ENOTDIR,
+            Some(Some(Slot::File { .. } | Slot::Node { .. })) => return -errno::ENOTDIR,
             _ => return -errno::EBADF,
         };
+        let (answer, position) = self.list_image(number, position, buf, count);
+        if let Some(Some(Slot::Folder { position: p, .. })) = self.fds.get_mut(fd as usize) {
+            *p = position;
+        }
+        answer
+    }
+
+    /// Lists the image's folder `number` from `position` into `buf`: gives the answer and the
+    /// position after it.
+    pub(crate) fn list_image(
+        &mut self,
+        number: Number,
+        mut position: u64,
+        buf: u64,
+        count: u64,
+    ) -> (i64, u64) {
         let count = count as usize;
         let parent_of_root = self.root;
         let image = self.image;
         let folder = match image.entry(number) {
             Ok(e) => e,
-            Err(_) => return -errno::EIO,
+            Err(_) => return (-errno::EIO, position),
         };
         let mut children = match image.list(&folder) {
             Ok(c) => c,
-            Err(_) => return -errno::EIO,
+            Err(_) => return (-errno::EIO, position),
         };
         // The children before this position were given by earlier calls.
         let mut skip = position.saturating_sub(2) as usize;
         let Some(out) = self.mem.bytes_mut(buf, count) else {
-            return -errno::EFAULT;
+            return (-errno::EFAULT, position);
         };
         let mut written = 0usize;
         let outcome = loop {
@@ -525,18 +777,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
             written += len;
             position += 1;
         };
-        if let Some(Some(Slot::Folder { position: p, .. })) = self.fds.get_mut(fd as usize) {
-            *p = position;
-        }
-        match outcome {
+        let answer = match outcome {
             Ok(()) => written as i64,
             Err(e) => -e,
-        }
+        };
+        (answer, position)
     }
 
     fn fstat(&mut self, fd: u64, buf: u64) -> i64 {
         let number = match self.slot(fd) {
             Ok(Slot::File { number, .. }) | Ok(Slot::Folder { number, .. }) => number,
+            Ok(Slot::Node { number, .. }) if self.changes == 0 => number,
+            Ok(Slot::Node { .. }) => return -errno::EBADF,
             Err(e) => return -e,
         };
         match self.entry(number) {
@@ -546,6 +798,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     fn newfstatat(&mut self, dirfd: u64, path_addr: u64, buf: u64, at_flags: u64) -> i64 {
+        if at_flags & flags::AT_EMPTY_PATH != 0 && self.is_empty_path(path_addr) {
+            return self.fstat(dirfd, buf);
+        }
         let last = if at_flags & flags::AT_SYMLINK_NOFOLLOW != 0 {
             Last::NoFollow
         } else {
@@ -604,6 +859,10 @@ fn write_dirent(out: &mut [u8], ino: u64, position: u64, name: &[u8], kind: Kind
         Kind::Folder => 4,
         Kind::Symlink => 10,
     };
+    write_dirent_kind(out, ino, position, name, d_type, len);
+}
+
+fn write_dirent_kind(out: &mut [u8], ino: u64, position: u64, name: &[u8], d_type: u8, len: usize) {
     put_u64(out, 0, ino);
     // d_off is the position of the record after this one.
     put_u64(out, 8, position + 1);

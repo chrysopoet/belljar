@@ -97,6 +97,7 @@ fn ret(s: &mut Sentry<'_, SliceMemory<'_>>, nr: u64, args: [u64; 6]) -> i64 {
     match s.syscall(nr, args) {
         Step::Return(v) => v,
         Step::Forward { nr, .. } => panic!("call {nr} was forwarded, not answered"),
+        Step::Spill { .. } => panic!("a sealed world asked for a spill"),
     }
 }
 

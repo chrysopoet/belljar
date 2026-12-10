@@ -62,6 +62,14 @@ pub const WRITE_RING: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_ri
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const RING_FORGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ring_forge.elf"));
 
+/// Writes a tree in the world's layer: a folder, files, a rename, a symlink, a removal and an image
+/// file changed; prints each check, and ends with the number that failed (ADR 0023).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const WRITE_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_tree.elf"));
+/// Writes `MIB` MiB to `big.bin`, then reads it back and checks it: `spill_big MIB` (ADR 0023).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const SPILL_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spill_big.elf"));
+
 /// Every program, by the name its source has.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PROGRAMS: &[(&str, &[u8])] = &[
@@ -80,6 +88,8 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("heap_loop", HEAP_LOOP),
     ("write_big", WRITE_BIG),
     ("write_small", WRITE_SMALL),
+    ("write_tree", WRITE_TREE),
+    ("spill_big", SPILL_BIG),
 ];
 
 use std::collections::VecDeque;
@@ -116,6 +126,8 @@ impl ScriptedPlatform {
             reads: ReadSummary::default(),
             elapsed_ticks: 1000,
             frequency_hz: 24_000_000,
+            spills: 0,
+            spilled_bytes: 0,
         })
     }
 }

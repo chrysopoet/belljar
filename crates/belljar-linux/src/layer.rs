@@ -1,0 +1,1146 @@
+//! The file calls of a world with a layer (ADR 0023): the program's writes go to a carboy layer
+//! in memory the host gives, through carboy's own `Layer`, so this crate holds none of carboy's
+//! formats. Every path is resolved through the layer, which shows the image beneath it, and
+//! symlinks are followed here, with absolute targets taken from the world's root.
+//!
+//! A write that would pass the layer's budget of pages in memory changes nothing and becomes
+//! [`Step::Spill`](crate::Step::Spill): the caller has the host write those pages to the layer's
+//! file, then makes the same call again.
+
+use carboy::layer::{Layer, LayerError, LayerView, Stat};
+use carboy::{Access, Kind};
+
+use crate::{
+    FDS, FIRST_FD, Memory, PATH_MAX, STAT_SIZE, Sentry, Slot, errno, flags, put_u32, put_u64,
+};
+
+/// The most bytes one `write` or `pwrite64` takes. A larger request writes this much and says so,
+/// as a short write; the program writes the rest with its next call. It keeps every write well
+/// inside the layer's budget of pages, so a spill always makes room for it.
+pub const MAX_WRITE: usize = 1 << 20;
+/// The permission bits a new file or folder does not get: the world's fixed umask.
+const UMASK: u32 = 0o022;
+/// Symlinks followed in one resolution before it gives `ELOOP`, as on Linux.
+const MAX_LINKS: u32 = 40;
+/// The longest name in a path, as on Linux.
+const NAME_MAX: usize = 255;
+/// A descriptor's path that is not in the pool: the image entry's, worked out when needed.
+pub(crate) const PATH_UNKNOWN: u16 = u16::MAX;
+
+/// The memory of a world's layer, which the host gives the sentry (ADR 0023).
+pub struct LayerZone<'a> {
+    /// The layer, as carboy lays it out: the host made it empty with carboy before the run.
+    pub mem: &'a mut [u8],
+    /// The data pages the layer keeps in memory before a write asks for a spill.
+    pub budget: u32,
+    /// The paths of open descriptors: `PATH_MAX` bytes for each of the `FDS` descriptors.
+    pub paths: &'a mut [u8],
+    /// The wall clock at the counter's `start`, in nanoseconds since the Unix epoch.
+    pub epoch_ns: i64,
+    /// The guest counter at `epoch_ns`.
+    pub start: u64,
+    /// The counter's frequency, in ticks per second.
+    pub frequency: u64,
+}
+
+impl<'a> LayerZone<'a> {
+    /// The bytes `paths` must hold: one path for each descriptor.
+    pub const PATHS_LEN: usize = FDS * PATH_MAX;
+}
+
+/// What a layer call ends with, before it becomes a [`Step`](crate::Step).
+pub(crate) enum Flow {
+    /// An error number, positive.
+    Err(i64),
+    /// The layer asks for these data pages to be spilled; nothing changed.
+    Spill { first: u32, count: u32 },
+}
+
+impl From<i64> for Flow {
+    fn from(e: i64) -> Flow {
+        Flow::Err(e)
+    }
+}
+
+impl From<LayerError> for Flow {
+    fn from(e: LayerError) -> Flow {
+        match e {
+            LayerError::NeedsSpill { first, count } => Flow::Spill { first, count },
+            other => Flow::Err(layer_errno(other)),
+        }
+    }
+}
+
+/// The error number a program sees for each refusal of the layer.
+pub fn layer_errno(e: LayerError) -> i64 {
+    match e {
+        LayerError::NotFound => errno::ENOENT,
+        LayerError::Exists => errno::EEXIST,
+        LayerError::NotAFolder => errno::ENOTDIR,
+        LayerError::IsAFolder => errno::EISDIR,
+        LayerError::NotAFile | LayerError::NotASymlink | LayerError::IntoItself => errno::EINVAL,
+        LayerError::BadName => errno::EINVAL,
+        LayerError::NotEmpty => errno::ENOTEMPTY,
+        LayerError::CrossDevice => errno::EXDEV,
+        LayerError::Full => errno::ENOSPC,
+        // A spill is not an error the program sees: `Flow` turns it into a step first.
+        LayerError::NeedsSpill { .. } => errno::EIO,
+        LayerError::NotALayer | LayerError::Damaged | LayerError::TooSmall => errno::EIO,
+    }
+}
+
+/// A path on the sentry's stack: relative to the world's root, normalised, with no leading `/`.
+/// The root is the empty path.
+pub(crate) struct PathBuf {
+    /// Only the first `n` bytes are written; the rest is never read, so it is not cleared.
+    b: core::mem::MaybeUninit<[u8; PATH_MAX]>,
+    n: usize,
+}
+
+impl PathBuf {
+    pub(crate) fn root() -> PathBuf {
+        PathBuf {
+            b: core::mem::MaybeUninit::uninit(),
+            n: 0,
+        }
+    }
+
+    fn bytes_mut(&mut self) -> &mut [u8] {
+        // SAFETY: the buffer is PATH_MAX bytes; only `[..n]` is read, and it was written first.
+        // `u8` has no invalid values, and nothing reads past `n`.
+        unsafe { core::slice::from_raw_parts_mut(self.b.as_mut_ptr().cast::<u8>(), PATH_MAX) }
+    }
+
+    /// A copy of `raw`, as given: not normalised.
+    pub(crate) fn raw_from(raw: &[u8]) -> Result<PathBuf, i64> {
+        PathBuf::raw(raw)
+    }
+
+    fn raw(raw: &[u8]) -> Result<PathBuf, i64> {
+        let mut p = PathBuf::root();
+        p.append(raw)?;
+        Ok(p)
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        // SAFETY: the first `n` bytes were written by `append`.
+        unsafe { core::slice::from_raw_parts(self.b.as_ptr().cast::<u8>(), self.n) }
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), i64> {
+        let end = self.n + bytes.len();
+        if end >= PATH_MAX {
+            return Err(errno::ENAMETOOLONG);
+        }
+        let n = self.n;
+        self.bytes_mut()[n..end].copy_from_slice(bytes);
+        self.n = end;
+        Ok(())
+    }
+
+    /// Adds a name at the end.
+    fn push(&mut self, name: &[u8]) -> Result<(), i64> {
+        if self.n > 0 {
+            self.append(b"/")?;
+        }
+        self.append(name)
+    }
+
+    /// Takes the last name off; the root stays the root.
+    fn pop(&mut self) {
+        self.n = self
+            .as_bytes()
+            .iter()
+            .rposition(|&c| c == b'/')
+            .unwrap_or(0);
+    }
+}
+
+/// What a resolution found.
+pub(crate) struct Found {
+    pub(crate) path: PathBuf,
+    /// What the path is, or `None` when only its last name is missing: its folder exists.
+    pub(crate) stat: Option<Stat>,
+    /// Whether the path the program gave ended with `/`.
+    pub(crate) trailing: bool,
+}
+
+fn kind_bits(kind: Kind) -> u32 {
+    match kind {
+        Kind::File => 0o100000,
+        Kind::Folder => 0o040000,
+        Kind::Symlink => 0o120000,
+    }
+}
+
+fn d_type(kind: Kind) -> u8 {
+    match kind {
+        Kind::File => 8,
+        Kind::Folder => 4,
+        Kind::Symlink => 10,
+    }
+}
+
+/// `openat`'s flags this module reads, beyond those in `flags`.
+mod open {
+    pub const EXCL: u64 = 0o200;
+    pub const NOFOLLOW: u64 = 0o400000;
+}
+
+/// `AT_REMOVEDIR` for `unlinkat`.
+const AT_REMOVEDIR: u64 = 0x200;
+/// `RENAME_NOREPLACE` for `renameat2`.
+const RENAME_NOREPLACE: u64 = 1;
+/// `utimensat`'s special nanosecond values.
+const UTIME_NOW: i64 = (1 << 30) - 1;
+const UTIME_OMIT: i64 = (1 << 30) - 2;
+
+impl<'a, M: Memory> Sentry<'a, M> {
+    /// Gives the sentry a layer for the program's writes (ADR 0023). Without one, the world is
+    /// read-only and every write is `EROFS`.
+    pub fn with_layer(mut self, zone: LayerZone<'a>) -> Sentry<'a, M> {
+        self.layer = Some(zone);
+        self
+    }
+
+    /// Runs `f` on the layer's memory and the image, as the host does to spill (ADR 0023). Gives
+    /// `None` for a world without a layer. For fakes and tests: a platform's host reaches the
+    /// layer's memory through its own mapping.
+    pub fn with_layer_memory<R>(
+        &mut self,
+        f: impl FnOnce(&mut [u8], &carboy::Image<'a>) -> R,
+    ) -> Option<R> {
+        let zone = self.layer.as_mut()?;
+        Some(f(zone.mem, &self.image))
+    }
+
+    /// Whether the world writes a layer.
+    pub fn has_layer(&self) -> bool {
+        self.layer.is_some()
+    }
+
+    /// The world's wall clock now, in nanoseconds since the Unix epoch.
+    pub(crate) fn clock_ns(&self) -> i64 {
+        let Some(zone) = self.layer.as_ref() else {
+            return 0;
+        };
+        let ticks = self.now.saturating_sub(zone.start) as u128;
+        let ns = ticks * 1_000_000_000 / u128::from(zone.frequency.max(1));
+        zone.epoch_ns
+            .saturating_add(ns.min(i64::MAX as u128) as i64)
+    }
+
+    fn view(&self) -> Result<LayerView<'_, '_, 'a>, i64> {
+        let zone = self.layer.as_ref().ok_or(errno::EROFS)?;
+        LayerView::open(zone.mem, &self.image).map_err(|_| errno::EIO)
+    }
+
+    /// Runs `f` on the layer, as carboy's `Layer` over the zone's memory, and counts a change.
+    fn change<R>(
+        &mut self,
+        f: impl FnOnce(&mut Layer<'_, '_, 'a>) -> Result<R, LayerError>,
+    ) -> Result<R, Flow> {
+        let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
+        let mut layer =
+            Layer::reopen(zone.mem, &self.image, zone.budget).map_err(|_| Flow::Err(errno::EIO))?;
+        let r = f(&mut layer)?;
+        self.changes += 1;
+        Ok(r)
+    }
+
+    /// The path of the program's NUL-terminated string at `addr`, copied to the stack.
+    fn raw_path(&self, addr: u64) -> Result<PathBuf, i64> {
+        let path = self.path(addr)?;
+        PathBuf::raw(path)
+    }
+
+    /// The path an open descriptor names, from the pool, or from the image for one opened while
+    /// the layer had no change.
+    fn slot_path(&self, fd: usize, len: u16) -> Result<PathBuf, i64> {
+        if len == PATH_UNKNOWN {
+            let Some(Some(Slot::Node { number, .. })) = self.fds.get(fd) else {
+                return Err(errno::EBADF);
+            };
+            return image_path(&self.image, *number);
+        }
+        let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
+        let at = fd * PATH_MAX;
+        PathBuf::raw(&zone.paths[at..at + len as usize])
+    }
+
+    /// The folder `dirfd` names, as a path: the root for `AT_FDCWD`.
+    fn base_path(&self, dirfd: u64) -> Result<PathBuf, i64> {
+        if dirfd == flags::AT_FDCWD {
+            return Ok(PathBuf::root());
+        }
+        match self.slot(dirfd)? {
+            Slot::Node {
+                path, folder: true, ..
+            } => self.slot_path(dirfd as usize, path),
+            Slot::Node { .. } => Err(errno::ENOTDIR),
+            _ => Err(errno::EBADF),
+        }
+    }
+
+    /// Records `stat` in the read set when it names an entry of the image.
+    fn record(&self, access: Access, stat: &Stat) {
+        if stat.number < self.image.number_space() {
+            self.reads.record(access, stat.number);
+        }
+    }
+
+    /// Resolves `raw` from the folder `base` through the layer: `.`, `..` and symlinks are
+    /// followed, a symlink in the last name only when `follow` says so.
+    pub(crate) fn resolve_in_layer(
+        &self,
+        base: &PathBuf,
+        raw: &PathBuf,
+        follow: bool,
+    ) -> Result<Found, i64> {
+        let view = self.view()?;
+        resolve_path(
+            &view,
+            base,
+            raw,
+            follow,
+            &|st| self.record(Access::Stat, st),
+            &|p| self.reads.record_miss(&[p]),
+        )
+    }
+
+    /// Resolves the program's path at `addr` from `dirfd`.
+    fn lookup_in_layer(&self, dirfd: u64, addr: u64, follow: bool) -> Result<Found, i64> {
+        let raw = self.raw_path(addr)?;
+        if raw.as_bytes().is_empty() {
+            return Err(errno::ENOENT);
+        }
+        let base = self.base_path(dirfd)?;
+        self.resolve_in_layer(&base, &raw, follow)
+    }
+
+    /// `openat` to read while the layer has no change: the sealed world's lookup, by number, so a
+    /// read-only start costs what a sealed one does. The path is worked out only if a change
+    /// comes later and the descriptor needs it.
+    pub(crate) fn l_open_image(&mut self, dirfd: u64, addr: u64, oflags: u64) -> i64 {
+        let result = (|| -> Result<(usize, Slot<'a>), i64> {
+            let path = self.path(addr)?;
+            let from = self.base(dirfd)?;
+            let last = if oflags & open::NOFOLLOW != 0 {
+                carboy::Last::NoFollow
+            } else {
+                carboy::Last::Follow
+            };
+            let entry = self.lookup(from, path, last)?;
+            self.reads.record(Access::Open, entry.number());
+            let folder = match entry.kind() {
+                Kind::Folder => true,
+                Kind::Symlink => return Err(errno::ELOOP),
+                Kind::File if oflags & flags::DIRECTORY != 0 => return Err(errno::ENOTDIR),
+                Kind::File => false,
+            };
+            let image_data = if folder {
+                None
+            } else {
+                Some(self.image.content(&entry).map_err(|_| errno::EIO)?)
+            };
+            let fd = self.fds[FIRST_FD..]
+                .iter()
+                .position(|s| s.is_none())
+                .ok_or(errno::EMFILE)?
+                + FIRST_FD;
+            Ok((
+                fd,
+                Slot::Node {
+                    path: PATH_UNKNOWN,
+                    number: entry.number(),
+                    folder,
+                    read: true,
+                    write: false,
+                    append: false,
+                    offset: 0,
+                    image_data,
+                },
+            ))
+        })();
+        match result {
+            Ok((fd, slot)) => {
+                self.fds[fd] = Some(slot);
+                fd as i64
+            }
+            Err(e) => -e,
+        }
+    }
+
+    /// `getdents64` while the layer has no change: the image's listing, by number.
+    pub(crate) fn l_getdents_image(&mut self, fd: u64, buf: u64, count: u64) -> i64 {
+        let (number, position) = match self.slot(fd) {
+            Ok(Slot::Node {
+                folder: true,
+                number,
+                offset,
+                ..
+            }) => (number, offset),
+            Ok(_) => return -errno::ENOTDIR,
+            Err(e) => return -e,
+        };
+        let (answer, position) = self.list_image(number, position, buf, count);
+        if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+            *offset = position;
+        }
+        answer
+    }
+
+    pub(crate) fn l_openat(
+        &mut self,
+        dirfd: u64,
+        addr: u64,
+        oflags: u64,
+        mode: u64,
+    ) -> Result<i64, Flow> {
+        let (read, write) = match oflags & flags::ACCMODE {
+            0 => (true, false),
+            1 => (false, true),
+            2 => (true, true),
+            _ => return Err(Flow::Err(errno::EINVAL)),
+        };
+        let found = self.lookup_in_layer(dirfd, addr, oflags & open::NOFOLLOW == 0)?;
+        let fd = self.fds[FIRST_FD..]
+            .iter()
+            .position(|s| s.is_none())
+            .ok_or(errno::EMFILE)?
+            + FIRST_FD;
+        let now = self.clock_ns();
+        let stat = match found.stat {
+            Some(st) => {
+                if oflags & flags::CREAT != 0 && oflags & open::EXCL != 0 {
+                    return Err(Flow::Err(errno::EEXIST));
+                }
+                match st.kind {
+                    Kind::Symlink => return Err(Flow::Err(errno::ELOOP)),
+                    Kind::Folder if write => return Err(Flow::Err(errno::EISDIR)),
+                    Kind::File if oflags & flags::DIRECTORY != 0 => {
+                        return Err(Flow::Err(errno::ENOTDIR));
+                    }
+                    _ => {}
+                }
+                if write && st.kind == Kind::File && oflags & flags::TRUNC != 0 && st.size != 0 {
+                    let p = found.path.as_bytes();
+                    self.change(|l| l.truncate(p, 0, now))?;
+                    self.view()?.stat(p).map_err(layer_errno)?
+                } else {
+                    st
+                }
+            }
+            None => {
+                if oflags & flags::CREAT == 0 {
+                    return Err(Flow::Err(errno::ENOENT));
+                }
+                if found.trailing || oflags & flags::DIRECTORY != 0 {
+                    return Err(Flow::Err(errno::EISDIR));
+                }
+                let p = found.path.as_bytes();
+                let perm = (mode as u32) & 0o7777 & !UMASK;
+                self.change(|l| l.create_file(p, perm, now))?;
+                self.view()?.stat(p).map_err(layer_errno)?
+            }
+        };
+        self.record(Access::Open, &stat);
+        // The image's bytes, for reads while the layer is still empty.
+        let image_data = if self.changes == 0 && stat.kind == Kind::File {
+            self.image
+                .entry(stat.number)
+                .ok()
+                .and_then(|e| self.image.content(&e).ok())
+        } else {
+            None
+        };
+        let p = found.path.as_bytes();
+        let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
+        zone.paths[fd * PATH_MAX..fd * PATH_MAX + p.len()].copy_from_slice(p);
+        self.fds[fd] = Some(Slot::Node {
+            path: p.len() as u16,
+            number: stat.number,
+            folder: stat.kind == Kind::Folder,
+            read,
+            write,
+            append: oflags & flags::APPEND != 0,
+            offset: 0,
+            image_data,
+        });
+        Ok(fd as i64)
+    }
+
+    fn node(&self, fd: u64) -> Result<(PathBuf, Slot<'a>), i64> {
+        let slot = self.slot(fd)?;
+        match slot {
+            Slot::Node { path, .. } => Ok((self.slot_path(fd as usize, path)?, slot)),
+            _ => Err(errno::EBADF),
+        }
+    }
+
+    /// Reads `count` bytes at `offset` of the file `fd` names into `buf`; gives the bytes read.
+    fn read_node(&mut self, fd: u64, buf: u64, count: u64, at: Option<u64>) -> Result<i64, i64> {
+        let slot = self.slot(fd)?;
+        let Slot::Node {
+            folder,
+            read,
+            offset,
+            image_data,
+            ..
+        } = slot
+        else {
+            return Err(errno::EBADF);
+        };
+        if folder {
+            return Err(errno::EISDIR);
+        }
+        if !read {
+            return Err(errno::EBADF);
+        }
+        let from = at.unwrap_or(offset);
+        let n = match image_data.filter(|_| self.changes == 0) {
+            Some(data) => {
+                let start = usize::try_from(from).unwrap_or(usize::MAX).min(data.len());
+                let n = (data.len() - start).min(usize::try_from(count).unwrap_or(usize::MAX));
+                let out = self.mem.bytes_mut(buf, n).ok_or(errno::EFAULT)?;
+                out.copy_from_slice(&data[start..start + n]);
+                n
+            }
+            None => {
+                let path = self.node(fd)?.0;
+                let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
+                let view = LayerView::open(zone.mem, &self.image).map_err(|_| errno::EIO)?;
+                let st = view.stat(path.as_bytes()).map_err(layer_errno)?;
+                let n = st.size.saturating_sub(from).min(count) as usize;
+                let out = self.mem.bytes_mut(buf, n).ok_or(errno::EFAULT)?;
+                let n = view
+                    .read_at(path.as_bytes(), from, out)
+                    .map_err(layer_errno)?;
+                if st.number < self.image.number_space() {
+                    self.reads.record(Access::Read, st.number);
+                }
+                n
+            }
+        };
+        if at.is_none() {
+            if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+                *offset = from + n as u64;
+            }
+        }
+        if let (true, Some(Slot::Node { number, .. })) =
+            (image_data.is_some(), self.fds[fd as usize])
+        {
+            self.reads.record(Access::Read, number);
+        }
+        Ok(n as i64)
+    }
+
+    pub(crate) fn l_read(&mut self, fd: u64, buf: u64, count: u64) -> i64 {
+        self.read_node(fd, buf, count, None).unwrap_or_else(|e| -e)
+    }
+
+    pub(crate) fn l_pread(&mut self, fd: u64, buf: u64, count: u64, at: u64) -> i64 {
+        if (at as i64) < 0 {
+            return -errno::EINVAL;
+        }
+        self.read_node(fd, buf, count, Some(at))
+            .unwrap_or_else(|e| -e)
+    }
+
+    /// Writes up to `count` bytes from `buf` to the file `fd` names, at `at` or its offset.
+    pub(crate) fn write_node(
+        &mut self,
+        fd: u64,
+        buf: u64,
+        count: u64,
+        at: Option<u64>,
+    ) -> Result<i64, Flow> {
+        let (path, slot) = self.node(fd)?;
+        let Slot::Node {
+            folder,
+            write,
+            append,
+            offset,
+            ..
+        } = slot
+        else {
+            return Err(Flow::Err(errno::EBADF));
+        };
+        if folder {
+            return Err(Flow::Err(errno::EISDIR));
+        }
+        if !write {
+            return Err(Flow::Err(errno::EBADF));
+        }
+        let n = usize::try_from(count).unwrap_or(usize::MAX).min(MAX_WRITE);
+        let from = match at {
+            Some(at) => at,
+            None if append => {
+                self.view()?
+                    .stat(path.as_bytes())
+                    .map_err(layer_errno)?
+                    .size
+            }
+            None => offset,
+        };
+        if n == 0 {
+            return Ok(0);
+        }
+        let now = self.clock_ns();
+        let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
+        let data = self.mem.bytes(buf, n).ok_or(Flow::Err(errno::EFAULT))?;
+        let mut layer =
+            Layer::reopen(zone.mem, &self.image, zone.budget).map_err(|_| Flow::Err(errno::EIO))?;
+        layer.write(path.as_bytes(), from, data, now)?;
+        self.changes += 1;
+        if at.is_none() {
+            if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+                *offset = from + n as u64;
+            }
+        }
+        Ok(n as i64)
+    }
+
+    pub(crate) fn l_lseek(&mut self, fd: u64, off: i64, whence: u64) -> i64 {
+        let (path, slot) = match self.node(fd) {
+            Ok(x) => x,
+            Err(e) => return -e,
+        };
+        let Slot::Node { folder, offset, .. } = slot else {
+            return -errno::EBADF;
+        };
+        let base = match whence {
+            flags::SEEK_SET => 0i64,
+            flags::SEEK_CUR => offset as i64,
+            flags::SEEK_END => match self
+                .view()
+                .and_then(|v| v.stat(path.as_bytes()).map_err(layer_errno))
+            {
+                Ok(st) => st.size as i64,
+                Err(e) => return -e,
+            },
+            _ => return -errno::EINVAL,
+        };
+        if folder && !(whence == flags::SEEK_SET && off == 0) {
+            return -errno::EINVAL;
+        }
+        match base.checked_add(off) {
+            Some(next) if next >= 0 => {
+                if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+                    *offset = next as u64;
+                }
+                next
+            }
+            _ => -errno::EINVAL,
+        }
+    }
+
+    pub(crate) fn l_getdents(&mut self, fd: u64, buf: u64, count: u64) -> i64 {
+        let (path, slot) = match self.node(fd) {
+            Ok(x) => x,
+            Err(e) => return -e,
+        };
+        let Slot::Node {
+            folder: true,
+            offset: position,
+            ..
+        } = slot
+        else {
+            return -errno::ENOTDIR;
+        };
+        let Some(zone) = self.layer.as_ref() else {
+            return -errno::EBADF;
+        };
+        let Ok(view) = LayerView::open(zone.mem, &self.image) else {
+            return -errno::EIO;
+        };
+        let here = match view.stat(path.as_bytes()) {
+            Ok(st) => st,
+            Err(e) => return -layer_errno(e),
+        };
+        let mut parent_path = PathBuf::raw(path.as_bytes()).unwrap_or_else(|_| PathBuf::root());
+        parent_path.pop();
+        let parent = view
+            .stat(parent_path.as_bytes())
+            .map(|s| s.number)
+            .unwrap_or(here.number);
+        let count = count as usize;
+        let Some(out) = self.mem.bytes_mut(buf, count) else {
+            return -errno::EFAULT;
+        };
+        let mut written = 0usize;
+        let mut pos = position;
+        let mut full = false;
+        let mut emit = |name: &[u8], ino: u64, kind: Kind, at: u64| -> bool {
+            if full || at < pos {
+                return !full;
+            }
+            let len = crate::dirent_len(name.len());
+            if written + len > count {
+                full = true;
+                return false;
+            }
+            crate::write_dirent_kind(
+                &mut out[written..written + len],
+                ino,
+                at,
+                name,
+                d_type(kind),
+                len,
+            );
+            written += len;
+            pos = at + 1;
+            true
+        };
+        let more = emit(b".", u64::from(here.number), Kind::Folder, 0)
+            && emit(b"..", u64::from(parent), Kind::Folder, 1);
+        let mut i = 2u64;
+        let mut listed = Ok(());
+        if more {
+            listed = view.list(path.as_bytes(), &mut |name, st| {
+                emit(name, u64::from(st.number), st.kind, i);
+                i += 1;
+            });
+        }
+        if let Err(e) = listed {
+            return -layer_errno(e);
+        }
+        if full && written == 0 {
+            return -errno::EINVAL;
+        }
+        if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+            *offset = pos;
+        }
+        written as i64
+    }
+
+    /// Writes `struct stat` for a layer's `stat` at `buf`.
+    pub(crate) fn write_layer_stat(&mut self, st: &Stat, buf: u64) -> i64 {
+        let Some(out) = self.mem.bytes_mut(buf, STAT_SIZE) else {
+            return -errno::EFAULT;
+        };
+        out.fill(0);
+        put_u64(out, 0, 1);
+        put_u64(out, 8, u64::from(st.number));
+        put_u32(out, 16, kind_bits(st.kind) | (st.mode & 0o7777));
+        put_u32(out, 20, 1);
+        put_u64(out, 48, st.size);
+        put_u32(out, 56, 4096);
+        put_u64(out, 64, st.size.div_ceil(512));
+        let (secs, nanos) = (
+            st.modified.div_euclid(1_000_000_000),
+            st.modified.rem_euclid(1_000_000_000),
+        );
+        for at in [72, 88, 104] {
+            put_u64(out, at, secs as u64);
+            put_u64(out, at + 8, nanos as u64);
+        }
+        0
+    }
+
+    pub(crate) fn l_fstat(&mut self, fd: u64, buf: u64) -> i64 {
+        let st = match self
+            .node(fd)
+            .and_then(|(p, _)| self.view()?.stat(p.as_bytes()).map_err(layer_errno))
+        {
+            Ok(st) => st,
+            Err(e) => return -e,
+        };
+        self.write_layer_stat(&st, buf)
+    }
+
+    pub(crate) fn l_newfstatat(&mut self, dirfd: u64, addr: u64, buf: u64, at_flags: u64) -> i64 {
+        let follow = at_flags & flags::AT_SYMLINK_NOFOLLOW == 0;
+        match self.lookup_in_layer(dirfd, addr, follow) {
+            Ok(Found { stat: Some(st), .. }) => self.write_layer_stat(&st, buf),
+            Ok(Found { stat: None, .. }) => -errno::ENOENT,
+            Err(e) => -e,
+        }
+    }
+
+    pub(crate) fn l_mkdirat(&mut self, dirfd: u64, addr: u64, mode: u64) -> Result<i64, Flow> {
+        let found = self.lookup_in_layer(dirfd, addr, false)?;
+        if found.stat.is_some() {
+            return Err(Flow::Err(errno::EEXIST));
+        }
+        let now = self.clock_ns();
+        let p = found.path.as_bytes();
+        self.change(|l| l.mkdir(p, (mode as u32) & 0o7777 & !UMASK, now))?;
+        Ok(0)
+    }
+
+    pub(crate) fn l_unlinkat(&mut self, dirfd: u64, addr: u64, at_flags: u64) -> Result<i64, Flow> {
+        let found = self.lookup_in_layer(dirfd, addr, false)?;
+        let st = found.stat.ok_or(Flow::Err(errno::ENOENT))?;
+        let folder = st.kind == Kind::Folder;
+        if at_flags & AT_REMOVEDIR != 0 {
+            if !folder {
+                return Err(Flow::Err(errno::ENOTDIR));
+            }
+            if found.path.as_bytes().is_empty() {
+                return Err(Flow::Err(errno::EBUSY));
+            }
+        } else if folder {
+            return Err(Flow::Err(errno::EISDIR));
+        }
+        let p = found.path.as_bytes();
+        self.change(|l| l.remove(p))?;
+        Ok(0)
+    }
+
+    pub(crate) fn l_renameat2(
+        &mut self,
+        olddir: u64,
+        old: u64,
+        newdir: u64,
+        new: u64,
+        rflags: u64,
+    ) -> Result<i64, Flow> {
+        if rflags & !RENAME_NOREPLACE != 0 {
+            return Err(Flow::Err(errno::EINVAL));
+        }
+        let from = self.lookup_in_layer(olddir, old, false)?;
+        let to = self.lookup_in_layer(newdir, new, false)?;
+        let src = from.stat.ok_or(Flow::Err(errno::ENOENT))?;
+        if let Some(dst) = to.stat {
+            if rflags & RENAME_NOREPLACE != 0 {
+                return Err(Flow::Err(errno::EEXIST));
+            }
+            match (src.kind == Kind::Folder, dst.kind == Kind::Folder) {
+                (false, true) => return Err(Flow::Err(errno::EISDIR)),
+                (true, false) => return Err(Flow::Err(errno::ENOTDIR)),
+                _ => {}
+            }
+        }
+        let (f, t) = (from.path.as_bytes(), to.path.as_bytes());
+        self.change(|l| l.rename(f, t))?;
+        Ok(0)
+    }
+
+    pub(crate) fn l_symlinkat(&mut self, target: u64, newdir: u64, link: u64) -> Result<i64, Flow> {
+        let t = self.raw_path(target)?;
+        if t.as_bytes().is_empty() {
+            return Err(Flow::Err(errno::ENOENT));
+        }
+        let found = self.lookup_in_layer(newdir, link, false)?;
+        if found.stat.is_some() {
+            return Err(Flow::Err(errno::EEXIST));
+        }
+        let now = self.clock_ns();
+        let p = found.path.as_bytes();
+        self.change(|l| l.symlink(p, t.as_bytes(), now))?;
+        Ok(0)
+    }
+
+    pub(crate) fn l_readlinkat(&mut self, dirfd: u64, addr: u64, buf: u64, size: u64) -> i64 {
+        if (size as i64) <= 0 {
+            return -errno::EINVAL;
+        }
+        let found = match self.lookup_in_layer(dirfd, addr, false) {
+            Ok(f) => f,
+            Err(e) => return -e,
+        };
+        match found.stat {
+            Some(st) if st.kind == Kind::Symlink => {}
+            Some(_) => return -errno::EINVAL,
+            None => return -errno::ENOENT,
+        }
+        let Some(zone) = self.layer.as_ref() else {
+            return -errno::EIO;
+        };
+        let Ok(view) = LayerView::open(zone.mem, &self.image) else {
+            return -errno::EIO;
+        };
+        let target = match view.read_link(found.path.as_bytes()) {
+            Ok(t) => t,
+            Err(e) => return -layer_errno(e),
+        };
+        let n = target.len().min(size as usize);
+        let Some(out) = self.mem.bytes_mut(buf, n) else {
+            return -errno::EFAULT;
+        };
+        out.copy_from_slice(&target[..n]);
+        n as i64
+    }
+
+    pub(crate) fn l_ftruncate(&mut self, fd: u64, len: u64) -> Result<i64, Flow> {
+        if (len as i64) < 0 {
+            return Err(Flow::Err(errno::EINVAL));
+        }
+        let (path, slot) = self.node(fd)?;
+        match slot {
+            Slot::Node { folder: true, .. } => return Err(Flow::Err(errno::EISDIR)),
+            Slot::Node { write: false, .. } => return Err(Flow::Err(errno::EINVAL)),
+            _ => {}
+        }
+        let now = self.clock_ns();
+        let p = path.as_bytes();
+        self.change(|l| l.truncate(p, len, now))?;
+        Ok(0)
+    }
+
+    pub(crate) fn l_fchmod(&mut self, fd: u64, mode: u64) -> Result<i64, Flow> {
+        let (path, _) = self.node(fd)?;
+        let now = self.clock_ns();
+        let p = path.as_bytes();
+        self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        Ok(0)
+    }
+
+    pub(crate) fn l_fchmodat(&mut self, dirfd: u64, addr: u64, mode: u64) -> Result<i64, Flow> {
+        let found = self.lookup_in_layer(dirfd, addr, true)?;
+        if found.stat.is_none() {
+            return Err(Flow::Err(errno::ENOENT));
+        }
+        let now = self.clock_ns();
+        let p = found.path.as_bytes();
+        self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        Ok(0)
+    }
+
+    /// `utimensat`: sets the modification time, the one time the layer keeps. A null path sets it
+    /// on the descriptor itself, as `futimens` does.
+    pub(crate) fn l_utimensat(
+        &mut self,
+        dirfd: u64,
+        addr: u64,
+        times: u64,
+        at_flags: u64,
+    ) -> Result<i64, Flow> {
+        let path = if addr == 0 {
+            self.node(dirfd)?.0
+        } else {
+            let found =
+                self.lookup_in_layer(dirfd, addr, at_flags & flags::AT_SYMLINK_NOFOLLOW == 0)?;
+            if found.stat.is_none() {
+                return Err(Flow::Err(errno::ENOENT));
+            }
+            found.path
+        };
+        let now = self.clock_ns();
+        let time = if times == 0 {
+            now
+        } else {
+            // times[1], the modification time: tv_sec at 16, tv_nsec at 24.
+            let t = self.mem.bytes(times, 32).ok_or(Flow::Err(errno::EFAULT))?;
+            let secs = i64::from_le_bytes(t[16..24].try_into().unwrap_or([0; 8]));
+            let nanos = i64::from_le_bytes(t[24..32].try_into().unwrap_or([0; 8]));
+            match nanos {
+                UTIME_OMIT => return Ok(0),
+                UTIME_NOW => now,
+                0..=999_999_999 => secs.saturating_mul(1_000_000_000).saturating_add(nanos),
+                _ => return Err(Flow::Err(errno::EINVAL)),
+            }
+        };
+        let p = path.as_bytes();
+        self.change(|l| l.set_time(p, time))?;
+        Ok(0)
+    }
+}
+
+/// A tree a path is resolved in: a layer over its image, or the image alone.
+pub(crate) trait Tree {
+    /// What `path` is.
+    fn stat(&self, path: &[u8]) -> Result<Stat, LayerError>;
+    /// The target of the symlink at `path`.
+    fn read_link(&self, path: &[u8]) -> Result<&[u8], LayerError>;
+}
+
+impl Tree for LayerView<'_, '_, '_> {
+    fn stat(&self, path: &[u8]) -> Result<Stat, LayerError> {
+        LayerView::stat(self, path)
+    }
+    fn read_link(&self, path: &[u8]) -> Result<&[u8], LayerError> {
+        LayerView::read_link(self, path)
+    }
+}
+
+/// The image alone, as a tree: a sealed world's paths.
+pub(crate) struct ImageTree<'i, 'a>(pub(crate) &'i carboy::Image<'a>);
+
+impl ImageTree<'_, '_> {
+    fn entry(&self, path: &[u8]) -> Result<carboy::Entry<'_>, LayerError> {
+        let found = if path.is_empty() {
+            self.0.root().map(Some)
+        } else {
+            self.0.find(path)
+        };
+        found
+            .map_err(|_| LayerError::Damaged)?
+            .ok_or(LayerError::NotFound)
+    }
+}
+
+impl Tree for ImageTree<'_, '_> {
+    fn stat(&self, path: &[u8]) -> Result<Stat, LayerError> {
+        let e = self.entry(path)?;
+        Ok(Stat {
+            kind: e.kind(),
+            mode: e.mode(),
+            size: if e.kind() == Kind::Folder {
+                0
+            } else {
+                e.size()
+            },
+            number: e.number(),
+            modified: carboy::layer::time_of(&e),
+        })
+    }
+    fn read_link(&self, path: &[u8]) -> Result<&[u8], LayerError> {
+        let e = self.entry(path)?;
+        if e.kind() != Kind::Symlink {
+            return Err(LayerError::NotASymlink);
+        }
+        self.0.link_target(&e).map_err(|_| LayerError::Damaged)
+    }
+}
+
+/// Resolves `raw` from the folder `base` in `tree`: `.` and `..` are taken by name, `..` at the
+/// root stays at the root, and a symlink is followed, its absolute target from the world's root,
+/// at most `MAX_LINKS` times. A symlink in the last name is followed only when `follow` says so,
+/// or when the path ends with `/`. Each entry found is passed to `stat`, each path not found to
+/// `miss`.
+pub(crate) fn resolve_path(
+    tree: &dyn Tree,
+    base: &PathBuf,
+    raw: &PathBuf,
+    follow: bool,
+    stat: &dyn Fn(&Stat),
+    miss: &dyn Fn(&[u8]),
+) -> Result<Found, i64> {
+    let mut out = if raw.as_bytes().first() == Some(&b'/') {
+        PathBuf::root()
+    } else {
+        PathBuf::raw(base.as_bytes())?
+    };
+    let mut rest = PathBuf::raw(raw.as_bytes())?;
+    let mut pos = 0usize;
+    let mut links = 0u32;
+    loop {
+        let r = rest.as_bytes();
+        while pos < r.len() && r[pos] == b'/' {
+            pos += 1;
+        }
+        if pos == r.len() {
+            // Nothing more: the path named a folder, with `/` at its end, or was `/` itself.
+            let st = tree.stat(out.as_bytes()).map_err(layer_errno)?;
+            if st.kind != Kind::Folder {
+                return Err(errno::ENOTDIR);
+            }
+            stat(&st);
+            return Ok(Found {
+                path: out,
+                stat: Some(st),
+                trailing: true,
+            });
+        }
+        let end = r[pos..]
+            .iter()
+            .position(|&c| c == b'/')
+            .map_or(r.len(), |i| pos + i);
+        let last = r[end..].iter().all(|&c| c == b'/');
+        let trailing = last && end < r.len();
+        let start = pos;
+        pos = end;
+        let comp = &r[start..end];
+        if comp == b"." || comp == b".." {
+            if comp == b".." {
+                out.pop();
+            }
+            if last {
+                let st = tree.stat(out.as_bytes()).map_err(layer_errno)?;
+                stat(&st);
+                return Ok(Found {
+                    path: out,
+                    stat: Some(st),
+                    trailing,
+                });
+            }
+            continue;
+        }
+        if comp.len() > NAME_MAX {
+            return Err(errno::ENAMETOOLONG);
+        }
+        out.push(comp)?;
+        let st = match tree.stat(out.as_bytes()) {
+            Ok(st) => st,
+            Err(LayerError::NotFound) => {
+                miss(out.as_bytes());
+                if last {
+                    return Ok(Found {
+                        path: out,
+                        stat: None,
+                        trailing,
+                    });
+                }
+                return Err(errno::ENOENT);
+            }
+            Err(LayerError::BadName) => return Err(errno::EINVAL),
+            Err(e) => return Err(layer_errno(e)),
+        };
+        if st.kind == Kind::Symlink && (!last || follow || trailing) {
+            links += 1;
+            if links > MAX_LINKS {
+                return Err(errno::ELOOP);
+            }
+            let target = tree.read_link(out.as_bytes()).map_err(layer_errno)?;
+            if target.is_empty() {
+                return Err(errno::ENOENT);
+            }
+            out.pop();
+            if target[0] == b'/' {
+                // The world's root is the image's: an absolute target starts there.
+                out = PathBuf::root();
+            }
+            // What follows the link, from its `/`: nothing when the link was the last name, so a
+            // file target stays a file.
+            let mut next = PathBuf::raw(target)?;
+            next.append(&rest.as_bytes()[pos..])?;
+            rest = next;
+            pos = 0;
+            continue;
+        }
+        if !last && st.kind != Kind::Folder {
+            return Err(errno::ENOTDIR);
+        }
+        if last {
+            if trailing && st.kind != Kind::Folder {
+                return Err(errno::ENOTDIR);
+            }
+            stat(&st);
+            return Ok(Found {
+                path: out,
+                stat: Some(st),
+                trailing,
+            });
+        }
+    }
+}
+
+/// The path of the image's entry `number`, from the root: its names up the folders.
+pub(crate) fn image_path(
+    image: &carboy::Image<'_>,
+    number: carboy::Number,
+) -> Result<PathBuf, i64> {
+    let root = image.root().map_err(|_| errno::EIO)?.number();
+    let mut names: [(usize, usize); 64] = [(0, 0); 64];
+    let mut scratch = PathBuf::root();
+    let mut depth = 0usize;
+    let mut e = image.entry(number).map_err(|_| errno::EIO)?;
+    while e.number() != root {
+        if depth == names.len() {
+            return Err(errno::ENAMETOOLONG);
+        }
+        let at = scratch.n;
+        scratch.append(e.name())?;
+        names[depth] = (at, scratch.n);
+        depth += 1;
+        e = image.parent(&e).map_err(|_| errno::EIO)?;
+    }
+    let mut out = PathBuf::root();
+    for &(a, b) in names[..depth].iter().rev() {
+        let name = &scratch.as_bytes()[a..b];
+        out.push(name)?;
+    }
+    Ok(out)
+}
