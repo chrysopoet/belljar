@@ -19,7 +19,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, Heap, LayerZone, Memory, NewThread, Pool, Release, Sentry, Step};
+use belljar_linux::{errno, nr, Clock, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -329,6 +329,12 @@ impl Memory for GuestMemory {
 
     fn release_due(&mut self, now: u64) -> Option<Release> {
         pool().release_due(now)
+    }
+
+    fn measure_ram(&self) -> Option<Ram> {
+        let pool = pool();
+        let total = pool.blocks() as u64 * BLOCK;
+        Some(Ram { total, free: total - pool.count_used() as u64 * BLOCK })
     }
 }
 

@@ -15,6 +15,11 @@ pub const FILES_LIMIT: u64 = crate::FDS as u64;
 const RLIMIT_STACK: u64 = 3;
 const RLIMIT_NOFILE: u64 = 7;
 const RLIM_INFINITY: u64 = u64::MAX;
+/// `struct sysinfo` on a 64-bit system: the time, the loads, six memory counts, the processes,
+/// two high-memory counts and the unit.
+const SYSINFO_SIZE: usize = 112;
+/// The size of a signal set, which every signal call names: 64 signals.
+const SIGSET_SIZE: u64 = 8;
 const TCGETS: u64 = 0x5401;
 const TIOCGWINSZ: u64 = 0x5413;
 /// `ENOTTY`: the descriptor is not a terminal. A world's output is captured, never a terminal.
@@ -95,13 +100,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 TCGETS | TIOCGWINSZ => -ENOTTY,
                 _ => -ENOTTY,
             },
-            nr::RT_SIGACTION | nr::RT_SIGPROCMASK | nr::SIGALTSTACK => self.signal_setup(a),
+            nr::RT_SIGACTION | nr::RT_SIGPROCMASK | nr::SIGALTSTACK => self.signal_setup(nr, a),
             nr::SCHED_GETAFFINITY => self.affinity(a[1], a[2]),
             nr::PRCTL => self.prctl(a[0], a[1], a[2]),
             nr::CLOCK_GETTIME => self.clock_gettime(a[0], a[1]),
             nr::CLOCK_GETRES => self.clock_getres(a[0], a[1]),
             nr::GETTIMEOFDAY => self.gettimeofday(a[0], a[1]),
             nr::GETCWD => self.getcwd(a[0], a[1]),
+            nr::SYSINFO => self.sysinfo(a[0]),
             _ => return None,
         })
     }
@@ -248,27 +254,52 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// `rt_sigaction`, `rt_sigprocmask` and `sigaltstack`: accepted, and the old value read back is
     /// the default (no handler, an empty mask, no alternate stack), because no signal reaches a
-    /// world yet.
-    fn signal_setup(&mut self, a: [u64; 6]) -> i64 {
-        let (old, len) = match a {
+    /// world yet. Each call writes only its own old value, chosen by its number: a mask is 8 bytes,
+    /// and the bytes after it are the program's.
+    fn signal_setup(&mut self, nr: u64, a: [u64; 6]) -> i64 {
+        let (old, len) = match nr {
             // rt_sigaction(sig, act, oact, sigsetsize): `struct sigaction` is 32 bytes on aarch64.
-            [_, _, oact, _, _, _] if oact != 0 && a[3] == 8 => (oact, 32),
-            // rt_sigprocmask(how, set, oset, sigsetsize).
-            [how, _, oset, 8, _, _] if how <= 2 && oset != 0 => (oset, 8),
+            nr::RT_SIGACTION if a[3] != SIGSET_SIZE => return -errno::EINVAL,
+            nr::RT_SIGACTION => (a[2], 32),
+            // rt_sigprocmask(how, set, oset, sigsetsize): `how` counts only with a new mask.
+            nr::RT_SIGPROCMASK if a[3] != SIGSET_SIZE || (a[1] != 0 && a[0] > 2) => {
+                return -errno::EINVAL;
+            }
+            nr::RT_SIGPROCMASK => (a[2], SIGSET_SIZE as usize),
             // sigaltstack(ss, old_ss): `stack_t` is 24 bytes, its flags SS_DISABLE.
-            [_, old_ss, ..] if old_ss != 0 && a[2] == 0 && a[3] == 0 => (old_ss, 24),
-            _ => (0, 0),
+            _ => (a[1], 24),
         };
         if old != 0 {
             let Some(out) = self.mem.bytes_mut(old, len) else {
                 return -errno::EFAULT;
             };
             out.fill(0);
-            if len == 24 {
+            if nr == nr::SIGALTSTACK {
                 // SS_DISABLE, at the flags' offset.
                 out[8] = 2;
             }
         }
+        0
+    }
+
+    /// `sysinfo`: the time since the world's start, the memory the world may use and how much is
+    /// free, and its threads. There is no swap and no load, and the unit is a byte.
+    fn sysinfo(&mut self, at: u64) -> i64 {
+        let ram = self
+            .mem
+            .measure_ram()
+            .unwrap_or(crate::Ram { total: 0, free: 0 });
+        let uptime = self.clock_of(CLOCK_MONOTONIC).unwrap_or(0) / 1_000_000_000;
+        let procs = self.threads() as u16;
+        let Some(out) = self.mem.bytes_mut(at, SYSINFO_SIZE) else {
+            return -errno::EFAULT;
+        };
+        out.fill(0);
+        put_u64(out, 0, uptime as u64);
+        put_u64(out, 32, ram.total);
+        put_u64(out, 40, ram.free);
+        out[80..82].copy_from_slice(&procs.to_le_bytes());
+        out[104..108].copy_from_slice(&1u32.to_le_bytes());
         0
     }
 
