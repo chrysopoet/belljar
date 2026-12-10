@@ -187,7 +187,39 @@ pub struct HvfPlatform {
     sctlr: u64,
     /// The free memory a world keeps mapped, in bytes (see [`WARM_RESERVE`]).
     warm_reserve: u64,
+    /// The images this platform has checked, by identity (ADR 0012, decision 1). A world whose
+    /// image is listed here maps it without checking it again.
+    checked: Vec<ImageKey>,
 }
+
+/// What identifies an image file for a check that passed: its device, inode, size, and its
+/// modification and change times. Images are renamed into place and never written in place, so a
+/// new image has a new inode; a write or a `chmod` changes a change time the kernel sets itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ImageKey {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl ImageKey {
+    fn of(meta: &std::fs::Metadata) -> ImageKey {
+        use std::os::unix::fs::MetadataExt;
+        ImageKey {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
+/// The most images a platform keeps checked. A platform given more starts again from none, so
+/// its memory is bounded however many images it sees.
+const CHECKED_LIMIT: usize = 16;
 
 impl HvfPlatform {
     /// Creates the process's VM and its vCPU. Fails if another platform already holds the VM.
@@ -211,6 +243,7 @@ impl HvfPlatform {
                 exit,
                 sctlr,
                 warm_reserve: WARM_RESERVE,
+                checked: Vec::new(),
             })
         }
     }
@@ -235,21 +268,37 @@ impl Platform for HvfPlatform {
         let file = File::open(image_path).map_err(|_| Error::ImageUnreadable {
             path: image_path.to_path_buf(),
         })?;
-        let len = file
-            .metadata()
-            .map_err(|_| Error::ImageUnreadable {
-                path: image_path.to_path_buf(),
-            })?
-            .len();
+        let meta = file.metadata().map_err(|_| Error::ImageUnreadable {
+            path: image_path.to_path_buf(),
+        })?;
+        let len = meta.len();
         if len > layout::IMAGE_MAX {
             return Err(Error::ImageTooLarge { len });
         }
-        // The host verifies the whole image before anything is mapped: a damaged image is refused.
-        if let Err(e) = MappedImage::open(image_path) {
-            return Err(Error::ImageDamaged {
+        // The host verifies the whole image once, before the first world maps it: a damaged image
+        // is refused. A later world maps the same unchanged file without the check (ADR 0012).
+        let key = ImageKey::of(&meta);
+        if !self.checked.contains(&key) {
+            if let Err(e) = MappedImage::open(image_path) {
+                return Err(Error::ImageDamaged {
+                    path: image_path.to_path_buf(),
+                    reason: e.to_string(),
+                });
+            }
+            // The check read the path, and the mapping uses the open file: they must be one file.
+            let checked = std::fs::metadata(image_path).map_err(|_| Error::ImageUnreadable {
                 path: image_path.to_path_buf(),
-                reason: e.to_string(),
-            });
+            })?;
+            if ImageKey::of(&checked) != key {
+                return Err(Error::ImageDamaged {
+                    path: image_path.to_path_buf(),
+                    reason: "the image was replaced while it was being checked".into(),
+                });
+            }
+            if self.checked.len() == CHECKED_LIMIT {
+                self.checked.clear();
+            }
+            self.checked.push(key);
         }
         let program = elf::parse(&world.program, PROGRAM)?;
 
