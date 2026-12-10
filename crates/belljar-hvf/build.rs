@@ -25,6 +25,8 @@ fn main() {
         sentry.join(".cargo"),
         manifest.join("../belljar-linux/src"),
         manifest.join("../belljar-linux/Cargo.toml"),
+        manifest.join("../belljar-ring/src"),
+        manifest.join("../belljar-ring/Cargo.toml"),
         manifest.join("../../../../carboy/src/crates/carboy/src"),
         manifest.join("../../../../carboy/src/crates/carboy/Cargo.toml"),
     ] {

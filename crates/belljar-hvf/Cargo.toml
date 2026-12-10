@@ -14,6 +14,7 @@ belljar = { workspace = true }
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 carboy-fs = { workspace = true }
 belljar-linux = { workspace = true }
+belljar-ring = { path = "../belljar-ring" }
 
 [dev-dependencies]
 belljar-testkit = { workspace = true }

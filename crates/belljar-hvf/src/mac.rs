@@ -11,6 +11,7 @@ use belljar::{Error, Outcome, Platform, ReadSummary, World};
 use belljar_linux::nr;
 use carboy_fs::MappedImage;
 
+use crate::batch::{Span, TouchedBatch};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, HOST_PAGE, IMAGE_BASE, PROGRAM, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE,
@@ -93,11 +94,25 @@ fn touched_pages(at: usize, len: usize, region_len: usize) -> Option<(usize, usi
 /// Remaps the host pages a boundary call just read onto themselves, so the host's second charge
 /// for them is removed (ADR 0019). Runs on the host thread that served the call, before the next
 /// call is answered.
-fn remap_touched(region: &Mapping, at: usize, len: usize) -> Result<(), Error> {
-    let Some((start, end)) = touched_pages(at, len, region.len) else {
+/// Remaps the span of a batch, or what a batch holds at the end of a world, onto itself (ADR 0022).
+/// Called only where the guest is stopped: at an exit of the vCPU, or inside a ring answer before
+/// `done`, when the guest waits. The guest never runs while a remap is made.
+pub(crate) fn remap_span(base: *mut u8, region_len: usize, span: Span) -> Result<(), Error> {
+    remap_host_pages(base, region_len, span.start, span.len)
+}
+
+/// Remaps the host pages of `[at, at + len)` in the region at `base` onto themselves (ADR 0019).
+/// Used by the vCPU's writes and by the ring's answers alike.
+pub(crate) fn remap_host_pages(
+    base: *mut u8,
+    region_len: usize,
+    at: usize,
+    len: usize,
+) -> Result<(), Error> {
+    let Some((start, end)) = touched_pages(at, len, region_len) else {
         return Ok(());
     };
-    let mut address = region.ptr as u64 + start as u64;
+    let mut address = base as u64 + start as u64;
     let (mut cur, mut max) = (0i32, 0i32);
     // SAFETY: the range lies inside `region`, which this process maps. The remap replaces the range
     // with the same pages (no copy), so the contents are unchanged. The VM is not running.
@@ -109,7 +124,7 @@ fn remap_touched(region: &Mapping, at: usize, len: usize) -> Result<(), Error> {
             0,
             VM_FLAGS_FIXED_OVERWRITE,
             mach_task_self_,
-            region.ptr as u64 + start as u64,
+            base as u64 + start as u64,
             0,
             &mut cur,
             &mut max,
@@ -294,6 +309,10 @@ pub struct HvfPlatform {
     /// Whether a boundary call remaps the pages it read (ADR 0019). On by default; a measurement
     /// turns it off as its control.
     remap: bool,
+    /// The ring for the sentry's writes to descriptors 1 and 2 (ADR 0021). Off by default.
+    ring: bool,
+    /// What the last world's responder did, if the ring was on (ADR 0021).
+    last_ring: Option<crate::ring::Stats>,
     /// Called with the process's footprint at each step of a boundary write: `before-read`,
     /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
     probe: Option<fn(&'static str, u64)>,
@@ -362,6 +381,8 @@ impl HvfPlatform {
                 image: None,
                 region: None,
                 remap: true,
+                ring: false,
+                last_ring: None,
                 probe: None,
                 clearing: None,
             })
@@ -536,6 +557,10 @@ impl HvfPlatform {
                 .concat(),
         );
 
+        // The ring's flag (ADR 0021): 1 on, 0 off. The control block holds it at its own offset.
+        let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
+        region.bytes_mut()[flag..flag + 8].copy_from_slice(&u64::from(self.ring).to_le_bytes());
+
         // SAFETY: the VM maps the region and the image, both kept by this platform.
         let ended = self.step(program.entry, sp, region)?;
         let record = read_result(region.bytes())?;
@@ -695,6 +720,18 @@ impl HvfPlatform {
         self
     }
 
+    /// The same platform with the ring for the sentry's writes on or off (ADR 0021). On, a host
+    /// thread answers the writes while a burst lasts; off, every write is an ordinary call.
+    pub fn with_ring(mut self, on: bool) -> HvfPlatform {
+        self.ring = on;
+        self
+    }
+
+    /// What the last world's ring responder did, or `None` when the ring was off.
+    pub fn last_ring_stats(&self) -> Option<crate::ring::Stats> {
+        self.last_ring
+    }
+
     /// The same platform with a footprint probe, called at `before-read`, `read` and `remapped`
     /// around each boundary write (ADR 0019). For measurements and tests only.
     pub fn with_footprint_probe(mut self, probe: fn(&'static str, u64)) -> HvfPlatform {
@@ -726,8 +763,21 @@ impl HvfPlatform {
             hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, SENTRY_START))?;
             hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, 0x3c5))?;
 
-            let mut output = Vec::new();
+            // The world's output, shared with the ring's thread: a write by either goes here in order.
+            let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut responder = if self.ring {
+                Some(crate::ring::Responder::start(
+                    region.ptr,
+                    region.len,
+                    out.clone(),
+                    remap,
+                ))
+            } else {
+                None
+            };
             let mut exits = 0u64;
+            // The vCPU's own writes, remapped in batches (ADR 0022).
+            let mut batch = TouchedBatch::default();
             loop {
                 hv("hv_vcpu_run", hv_vcpu_run(vcpu))?;
                 exits += 1;
@@ -770,6 +820,11 @@ impl HvfPlatform {
                 ];
                 match call {
                     nr::WRITE => {
+                        // The sentry's ordinary write: the fallback, or a write the ring does not
+                        // carry. A burst that starts here wakes the ring's thread (ADR 0021).
+                        if let Some(r) = responder.as_mut() {
+                            r.fallback();
+                        }
                         // The sentry forwards only descriptors 1 and 2. The buffer is checked here
                         // too: it must lie in the program's memory.
                         let (buf, len) = (args[1], args[2]);
@@ -784,12 +839,16 @@ impl HvfPlatform {
                         if let Some(probe) = probe {
                             probe("before-read", crate::footprint::process_footprint());
                         }
-                        output.extend_from_slice(&region.bytes()[at..at + len as usize]);
+                        out.lock()
+                            .expect("the output lock")
+                            .extend_from_slice(&region.bytes()[at..at + len as usize]);
                         if let Some(probe) = probe {
                             probe("read", crate::footprint::process_footprint());
                         }
                         if remap {
-                            remap_touched(region, at, len as usize)?;
+                            if let Some(span) = batch.touch(at, len as usize, region.len) {
+                                remap_span(region.ptr, region.len, span)?;
+                            }
                         }
                         if let Some(probe) = probe {
                             probe("remapped", crate::footprint::process_footprint());
@@ -797,6 +856,18 @@ impl HvfPlatform {
                         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
                     }
                     nr::EXIT_GROUP => {
+                        // Stop the ring's thread before the output is taken: it may still be
+                        // answering a request whose bytes are in `out`.
+                        self.last_ring = match responder.take() {
+                            Some(r) => Some(r.finish()?),
+                            None => None,
+                        };
+                        if remap {
+                            if let Some(span) = batch.take() {
+                                remap_span(region.ptr, region.len, span)?;
+                            }
+                        }
+                        let output = std::mem::take(&mut *out.lock().expect("the output lock"));
                         return Ok(Ended {
                             status: args[0] as i32,
                             output,

@@ -10,10 +10,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "belljar-ring"
+version = "0.0.0"
+
+[[package]]
 name = "belljar-sentry"
 version = "0.0.0"
 dependencies = [
  "belljar-linux",
+ "belljar-ring",
  "carboy",
 ]
 
