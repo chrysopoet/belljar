@@ -141,6 +141,60 @@ impl Heap {
         Some(self)
     }
 
+    /// The memory a program's segments may take: from the floor to the break's limit (ADR 0032).
+    pub fn program_range(&self) -> (u64, u64) {
+        (self.floor, self.brk_limit)
+    }
+
+    /// The top of the stack.
+    pub fn stack_end(&self) -> u64 {
+        self.stack.end
+    }
+
+    /// The free 2 MiB block between the mappings' window and the stack, which neither the program
+    /// nor any mapping uses, if there is one: `execve` stages its arguments there (ADR 0032).
+    pub fn gap(&self) -> Option<u64> {
+        let start = self.hi.div_ceil(BLOCK) * BLOCK;
+        (self.hi != 0 && start.checked_add(BLOCK)? <= self.stack.start).then_some(start)
+    }
+
+    /// Gives up the whole address space, as `execve` does (ADR 0032): every 2 MiB block that held
+    /// a segment, the break, a mapping or the stack goes to `Memory::release`, each range rounded
+    /// out to whole blocks, so nothing of the program is left. Nothing is mapped afterwards.
+    pub fn release_all(&mut self, mem: &mut impl Memory) {
+        let out = |mem: &mut dyn FnMut(u64, u64), start: u64, end: u64| {
+            if start < end {
+                let first = start / BLOCK * BLOCK;
+                mem(first, end.div_ceil(BLOCK) * BLOCK - first);
+            }
+        };
+        let mut release = |addr, len| mem.release(addr, len);
+        out(&mut release, self.floor, self.brk_end());
+        for s in self.spans[..self.count].iter() {
+            out(&mut release, s.start, s.end);
+        }
+        out(&mut release, self.stack.start, self.stack.end);
+        self.brk = self.base;
+        self.count = 0;
+    }
+
+    /// The same address space, empty, with its break starting at `base` (ADR 0032): the window,
+    /// the stack and the floor are kept. `None` when `base` is not below the break's limit.
+    pub fn restart(&self, base: u64) -> Option<Heap> {
+        let shared = self.lo == self.base && self.hi == self.brk_limit;
+        let (lo, hi) = if shared {
+            (base, self.brk_limit)
+        } else {
+            (self.lo, self.hi)
+        };
+        let heap = Heap::split(base, self.brk_limit, lo, hi)?.with_floor(self.floor)?;
+        if self.stack.end > self.stack.start {
+            heap.with_stack(self.stack.start, self.stack.end)
+        } else {
+            Some(heap)
+        }
+    }
+
     fn in_loaded(&self, addr: u64, len: u64) -> bool {
         addr >= self.floor && addr.checked_add(len).is_some_and(|e| e <= self.base)
     }

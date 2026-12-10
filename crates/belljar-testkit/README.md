@@ -13,6 +13,8 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `cat`, `exit_status`, `unknown_call`, `fault` | One file to standard output; status 42; a call nothing answers; a write to the sentry's memory |
   | `bench_calls` | 100,000 calls of each kind the sentry answers on `ws-100000`, as one JSON object of ticks |
   | `threads` | Raw `clone` with glibc's flags, joined through the cleared ID word and the futex (ADR 0030); its first argument is the case: `sum`, `pingpong`, `create`, `calls`, `many`, `group`, `busy`, `fault`, `last`, `sleep` (listed in `programs/threads.c`) |
+  | `exec` | `exec PATH ARG0…` replaces itself with `PATH` with `FROM=exec` in the environment; `exec chain N` replaces itself with itself N times; a refusal prints `execve refused: N` and exits 4 (ADR 0032) |
+  | `args` | Its own `_start` checks that every register is clear, then prints `registers: clear` or `not clear`, its arguments and its environment (ADR 0032) |
   | `simd_kept` | Fills `v0` to `v31`, makes calls, and checks each register is kept |
   | `heap`, `heap_release`, `heap_loop` | The memory calls (ADR 0010): 20 checks of `brk`, `mmap`, `munmap`, `mprotect` and `madvise` with the zeroing rule, a block given back and mapped again reads as zero, and a loop of allocating and freeing 56 MiB, for the gates of [ADR 0011](../../docs/adr/0011-runtime-guest-memory-as-built.md) |
 

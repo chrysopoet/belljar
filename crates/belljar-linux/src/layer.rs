@@ -286,7 +286,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Records `stat` in the read set when it names an entry of the image.
-    fn record(&self, access: Access, stat: &Stat) {
+    pub(crate) fn record(&self, access: Access, stat: &Stat) {
         if stat.number < self.image.number_space() {
             self.reads.record(access, stat.number);
         }
@@ -302,6 +302,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
         out: &mut PathBuf,
     ) -> Result<Found, i64> {
         let raw = self.path(addr)?;
+        self.lookup_raw_in_layer(dirfd, raw, follow, out)
+    }
+
+    /// Resolves `raw` from `dirfd` through the layer, into `out`, as `lookup_in_layer` does for a
+    /// path in the program's memory.
+    pub(crate) fn lookup_raw_in_layer(
+        &self,
+        dirfd: u64,
+        raw: &[u8],
+        follow: bool,
+        out: &mut PathBuf,
+    ) -> Result<Found, i64> {
         if raw.is_empty() {
             return Err(errno::ENOENT);
         }

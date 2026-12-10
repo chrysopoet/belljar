@@ -125,6 +125,14 @@ impl Threads {
     fn current(&mut self) -> Option<&mut Thread> {
         self.slots[self.current].as_mut()
     }
+
+    /// The thread that called `execve` keeps its ID and forgets its ID word, which belonged to
+    /// the program it replaced (ADR 0032).
+    pub(crate) fn exec(&mut self) {
+        if let Some(t) = self.current() {
+            t.clear_tid = 0;
+        }
+    }
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {

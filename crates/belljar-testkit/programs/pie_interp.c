@@ -39,7 +39,11 @@ void interp_start(i64 *sp) {
     unsigned int first = phdr ? *(unsigned int *)phdr : 0;
     check("the headers are in memory", first == 6 || first == 1);
     check("16 random bytes are given", aux(v, AT_RANDOM) != 0);
-    check("the program's name is given", aux(v, AT_EXECFN) == (u64)((char **)(sp + 1))[0]);
+    /* AT_EXECFN is the file's name, a string of its own as on Linux: here the same as argv[0]. */
+    const char *execfn = (const char *)aux(v, AT_EXECFN), *arg0 = ((char **)(sp + 1))[0];
+    int same = execfn != 0;
+    for (int i = 0; same && (execfn[i] || arg0[i]); i++) same = execfn[i] == arg0[i];
+    check("the program's name is given", same);
     if (failed) xexit(10 + failed);
     /* Jump to the program with the stack it was given. */
     __asm__ volatile("mov sp, %0\n br %1" : : "r"(sp), "r"(entry) : "memory");

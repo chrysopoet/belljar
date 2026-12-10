@@ -42,6 +42,8 @@
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
 mod device;
+pub mod elf;
+mod exec;
 mod filemap;
 pub mod heap;
 pub mod layer;
@@ -49,6 +51,7 @@ pub mod pool;
 mod process;
 pub mod thread;
 pub use device::Device;
+pub use exec::ExecStart;
 pub use heap::Heap;
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
@@ -150,8 +153,22 @@ pub mod nr {
     pub const SCHED_GETAFFINITY: u64 = 123;
     /// `sigaltstack(ss, old_ss)`.
     pub const SIGALTSTACK: u64 = 132;
+    /// `setpgid(pid, pgid)`.
+    pub const SETPGID: u64 = 154;
+    /// `getpgid(pid)`.
+    pub const GETPGID: u64 = 155;
+    /// `getsid(pid)`.
+    pub const GETSID: u64 = 156;
+    /// `getresuid(ruid, euid, suid)`.
+    pub const GETRESUID: u64 = 148;
+    /// `getresgid(rgid, egid, sgid)`.
+    pub const GETRESGID: u64 = 150;
     /// `sysinfo(info)`.
     pub const SYSINFO: u64 = 179;
+    /// `execve(path, argv, envp)`.
+    pub const EXECVE: u64 = 221;
+    /// `execveat(dirfd, path, argv, envp, flags)`.
+    pub const EXECVEAT: u64 = 281;
     /// `rt_sigaction(sig, act, oact, sigsetsize)`.
     pub const RT_SIGACTION: u64 = 134;
     /// `rt_sigprocmask(how, set, oset, sigsetsize)`.
@@ -222,6 +239,10 @@ pub mod nr {
     pub const SOCKET: u64 = 198;
     /// `socketpair(domain, type, protocol, sv)`.
     pub const SOCKETPAIR: u64 = 199;
+    /// `getsockname(fd, addr, len)`.
+    pub const GETSOCKNAME: u64 = 204;
+    /// `getpeername(fd, addr, len)`.
+    pub const GETPEERNAME: u64 = 205;
     /// `fadvise64(fd, offset, len, advice)`.
     pub const FADVISE64: u64 = 223;
     /// `statx(dirfd, path, flags, mask, buf)`.
@@ -236,6 +257,10 @@ pub mod nr {
 pub mod errno {
     /// No such file or directory.
     pub const ENOENT: i64 = 2;
+    /// Argument list too long.
+    pub const E2BIG: i64 = 7;
+    /// Not a format the loader runs.
+    pub const ENOEXEC: i64 = 8;
     /// Input/output error: the image is damaged in a way a lookup found.
     pub const EIO: i64 = 5;
     /// Bad file descriptor.
@@ -276,6 +301,8 @@ pub mod errno {
     pub const ELOOP: i64 = 40;
     /// Function not implemented: a request the sentry does not carry out.
     pub const ENOSYS: i64 = 38;
+    /// Not a socket.
+    pub const ENOTSOCK: i64 = 88;
     /// Bad descriptor for the directory: the folder is not one the descriptor names.
     pub const EBADFD: i64 = 77;
     /// Try again: no thread slot is free, or a futex's word has already changed.
@@ -348,6 +375,12 @@ pub trait Memory {
     fn release(&mut self, addr: u64, len: u64) {
         let _ = self.zero(addr, len as usize);
     }
+    /// The sentry wrote code at `[addr, addr + len)` with data stores, such as an `execve`'s
+    /// segments (ADR 0032): the instruction cache must not run what was there before. The default,
+    /// for memory no processor runs, does nothing.
+    fn sync_code(&mut self, addr: u64, len: usize) {
+        let _ = (addr, len);
+    }
     /// The memory the program may use, and how much of it is free, in bytes, for `sysinfo`. The
     /// default knows none.
     fn measure_ram(&self) -> Option<Ram> {
@@ -403,6 +436,12 @@ pub enum Step {
     Sleep(u64),
     /// End this thread, which is not the last: the caller ends its vCPU (ADR 0030).
     ExitThread(ThreadExit),
+    /// `execve` replaced the program (ADR 0032): the caller asks the host for the 16 random bytes,
+    /// clears every register and resumes at the new entry.
+    Exec(ExecStart),
+    /// `execve` gave up the old program and could not load the new one: the caller ends the world,
+    /// as Linux kills the process (ADR 0032).
+    ExecFailed,
 }
 
 /// An open descriptor. Small and `Copy`, so opening and closing one moves a few words: a file
@@ -461,6 +500,8 @@ pub struct Sentry<'a, M: Memory> {
     threads: thread::Threads,
     /// The CPUs the program is told it may run on (ADR 0030).
     cpus: u32,
+    /// The descriptors marked close-on-exec, a bit each (ADR 0032).
+    cloexec: u64,
 }
 
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
@@ -492,6 +533,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             clock: Clock::default(),
             threads: thread::Threads::new(),
             cpus: 1,
+            cloexec: 0,
         }
     }
 
@@ -557,10 +599,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if let Some(value) = self.process_call(nr, args) {
             return Step::Return(value);
         }
+        match nr {
+            nr::EXECVE => return self.execve(flags::AT_FDCWD, args[0], args[1], args[2], 0),
+            nr::EXECVEAT => return self.execve(args[0], args[1], args[2], args[3], args[4]),
+            _ => {}
+        }
         let step = match self.device_call(nr, args) {
             Some(step) => step,
             None => self.syscall_on_slot(nr, args),
         };
+        // A new descriptor is close-on-exec when it was opened so (ADR 0032).
+        if let (nr::OPENAT, Step::Return(fd)) = (nr, step) {
+            self.mark_cloexec(fd, args[2] & exec::O_CLOEXEC != 0);
+        }
         self.check_forward(step)
     }
 
@@ -872,6 +923,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
+    /// Whether `fd` is an open descriptor of the program's own (3 and up).
+    pub(crate) fn is_open(&self, fd: u64) -> bool {
+        self.slot(fd).is_ok()
+    }
+
     fn slot(&self, fd: u64) -> Result<Slot<'a>, i64> {
         self.fds
             .get(fd as usize)
@@ -938,7 +994,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             },
         };
         match (cmd, slot) {
-            (F_GETFD | F_SETFD | F_SETFL, _) => 0,
+            // The close-on-exec mark is kept for every descriptor but the standard three (ADR 0032).
+            (F_GETFD, _) => i64::from(self.is_cloexec(fd)),
+            (F_SETFD, _) => {
+                self.mark_cloexec(fd as i64, fd >= FIRST_FD as u64 && arg & FD_CLOEXEC != 0);
+                0
+            }
+            (F_SETFL, _) => 0,
             (F_GETFL, None) => i64::from(fd != 0),
             (F_GETFL, Some(Slot::File { .. })) => 0,
             (F_GETFL, Some(Slot::Device(_))) => 2,
@@ -967,6 +1029,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 match self.fds.iter().skip(from).position(Option::is_none) {
                     Some(i) => {
                         self.fds[from + i] = Some(slot);
+                        self.mark_cloexec((from + i) as i64, cmd == F_DUPFD_CLOEXEC);
                         (from + i) as i64
                     }
                     None => -errno::EMFILE,
@@ -1338,6 +1401,8 @@ const F_SETLKW: u64 = 7;
 const F_OFD_SETLK: u64 = 37;
 const F_OFD_SETLKW: u64 = 38;
 const F_DUPFD_CLOEXEC: u64 = 1030;
+/// The close-on-exec bit of `F_GETFD` and `F_SETFD`.
+const FD_CLOEXEC: u64 = 1;
 const F_UNLCK: i16 = 2;
 
 /// `struct statfs` on aarch64: eleven 8-byte fields, then four spare.

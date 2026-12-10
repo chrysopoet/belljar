@@ -743,6 +743,47 @@ fn each_signal_call_writes_only_its_own_old_value() {
     );
 }
 
+/// bash asks for its real, effective and saved IDs at start: root, three times.
+#[test]
+fn getresuid_and_getresgid_say_root() {
+    let mut rig = Rig::new();
+    let ids = rig.put(&[0xAB; 16]);
+    let mut s = rig.sentry();
+    for call in [nr::GETRESUID, nr::GETRESGID] {
+        assert_eq!(ret(&mut s, call, [ids, ids + 4, ids + 8, 0, 0, 0]), 0);
+        assert_eq!(at(&s, ids, 16), [&[0u8; 12][..], &[0xAB; 4]].concat());
+        assert_eq!(
+            ret(&mut s, call, [ids, 8, ids + 8, 0, 0, 0]),
+            -errno::EFAULT
+        );
+    }
+}
+
+/// The world's process leads its group and its session, as a shell asks at start.
+#[test]
+fn the_process_leads_its_group_and_session() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    for call in [nr::GETPGID, nr::GETSID] {
+        assert_eq!(ret(&mut s, call, [0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(ret(&mut s, call, [1, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(ret(&mut s, call, [7, 0, 0, 0, 0, 0]), -errno::ESRCH);
+    }
+    assert_eq!(ret(&mut s, nr::SETPGID, [0, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::SETPGID, [0, 5, 0, 0, 0, 0]), -1, "EPERM");
+    assert_eq!(ret(&mut s, nr::SETPGID, [5, 0, 0, 0, 0, 0]), -errno::ESRCH);
+    // No descriptor is a socket.
+    assert_eq!(
+        ret(&mut s, nr::GETPEERNAME, [0, 0, 0, 0, 0, 0]),
+        -88,
+        "ENOTSOCK"
+    );
+    assert_eq!(
+        ret(&mut s, nr::GETSOCKNAME, [40, 0, 0, 0, 0, 0]),
+        -errno::EBADF
+    );
+}
+
 /// `sysinfo` reports the world's time, its memory and its threads; coreutils `sort` sizes its
 /// buffer from it.
 #[test]

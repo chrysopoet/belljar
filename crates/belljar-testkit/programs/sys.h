@@ -41,13 +41,16 @@ static __attribute__((unused)) void put_u64(u64 v) {
     put(buf + i);
 }
 
-/* The entry: the stack pointer holds argc, argv, NULL, envp, NULL, auxv. */
+/* The entry: the stack pointer holds argc, argv, NULL, envp, NULL, auxv. A program that defines
+   OWN_START has its own. */
+#ifndef OWN_START
 void c_main(i64 argc, char **argv);
 void c_start(i64 *sp) {
     c_main(sp[0], (char **)(sp + 1));
     xexit(0);
 }
 __asm__(".global _start\n_start:\n  mov x0, sp\n  bl c_start\n  brk #0\n");
+#endif
 
 /* Memory calls (ADR 0010), and the guest counter, which EL0 may read. */
 #define SYS_brk 214

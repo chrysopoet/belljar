@@ -224,29 +224,6 @@ const ID_AA64MMFR1_EL1: u16 = 0xc039;
 /// T0SZ 25 (39-bit), walks cached write-back, inner shareable, 4 KiB granule, no TTBR1 walks,
 /// 36-bit physical addresses.
 const TCR: u64 = 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (1 << 32);
-/// The sentry's EL1 stack is 64 KiB, below its top; the program's stack is at the region's end.
-const AT_NULL: u64 = 0;
-const AT_PHDR: u64 = 3;
-const AT_PHENT: u64 = 4;
-const AT_PHNUM: u64 = 5;
-const AT_PAGESZ: u64 = 6;
-const AT_BASE: u64 = 7;
-const AT_FLAGS: u64 = 8;
-const AT_ENTRY: u64 = 9;
-const AT_UID: u64 = 11;
-const AT_EUID: u64 = 12;
-const AT_GID: u64 = 13;
-const AT_EGID: u64 = 14;
-const AT_PLATFORM: u64 = 15;
-const AT_HWCAP: u64 = 16;
-const AT_CLKTCK: u64 = 17;
-const AT_SECURE: u64 = 23;
-const AT_RANDOM: u64 = 25;
-const AT_HWCAP2: u64 = 26;
-const AT_EXECFN: u64 = 31;
-/// The page the program is told of: Linux's 4 KiB, the sentry's own page (ADR 0027).
-const PAGE: u64 = 4096;
-
 /// Fills `buf` with random bytes from the system, with `getentropy`, 256 bytes a call: opening
 /// `/dev/urandom` cost about 34 us of a world's start (ADR 0029).
 fn getrandom(buf: &mut [u8]) -> Result<(), Error> {
@@ -634,7 +611,7 @@ impl Platform for HvfPlatform {
         }
         // The program is checked before the image is mapped: a file that is not one is refused
         // first. Its interpreter, if it names one, is read from the image (ADR 0027).
-        elf::read(&world.program, elf::From::Program)?;
+        elf::check(&world.program)?;
         self.keep_image(&file, key, len)?;
         let (program, interp) = {
             let kept = self.image.as_ref().ok_or(Error::Host {
@@ -1227,89 +1204,39 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
 }
 
 /// Writes the program's arguments and its initial stack at the top of its stack, the way Linux
-/// lays out `argc`, `argv`, `envp` and `auxv`. Gives the stack pointer. The stack's top block is
-/// backed here; the rest of the stack is backed when the program touches it (ADR 0029).
+/// lays out `argc`, `argv`, `envp` and `auxv` (`belljar_linux::elf::write_stack`, which the
+/// sentry's `execve` uses too). The environment is empty. Gives the stack pointer. The stack's
+/// top block is backed here; the rest is backed when the program touches it (ADR 0029).
 fn write_stack(
     tables: &mut Tables<'_>,
     pool: &mut [u8],
     args: &[Vec<u8>],
     aux: &elf::Aux,
 ) -> Result<u64, Error> {
-    let mut top = STACK_END - 64;
-    let floor = STACK_END - BLOCK;
-    let mut put = |tables: &mut Tables<'_>, top: &mut u64, bytes: &[u8]| -> Result<u64, Error> {
-        *top = top
-            .checked_sub(bytes.len() as u64)
-            .filter(|t| *t >= floor)
-            .ok_or(Error::SegmentOutside)?;
-        poke(tables, pool, *top, bytes)?;
-        Ok(*top)
-    };
+    let top = STACK_END - 64;
     // AT_RANDOM's 16 bytes, which the C library seeds its stack guard and pointer guard from.
     let mut random = [0u8; 16];
     getrandom(&mut random)?;
-    let random_at = put(tables, &mut top, &random)?;
-    let platform_at = put(tables, &mut top, b"aarch64\0")?;
-    let mut pointers = Vec::with_capacity(args.len());
-    for arg in args {
-        let mut bytes = arg.clone();
-        bytes.push(0);
-        pointers.push(put(tables, &mut top, &bytes)?);
+    let strings = || args.iter().map(Vec::as_slice);
+    let execfn = args.first().map_or(&b""[..], Vec::as_slice);
+    let len = belljar_linux::elf::stack_len(strings(), std::iter::empty(), execfn);
+    if len as u64 > BLOCK - 64 {
+        return Err(Error::SegmentOutside);
     }
-    // argc, argv[], NULL, envp[] (empty), NULL, then auxv, as Linux gives it (ADR 0027). The
-    // hardware capabilities are 0, so the C library takes its generic routines.
-    let mut words = vec![args.len() as u64];
-    let execfn = pointers.first().copied().unwrap_or(0);
-    words.extend(pointers);
-    words.extend([0, 0]);
-    words.extend([
-        AT_PHDR,
-        aux.phdr,
-        AT_PHENT,
-        56,
-        AT_PHNUM,
-        aux.phnum,
-        AT_PAGESZ,
-        PAGE,
-        AT_BASE,
-        aux.base,
-        AT_FLAGS,
-        0,
-        AT_ENTRY,
-        aux.entry,
-        AT_UID,
-        0,
-        AT_EUID,
-        0,
-        AT_GID,
-        0,
-        AT_EGID,
-        0,
-        AT_PLATFORM,
-        platform_at,
-        AT_HWCAP,
-        0,
-        AT_CLKTCK,
-        100,
-        AT_SECURE,
-        0,
-        AT_RANDOM,
-        random_at,
-        AT_HWCAP2,
-        0,
-        AT_EXECFN,
+    let mut out = vec![0u8; len];
+    let stack = belljar_linux::elf::write_stack(
+        &mut out,
+        top,
+        strings(),
+        std::iter::empty(),
         execfn,
-        AT_NULL,
-        0,
-    ]);
-    let sp = top
-        .checked_sub(words.len() as u64 * 8)
-        .map(|v| v & !15)
-        .filter(|v| *v >= floor)
-        .ok_or(Error::SegmentOutside)?;
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    poke(tables, pool, sp, &bytes)?;
-    Ok(sp)
+        aux,
+        random,
+    )
+    .map_err(|_| Error::SegmentOutside)?;
+    let floor = top - len as u64;
+    poke(tables, pool, stack.sp, &out[(stack.sp - floor) as usize..])?;
+    Ok(stack.sp)
 }
 
 impl HvfPlatform {
