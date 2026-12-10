@@ -87,6 +87,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             // A world reaches no socket: no network, no other process (deny by default).
             nr::SOCKET | nr::SOCKETPAIR => -errno::EACCES,
+            // No descriptor is a socket, as none can be made: bash asks of its input at start.
+            nr::GETSOCKNAME | nr::GETPEERNAME => match a[0] {
+                0..=2 => -errno::ENOTSOCK,
+                fd if self.is_open(fd) => -errno::ENOTSOCK,
+                _ => -errno::EBADF,
+            },
             nr::GETPID => PID,
             nr::GETPPID => 0,
             nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID => 0,
@@ -108,6 +114,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::GETTIMEOFDAY => self.gettimeofday(a[0], a[1]),
             nr::GETCWD => self.getcwd(a[0], a[1]),
             nr::SYSINFO => self.sysinfo(a[0]),
+            nr::GETRESUID | nr::GETRESGID => self.ids([a[0], a[1], a[2]]),
+            // The world's one process leads its group and its session (ADR 0032): only it may be
+            // named, by its ID or 0, and it may only stay where it is.
+            nr::GETPGID | nr::GETSID => match a[0] as i64 {
+                0 | PID => PID,
+                _ => -errno::ESRCH,
+            },
+            nr::SETPGID => match (a[0] as i64, a[1] as i64) {
+                (0 | PID, 0 | PID) => 0,
+                (0 | PID, _) => -EPERM,
+                _ => -errno::ESRCH,
+            },
             _ => return None,
         })
     }
@@ -277,6 +295,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if nr == nr::SIGALTSTACK {
                 // SS_DISABLE, at the flags' offset.
                 out[8] = 2;
+            }
+        }
+        0
+    }
+
+    /// `getresuid` and `getresgid`: the real, effective and saved IDs, each 0, as the world runs as
+    /// root (ADR 0027). Every pointer must be the program's.
+    fn ids(&mut self, at: [u64; 3]) -> i64 {
+        for p in at {
+            match self.mem.bytes_mut(p, 4) {
+                Some(out) => out.fill(0),
+                None => return -errno::EFAULT,
             }
         }
         0

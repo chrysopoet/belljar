@@ -83,6 +83,15 @@ pub const TOUCH_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch_big
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const THREADS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/threads.elf"));
 
+/// Replaces itself with the program its first argument names, or with itself N times (`exec
+/// chain N`), with the environment `FROM=exec` (ADR 0032).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const EXEC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exec.elf"));
+/// Prints whether it started with every register clear, then its arguments and environment, a
+/// line each (ADR 0032).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const ARGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/args.elf"));
+
 /// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
 /// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -114,6 +123,8 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("write_small", WRITE_SMALL),
     ("touch_big", TOUCH_BIG),
     ("threads", THREADS),
+    ("exec", EXEC),
+    ("args", ARGS),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),

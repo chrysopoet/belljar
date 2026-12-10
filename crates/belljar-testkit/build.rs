@@ -32,6 +32,8 @@ const PROGRAMS: &[&str] = &[
     "write_small",
     "touch_big",
     "threads",
+    "exec",
+    "args",
 ];
 
 /// The position-independent programs (ADR 0027): an interpreter, and a program that names it by

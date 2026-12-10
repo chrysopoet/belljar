@@ -8,7 +8,7 @@
 //
 // The frame is 32 slots of 8 bytes: x0 to x30 at 0 to 240, all of them, so a thread's `clone` can
 // copy the parent's registers for the host (ADR 0030). x19 to x28 are the callee's to keep, so
-// they are saved but not restored.
+// they are saved but not restored, except after an `execve`, which clears them (ADR 0032).
 
     .section .text.vectors, "ax"
     .global start
@@ -90,6 +90,8 @@ sync_lower:
     mov x0, sp
     bl sentry_svc               // 0: answered, the result is in the frame; 1: forward it
     cbz x0, 1f
+    cmp x0, #2                  // 2: a new program (ADR 0032), every register from the frame
+    b.eq 3f
     ldp x0, x1, [sp, #0]
     ldp x2, x3, [sp, #16]
     ldp x4, x5, [sp, #32]
@@ -111,6 +113,14 @@ sync_lower:
     ldp x0, x1, [sp, #0]
     add sp, sp, #256
     eret
+3:
+    ldr x19, [sp, #152]
+    ldp x20, x21, [sp, #160]
+    ldp x22, x23, [sp, #176]
+    ldp x24, x25, [sp, #192]
+    ldp x26, x27, [sp, #208]
+    ldr x28, [sp, #224]
+    b 1b
 fault:
     hvc #1                      // the host reads ESR_EL1, ELR_EL1 and FAR_EL1 and ends the run
 

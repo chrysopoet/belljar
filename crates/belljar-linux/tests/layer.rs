@@ -682,6 +682,9 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                 | Step::Wake(_)
                 | Step::Sleep(_)
                 | Step::ExitThread(_) => {}
+                // A random path that names a program replaces the one running (ADR 0032).
+                Step::Exec(_) => {}
+                Step::ExecFailed => panic!("seed {seed}: an execve failed past its checks"),
             }
         }
         eprintln!("seed {seed}: {answered} calls succeeded, {spills} spill requests");

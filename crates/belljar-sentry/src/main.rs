@@ -19,7 +19,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step};
+use belljar_linux::{errno, nr, Clock, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -331,6 +331,35 @@ impl Memory for GuestMemory {
         pool().release_due(now)
     }
 
+    /// Cleans the data cache to the point of unification over the range, then invalidates every
+    /// instruction cache, as `CTR_EL0` says each is needed (IDC, bit 28; DIC, bit 29). A block of
+    /// the pool used again may hold another program's code in the instruction cache (ADR 0032).
+    fn sync_code(&mut self, addr: u64, len: usize) {
+        if !in_program(addr, len as u64) {
+            return;
+        }
+        let ctr: u64;
+        // SAFETY: reading CTR_EL0 has no effect.
+        unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack)) };
+        if ctr & (1 << 28) == 0 {
+            let line = 4u64 << ((ctr >> 16) & 0xf);
+            let mut at = addr / line * line;
+            while at < addr + len as u64 {
+                // SAFETY: a cache clean of the program's memory, which the caller just wrote.
+                unsafe { asm!("dc cvau, {}", in(reg) at, options(nostack)) };
+                at += line;
+            }
+        }
+        // SAFETY: barriers and an invalidation of the instruction caches change no data.
+        unsafe {
+            asm!("dsb ish", options(nostack));
+            if ctr & (1 << 29) == 0 {
+                asm!("ic ialluis", "dsb ish", options(nostack));
+            }
+            asm!("isb", options(nostack));
+        }
+    }
+
     fn measure_ram(&self) -> Option<Ram> {
         let pool = pool();
         let total = pool.blocks() as u64 * BLOCK;
@@ -495,7 +524,8 @@ fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u6
 }
 
 /// Answers one system call. `frame` is the vectors' saved registers: x0 to x5 and x8 are the
-/// call, and the answer goes in x0. Gives 0 when answered here, 1 when the host must answer.
+/// call, and the answer goes in x0. Gives 0 when answered here, 1 when the host must answer, and
+/// 2 after an `execve`, when the vectors restore every register from the frame (ADR 0032).
 #[unsafe(no_mangle)]
 extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
     // SAFETY: the vectors pass the frame they saved on this thread's stack, 32 words long.
@@ -549,7 +579,12 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
                 unsafe { core::ptr::copy_nonoverlapping(f.as_ptr(), copy, FRAME_WORDS) };
                 step
             }
-            Step::Spill { .. } => fault(),
+            Step::Spill { .. } | Step::ExecFailed => fault(),
+            // A new program (ADR 0032): the world has one thread, so nothing else runs meanwhile.
+            Step::Exec(start) => {
+                exec_start(f, start);
+                return 2;
+            }
             Step::Forward { nr: call, args: fwd } => {
                 if call == nr::EXIT_GROUP {
                     // The last thread's `exit` ends the world as `exit_group` (ADR 0030): the
@@ -596,6 +631,56 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         _ => fault(),
     };
     0
+}
+
+/// Starts the program `execve` loaded (ADR 0032): its 16 random bytes from the host, then
+/// Linux's registers. Every general register is zero in the frame, and the caller's answer 2 has
+/// the vectors restore all 31 of them; the SIMD registers, `FPCR`, `FPSR` and `TPIDR_EL0` are
+/// zeroed here, and the program resumes at its entry with its stack.
+fn exec_start(f: &mut [u64], start: ExecStart) {
+    let answer: u64;
+    // SAFETY: the forwarded `getrandom`, which the host answers by writing the program's memory
+    // at `random_at`, the stack the sentry just wrote and backed.
+    unsafe {
+        asm!(
+            "hvc #0",
+            inout("x0") start.random_at => answer,
+            in("x1") 16u64,
+            in("x2") 0u64,
+            in("x8") nr::GETRANDOM,
+            options(nostack),
+        );
+    }
+    if answer != 16 {
+        fault();
+    }
+    f[..31].fill(0);
+    // SAFETY: the registers of the program this vCPU runs, which the `eret` that follows the
+    // call's return reads; nothing in the sentry uses them. EL0t, with interrupts masked, as the
+    // host starts a program. The SIMD registers are cleared through their encodings (`movi vN.2d,
+    // #0`), as the sentry is built without SIMD; CPACR_EL1 lets EL1 run them.
+    unsafe {
+        asm!(
+            "msr elr_el1, {entry}",
+            "msr sp_el0, {sp}",
+            "msr tpidr_el0, xzr",
+            "msr spsr_el1, {spsr}",
+            "msr s3_3_c4_c4_0, xzr", // FPCR
+            "msr s3_3_c4_c4_1, xzr", // FPSR
+            ".inst 0x6f00e400", ".inst 0x6f00e401", ".inst 0x6f00e402", ".inst 0x6f00e403",
+            ".inst 0x6f00e404", ".inst 0x6f00e405", ".inst 0x6f00e406", ".inst 0x6f00e407",
+            ".inst 0x6f00e408", ".inst 0x6f00e409", ".inst 0x6f00e40a", ".inst 0x6f00e40b",
+            ".inst 0x6f00e40c", ".inst 0x6f00e40d", ".inst 0x6f00e40e", ".inst 0x6f00e40f",
+            ".inst 0x6f00e410", ".inst 0x6f00e411", ".inst 0x6f00e412", ".inst 0x6f00e413",
+            ".inst 0x6f00e414", ".inst 0x6f00e415", ".inst 0x6f00e416", ".inst 0x6f00e417",
+            ".inst 0x6f00e418", ".inst 0x6f00e419", ".inst 0x6f00e41a", ".inst 0x6f00e41b",
+            ".inst 0x6f00e41c", ".inst 0x6f00e41d", ".inst 0x6f00e41e", ".inst 0x6f00e41f",
+            entry = in(reg) start.entry,
+            sp = in(reg) start.sp,
+            spsr = in(reg) 0x3c0u64,
+            options(nostack),
+        );
+    }
 }
 
 /// The base of the sentry's stack for the thread in `slot`, 1 and up: a 2 MiB block at

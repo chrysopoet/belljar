@@ -124,6 +124,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     .map_err(crate::layer::layer_errno)?;
             }
         }
+        // A loader runs the code it maps; protections are not enforced, so every copy is made
+        // safe to run, on pages that may have held other code (ADR 0032).
+        self.mem.sync_code(addr, len as usize);
         Ok(addr)
     }
 
