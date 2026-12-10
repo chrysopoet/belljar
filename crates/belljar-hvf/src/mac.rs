@@ -190,6 +190,14 @@ pub struct HvfPlatform {
     /// The images this platform has checked, by identity (ADR 0012, decision 1). A world whose
     /// image is listed here maps it without checking it again.
     checked: Vec<ImageKey>,
+    /// The image the VM maps now, kept while the next world uses the same one (ADR 0013, decision 4).
+    image: Option<KeptImage>,
+}
+
+/// An image mapped in the VM, with the identity it was checked under.
+struct KeptImage {
+    key: ImageKey,
+    mapping: Mapping,
 }
 
 /// What identifies an image file for a check that passed: its device, inode, size, and its
@@ -244,6 +252,7 @@ impl HvfPlatform {
                 sctlr,
                 warm_reserve: WARM_RESERVE,
                 checked: Vec::new(),
+                image: None,
             })
         }
     }
@@ -301,13 +310,59 @@ impl Platform for HvfPlatform {
             self.checked.push(key);
         }
         let program = elf::parse(&world.program, PROGRAM)?;
-
-        let image = Mapping::file(&file, round_up(len, HOST_PAGE) as usize)?;
+        self.keep_image(&file, key, len)?;
+        // A fresh region for each world: its memory is zero when the world starts, so no world
+        // reads what another wrote (ADR 0014, which amends ADR 0013's reset).
         let mut region = Mapping::anonymous(REGION_SIZE as usize)?;
+        // SAFETY: the region is unmapped from the VM below, before it is dropped, on every path.
+        unsafe {
+            hv(
+                "hv_vm_map",
+                hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
+            )?;
+        }
+        let outcome = self.run_world(&mut region, world, &program, len);
+        // SAFETY: the VM maps the region, and nothing runs now.
+        unsafe { hv_vm_unmap(REGION_BASE, region.len) };
+        outcome
+    }
+}
+
+impl HvfPlatform {
+    /// Maps `file` in the VM at the image's address, unless the kept image is this one (ADR 0013,
+    /// decision 4). A different image is unmapped first, and dropped with its mapping.
+    fn keep_image(&mut self, file: &File, key: ImageKey, len: u64) -> Result<(), Error> {
+        if self.image.as_ref().is_some_and(|kept| kept.key == key) {
+            return Ok(());
+        }
+        if let Some(old) = self.image.take() {
+            // SAFETY: the VM maps the old image at this address, and nothing runs now.
+            unsafe { hv_vm_unmap(IMAGE_BASE, old.mapping.len) };
+        }
+        let mapping = Mapping::file(file, round_up(len, HOST_PAGE) as usize)?;
+        // SAFETY: the mapping is kept in `self.image` for as long as the VM maps it.
+        unsafe {
+            hv(
+                "hv_vm_map",
+                hv_vm_map(mapping.ptr.cast(), IMAGE_BASE, mapping.len, HV_MEMORY_READ),
+            )?;
+        }
+        self.image = Some(KeptImage { key, mapping });
+        Ok(())
+    }
+
+    /// Loads the program into the region and runs it to its end.
+    fn run_world(
+        &mut self,
+        region: &mut Mapping,
+        world: &World,
+        program: &elf::Program,
+        len: u64,
+    ) -> Result<Outcome, Error> {
         let sp = load_region(
             region.bytes_mut(),
             &world.program,
-            &program,
+            program,
             &world.args,
             len,
         )?;
@@ -332,27 +387,8 @@ impl Platform for HvfPlatform {
                 .concat(),
         );
 
-        // SAFETY: both mappings are unmapped from the VM below, before they are dropped, on every
-        // path, so the VM never maps memory that is gone.
-        let ended = unsafe {
-            hv(
-                "hv_vm_map",
-                hv_vm_map(image.ptr.cast(), IMAGE_BASE, image.len, HV_MEMORY_READ),
-            )
-            .and_then(|()| {
-                hv(
-                    "hv_vm_map",
-                    hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
-                )
-            })
-            .and_then(|()| self.step(program.entry, sp, &region))
-        };
-        // SAFETY: the VM maps these two ranges, and nothing runs now.
-        unsafe {
-            hv_vm_unmap(REGION_BASE, region.len);
-            hv_vm_unmap(IMAGE_BASE, image.len);
-        }
-        let ended = ended?;
+        // SAFETY: the VM maps the region and the image, both kept by this platform.
+        let ended = self.step(program.entry, sp, region)?;
         let record = read_result(region.bytes())?;
         Ok(Outcome {
             status: ended.status,

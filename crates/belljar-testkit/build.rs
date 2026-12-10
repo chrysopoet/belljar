@@ -18,6 +18,7 @@ const PROGRAMS: &[&str] = &[
     "unknown_call",
     "fault",
     "bench_calls",
+    "residue",
     "simd_kept",
     "heap",
     "heap_release",
