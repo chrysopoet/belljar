@@ -57,6 +57,11 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::FSTAT,
             nr::NEWFSTATAT,
             nr::WRITE,
+            // File mappings take a descriptor and an offset from the program (ADR 0026).
+            nr::MMAP,
+            nr::MUNMAP,
+            nr::MPROTECT,
+            nr::MADVISE,
             999,
         ];
         for _ in 0..2_000 {

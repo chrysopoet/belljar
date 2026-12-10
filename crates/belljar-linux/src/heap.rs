@@ -37,13 +37,14 @@ pub mod prot {
 }
 /// `mmap` flags.
 pub mod map {
-    /// Shared with other processes: not supported.
+    /// Shared with other processes: refused for anonymous memory; a read-only file mapping may
+    /// be shared, as its pages never change (ADR 0026).
     pub const SHARED: u64 = 0x01;
-    /// A private copy: the only kind supported.
+    /// A private copy.
     pub const PRIVATE: u64 = 0x02;
-    /// At the address given: not supported.
+    /// At the address given: refused.
     pub const FIXED: u64 = 0x10;
-    /// Not backed by a file: the only kind supported.
+    /// Not backed by a file; without it, the mapping is of a file (ADR 0026).
     pub const ANONYMOUS: u64 = 0x20;
 }
 /// `madvise` advice, as Linux numbers it.

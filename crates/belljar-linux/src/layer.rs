@@ -478,7 +478,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The slot of `fd`, with the path it names into `out`.
-    fn node(&self, fd: u64, out: &mut PathBuf) -> Result<Slot<'a>, i64> {
+    pub(crate) fn node(&self, fd: u64, out: &mut PathBuf) -> Result<Slot<'a>, i64> {
         let slot = self.slot(fd)?;
         match slot {
             Slot::Node { path, .. } => {

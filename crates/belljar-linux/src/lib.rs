@@ -33,6 +33,7 @@
 
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
+mod filemap;
 pub mod heap;
 pub mod layer;
 pub use heap::{Heap, Release};
@@ -189,6 +190,16 @@ pub trait Memory {
         self.bytes_mut(addr, len)?.fill(0);
         Some(())
     }
+    /// The guest address of `bytes`, when they are bytes of the image: a mapping of an image
+    /// file points there (ADR 0026). The default knows no image, so every mapping is a copy.
+    fn image_address(&self, bytes: &[u8]) -> Option<u64> {
+        let _ = bytes;
+        None
+    }
+    /// The image's guest range, start and end, if the memory has one.
+    fn image_span(&self) -> Option<(u64, u64)> {
+        None
+    }
 }
 
 /// What the sentry does with one system call.
@@ -323,9 +334,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::GETDENTS64 => self.getdents(args[0], args[1], args[2]),
             nr::FSTAT => self.fstat(args[0], args[1]),
             nr::BRK => self.heap_brk(args[0]),
-            nr::MMAP => self.heap_mmap(args[1], args[2], args[3], args[4]),
+            nr::MMAP => self.heap_mmap(args[1], args[2], args[3], args[4], args[5]),
+            nr::MUNMAP if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
             nr::MUNMAP => self.heap.munmap(args[0], args[1], self.now),
+            nr::MPROTECT if self.in_image(args[0], args[1]) => match args[2] & heap::prot::WRITE {
+                0 => self.image_range_call(args[0]),
+                _ => -errno::ENOSYS,
+            },
             nr::MPROTECT => self.heap.mprotect(args[0], args[1], args[2]),
+            nr::MADVISE if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
             nr::MADVISE => self.heap_madvise(args[0], args[1], args[2]),
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
             nr::PREAD64 => self.pread(args[0], args[1], args[2], args[3]),
@@ -420,14 +437,26 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.heap.brk(&mut self.mem, addr, self.now) as i64
     }
 
-    fn heap_mmap(&mut self, len: u64, prot: u64, flags: u64, fd: u64) -> i64 {
-        // The descriptor of an anonymous mapping is -1; any other is a file, refused by `Heap`.
-        if fd as i64 != -1 && flags & heap::map::ANONYMOUS == 0 {
-            return -errno::ENODEV;
+    fn heap_mmap(&mut self, len: u64, prot: u64, flags: u64, fd: u64, offset: u64) -> i64 {
+        // A mapping that is not anonymous maps the file `fd` (ADR 0026).
+        if flags & heap::map::ANONYMOUS == 0 {
+            return self
+                .file_mmap(len, prot, flags, fd, offset)
+                .map_or_else(|e| -e, |addr| addr as i64);
         }
         match self.heap.mmap(&mut self.mem, len, prot, flags) {
             Ok(addr) => addr as i64,
             Err(e) => -e,
+        }
+    }
+
+    /// `munmap`, `mprotect` to read-only and `madvise` on the image's range: the image's pages do
+    /// not change, so there is nothing to do but check the address (ADR 0026).
+    fn image_range_call(&self, addr: u64) -> i64 {
+        if addr % heap::PAGE != 0 {
+            -errno::EINVAL
+        } else {
+            0
         }
     }
 
@@ -927,5 +956,14 @@ impl Memory for SliceMemory<'_> {
     fn bytes_mut(&mut self, addr: u64, len: usize) -> Option<&mut [u8]> {
         let at = addr.checked_sub(self.program_base)? as usize;
         self.program.get_mut(at..at.checked_add(len)?)
+    }
+
+    fn image_address(&self, bytes: &[u8]) -> Option<u64> {
+        let at = (bytes.as_ptr() as usize).checked_sub(self.image.as_ptr() as usize)?;
+        (at + bytes.len() <= self.image.len()).then_some(self.image_base + at as u64)
+    }
+
+    fn image_span(&self) -> Option<(u64, u64)> {
+        Some((self.image_base, self.image_base + self.image.len() as u64))
     }
 }

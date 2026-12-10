@@ -68,6 +68,16 @@ impl Memory for GuestMemory {
             None
         }
     }
+    fn image_address(&self, bytes: &[u8]) -> Option<u64> {
+        // The image is mapped where the sentry reads it, so its bytes' address is the guest's.
+        let addr = bytes.as_ptr() as u64;
+        Self::inside(addr, bytes.len(), (IMAGE_BASE, IMAGE_BASE + self.image_len)).then_some(addr)
+    }
+
+    fn image_span(&self) -> Option<(u64, u64)> {
+        Some((IMAGE_BASE, IMAGE_BASE + self.image_len))
+    }
+
     fn zero(&mut self, addr: u64, len: usize) -> Option<()> {
         if !Self::inside(addr, len, PROGRAM) {
             return None;
