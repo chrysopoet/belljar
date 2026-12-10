@@ -31,6 +31,19 @@ pub const BENCH_CALLS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bench_c
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const SIMD_KEPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/simd_kept.elf"));
 
+/// The memory calls of the sentry (ADR 0010): every check prints its name and whether it held, and
+/// the exit status is the number that failed.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const HEAP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap.elf"));
+
+/// A 16 MiB mapping freed and kept free for a while, then checked to read as zero.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const HEAP_RELEASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap_release.elf"));
+
+/// A loop of 60 MiB mappings, freed and touched, as many times as its argument.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const HEAP_LOOP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap_loop.elf"));
+
 /// Every program, by the name its source has.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PROGRAMS: &[(&str, &[u8])] = &[
@@ -41,6 +54,9 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("fault", FAULT),
     ("bench_calls", BENCH_CALLS),
     ("simd_kept", SIMD_KEPT),
+    ("heap", HEAP),
+    ("heap_release", HEAP_RELEASE),
+    ("heap_loop", HEAP_LOOP),
 ];
 
 use std::collections::VecDeque;

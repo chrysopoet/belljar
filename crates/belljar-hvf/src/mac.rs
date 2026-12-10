@@ -49,7 +49,18 @@ unsafe extern "C" {
     fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, off: i64)
     -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
+    fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
 }
+
+/// `MADV_FREE_REUSABLE`: the host's pages may be taken back, and the process's footprint no longer
+/// counts them (ADR 0004, decision 5).
+const MADV_FREE_REUSABLE: i32 = 7;
+/// The warm reserve of a world: free memory kept mapped up to this, given back above it (ADR 0004,
+/// decision 5, the owner's choice of 2026-12-10).
+pub const WARM_RESERVE: u64 = 64 << 20;
+/// The top of the program's memory kept for its stack, its arguments and its auxiliary vector.
+const STACK_RESERVE: u64 = 1 << 20;
+const BLOCK: u64 = 2 << 20;
 
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
@@ -174,6 +185,8 @@ pub struct HvfPlatform {
     exit: *const ExitInfo,
     /// SCTLR_EL1 for every world, chosen once from the features the vCPU reports.
     sctlr: u64,
+    /// The free memory a world keeps mapped, in bytes (see [`WARM_RESERVE`]).
+    warm_reserve: u64,
 }
 
 impl HvfPlatform {
@@ -193,7 +206,12 @@ impl HvfPlatform {
                 return Err(e);
             }
             let sctlr = layout::sctlr(get_sys(vcpu, ID_AA64MMFR1_EL1));
-            Ok(HvfPlatform { vcpu, exit, sctlr })
+            Ok(HvfPlatform {
+                vcpu,
+                exit,
+                sctlr,
+                warm_reserve: WARM_RESERVE,
+            })
         }
     }
 }
@@ -244,6 +262,26 @@ impl Platform for HvfPlatform {
             &world.args,
             len,
         )?;
+        // The heap: from the program's segments, on a 2 MiB boundary, to the stack's reserve (ADR 0010).
+        let loaded = program
+            .segments
+            .iter()
+            .map(|s| s.vaddr + s.memsz)
+            .max()
+            .unwrap_or(PROGRAM.0);
+        // A 2 MiB boundary, so the arena's blocks are the blocks the host can give back.
+        let heap_base = round_up(loaded, BLOCK);
+        // Both ends on a 2 MiB boundary: a partial block at either end is never given back.
+        let heap_limit = (PROGRAM.1 - STACK_RESERVE) / BLOCK * BLOCK;
+        if heap_base >= heap_limit {
+            return Err(Error::SegmentOutside);
+        }
+        let control = (CONTROL - REGION_BASE) as usize;
+        region.bytes_mut()[control + 24..control + 48].copy_from_slice(
+            &[heap_base, heap_limit, self.warm_reserve]
+                .map(u64::to_le_bytes)
+                .concat(),
+        );
 
         // SAFETY: both mappings are unmapped from the VM below, before they are dropped, on every
         // path, so the VM never maps memory that is gone.
@@ -258,7 +296,7 @@ impl Platform for HvfPlatform {
                     hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
                 )
             })
-            .and_then(|()| self.step(program.entry, sp, region.bytes()))
+            .and_then(|()| self.step(program.entry, sp, &region))
         };
         // SAFETY: the VM maps these two ranges, and nothing runs now.
         unsafe {
@@ -293,6 +331,34 @@ struct Ended {
     status: i32,
     output: Vec<u8>,
     exits: u64,
+}
+
+/// Gives a block of the region back to the host: unmapped from the VM, its host pages marked
+/// reusable, and mapped again, so the next touch is a fresh page. Refuses anything that is not a
+/// whole block of the program's memory.
+fn give_back(region: &Mapping, addr: u64, len: u64) -> Result<(), Error> {
+    let inside = addr >= PROGRAM.0 && addr.checked_add(len).is_some_and(|e| e <= PROGRAM.1);
+    if !inside || len != BLOCK || addr % BLOCK != 0 {
+        return Err(Error::GuestFault {
+            syndrome: 3,
+            far: addr,
+        });
+    }
+    let at = (addr - REGION_BASE) as usize;
+    // SAFETY: `at + BLOCK` lies in the region, which this mapping owns; the VM does not run now.
+    let ptr = unsafe { region.ptr.add(at) };
+    // SAFETY: the block is unmapped from the VM first, then mapped again over the same host pages.
+    unsafe {
+        hv("hv_vm_unmap", hv_vm_unmap(addr, BLOCK as usize))?;
+        if madvise(ptr.cast(), BLOCK as usize, MADV_FREE_REUSABLE) != 0 {
+            return Err(Error::Host { call: "madvise" });
+        }
+        hv(
+            "hv_vm_map",
+            hv_vm_map(ptr.cast(), addr, BLOCK as usize, HV_MEMORY_RWX),
+        )?;
+    }
+    Ok(())
 }
 
 fn read_result(region: &[u8]) -> Result<Record, Error> {
@@ -381,8 +447,15 @@ fn write_stack(region: &mut [u8], args: &[Vec<u8>]) -> Result<u64, Error> {
 }
 
 impl HvfPlatform {
+    /// The same platform with another warm reserve, in bytes. For measurements and tests of the
+    /// give-back: a world's default is [`WARM_RESERVE`].
+    pub fn with_warm_reserve(mut self, bytes: u64) -> HvfPlatform {
+        self.warm_reserve = bytes;
+        self
+    }
+
     /// Sets the registers of a run, then steps the vCPU until the program ends.
-    fn step(&mut self, entry: u64, sp: u64, region: &[u8]) -> Result<Ended, Error> {
+    fn step(&mut self, entry: u64, sp: u64, region: &Mapping) -> Result<Ended, Error> {
         let vcpu = self.vcpu;
         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
         // the run, and the exit information is read after each run returns.
@@ -424,6 +497,12 @@ impl HvfPlatform {
                     });
                 }
                 let imm = info.syndrome & 0xffff;
+                if imm == 3 {
+                    // The sentry gives a block of the arena back to the host (ADR 0010).
+                    give_back(region, get(vcpu, 0), get(vcpu, 1))?;
+                    hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, 0))?;
+                    continue;
+                }
                 if imm != 0 {
                     // 1: the program faulted; 2: the sentry met something it did not expect.
                     return Err(Error::GuestFault {
@@ -453,7 +532,7 @@ impl HvfPlatform {
                                 far: buf,
                             });
                         };
-                        output.extend_from_slice(&region[at..at + len as usize]);
+                        output.extend_from_slice(&region.bytes()[at..at + len as usize]);
                         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
                     }
                     nr::EXIT_GROUP => {

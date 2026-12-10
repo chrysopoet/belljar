@@ -29,7 +29,7 @@ pub mod footprint;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub use mac::HvfPlatform;
+pub use mac::{HvfPlatform, WARM_RESERVE};
 
 /// The platform on systems without Hypervisor.framework: it runs no world.
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

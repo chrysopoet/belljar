@@ -193,3 +193,82 @@ fn a_buffer_too_small_for_the_next_record_is_einval_not_the_end() {
         "then the folder ends"
     );
 }
+
+/// The memory calls (ADR 0010) over random arguments: no panic, every address they give lies in
+/// the arena and is page aligned, and every other answer is an errno the calls can give.
+#[test]
+fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {
+    const ARENA: u64 = 4 << 20;
+    const ERRNOS: [i64; 7] = [12, 19, 22, 38, 14, 1, 9];
+    for seed in 0..40u64 {
+        let mut cases = Cases::new(seed);
+        let mut t = FakeTree::new();
+        t.file(b"f", b"x");
+        let image = carboy_testkit::image_of(&t, 1);
+        let number_space = Image::open(&image).expect("image").number_space();
+        let bits: Vec<AtomicU64> = (0..ReadSet::words_for(number_space).max(1))
+            .map(|_| AtomicU64::new(0))
+            .collect();
+        let misses: Vec<AtomicU64> = (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect();
+        let mut program = vec![0u8; ARENA as usize];
+        let heap = belljar_linux::Heap::new(PROGRAM_BASE, PROGRAM_BASE + ARENA, 0, 1)
+            .expect("an aligned arena");
+        let mut s = Sentry::new(
+            Image::open(&image).expect("image"),
+            SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image),
+            ReadSet::new(&bits, &misses),
+        )
+        .with_heap(heap);
+        let calls = [nr::BRK, nr::MMAP, nr::MUNMAP, nr::MPROTECT, nr::MADVISE];
+        let mut now = 0u64;
+        for _ in 0..2_000 {
+            now += cases.below(1000);
+            s.at(now);
+            let call = calls[cases.below(calls.len() as u64) as usize];
+            let mut args = [0u64; 6];
+            for a in args.iter_mut() {
+                *a = match cases.below(5) {
+                    0 => PROGRAM_BASE + cases.below(ARENA + 4096),
+                    1 => cases.below(1 << 24),
+                    2 => (-1i64) as u64,
+                    3 => PROGRAM_BASE + (cases.below(ARENA / 4096) * 4096),
+                    _ => cases.number(),
+                };
+            }
+            // mmap's arguments: length, protection, flags, descriptor (the fields after the hint).
+            if call == nr::MMAP {
+                args[1] = cases.below(1 << 22);
+                args[2] = [3u64, 1, 2, 0x20 | 2, 0x10 | 0x22][cases.below(5) as usize];
+                args[3] = [0x22u64, 0x20 | 2, 2][cases.below(3) as usize];
+                args[4] = [(-1i64) as u64, 3][cases.below(2) as usize];
+            }
+            let Step::Return(v) = s.syscall(call, args) else {
+                panic!("seed {seed}: a memory call was forwarded");
+            };
+            if call == nr::MMAP || call == nr::BRK {
+                if v >= 0 {
+                    let v = v as u64;
+                    assert!(
+                        v % 4096 == 0 || call == nr::BRK,
+                        "seed {seed}: mmap gave {v:#x}, not page aligned"
+                    );
+                    assert!(
+                        (PROGRAM_BASE..=PROGRAM_BASE + ARENA).contains(&v),
+                        "seed {seed}: call {call} gave {v:#x} outside the arena"
+                    );
+                } else {
+                    assert!(
+                        ERRNOS.contains(&-v),
+                        "seed {seed}: call {call} gave errno {}, not one of the calls'",
+                        -v
+                    );
+                }
+            } else {
+                assert!(
+                    v == 0 || ERRNOS.contains(&-v),
+                    "seed {seed}: call {call} gave {v}, not 0 or an errno"
+                );
+            }
+        }
+    }
+}

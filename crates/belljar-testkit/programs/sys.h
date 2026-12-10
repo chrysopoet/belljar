@@ -48,3 +48,24 @@ void c_start(i64 *sp) {
     xexit(0);
 }
 __asm__(".global _start\n_start:\n  mov x0, sp\n  bl c_start\n  brk #0\n");
+
+/* Memory calls (ADR 0010), and the guest counter, which EL0 may read. */
+#define SYS_brk 214
+#define SYS_munmap 215
+#define SYS_mmap 222
+#define SYS_mprotect 226
+#define SYS_madvise 233
+#define SYS_getpid 172
+#define MADV_DONTNEED 4
+#define MADV_FREE 8
+#define PROT_READ 1
+#define PROT_WRITE 2
+#define MAP_PRIVATE 0x02
+#define MAP_ANONYMOUS 0x20
+static inline i64 xmmap(u64 len, i64 prot, i64 flags, i64 fd) { return sc(SYS_mmap, 0, (i64)len, prot, flags, fd, 0); }
+static inline i64 xmunmap(void *addr, u64 len) { return sc(SYS_munmap, (i64)addr, (i64)len, 0, 0, 0, 0); }
+static inline i64 xbrk(u64 addr) { return sc(SYS_brk, (i64)addr, 0, 0, 0, 0, 0); }
+static inline i64 xmadvise(void *addr, u64 len, i64 advice) { return sc(SYS_madvise, (i64)addr, (i64)len, advice, 0, 0, 0); }
+static inline i64 xmprotect(void *addr, u64 len, i64 prot) { return sc(SYS_mprotect, (i64)addr, (i64)len, prot, 0, 0, 0); }
+static inline u64 guest_ticks(void) { u64 v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
+static inline u64 guest_ticks_per_second(void) { u64 v; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v)); return v; }

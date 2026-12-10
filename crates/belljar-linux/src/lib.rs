@@ -29,6 +29,9 @@
 
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
+pub mod heap;
+pub use heap::{Heap, Release};
+
 /// Linux system call numbers for aarch64 (the generic table).
 pub mod nr {
     /// `getcwd`.
@@ -51,6 +54,16 @@ pub mod nr {
     pub const FSTAT: u64 = 80;
     /// `exit_group`.
     pub const EXIT_GROUP: u64 = 94;
+    /// `munmap`.
+    pub const MUNMAP: u64 = 215;
+    /// `brk`.
+    pub const BRK: u64 = 214;
+    /// `mmap`.
+    pub const MMAP: u64 = 222;
+    /// `mprotect`.
+    pub const MPROTECT: u64 = 226;
+    /// `madvise`.
+    pub const MADVISE: u64 = 233;
 }
 
 /// Linux error numbers, returned negated.
@@ -61,6 +74,10 @@ pub mod errno {
     pub const EIO: i64 = 5;
     /// Bad file descriptor.
     pub const EBADF: i64 = 9;
+    /// Out of memory: the arena has no room for the request.
+    pub const ENOMEM: i64 = 12;
+    /// No such device: a mapping of a file, which the sentry does not make yet.
+    pub const ENODEV: i64 = 19;
     /// Permission denied.
     pub const EACCES: i64 = 13;
     /// Bad address: the pointer is outside the guest's memory.
@@ -81,6 +98,8 @@ pub mod errno {
     pub const ENAMETOOLONG: i64 = 36;
     /// Too many levels of symbolic links.
     pub const ELOOP: i64 = 40;
+    /// Function not implemented: a request the sentry does not carry out.
+    pub const ENOSYS: i64 = 38;
     /// Bad descriptor for the directory: the folder is not one the descriptor names.
     pub const EBADFD: i64 = 77;
 }
@@ -117,6 +136,12 @@ pub trait Memory {
     fn bytes(&self, addr: u64, len: usize) -> Option<&[u8]>;
     /// The bytes at `addr`, `len` long, if they are writable.
     fn bytes_mut(&mut self, addr: u64, len: usize) -> Option<&mut [u8]>;
+    /// Zeroes the bytes at `addr`, `len` long, if they are writable. An implementation may use a
+    /// faster way than writing each byte; the default writes them.
+    fn zero(&mut self, addr: u64, len: usize) -> Option<()> {
+        self.bytes_mut(addr, len)?.fill(0);
+        Some(())
+    }
 }
 
 /// What the sentry does with one system call.
@@ -157,6 +182,9 @@ pub struct Sentry<'a, M: Memory> {
     reads: ReadSet<'a>,
     fds: [Option<Slot<'a>>; FDS],
     root: Number,
+    heap: Heap,
+    /// The guest counter at the call being answered, for the heap's hold times.
+    now: u64,
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
@@ -169,7 +197,27 @@ impl<'a, M: Memory> Sentry<'a, M> {
             reads,
             fds: [None; FDS],
             root,
+            heap: Heap::EMPTY,
+            now: 0,
         }
+    }
+
+    /// Gives the sentry its arena (ADR 0010). Until then, every call that needs memory is `ENOMEM`.
+    pub fn with_heap(mut self, heap: Heap) -> Sentry<'a, M> {
+        self.heap = heap;
+        self
+    }
+
+    /// Sets the guest counter at the call that is about to be answered. The heap's hold times are
+    /// counted from it.
+    pub fn at(&mut self, now: u64) {
+        self.now = now;
+    }
+
+    /// The next block of the arena to give back to the host, if one is due (ADR 0010). The caller
+    /// asks the host for each in turn, after the call that freed it.
+    pub fn release_due(&mut self) -> Option<Release> {
+        self.heap.release_due(self.now)
     }
 
     /// The read set, as the run leaves it.
@@ -191,6 +239,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::LSEEK => self.lseek(args[0], args[1] as i64, args[2]),
             nr::GETDENTS64 => self.getdents(args[0], args[1], args[2]),
             nr::FSTAT => self.fstat(args[0], args[1]),
+            nr::BRK => self.heap_brk(args[0]),
+            nr::MMAP => self.heap_mmap(args[1], args[2], args[3], args[4]),
+            nr::MUNMAP => self.heap.munmap(args[0], args[1], self.now),
+            nr::MPROTECT => self.heap.mprotect(args[0], args[1], args[2]),
+            nr::MADVISE => self.heap_madvise(args[0], args[1], args[2]),
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
             nr::WRITE => match args[0] {
                 1 | 2 => return Step::Forward { nr, args },
@@ -200,6 +253,25 @@ impl<'a, M: Memory> Sentry<'a, M> {
             _ => return Step::Forward { nr, args },
         };
         Step::Return(value)
+    }
+
+    fn heap_brk(&mut self, addr: u64) -> i64 {
+        self.heap.brk(&mut self.mem, addr, self.now) as i64
+    }
+
+    fn heap_mmap(&mut self, len: u64, prot: u64, flags: u64, fd: u64) -> i64 {
+        // The descriptor of an anonymous mapping is -1; any other is a file, refused by `Heap`.
+        if fd as i64 != -1 && flags & heap::map::ANONYMOUS == 0 {
+            return -errno::ENODEV;
+        }
+        match self.heap.mmap(&mut self.mem, len, prot, flags) {
+            Ok(addr) => addr as i64,
+            Err(e) => -e,
+        }
+    }
+
+    fn heap_madvise(&mut self, addr: u64, len: u64, advice: u64) -> i64 {
+        self.heap.madvise(&mut self.mem, addr, len, advice)
     }
 
     /// The length of the NUL-terminated path at `addr`, which is at most `PATH_MAX` bytes without

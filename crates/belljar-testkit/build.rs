@@ -19,6 +19,9 @@ const PROGRAMS: &[&str] = &[
     "fault",
     "bench_calls",
     "simd_kept",
+    "heap",
+    "heap_release",
+    "heap_loop",
 ];
 
 fn main() {

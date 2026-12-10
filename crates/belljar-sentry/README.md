@@ -7,3 +7,6 @@ The guest program: runs `belljar-linux` at EL1 for the `aarch64-unknown-none-sof
 - It writes no system register while it answers a call. One that does must follow the write with `isb`: a call's entry and return do not synchronize context ([ADR 0009](../../docs/adr/0009-step-4a-the-walk-meets-its-gate.md), decision 2).
 - `sentry.ld` puts the vector table at 0x0 and the start code at 0x800; `build.rs` in `belljar-hvf` asserts the start code's address.
 - Writes to fds 1 and 2, and `exit_group`, are forwarded to the host with `hvc #0`.
+- Zeroes memory with `dc zva` over the cache block size from `DCZID_EL0`, and bytes for an unaligned edge ([ADR 0011](../../docs/adr/0011-runtime-guest-memory-as-built.md), decision 3). A byte loop is about ten times slower than `dc zva`.
+- Reads the arena's bounds and the warm reserve from the control block at `CONTROL + 24`, `+32` and `+40`: `heap_base`, `heap_limit` and the reserve ([ADR 0010](../../docs/adr/0010-runtime-guest-memory.md)).
+- Gives a block back to the host with `hvc #3`, with its address and length in x0 and x1, after a call that frees one ([ADR 0010](../../docs/adr/0010-runtime-guest-memory.md), decision 4).
