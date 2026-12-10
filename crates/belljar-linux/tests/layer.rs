@@ -115,6 +115,14 @@ impl Rig {
         .with_layer(zone)
     }
 
+    /// As `sentry`, with an arena in the second half of the program's memory for mappings.
+    fn sentry_with_arena(&mut self) -> Sentry<'_, SliceMemory<'_>> {
+        let half = PROGRAM_BASE + (PROGRAM_SIZE as u64 / 2);
+        let heap = belljar_linux::heap::Heap::new(half, PROGRAM_BASE + PROGRAM_SIZE as u64, 0, 1)
+            .expect("an aligned arena");
+        self.sentry().with_heap(heap)
+    }
+
     /// The sealed world: the same image, no layer.
     fn sealed(&mut self) -> Sentry<'_, SliceMemory<'_>> {
         let mem = SliceMemory::new(PROGRAM_BASE, &mut self.program, IMAGE_BASE, &self.image);
@@ -702,5 +710,30 @@ fn a_read_past_the_programs_memory_gives_the_bytes_the_file_has() {
     assert_eq!(
         ret(&mut s, nr::PREAD64, [fd, last, 1 << 40, 0, 0, 0]),
         -errno::EFAULT
+    );
+}
+
+/// After a change, a mapping of a file is a copy read through the layer (ADR 0026).
+#[test]
+fn a_mapping_after_a_change_is_a_copy_through_the_layer() {
+    let mut r = Rig::new(64);
+    let p = r.path("new.txt");
+    let data = r.put(b"through the layer");
+    let mut s = r.sentry();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644) as u64;
+    assert_eq!(ret(&mut s, nr::WRITE, [fd, data, 17, 0, 0, 0]), 17);
+    // The rig's program memory has no arena: a copy needs one.
+    assert_eq!(ret(&mut s, nr::MMAP, [0, 17, 1, 2, fd, 0]), -errno::ENOMEM);
+    let mut r = Rig::new(64);
+    let p = r.path("new.txt");
+    let data = r.put(b"through the layer");
+    let mut s = r.sentry_with_arena();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644) as u64;
+    assert_eq!(ret(&mut s, nr::WRITE, [fd, data, 17, 0, 0, 0]), 17);
+    let addr = ret(&mut s, nr::MMAP, [0, 17, 1, 2, fd, 0]);
+    assert!(addr > 0, "mmap gave {addr}");
+    assert_eq!(
+        s.memory().bytes(addr as u64, 17),
+        Some(&b"through the layer"[..])
     );
 }

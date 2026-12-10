@@ -22,6 +22,7 @@ const PROGRAMS: &[&str] = &[
     "ring_forge",
     "write_tree",
     "spill_big",
+    "map_files",
     "residue",
     "simd_kept",
     "heap",

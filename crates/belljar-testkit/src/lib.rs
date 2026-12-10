@@ -69,6 +69,10 @@ pub const WRITE_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_tr
 /// Writes `MIB` MiB to `big.bin`, then reads it back and checks it: `spill_big MIB` (ADR 0023).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const SPILL_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spill_big.elf"));
+/// Reads every file twice, by mapping it or by reading it, and prints each pass's ticks as JSON:
+/// `map_files [map|read]` (ADR 0026).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const MAP_FILES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_files.elf"));
 
 /// Every program, by the name its source has.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -90,6 +94,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("write_small", WRITE_SMALL),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
+    ("map_files", MAP_FILES),
 ];
 
 use std::collections::VecDeque;

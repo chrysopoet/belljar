@@ -83,11 +83,13 @@ pub fn process_footprint() -> u64 {
 
 /// Measures a world's read of `image` running `program`: a first world warms the page cache and
 /// the framework, then the measured one runs. With `layer`, both worlds write a layer at that path
-/// (ADR 0023), so the figure includes what making a layer costs. The footprint is the whole
-/// process's, so run one measurement at a time in a process.
+/// (ADR 0023), so the figure includes what making a layer costs. `args` are the program's
+/// arguments, its name first; empty for none. The footprint is the whole process's, so run one
+/// measurement at a time in a process.
 pub fn measure_read(
     image: &Path,
     program: &[u8],
+    args: &[&[u8]],
     layer: Option<&Path>,
 ) -> Result<Footprint, belljar::Error> {
     let image_bytes = std::fs::metadata(image)
@@ -97,6 +99,9 @@ pub fn measure_read(
         .len();
     let mut platform = HvfPlatform::new()?;
     let mut world = World::new(program.to_vec()).image(image);
+    if !args.is_empty() {
+        world = world.args(args.iter().map(|a| a.to_vec()).collect());
+    }
     if let Some(layer) = layer {
         world = world.layer(layer);
     }

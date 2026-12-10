@@ -39,8 +39,8 @@ void c_main(i64 argc, char **argv) {
     check("mprotect to read-only is ENOSYS", xmprotect(b, 4096, PROT_READ) == -38);
     check("mmap with read-only is ENOSYS", xmmap(4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1) == -38);
 
-    /* A file mapping is refused: the sentry does not map image pages yet. */
-    check("a file mapping is ENODEV", xmmap(4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, 3) == -19);
+    /* A file mapping needs an open file (ADR 0026): descriptor 3 is not open. */
+    check("a file mapping of a descriptor not open is EBADF", xmmap(4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, 3) == -9);
     check("a zero-length mapping is EINVAL", xmmap(0, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1) == -22);
 
     /* brk grows zeroed, and a break that cannot be given is kept. */
