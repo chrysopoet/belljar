@@ -1,13 +1,11 @@
 //! `mmap` of a file (ADR 0026): a read-only mapping of an image file is the file's own bytes in the
-//! image, with no copy; any other mapping of a file is a copy in anonymous pages of the arena.
+//! image, with no copy; any other mapping of a file is a copy in anonymous pages of the arena. A
+//! mapping at a fixed address, as a dynamic loader makes, is a copy at that address (ADR 0027).
 
 use carboy::layer::LayerView;
 
 use crate::heap::{PAGE, map, prot};
 use crate::{Access, Memory, Sentry, Slot, errno};
-
-/// `PROT_EXEC`, refused on a file until dynamic programs need it.
-const PROT_EXEC: u64 = 4;
 
 /// What a mapping of a file is made from.
 enum Source<'a> {
@@ -21,6 +19,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// `mmap` of the file `fd` at `offset`, `len` long.
     pub(crate) fn file_mmap(
         &mut self,
+        addr: u64,
         len: u64,
         prot_bits: u64,
         flags: u64,
@@ -30,12 +29,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if len == 0 || offset % PAGE != 0 || flags & (map::PRIVATE | map::SHARED) == 0 {
             return Err(errno::EINVAL);
         }
-        if flags & map::FIXED != 0 || prot_bits & PROT_EXEC != 0 {
-            return Err(errno::ENOSYS);
+        if prot_bits & !prot::ALL != 0 {
+            return Err(errno::EINVAL);
         }
+        let fixed = flags & (map::FIXED | map::FIXED_NOREPLACE) != 0;
         let (number, source) = match self.slot(fd)? {
             Slot::File { number, data, .. } => (number, Source::Image(data)),
-            Slot::Node { folder: true, .. } | Slot::Folder { .. } => return Err(errno::ENODEV),
+            Slot::Node { folder: true, .. } | Slot::Folder { .. } | Slot::Device(_) => {
+                return Err(errno::ENODEV);
+            }
             Slot::Node { read: false, .. } => return Err(errno::EACCES),
             Slot::Node {
                 number, image_data, ..
@@ -49,12 +51,20 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         if prot_bits & prot::WRITE == 0 {
             if let Source::Image(data) = source {
-                if let Some(addr) = self.image_pages(data, offset, len) {
-                    return Ok(addr);
+                if let Some(at) = self.image_pages(data, offset, len) {
+                    // A fixed mapping where the image already shows these bytes is that mapping.
+                    if !fixed || at == addr {
+                        return Ok(at);
+                    }
                 }
             }
         }
-        self.copy_mapping(fd, source, offset, len)
+        if fixed && self.in_image(addr, len) {
+            // The image's pages cannot hold other bytes: the image is read-only to the program.
+            return Err(errno::ENOSYS);
+        }
+        let place = fixed.then_some((addr, flags & map::FIXED != 0));
+        self.copy_mapping(fd, source, offset, len, place)
     }
 
     /// The address of the file's bytes from `offset`, `len` long, in the image, when the mapping
@@ -72,20 +82,26 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// A copy of the file's bytes from `offset` in fresh anonymous pages, `len` long; past the
-    /// file's end they read as zero, as the arena hands every page out zeroed.
+    /// file's end they read as zero, as the arena hands every page out zeroed. `place` is the
+    /// fixed address and whether it replaces what is there, or `None` for any free pages.
     fn copy_mapping(
         &mut self,
         fd: u64,
         source: Source<'a>,
         offset: u64,
         len: u64,
+        place: Option<(u64, bool)>,
     ) -> Result<u64, i64> {
-        let addr = self.heap.mmap(
-            &mut self.mem,
-            len,
-            prot::READ | prot::WRITE,
-            map::PRIVATE | map::ANONYMOUS,
-        )?;
+        let addr = match place {
+            Some((at, replace)) => self.heap.take_at(&mut self.mem, at, len, replace)?,
+            None => self.heap.mmap(
+                &mut self.mem,
+                0,
+                len,
+                prot::READ | prot::WRITE,
+                map::PRIVATE | map::ANONYMOUS,
+            )?,
+        };
         match source {
             Source::Image(data) => {
                 let from = usize::try_from(offset)

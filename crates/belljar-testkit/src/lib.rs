@@ -1,7 +1,7 @@
 //! Test doubles and test programs for belljar.
 //!
-//! The programs are static aarch64 Linux executables, built by `build.rs` from `programs/*.c`
-//! with raw system calls, so they need no C library. They, and the contract that runs them, exist
+//! The programs are aarch64 Linux executables, built by `build.rs` from `programs/*.c` with raw
+//! system calls, so they need no C library: static, and two position-independent ones (ADR 0027). They, and the contract that runs them, exist
 //! only in a build for macOS on Apple silicon, the one platform that runs them now; the fake
 //! platform exists everywhere.
 
@@ -74,6 +74,17 @@ pub const SPILL_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spill_big
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const MAP_FILES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_files.elf"));
 
+/// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
+/// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PIE_INTERP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pie_interp.elf"));
+/// A position-independent program that names [`PIE_INTERP`] at [`INTERP_PATH`] as its
+/// interpreter, and prints `main: ok` (ADR 0027).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PIE_MAIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pie_main.elf"));
+/// The path [`PIE_MAIN`] names as its interpreter.
+pub const INTERP_PATH: &str = "/lib/ld-belljar-test.so";
+
 /// Every program, by the name its source has.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PROGRAMS: &[(&str, &[u8])] = &[
@@ -95,6 +106,8 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),
+    ("pie_interp", PIE_INTERP),
+    ("pie_main", PIE_MAIN),
 ];
 
 use std::collections::VecDeque;

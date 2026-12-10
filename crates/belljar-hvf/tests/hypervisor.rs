@@ -139,7 +139,7 @@ fn a_program_that_is_not_static_aarch64_is_refused_before_mapping() {
     let world = World::new(b"#!/bin/sh\necho hi\n".to_vec()).image(&image);
     assert!(matches!(
         platform.run(&world),
-        Err(Error::NotStaticAarch64 { .. })
+        Err(Error::NotAarch64Program { .. })
     ));
 }
 

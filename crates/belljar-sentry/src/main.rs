@@ -12,7 +12,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use belljar_linux::{nr, Heap, LayerZone, Memory, Release, Sentry, Step};
+use belljar_linux::{nr, Clock, Heap, LayerZone, Memory, Release, Sentry, Step};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -31,6 +31,8 @@ const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end: the magic, the ticks and the read set.
 const RESULT: u64 = 0x4010_0100;
 const MAGIC_CONTROL: u64 = 0x424a_4354_524c_0001;
+/// The host's wall clock at the run's start, in nanoseconds since the Unix epoch (ADR 0027).
+const CONTROL_EPOCH: u64 = CONTROL + 56;
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
 /// Bits for the read set: one for each entry of an image of up to 2^20 entries.
 const BITS_WORDS: usize = 1 << 14;
@@ -164,7 +166,8 @@ extern "C" fn sentry_start() {
     // The heap's bounds and the warm reserve, from the host (ADR 0010). The hold time is 250 ms.
     let (heap_base, heap_limit, reserve) = (read_u64(CONTROL + 24), read_u64(CONTROL + 32), read_u64(CONTROL + 40));
     let hold = frequency() / 4;
-    let Some(heap) = Heap::new(heap_base, heap_limit, reserve, hold) else {
+    // The program's segments lie below the arena, from the program memory's start (ADR 0027).
+    let Some(heap) = Heap::new(heap_base, heap_limit, reserve, hold).and_then(|h| h.with_floor(PROGRAM.0)) else {
         fault();
     };
     if heap_limit > PROGRAM.1 {
@@ -175,11 +178,10 @@ extern "C" fn sentry_start() {
     // memory the program cannot reach, with the descriptors' paths after it.
     let layer_base = read_u64(CONTROL + 64);
     if layer_base != 0 {
-        let (layer_len, budget, paths, epoch_ns) = (
+        let (layer_len, budget, paths) = (
             read_u64(CONTROL + 72),
             read_u64(CONTROL + 80),
             read_u64(CONTROL + 88),
-            read_u64(CONTROL + 96),
         );
         if layer_base != LAYER_BASE
             || layer_len == 0
@@ -202,11 +204,14 @@ extern "C" fn sentry_start() {
             mem,
             budget: budget as u32,
             paths: pool,
-            epoch_ns: epoch_ns as i64,
-            start: ticks(),
-            frequency: frequency(),
         });
     }
+    // The wall clock, from the host's time at the start of the run (ADR 0027).
+    sentry = sentry.with_clock(Clock {
+        epoch_ns: read_u64(CONTROL_EPOCH) as i64,
+        start: ticks(),
+        frequency: frequency(),
+    });
     let state = STATE.0.get();
     // SAFETY: the single thread of execution owns the state (see `Cell`).
     unsafe {

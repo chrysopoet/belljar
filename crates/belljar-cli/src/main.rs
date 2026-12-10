@@ -11,7 +11,7 @@ use belljar::{Error, Outcome, Platform, World};
 use belljar_hvf::HvfPlatform;
 
 const USAGE: &str = "\
-belljar runs a static aarch64 Linux program in a world: its files are a carboy image, read-only
+belljar runs an aarch64 Linux program in a world: its files are a carboy image, read-only
 unless the run writes a layer.
 
 Usage:
@@ -29,7 +29,7 @@ Usage:
 
 Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
 or the platform failed); 2 the request was wrong (a damaged or missing image, a program that is
-not a static aarch64 executable).
+not an aarch64 Linux executable, or an interpreter the image lacks).
 ";
 
 /// The start-here text after the root help: what belljar is for and the commands that begin its
@@ -79,7 +79,7 @@ const SCHEMA: &str = r#"{
     "type": "object",
     "required": ["code", "message"],
     "properties": {
-      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "not_static_aarch64", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
+      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "not_aarch64_program", "interpreter_not_found", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
       "message": {"type": "string"}
     }
   }
@@ -93,7 +93,8 @@ fn code(e: &Error) -> &'static str {
         Error::ImageUnreadable { .. } => "image_unreadable",
         Error::ImageTooLarge { .. } => "image_too_large",
         Error::LayerUnwritable { .. } => "layer_unwritable",
-        Error::NotStaticAarch64 { .. } => "not_static_aarch64",
+        Error::NotAarch64Program { .. } => "not_aarch64_program",
+        Error::InterpreterNotFound { .. } => "interpreter_not_found",
         Error::SegmentOutside => "segment_outside",
         Error::UnknownCall { .. } => "unknown_call",
         Error::GuestFault { .. } => "guest_fault",
@@ -109,7 +110,8 @@ fn exit_of(e: &Error) -> u8 {
         Error::ImageDamaged { .. }
         | Error::ImageUnreadable { .. }
         | Error::ImageTooLarge { .. }
-        | Error::NotStaticAarch64 { .. }
+        | Error::NotAarch64Program { .. }
+        | Error::InterpreterNotFound { .. }
         | Error::SegmentOutside => 2,
         _ => 1,
     }
@@ -295,7 +297,7 @@ fn run(
     let program = match fs::read(program_path) {
         Ok(bytes) => bytes,
         Err(_) => {
-            let e = Error::NotStaticAarch64 {
+            let e = Error::NotAarch64Program {
                 reason: "the program file cannot be read",
             };
             return fail(e);

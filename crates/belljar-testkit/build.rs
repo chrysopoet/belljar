@@ -32,10 +32,23 @@ const PROGRAMS: &[&str] = &[
     "write_small",
 ];
 
+/// The position-independent programs (ADR 0027): an interpreter, and a program that names it by
+/// the path [`INTERP_PATH`]. Each is built with its entry and its interpreter, if any.
+const PIE_PROGRAMS: &[(&str, &str, Option<&str>)] = &[
+    ("pie_interp", "_start_interp", None),
+    ("pie_main", "_start", Some(INTERP_PATH)),
+];
+
+/// The path `pie_main` names as its interpreter.
+const INTERP_PATH: &str = "/lib/ld-belljar-test.so";
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // A directory's own mtime does not change when a file in it does, so each source is listed.
-    for name in PROGRAMS {
+    for name in PROGRAMS
+        .iter()
+        .chain(PIE_PROGRAMS.iter().map(|(n, _, _)| n))
+    {
         println!("cargo:rerun-if-changed=programs/{name}.c");
     }
     println!("cargo:rerun-if-changed=programs/sys.h");
@@ -76,6 +89,34 @@ fn main() {
             .arg("-o")
             .arg(&elf)
             .arg(&object));
+    }
+    for (name, entry, interp) in PIE_PROGRAMS {
+        let source = programs.join(format!("{name}.c"));
+        let object = out.join(format!("{name}.o"));
+        let elf = out.join(format!("{name}.elf"));
+        run(Command::new(&clang)
+            .args([
+                "--target=aarch64-linux-gnu",
+                "-O2",
+                "-ffreestanding",
+                "-fno-stack-protector",
+                "-fPIE",
+                "-mgeneral-regs-only",
+                "-fno-builtin",
+                "-Wall",
+                "-Werror",
+                "-c",
+            ])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object));
+        let mut link = Command::new(&lld);
+        link.args(["-pie", "-e", entry, "-z", "max-page-size=4096"]);
+        match interp {
+            Some(path) => link.arg(format!("--dynamic-linker={path}")),
+            None => link.arg("--no-dynamic-linker"),
+        };
+        run(link.arg("-o").arg(&elf).arg(&object));
     }
 }
 

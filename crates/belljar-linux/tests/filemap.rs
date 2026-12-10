@@ -217,11 +217,13 @@ fn what_a_file_mapping_refuses_has_its_own_errno() {
     let folder = open(&mut s, FOLDER, O_DIRECTORY);
     assert_eq!(
         mmap(&mut s, 4096, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0),
-        -errno::ENOSYS
+        -errno::ENOMEM,
+        "a fixed address of 0 is outside the program's memory"
     );
     assert_eq!(
-        mmap(&mut s, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0),
-        -errno::ENOSYS
+        mmap(&mut s, 4096, 8, MAP_PRIVATE, fd, 0),
+        -errno::EINVAL,
+        "a protection Linux does not have"
     );
     assert_eq!(
         mmap(&mut s, 4096, PROT_READ, MAP_PRIVATE, folder, 0),
@@ -240,4 +242,78 @@ fn what_a_file_mapping_refuses_has_its_own_errno() {
         -errno::EINVAL
     );
     assert_eq!(mmap(&mut s, 4096, PROT_READ, 0, fd, 0), -errno::EINVAL);
+}
+
+fn mmap_at(
+    s: &mut Sentry<'_, SliceMemory<'_>>,
+    addr: u64,
+    len: u64,
+    prot: u64,
+    flags: u64,
+    fd: u64,
+    off: u64,
+) -> i64 {
+    ret(s, nr::MMAP, [addr, len, prot, flags, fd, off])
+}
+
+/// A dynamic loader's mappings (ADR 0027): code mapped to run is the image's bytes in place; a
+/// fixed mapping in the arena is a copy at that address; a fixed mapping where the image shows
+/// those bytes is that mapping; a fixed mapping elsewhere in the image is refused.
+#[test]
+fn a_loaders_fixed_and_runnable_mappings() {
+    let mut r = Rig::new(image());
+    let image_len = r.image.len();
+    let mut s = r.sentry();
+    let image = s.memory().bytes(IMAGE_BASE, image_len).unwrap().to_vec();
+    let fd = open(&mut s, BIG, 0);
+    let code = mmap(&mut s, 40_000, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0);
+    assert!(
+        in_image(code, &image),
+        "code runs from the image, with no copy"
+    );
+    // Fixed where the image already shows the bytes: the same address, nothing copied.
+    let again = mmap_at(
+        &mut s,
+        code as u64,
+        8192,
+        PROT_READ | PROT_EXEC,
+        MAP_PRIVATE | MAP_FIXED,
+        fd,
+        0,
+    );
+    assert_eq!(again, code);
+    // Fixed in the image at other bytes: the image cannot hold them.
+    let other = mmap_at(
+        &mut s,
+        code as u64,
+        4096,
+        PROT_READ,
+        MAP_PRIVATE | MAP_FIXED,
+        fd,
+        4096,
+    );
+    assert_eq!(other, -errno::ENOSYS);
+    // Fixed in the arena: a copy of the file's bytes at that address, writable.
+    let at = PROGRAM_BASE + (2 << 20);
+    let copy = mmap_at(
+        &mut s,
+        at,
+        8192,
+        PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_FIXED,
+        fd,
+        4096,
+    );
+    assert_eq!(copy as u64, at);
+    assert_eq!(
+        s.memory().bytes(at, 8192).unwrap(),
+        &big()[4096..4096 + 8192]
+    );
+    // A second fixed mapping over it replaces it.
+    let over = mmap_at(&mut s, at, 4096, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0);
+    assert_eq!(over as u64, at);
+    assert_eq!(s.memory().bytes(at, 4096).unwrap(), &big()[..4096]);
+    // MAP_FIXED_NOREPLACE over pages in use is EEXIST.
+    let noreplace = mmap_at(&mut s, at, 4096, PROT_READ, MAP_PRIVATE | 0x10_0000, fd, 0);
+    assert_eq!(noreplace, -errno::EEXIST);
 }

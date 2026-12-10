@@ -51,7 +51,7 @@ demo=$(mktemp -d)
 mkdir "$demo/tree" && printf 'hello from the image\n' > "$demo/tree/hello.txt"
 # carboy packs the folder into an image; its measure example does it, as carboy has no command yet
 cargo run -q --manifest-path ../../carboy/src/Cargo.toml --example measure -- pack "$demo/tree" "$demo/project.img" > /dev/null
-# the test programs, as static aarch64 Linux files; any such program works
+# the test programs, as aarch64 Linux files; any such program works, static or dynamically linked
 cargo run -q -p belljar-testkit --example programs -- "$demo/programs"
 cargo run -q -p belljar-cli -- run --image "$demo/project.img" -- "$demo/programs/cat.elf" hello.txt
 ```

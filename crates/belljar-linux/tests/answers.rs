@@ -1,5 +1,6 @@
-//! The file calls against a real carboy image, built from a fake tree in memory: every answer
-//! the sentry gives, its errors, the pointer checks, and the read set.
+//! The calls against a real carboy image, built from a fake tree in memory: every answer the
+//! sentry gives, its errors, the pointer checks, and the read set; and the calls about the process,
+//! its streams and its devices that a dynamically linked program makes (ADR 0027).
 
 use std::sync::atomic::AtomicU64;
 
@@ -236,7 +237,8 @@ fn close_frees_the_descriptor_for_reuse_and_the_standard_streams_stay() {
         a,
         "the lowest free descriptor is reused"
     );
-    assert_eq!(ret(&mut s, nr::CLOSE, [1, 0, 0, 0, 0, 0]), -errno::EBADF);
+    // A standard stream is the host's: closing it is answered 0, as Linux does (ADR 0027).
+    assert_eq!(ret(&mut s, nr::CLOSE, [1, 0, 0, 0, 0, 0]), 0);
     assert_eq!(ret(&mut s, nr::CLOSE, [99, 0, 0, 0, 0, 0]), -errno::EBADF);
 }
 
@@ -577,4 +579,326 @@ fn a_tree_of_many_folders_walks_to_the_last_file_through_small_buffers() {
     let fd = open(&mut s, AT_FDCWD, root, O_DIRECTORY) as u64;
     let (files, _) = walk_count(&mut s, base, 97, fd, 0);
     assert_eq!(files, 30 * 40);
+}
+
+// The calls a dynamically linked program makes at start-up (ADR 0027).
+
+const S_IFIFO: u32 = 0o010000;
+const S_IFCHR: u32 = 0o020000;
+
+#[test]
+fn faccessat_says_whether_a_path_exists_and_refuses_a_write_to_a_sealed_world() {
+    let mut rig = Rig::new();
+    let (readme, missing, src) = (rig.path("/README.md"), rig.path("/nope"), rig.path("src"));
+    let mut s = rig.sentry();
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT, [AT_FDCWD, readme, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT, [AT_FDCWD, readme, 4, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT, [AT_FDCWD, readme, 2, 0, 0, 0]),
+        -errno::EROFS
+    );
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT, [AT_FDCWD, readme, 1, 0, 0, 0]),
+        -errno::EACCES,
+        "0644 is not runnable"
+    );
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT, [AT_FDCWD, src, 1, 0, 0, 0]),
+        0,
+        "a folder is searched"
+    );
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT, [AT_FDCWD, missing, 0, 0, 0, 0]),
+        -errno::ENOENT
+    );
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT2, [AT_FDCWD, readme, 8, 0, 0, 0]),
+        -errno::EINVAL
+    );
+}
+
+#[test]
+fn the_process_is_one_process_of_uid_0_with_fixed_limits_and_name() {
+    let mut rig = Rig::new();
+    let (limit, uts, name) = (rig.area(16), rig.area(6 * 65), rig.area(16));
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::GETPID, [0; 6]), 1);
+    assert_eq!(ret(&mut s, nr::GETTID, [0; 6]), 1);
+    assert_eq!(ret(&mut s, nr::SET_TID_ADDRESS, [0x1000, 0, 0, 0, 0, 0]), 1);
+    assert_eq!(ret(&mut s, nr::GETUID, [0; 6]), 0);
+    assert_eq!(ret(&mut s, nr::GETEGID, [0; 6]), 0);
+    assert_eq!(
+        ret(&mut s, nr::SET_ROBUST_LIST, [0x1000, 24, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(&mut s, nr::RSEQ, [0x1000, 32, 0, 0, 0, 0]),
+        -errno::ENOSYS
+    );
+    assert_eq!(ret(&mut s, nr::PRLIMIT64, [0, 3, 0, limit, 0, 0]), 0);
+    assert_eq!(u64_at(&at(&s, limit, 16), 0), 8 << 20, "an 8 MiB stack");
+    assert_eq!(
+        ret(&mut s, nr::PRLIMIT64, [0, 3, limit, 0, 0, 0]),
+        -1,
+        "a change is EPERM"
+    );
+    assert_eq!(
+        ret(&mut s, nr::PRLIMIT64, [0, 99, 0, limit, 0, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(ret(&mut s, nr::UNAME, [uts, 0, 0, 0, 0, 0]), 0);
+    let u = at(&s, uts, 6 * 65);
+    assert_eq!(&u[..6], b"Linux\0");
+    assert_eq!(&u[4 * 65..4 * 65 + 8], b"aarch64\0");
+    assert_eq!(
+        ret(&mut s, nr::PRCTL, [15, name, 0, 0, 0, 0]),
+        0,
+        "PR_SET_NAME"
+    );
+    assert_eq!(
+        ret(&mut s, nr::PRCTL, [16, name, 0, 0, 0, 0]),
+        0,
+        "PR_GET_NAME"
+    );
+    assert_eq!(&at(&s, name, 8), b"program\0");
+    assert_eq!(ret(&mut s, nr::PRCTL, [999, 0, 0, 0, 0, 0]), -errno::EINVAL);
+    assert_eq!(
+        ret(&mut s, nr::SOCKET, [1, 1, 0, 0, 0, 0]),
+        -errno::EACCES,
+        "no socket"
+    );
+    assert_eq!(
+        ret(&mut s, nr::IOCTL, [1, 0x5401, 0, 0, 0, 0]),
+        -25,
+        "output is not a terminal"
+    );
+}
+
+#[test]
+fn a_signal_handler_is_accepted_and_the_old_one_reads_as_the_default() {
+    let mut rig = Rig::new();
+    let old = rig.put(&[0xAB; 32]);
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::RT_SIGACTION, [11, 0, old, 8, 0, 0]), 0);
+    assert_eq!(at(&s, old, 32), vec![0; 32]);
+    assert_eq!(ret(&mut s, nr::RT_SIGPROCMASK, [0, 0, old, 8, 0, 0]), 0);
+}
+
+#[test]
+fn the_clocks_count_from_the_worlds_start() {
+    let mut rig = Rig::new();
+    let (ts, tv) = (rig.area(16), rig.area(16));
+    let epoch = 1_700_000_000_000_000_000i64;
+    let mut s = rig.sentry().with_clock(belljar_linux::Clock {
+        epoch_ns: epoch,
+        start: 100,
+        frequency: 24_000_000,
+    });
+    // One and a half seconds after the start.
+    s.at(100 + 36_000_000);
+    assert_eq!(ret(&mut s, nr::CLOCK_GETTIME, [0, ts, 0, 0, 0, 0]), 0);
+    let t = at(&s, ts, 16);
+    assert_eq!(u64_at(&t, 0), 1_700_000_001, "real time, seconds");
+    assert_eq!(u64_at(&t, 8), 500_000_000, "and nanoseconds");
+    assert_eq!(ret(&mut s, nr::CLOCK_GETTIME, [1, ts, 0, 0, 0, 0]), 0);
+    let t = at(&s, ts, 16);
+    assert_eq!(
+        (u64_at(&t, 0), u64_at(&t, 8)),
+        (1, 500_000_000),
+        "monotonic, from the start"
+    );
+    assert_eq!(ret(&mut s, nr::GETTIMEOFDAY, [tv, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(u64_at(&at(&s, tv, 16), 8), 500_000, "microseconds");
+    assert_eq!(ret(&mut s, nr::CLOCK_GETRES, [1, ts, 0, 0, 0, 0]), 0);
+    assert_eq!(u64_at(&at(&s, ts, 16), 8), 42, "a 24 MHz tick, rounded up");
+    assert_eq!(
+        ret(&mut s, nr::CLOCK_GETTIME, [99, ts, 0, 0, 0, 0]),
+        -errno::EINVAL
+    );
+}
+
+#[test]
+fn the_standard_streams_are_pipes_and_the_working_folder_is_the_root() {
+    let mut rig = Rig::new();
+    let (st, buf, cwd) = (rig.area(STAT_SIZE), rig.area(16), rig.area(16));
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::FSTAT, [1, st, 0, 0, 0, 0]), 0);
+    assert_eq!(u32_at(&at(&s, st, STAT_SIZE), 16) & 0o170000, S_IFIFO);
+    assert_eq!(
+        ret(&mut s, nr::READ, [0, buf, 16, 0, 0, 0]),
+        0,
+        "the input is empty"
+    );
+    assert_eq!(
+        ret(&mut s, nr::CLOSE, [1, 0, 0, 0, 0, 0]),
+        0,
+        "closing the output is fine"
+    );
+    assert_eq!(ret(&mut s, nr::GETCWD, [cwd, 16, 0, 0, 0, 0]), 2);
+    assert_eq!(at(&s, cwd, 2), b"/\0");
+    assert_eq!(
+        ret(&mut s, nr::GETCWD, [cwd, 1, 0, 0, 0, 0]),
+        -errno::ERANGE
+    );
+}
+
+#[test]
+fn the_devices_answer_as_linux_does_and_random_bytes_come_from_the_host() {
+    let mut rig = Rig::new();
+    let (null, zero, full, random) = (
+        rig.path("/dev/null"),
+        rig.path("/dev/zero"),
+        rig.path("/dev/full"),
+        rig.path("/dev/urandom"),
+    );
+    let (buf, st) = (rig.put(&[0xAB; 8]), rig.area(STAT_SIZE));
+    let mut s = rig.sentry();
+    let n = open(&mut s, AT_FDCWD, null, 2);
+    assert!(n >= 3);
+    assert_eq!(ret(&mut s, nr::READ, [n as u64, buf, 8, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::WRITE, [n as u64, buf, 8, 0, 0, 0]), 8);
+    assert_eq!(ret(&mut s, nr::FSTAT, [n as u64, st, 0, 0, 0, 0]), 0);
+    let stat = at(&s, st, STAT_SIZE);
+    assert_eq!(u32_at(&stat, 16) & 0o170000, S_IFCHR);
+    assert_eq!(u64_at(&stat, 32), (1 << 8) | 3, "major 1, minor 3");
+    assert_eq!(ret(&mut s, nr::CLOSE, [n as u64, 0, 0, 0, 0, 0]), 0);
+    let z = open(&mut s, AT_FDCWD, zero, 0) as u64;
+    assert_eq!(ret(&mut s, nr::READ, [z, buf, 8, 0, 0, 0]), 8);
+    assert_eq!(at(&s, buf, 8), vec![0; 8]);
+    let f = open(&mut s, AT_FDCWD, full, 1) as u64;
+    assert_eq!(ret(&mut s, nr::WRITE, [f, buf, 8, 0, 0, 0]), -errno::ENOSPC);
+    let r = open(&mut s, AT_FDCWD, random, 0) as u64;
+    assert!(matches!(
+        s.syscall(nr::READ, [r, buf, 8, 0, 0, 0]),
+        Step::Forward { nr: nr::GETRANDOM, args: [b, 8, 0, 0, 0, 0] } if b == buf
+    ));
+    assert_eq!(
+        ret(&mut s, nr::NEWFSTATAT, [AT_FDCWD, null, st, 0, 0, 0]),
+        0
+    );
+    assert_eq!(ret(&mut s, nr::FACCESSAT, [AT_FDCWD, null, 6, 0, 0, 0]), 0);
+    assert_eq!(open(&mut s, AT_FDCWD, null, O_DIRECTORY), -errno::ENOTDIR);
+}
+
+#[test]
+fn fcntl_reports_flags_duplicates_image_files_and_grants_every_lock() {
+    let mut rig = Rig::new();
+    let (readme, buf, lock) = (rig.path("/README.md"), rig.area(16), rig.put(&[0u8; 32]));
+    let mut s = rig.sentry();
+    let fd = open(&mut s, AT_FDCWD, readme, O_RDONLY) as u64;
+    assert_eq!(
+        ret(&mut s, nr::FCNTL, [fd, 3, 0, 0, 0, 0]),
+        0,
+        "F_GETFL: read-only"
+    );
+    assert_eq!(
+        ret(&mut s, nr::FCNTL, [1, 3, 0, 0, 0, 0]),
+        1,
+        "the output is write-only"
+    );
+    assert_eq!(ret(&mut s, nr::FCNTL, [fd, 2, 1, 0, 0, 0]), 0, "F_SETFD");
+    let dup = ret(&mut s, nr::FCNTL, [fd, 1030, 10, 0, 0, 0]);
+    assert!(dup >= 10, "F_DUPFD_CLOEXEC from 10");
+    assert_eq!(read_all(&mut s, dup, buf, 16), b"hello\n");
+    assert_eq!(ret(&mut s, nr::FCNTL, [fd, 5, lock, 0, 0, 0]), 0, "F_GETLK");
+    assert_eq!(
+        at(&s, lock, 2),
+        2i16.to_le_bytes(),
+        "no lock is held: F_UNLCK"
+    );
+    assert_eq!(ret(&mut s, nr::FCNTL, [fd, 6, lock, 0, 0, 0]), 0, "F_SETLK");
+    assert_eq!(ret(&mut s, nr::FLOCK, [fd, 2, 0, 0, 0, 0]), 0);
+    assert_eq!(
+        ret(&mut s, nr::FCNTL, [fd, 999, 0, 0, 0, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(ret(&mut s, nr::FCNTL, [40, 1, 0, 0, 0, 0]), -errno::EBADF);
+    assert_eq!(ret(&mut s, nr::FADVISE64, [fd, 0, 0, 2, 0, 0]), 0);
+    assert_eq!(
+        ret(&mut s, nr::FADVISE64, [1, 0, 0, 2, 0, 0]),
+        -errno::ESPIPE
+    );
+}
+
+#[test]
+fn statx_gives_what_newfstatat_gives() {
+    let mut rig = Rig::new();
+    let (readme, missing, sx, st) = (
+        rig.path("/README.md"),
+        rig.path("/nope"),
+        rig.area(256),
+        rig.area(STAT_SIZE),
+    );
+    let mut s = rig.sentry();
+    assert_eq!(
+        ret(&mut s, nr::NEWFSTATAT, [AT_FDCWD, readme, st, 0, 0, 0]),
+        0
+    );
+    let stat = at(&s, st, STAT_SIZE);
+    assert_eq!(
+        ret(&mut s, nr::STATX, [AT_FDCWD, readme, 0, 0x7ff, sx, 0]),
+        0
+    );
+    let x = at(&s, sx, 256);
+    assert_eq!(u32_at(&x, 0), 0x7ff, "the basic stats");
+    assert_eq!(u16::from_le_bytes([x[28], x[29]]) as u32, S_IFREG | 0o644);
+    assert_eq!(u64_at(&x, 32), u64_at(&stat, 8), "the inode");
+    assert_eq!(u64_at(&x, 40), 6, "the size");
+    assert_eq!(u64_at(&x, 112), u64_at(&stat, 88), "the modification time");
+    assert_eq!(
+        ret(&mut s, nr::STATX, [AT_FDCWD, missing, 0, 0x7ff, sx, 0]),
+        -errno::ENOENT
+    );
+    assert_eq!(
+        ret(&mut s, nr::STATX, [AT_FDCWD, readme, 0x1, 0x7ff, sx, 0]),
+        -errno::EINVAL
+    );
+}
+
+#[test]
+fn statfs_and_the_extended_attributes_of_a_sealed_world() {
+    let mut rig = Rig::new();
+    let (root, missing, name, buf) = (
+        rig.path("/"),
+        rig.path("/nope"),
+        rig.path("user.x"),
+        rig.area(120),
+    );
+    let readme = rig.path("/README.md");
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::STATFS, [root, buf, 0, 0, 0, 0]), 0);
+    let f = at(&s, buf, 120);
+    assert_eq!(u64_at(&f, 0), 0xE0F5_E1E2, "a read-only image");
+    assert_eq!(u64_at(&f, 80) & 1, 1, "ST_RDONLY");
+    assert_eq!(
+        ret(&mut s, nr::STATFS, [missing, buf, 0, 0, 0, 0]),
+        -errno::ENOENT
+    );
+    assert_eq!(
+        ret(&mut s, nr::GETXATTR, [readme, name, buf, 16, 0, 0]),
+        -errno::ENODATA
+    );
+    assert_eq!(
+        ret(&mut s, nr::LLISTXATTR, [readme, buf, 16, 0, 0, 0]),
+        0,
+        "no attributes"
+    );
+    assert_eq!(
+        ret(&mut s, nr::LISTXATTR, [missing, buf, 16, 0, 0, 0]),
+        -errno::ENOENT
+    );
+    assert_eq!(
+        ret(&mut s, nr::SETXATTR, [readme, name, buf, 1, 0, 0]),
+        -errno::EROFS
+    );
+    assert_eq!(
+        ret(&mut s, nr::FGETXATTR, [40, name, buf, 16, 0, 0]),
+        -errno::EBADF
+    );
 }

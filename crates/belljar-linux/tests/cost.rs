@@ -121,9 +121,6 @@ fn per_call_cost_with_a_layer() {
         mem: &mut layer,
         budget: 512,
         paths: &mut paths,
-        epoch_ns: 0,
-        start: 0,
-        frequency: 24_000_000,
     };
     let mut s = Sentry::new(image, mem, ReadSet::new(&bits, &misses)).with_layer(zone);
     for pass in ["empty layer", "after one change"] {
