@@ -493,18 +493,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// world's root: the way a path is resolved when carboy's own resolution stops at a symlink
     /// with an absolute target.
     fn lookup_by_name(&self, from: Number, path: &[u8], last: Last) -> Result<Entry<'a>, i64> {
-        let base = layer::image_path(&self.image, from)?;
-        let raw = layer::PathBuf::raw_from(path)?;
+        let mut out = layer::PathBuf::root();
+        layer::image_path(&self.image, from, &mut out)?;
         let tree = layer::ImageTree(&self.image);
-        let found = layer::resolve_path(
+        layer::resolve_path(
             &tree,
-            &base,
-            &raw,
+            path,
             last == Last::Follow,
+            &mut out,
             &|st| self.reads.record(Access::Stat, st.number),
             &|p| self.reads.record_miss(&[p]),
         )?;
-        let path = found.path.as_bytes();
+        let path = out.as_bytes();
         let entry = if path.is_empty() {
             self.image.root().map(Some)
         } else {
