@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use belljar_ring::{self as ring, Words};
 
 use crate::batch::TouchedBatch;
-use crate::layout::{PROGRAM, REGION_BASE};
+use crate::layout::{self, PROGRAM, REGION_BASE, REGION_SIZE, STACK_END};
 use crate::mac::remap_span;
 
 /// How long the thread spins after its last request, before it parks (ADR 0018, decision 3).
@@ -98,7 +98,7 @@ struct Shared {
 
 /// A running responder. Dropping it stops and joins the thread, so the region can be cleared after.
 pub struct Responder {
-    region: Region,
+    region: Guest,
     shared: Arc<Shared>,
     thread: Thread,
     handle: Option<JoinHandle<()>>,
@@ -108,14 +108,9 @@ pub struct Responder {
 }
 
 impl Responder {
-    /// Starts the thread for the region at `base` (the host's address of `REGION_BASE`), whose
-    /// output is `out`. `remap` says whether the bytes it copies are remapped after (ADR 0019).
-    pub fn start(
-        base: *mut u8,
-        region_len: usize,
-        out: Arc<Mutex<Vec<u8>>>,
-        remap: bool,
-    ) -> Responder {
+    /// Starts the thread for the guest memory `region`, whose output is `out`. `remap` says
+    /// whether the bytes it copies are remapped after (ADR 0019).
+    pub fn start(region: Guest, out: Arc<Mutex<Vec<u8>>>, remap: bool) -> Responder {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             served: AtomicU64::new(0),
@@ -123,15 +118,10 @@ impl Responder {
             cpu_ns: AtomicU64::new(0),
             batch: Mutex::new(TouchedBatch::default()),
         });
-        // The ring lies `RING - REGION_BASE` bytes into the region (the sentry's block).
+        // The ring lies `RING - REGION_BASE` bytes into the sentry's block.
         let words = RingWords {
-            base: base
-                .wrapping_add((belljar_ring::RING - REGION_BASE) as usize)
-                .cast_const(),
-        };
-        let region = Region {
-            base: base as usize,
-            len: region_len,
+            base: (region.block as *const u8)
+                .wrapping_add((belljar_ring::RING - REGION_BASE) as usize),
         };
         let s = shared.clone();
         let region_for_thread = region;
@@ -179,7 +169,7 @@ impl Responder {
         // The guest is stopped now: the batch's last pages are remapped, as the vCPU's are.
         let remaining = self.shared.batch.lock().expect("the batch lock").take();
         let remapped = match remaining {
-            Some(span) => remap_span(self.region.base as *mut u8, self.region.len, span),
+            Some(span) => remap_span(self.region.pool as *mut u8, self.region.pool_len, span),
             None => Ok(()),
         };
         remapped.map(|()| self.stats())
@@ -200,15 +190,27 @@ impl Drop for Responder {
     }
 }
 
-/// The region's host address and length, for the remap.
+/// The guest's memory on the host (ADR 0029): the sentry's block, which holds the ring and the
+/// tables, and the pool, which holds the program's bytes.
 #[derive(Clone, Copy)]
-pub(crate) struct Region {
-    base: usize,
-    len: usize,
+pub struct Guest {
+    /// The host's address of the sentry's block.
+    pub block: usize,
+    /// The host's address of the pool.
+    pub pool: usize,
+    /// The pool's length.
+    pub pool_len: usize,
+}
+
+impl Guest {
+    fn block(&self) -> &[u8] {
+        // SAFETY: the block is mapped for the platform's life, and outlives the responder.
+        unsafe { std::slice::from_raw_parts(self.block as *const u8, REGION_SIZE as usize) }
+    }
 }
 
 /// The thread's loop: serve what is claimed, spin for `SPIN`, then park until woken.
-fn serve(words: RingWords, region: Region, out: &Mutex<Vec<u8>>, remap: bool, shared: &Shared) {
+fn serve(words: RingWords, region: Guest, out: &Mutex<Vec<u8>>, remap: bool, shared: &Shared) {
     let start = thread_cpu_ns();
     serve_until_stopped(words, region, out, remap, shared);
     shared
@@ -218,7 +220,7 @@ fn serve(words: RingWords, region: Region, out: &Mutex<Vec<u8>>, remap: bool, sh
 
 fn serve_until_stopped(
     words: RingWords,
-    region: Region,
+    region: Guest,
     out: &Mutex<Vec<u8>>,
     remap: bool,
     shared: &Shared,
@@ -259,37 +261,46 @@ fn serve_until_stopped(
 /// does not check, is answered with `EIO` and never a crash (ADR 0021, decision 6).
 fn answer(
     words: RingWords,
-    region: Region,
+    region: Guest,
     out: &Mutex<Vec<u8>>,
     remap: bool,
     seq: u64,
     batch: &Mutex<TouchedBatch>,
 ) {
     let (nr, fd, buf, len) = ring::request(&words);
-    let result = match ring::write_call(nr, fd, buf, len, PROGRAM) {
-        Ok(call) => {
-            let at = (call.buf - REGION_BASE) as usize;
-            let bytes = unsafe {
-                // SAFETY: `write_call` checked the range lies in the program's memory, which is
-                // inside the region the responder was started with; the vCPU does not write it
-                // while the request is claimed (the sentry waits for `done`).
-                std::slice::from_raw_parts((region.base + at) as *const u8, call.len as usize)
-            };
-            out.lock()
-                .expect("the output lock")
-                .extend_from_slice(bytes);
+    let call = ring::write_call(nr, fd, buf, len, (PROGRAM.0, STACK_END)).ok();
+    // The tables say where the bytes are in the pool (ADR 0029); a buffer not backed is refused.
+    let pieces =
+        call.and_then(|c| layout::pieces(region.block(), region.pool_len as u64, c.buf, c.len));
+    let result = match (call, pieces) {
+        (Some(call), Some(pieces)) => {
+            let mut sink = out.lock().expect("the output lock");
+            for &(at, n) in &pieces {
+                let bytes = unsafe {
+                    // SAFETY: the tables put `[at, at + n)` inside the pool the responder was
+                    // started with; the vCPU does not write it while the request is claimed (the
+                    // sentry waits for `done`).
+                    std::slice::from_raw_parts((region.pool + at) as *const u8, n)
+                };
+                sink.extend_from_slice(bytes);
+            }
+            drop(sink);
             // The pages are remapped before `done`, while the guest waits (ADR 0022). A failed
             // remap is not a silent charge: the write is answered as failed.
             let remapped = !remap || {
                 let mut b = batch.lock().expect("the batch lock");
-                match b.touch(at, call.len as usize, region.len) {
-                    Some(span) => remap_span(region.base as *mut u8, region.len, span).is_ok(),
-                    None => true,
-                }
+                pieces
+                    .iter()
+                    .all(|&(at, n)| match b.touch(at, n, region.pool_len) {
+                        Some(span) => {
+                            remap_span(region.pool as *mut u8, region.pool_len, span).is_ok()
+                        }
+                        None => true,
+                    })
             };
             if remapped { call.len as i64 } else { ring::EIO }
         }
-        Err(_) => ring::EIO,
+        _ => ring::EIO,
     };
     words.store(ring::RESULT, result as u64);
     words.store(ring::DONE, seq);

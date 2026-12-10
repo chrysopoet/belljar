@@ -34,7 +34,7 @@ mod ring;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use mac::{HvfPlatform, WARM_RESERVE};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub use ring::{Responder, Stats};
+pub use ring::{Guest, Responder, Stats};
 
 /// The platform on systems without Hypervisor.framework: it runs no world.
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

@@ -15,8 +15,9 @@ use carboy_fs::{LayerFile, MappedImage};
 use crate::batch::{Span, TouchedBatch};
 use crate::elf;
 use crate::layout::{
-    self, CONTROL, HOST_PAGE, IMAGE_BASE, LAYER_BASE, PROGRAM, REGION_BASE, REGION_SIZE, RESULT,
-    SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START, TABLES,
+    self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
+    REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START, STACK_END,
+    TABLES, Tables,
 };
 
 /// The sentry, a flat binary built by `build.rs`.
@@ -53,6 +54,14 @@ unsafe extern "C" {
     -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
     fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+    fn getentropy(buf: *mut c_void, len: usize) -> i32;
+    fn sysctlbyname(
+        name: *const u8,
+        old: *mut c_void,
+        oldlen: *mut usize,
+        new: *mut c_void,
+        newlen: usize,
+    ) -> i32;
 }
 
 // Mach, for the remap after a boundary call (ADR 0019).
@@ -146,8 +155,6 @@ const MADV_FREE_REUSABLE: i32 = 7;
 /// The warm reserve of a world: free memory kept mapped up to this, given back above it (ADR 0004,
 /// decision 5, the owner's choice of 2026-12-10).
 pub const WARM_RESERVE: u64 = 64 << 20;
-/// The top of the program's memory kept for its stack, its arguments and its auxiliary vector.
-const STACK_RESERVE: u64 = 1 << 20;
 const BLOCK: u64 = 2 << 20;
 
 const PROT_READ: i32 = 1;
@@ -219,14 +226,18 @@ const AT_EXECFN: u64 = 31;
 /// The page the program is told of: Linux's 4 KiB, the sentry's own page (ADR 0027).
 const PAGE: u64 = 4096;
 
-/// Fills `buf` with random bytes from the system.
+/// Fills `buf` with random bytes from the system, with `getentropy`, 256 bytes a call: opening
+/// `/dev/urandom` cost about 34 us of a world's start (ADR 0029).
 fn getrandom(buf: &mut [u8]) -> Result<(), Error> {
-    use std::io::Read;
-    File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(buf))
-        .map_err(|_| Error::Host {
-            call: "reading random bytes",
-        })
+    for chunk in buf.chunks_mut(256) {
+        // SAFETY: the chunk is valid for writes of its length, which is at most 256 bytes.
+        if unsafe { getentropy(chunk.as_mut_ptr().cast(), chunk.len()) } != 0 {
+            return Err(Error::Host {
+                call: "reading random bytes",
+            });
+        }
+    }
+    Ok(())
 }
 
 fn hv(call: &'static str, code: i32) -> Result<(), Error> {
@@ -310,14 +321,119 @@ impl Drop for Mapping {
     }
 }
 
-/// Zeroes the whole of a region after a world, and gives its pages back to the host (ADR 0016,
-/// decision 4). Every byte is zeroed, because a world may write anywhere in its range: the
-/// hypervisor does not say which pages it wrote. The pages are released only after that, so
-/// whatever the host keeps or refills on the next touch is zero too.
-fn clear(mut region: Mapping) -> Result<Mapping, Error> {
-    region.bytes_mut().fill(0);
+/// A world's memory (ADR 0029): the sentry's block at `REGION_BASE` and the pool at `POOL_BASE`,
+/// both mapped in the VM for the platform's life.
+struct Region {
+    block: Mapping,
+    pool: Mapping,
+}
+
+impl Region {
+    /// Maps a new region in the VM, with a pool of `pool_len` bytes.
+    fn new(pool_len: u64) -> Result<Region, Error> {
+        let block = Mapping::anonymous(REGION_SIZE as usize)?;
+        let pool = Mapping::anonymous(pool_len as usize)?;
+        // SAFETY: both are mapped at their addresses until `unmap`, and dropped only after it.
+        unsafe {
+            hv(
+                "hv_vm_map",
+                hv_vm_map(block.ptr.cast(), REGION_BASE, block.len, HV_MEMORY_RWX),
+            )?;
+            if let Err(e) = hv(
+                "hv_vm_map",
+                hv_vm_map(pool.ptr.cast(), POOL_BASE, pool.len, HV_MEMORY_RWX),
+            ) {
+                hv_vm_unmap(REGION_BASE, block.len);
+                return Err(e);
+            }
+        }
+        Ok(Region { block, pool })
+    }
+
+    /// The pool's blocks.
+    fn pool_blocks(&self) -> u64 {
+        self.pool.len as u64 / BLOCK
+    }
+}
+
+/// Takes a region out of the VM. An unmapped range is refused by the framework; that is ignored.
+fn unmap_region(pool_len: usize) {
+    // SAFETY: nothing runs; the ranges are the region's addresses.
+    unsafe {
+        hv_vm_unmap(REGION_BASE, REGION_SIZE as usize);
+        hv_vm_unmap(POOL_BASE, pool_len);
+    }
+}
+
+/// The pool a world may use (ADR 0029): the machine's memory, up to `POOL_MAX`, in whole blocks.
+/// Only the blocks a program touches cost memory, so this is a limit and not a reservation.
+fn pool_len() -> u64 {
+    let mut bytes = 0u64;
+    let mut len = std::mem::size_of::<u64>();
+    // SAFETY: the name is NUL-terminated, and `bytes` holds the 8 bytes `hw.memsize` gives.
+    let ok = unsafe {
+        sysctlbyname(
+            c"hw.memsize".as_ptr().cast(),
+            (&mut bytes as *mut u64).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    } == 0;
+    let bytes = if ok && bytes > 0 { bytes } else { 8 << 30 };
+    bytes.min(POOL_MAX) / BLOCK * BLOCK
+}
+
+/// The pool blocks the dirty set in the sentry's block names, in order (ADR 0029).
+fn dirty_blocks(block: &[u8], pool_blocks: u64) -> Vec<u64> {
+    let at = (DIRTY - REGION_BASE) as usize;
+    let mut out = Vec::new();
+    for w in 0..pool_blocks.div_ceil(64) {
+        let i = at + w as usize * 8;
+        let mut bits = u64::from_le_bytes(block[i..i + 8].try_into().unwrap());
+        while bits != 0 {
+            let b = w * 64 + u64::from(bits.trailing_zeros());
+            if b < pool_blocks {
+                out.push(b);
+            }
+            bits &= bits - 1;
+        }
+    }
+    out
+}
+
+/// Zeroes what a world used, and gives those pages back to the host (ADR 0016, decision 4; ADR
+/// 0029). The pool blocks the dirty set names are zeroed, then the whole sentry's block, which
+/// holds the dirty set: a pool block the world never used is still zero, as no table mapped it.
+/// The pages are released only after that, so whatever the host keeps or refills on the next
+/// touch is zero too.
+fn clear(mut region: Region) -> Result<Region, Error> {
+    let blocks = dirty_blocks(region.block.bytes(), region.pool_blocks());
+    for b in blocks {
+        let at = (b * BLOCK) as usize;
+        region.pool.bytes_mut()[at..at + BLOCK as usize].fill(0);
+        // SAFETY: the block lies in the pool mapping, which the VM does not run against now.
+        if unsafe {
+            madvise(
+                region.pool.ptr.add(at).cast(),
+                BLOCK as usize,
+                MADV_FREE_REUSABLE,
+            )
+        } != 0
+        {
+            return Err(Error::Host { call: "madvise" });
+        }
+    }
+    region.block.bytes_mut().fill(0);
     // SAFETY: the range is this mapping, which the VM does not run against now.
-    if unsafe { madvise(region.ptr.cast(), region.len, MADV_FREE_REUSABLE) } != 0 {
+    if unsafe {
+        madvise(
+            region.block.ptr.cast(),
+            region.block.len,
+            MADV_FREE_REUSABLE,
+        )
+    } != 0
+    {
         return Err(Error::Host { call: "madvise" });
     }
     Ok(region)
@@ -346,9 +462,12 @@ pub struct HvfPlatform {
     checked: Vec<ImageKey>,
     /// The image the VM maps now, kept while the next world uses the same one (ADR 0013, decision 4).
     image: Option<KeptImage>,
-    /// The region the VM maps at `REGION_BASE`, zeroed and kept between worlds (ADR 0016, decision
-    /// 4). `None` while a world runs or after a clear failed, and the next world maps a new one.
-    region: Option<Mapping>,
+    /// The region the VM maps at `REGION_BASE` and `POOL_BASE`, zeroed and kept between worlds
+    /// (ADR 0016, decision 4; ADR 0029). `None` while a world runs or after a clear failed, and
+    /// the next world maps a new one.
+    region: Option<Region>,
+    /// The size of a world's pool (ADR 0029).
+    pool_len: u64,
     /// Whether a boundary call remaps the pages it read (ADR 0019). On by default; a measurement
     /// turns it off as its control.
     remap: bool,
@@ -360,7 +479,7 @@ pub struct HvfPlatform {
     /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
     probe: Option<fn(&'static str, u64)>,
     /// The thread that is zeroing the last world's region. The next world waits for it.
-    clearing: Option<JoinHandle<Result<Mapping, Error>>>,
+    clearing: Option<JoinHandle<Result<Region, Error>>>,
 }
 
 /// An image mapped in the VM, with the identity it was checked under.
@@ -423,6 +542,7 @@ impl HvfPlatform {
                 checked: Vec::new(),
                 image: None,
                 region: None,
+                pool_len: pool_len(),
                 remap: true,
                 ring: false,
                 last_ring: None,
@@ -439,8 +559,7 @@ impl Drop for HvfPlatform {
         // and dropped, before the VM is destroyed.
         let _ = self.wait_clear();
         if let Some(region) = self.region.take() {
-            // SAFETY: the VM maps the region at this address, and no run is in progress.
-            unsafe { hv_vm_unmap(REGION_BASE, region.len) };
+            unmap_region(region.pool.len);
             drop(region);
         }
         // SAFETY: the vCPU and the VM were created by `new`, and no run is in progress.
@@ -576,9 +695,9 @@ impl HvfPlatform {
                 Ok(())
             }
             Err(e) => {
-                // SAFETY: a failed clear left its region dropped on the host side; the VM must not
-                // map the freed range, and nothing runs now. An unmapped range is refused, ignored.
-                unsafe { hv_vm_unmap(REGION_BASE, REGION_SIZE as usize) };
+                // A failed clear left its region dropped on the host side; the VM must not map the
+                // freed range, and nothing runs now.
+                unmap_region(self.pool_len as usize);
                 Err(e)
             }
         }
@@ -586,21 +705,12 @@ impl HvfPlatform {
 
     /// The region a world runs in: the kept one, zeroed, after the last world's clear has ended,
     /// or a new one mapped in the VM where none is kept.
-    fn take_region(&mut self) -> Result<Mapping, Error> {
+    fn take_region(&mut self) -> Result<Region, Error> {
         self.wait_clear()?;
         if let Some(region) = self.region.take() {
             return Ok(region);
         }
-        let region = Mapping::anonymous(REGION_SIZE as usize)?;
-        // SAFETY: the region is mapped at its address until it is unmapped in `Drop` or after a
-        // failed clear, and it is dropped only after that.
-        unsafe {
-            hv(
-                "hv_vm_map",
-                hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
-            )?;
-        }
-        Ok(region)
+        Region::new(self.pool_len)
     }
 
     /// Maps `file` in the VM at the image's address, unless the kept image is this one (ADR 0013,
@@ -628,7 +738,7 @@ impl HvfPlatform {
     /// Loads the program into the region and runs it to its end.
     fn run_world(
         &mut self,
-        region: &mut Mapping,
+        region: &mut Region,
         world: &World,
         program: &elf::Program,
         interp: Option<&[u8]>,
@@ -636,7 +746,7 @@ impl HvfPlatform {
         mut layer: Option<&mut LayerHost<'_, '_>>,
     ) -> Result<Outcome, Error> {
         let sp = load_region(
-            region.bytes_mut(),
+            region,
             &world.program,
             interp,
             program,
@@ -645,7 +755,7 @@ impl HvfPlatform {
             layer.as_ref().map_or(0, |l| l.mapping.len as u64),
         )?;
         if let Some(layer) = layer.as_ref() {
-            layer.write_control(region.bytes_mut());
+            layer.write_control(region.block.bytes_mut());
         }
         // The heap: from the program's segments, on a 2 MiB boundary, to the stack's reserve (ADR 0010).
         let loaded = program
@@ -654,23 +764,23 @@ impl HvfPlatform {
             .map(|s| s.vaddr + s.memsz)
             .max()
             .unwrap_or(PROGRAM.0);
-        // A 2 MiB boundary, so the arena's blocks are the blocks the host can give back.
+        // The break starts on a 2 MiB boundary, so it never shares a block with the segments.
         let heap_base = round_up(loaded, BLOCK);
-        // Both ends on a 2 MiB boundary: a partial block at either end is never given back.
-        let heap_limit = (PROGRAM.1 - STACK_RESERVE) / BLOCK * BLOCK;
-        if heap_base >= heap_limit {
+        if heap_base >= PROGRAM.1 {
             return Err(Error::SegmentOutside);
         }
+        let pool_blocks = region.pool_blocks();
         let control = (CONTROL - REGION_BASE) as usize;
-        region.bytes_mut()[control + 24..control + 48].copy_from_slice(
-            &[heap_base, heap_limit, self.warm_reserve]
+        region.block.bytes_mut()[control + 24..control + 48].copy_from_slice(
+            &[heap_base, pool_blocks, self.warm_reserve]
                 .map(u64::to_le_bytes)
                 .concat(),
         );
 
         // The ring's flag (ADR 0021): 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
-        region.bytes_mut()[flag..flag + 8].copy_from_slice(&u64::from(self.ring).to_le_bytes());
+        region.block.bytes_mut()[flag..flag + 8]
+            .copy_from_slice(&u64::from(self.ring).to_le_bytes());
 
         // SAFETY: the VM maps the region and the image, both kept by this platform.
         let ended = self.step(program.entry, sp, region, layer.as_deref_mut())?;
@@ -678,7 +788,7 @@ impl HvfPlatform {
             // The program has ended: the layer's file is written whole (ADR 0023).
             layer.flush()?;
         }
-        let record = read_result(region.bytes())?;
+        let record = read_result(region.block.bytes())?;
         Ok(Outcome {
             status: ended.status,
             output: ended.output,
@@ -867,20 +977,20 @@ impl<'i, 'a> LayerHost<'i, 'a> {
     }
 }
 
-/// Gives a block of the region back to the host: unmapped from the VM, its host pages marked
+/// Gives a block of the pool back to the host: unmapped from the VM, its host pages marked
 /// reusable, and mapped again, so the next touch is a fresh page. Refuses anything that is not a
-/// whole block of the program's memory.
-fn give_back(region: &Mapping, addr: u64, len: u64) -> Result<(), Error> {
-    let inside = addr >= PROGRAM.0 && addr.checked_add(len).is_some_and(|e| e <= PROGRAM.1);
-    if !inside || len != BLOCK || addr % BLOCK != 0 {
+/// whole block of the pool (ADR 0029).
+fn give_back(region: &Region, addr: u64, len: u64) -> Result<(), Error> {
+    let pool = POOL_BASE..POOL_BASE + region.pool.len as u64;
+    if !pool.contains(&addr) || len != BLOCK || addr % BLOCK != 0 {
         return Err(Error::GuestFault {
             syndrome: 3,
             far: addr,
         });
     }
-    let at = (addr - REGION_BASE) as usize;
-    // SAFETY: `at + BLOCK` lies in the region, which this mapping owns; the VM does not run now.
-    let ptr = unsafe { region.ptr.add(at) };
+    let at = (addr - POOL_BASE) as usize;
+    // SAFETY: `at + BLOCK` lies in the pool, which this mapping owns; the VM does not run now.
+    let ptr = unsafe { region.pool.ptr.add(at) };
     // SAFETY: the block is unmapped from the VM first, then mapped again over the same host pages.
     unsafe {
         hv("hv_vm_unmap", hv_vm_unmap(addr, BLOCK as usize))?;
@@ -916,10 +1026,24 @@ fn read_result(region: &[u8]) -> Result<Record, Error> {
     })
 }
 
-/// Puts the sentry, the control block, the program and its stack in the region; gives the
-/// program's stack pointer.
+/// Copies `bytes` to the program's address `va`, backing each block it covers (ADR 0029).
+fn poke(tables: &mut Tables<'_>, pool: &mut [u8], va: u64, bytes: &[u8]) -> Result<(), Error> {
+    let mut done = 0usize;
+    while done < bytes.len() {
+        let at = va + done as u64;
+        let n = ((BLOCK - at % BLOCK) as usize).min(bytes.len() - done);
+        let off = (tables.back(at)? + at % BLOCK) as usize;
+        pool[off..off + n].copy_from_slice(&bytes[done..done + n]);
+        done += n;
+    }
+    Ok(())
+}
+
+/// Puts the sentry, the control block, the tables, the program and its stack in the region; gives
+/// the program's stack pointer. The program's blocks are backed by the pool's first blocks, and
+/// the control block says how many, and how many tables are written (ADR 0029).
 fn load_region(
-    region: &mut [u8],
+    region: &mut Region,
     file: &[u8],
     interp: Option<&[u8]>,
     program: &elf::Program,
@@ -927,14 +1051,18 @@ fn load_region(
     image_len: u64,
     layer_len: u64,
 ) -> Result<u64, Error> {
-    if SENTRY.len() > 0x20_0000 - 0x40_000 {
+    if SENTRY.len() > (CONTROL - REGION_BASE) as usize {
         return Err(Error::Host {
             call: "the sentry does not fit its block",
         });
     }
-    region[..SENTRY.len()].copy_from_slice(SENTRY);
+    let pool_blocks = region.pool_blocks();
+    let Region { block, pool } = region;
+    let block = block.bytes_mut();
+    let pool = pool.bytes_mut();
+    block[..SENTRY.len()].copy_from_slice(SENTRY);
     let control = (CONTROL - REGION_BASE) as usize;
-    region[control..control + 24].copy_from_slice(
+    block[control..control + 24].copy_from_slice(
         &[
             MAGIC_CONTROL.to_le_bytes(),
             IMAGE_BASE.to_le_bytes(),
@@ -942,8 +1070,15 @@ fn load_region(
         ]
         .concat(),
     );
+    // No layer unless the platform writes its words after this (ADR 0023).
+    block[control + 64..control + 104].fill(0);
+    // The wall clock at the run's start, which every clock the program reads counts from (ADR 0027).
+    let epoch_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos().min(i64::MAX as u128) as u64);
+    block[control + 56..control + 64].copy_from_slice(&epoch_ns.to_le_bytes());
+    let mut tables = Tables::write(block, image_len, layer_len, pool_blocks)?;
     for seg in &program.segments {
-        let at = layout::offset(seg.vaddr).ok_or(Error::SegmentOutside)?;
         let source = match seg.from {
             elf::From::Program => file,
             elf::From::Interpreter => interp.ok_or(Error::Host {
@@ -951,26 +1086,37 @@ fn load_region(
             })?,
         };
         let from = seg.offset as usize;
-        region[at..at + seg.filesz as usize]
-            .copy_from_slice(&source[from..from + seg.filesz as usize]);
+        let end = seg
+            .vaddr
+            .checked_add(seg.memsz)
+            .ok_or(Error::SegmentOutside)?;
+        if seg.vaddr < PROGRAM.0 || end > PROGRAM.1 {
+            return Err(Error::SegmentOutside);
+        }
+        // Every block of the segment is backed, its zero-filled tail too.
+        let mut at = seg.vaddr / BLOCK * BLOCK;
+        while at < end {
+            tables.back(at)?;
+            at += BLOCK;
+        }
+        poke(
+            &mut tables,
+            pool,
+            seg.vaddr,
+            &source[from..from + seg.filesz as usize],
+        )?;
     }
-    layout::write_tables(region, image_len, layer_len)?;
-    // No layer unless the platform writes its words after this (ADR 0023).
-    let layer_words = (CONTROL - REGION_BASE) as usize + 64;
-    region[layer_words..layer_words + 40].fill(0);
-    // The wall clock at the run's start, which every clock the program reads counts from (ADR 0027).
-    let epoch_ns = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos().min(i64::MAX as u128) as u64);
-    let epoch_at = (CONTROL - REGION_BASE) as usize + 56;
-    region[epoch_at..epoch_at + 8].copy_from_slice(&epoch_ns.to_le_bytes());
     let default_args = [b"program".to_vec()];
     let args = if args.is_empty() {
         &default_args[..]
     } else {
         args
     };
-    write_stack(region, args, &program.aux)
+    let sp = write_stack(&mut tables, pool, args, &program.aux)?;
+    let (loaded, used) = (tables.loaded(), tables.used() as u64);
+    block[control + 104..control + 120]
+        .copy_from_slice(&[loaded, used].map(u64::to_le_bytes).concat());
+    Ok(sp)
 }
 
 /// The most symbolic links followed to find an interpreter, as Linux's own limit.
@@ -1039,28 +1185,35 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
     image.content(file).map_err(|_| missing())
 }
 
-/// Writes the program's arguments and its initial stack at the top of its memory, the way Linux
-/// lays out `argc`, `argv`, `envp` and `auxv`. Gives the stack pointer.
-fn write_stack(region: &mut [u8], args: &[Vec<u8>], aux: &elf::Aux) -> Result<u64, Error> {
-    let mut top = PROGRAM.1 - 64;
-    let mut put = |top: &mut u64, bytes: &[u8]| -> Result<u64, Error> {
-        *top -= bytes.len() as u64;
-        let at = layout::offset(*top).ok_or(Error::SegmentOutside)?;
-        region[at..at + bytes.len()].copy_from_slice(bytes);
+/// Writes the program's arguments and its initial stack at the top of its stack, the way Linux
+/// lays out `argc`, `argv`, `envp` and `auxv`. Gives the stack pointer. The stack's top block is
+/// backed here; the rest of the stack is backed when the program touches it (ADR 0029).
+fn write_stack(
+    tables: &mut Tables<'_>,
+    pool: &mut [u8],
+    args: &[Vec<u8>],
+    aux: &elf::Aux,
+) -> Result<u64, Error> {
+    let mut top = STACK_END - 64;
+    let floor = STACK_END - BLOCK;
+    let mut put = |tables: &mut Tables<'_>, top: &mut u64, bytes: &[u8]| -> Result<u64, Error> {
+        *top = top
+            .checked_sub(bytes.len() as u64)
+            .filter(|t| *t >= floor)
+            .ok_or(Error::SegmentOutside)?;
+        poke(tables, pool, *top, bytes)?;
         Ok(*top)
     };
     // AT_RANDOM's 16 bytes, which the C library seeds its stack guard and pointer guard from.
     let mut random = [0u8; 16];
     getrandom(&mut random)?;
-    let random_at = put(&mut top, &random)?;
-    let platform_at = put(&mut top, b"aarch64\0")?;
+    let random_at = put(tables, &mut top, &random)?;
+    let platform_at = put(tables, &mut top, b"aarch64\0")?;
     let mut pointers = Vec::with_capacity(args.len());
     for arg in args {
-        top -= arg.len() as u64 + 1;
-        let at = layout::offset(top).ok_or(Error::SegmentOutside)?;
-        region[at..at + arg.len()].copy_from_slice(arg);
-        region[at + arg.len()] = 0;
-        pointers.push(top);
+        let mut bytes = arg.clone();
+        bytes.push(0);
+        pointers.push(put(tables, &mut top, &bytes)?);
     }
     // argc, argv[], NULL, envp[] (empty), NULL, then auxv, as Linux gives it (ADR 0027). The
     // hardware capabilities are 0, so the C library takes its generic routines.
@@ -1108,11 +1261,13 @@ fn write_stack(region: &mut [u8], args: &[Vec<u8>], aux: &elf::Aux) -> Result<u6
         AT_NULL,
         0,
     ]);
-    let sp = (top - words.len() as u64 * 8) & !15;
-    let at = layout::offset(sp).ok_or(Error::SegmentOutside)?;
-    for (i, w) in words.iter().enumerate() {
-        region[at + i * 8..at + i * 8 + 8].copy_from_slice(&w.to_le_bytes());
-    }
+    let sp = top
+        .checked_sub(words.len() as u64 * 8)
+        .map(|v| v & !15)
+        .filter(|v| *v >= floor)
+        .ok_or(Error::SegmentOutside)?;
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    poke(tables, pool, sp, &bytes)?;
     Ok(sp)
 }
 
@@ -1157,7 +1312,7 @@ impl HvfPlatform {
         &mut self,
         entry: u64,
         sp: u64,
-        region: &Mapping,
+        region: &Region,
         mut layer: Option<&mut LayerHost<'_, '_>>,
     ) -> Result<Ended, Error> {
         let vcpu = self.vcpu;
@@ -1186,8 +1341,11 @@ impl HvfPlatform {
             let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let mut responder = if self.ring {
                 Some(crate::ring::Responder::start(
-                    region.ptr,
-                    region.len,
+                    crate::ring::Guest {
+                        block: region.block.ptr as usize,
+                        pool: region.pool.ptr as usize,
+                        pool_len: region.pool.len,
+                    },
                     out.clone(),
                     remap,
                 ))
@@ -1266,28 +1424,25 @@ impl HvfPlatform {
                             r.fallback();
                         }
                         // The sentry forwards only descriptors 1 and 2. The buffer is checked here
-                        // too: it must lie in the program's memory.
+                        // too: it must be the program's backed memory (ADR 0029).
                         let (buf, len) = (args[1], args[2]);
-                        let inside = buf >= PROGRAM.0
-                            && buf.checked_add(len).is_some_and(|e| e <= PROGRAM.1);
-                        let Some(at) = layout::offset(buf).filter(|_| inside) else {
-                            return Err(Error::GuestFault {
-                                syndrome: 0,
-                                far: buf,
-                            });
-                        };
+                        let pieces = program_pieces(region, buf, len)?;
                         if let Some(probe) = probe {
                             probe("before-read", crate::footprint::process_footprint());
                         }
-                        out.lock()
-                            .expect("the output lock")
-                            .extend_from_slice(&region.bytes()[at..at + len as usize]);
+                        let mut sink = out.lock().expect("the output lock");
+                        for &(at, n) in &pieces {
+                            sink.extend_from_slice(&region.pool.bytes()[at..at + n]);
+                        }
+                        drop(sink);
                         if let Some(probe) = probe {
                             probe("read", crate::footprint::process_footprint());
                         }
                         if remap {
-                            if let Some(span) = batch.touch(at, len as usize, region.len) {
-                                remap_span(region.ptr, region.len, span)?;
+                            for &(at, n) in &pieces {
+                                if let Some(span) = batch.touch(at, n, region.pool.len) {
+                                    remap_span(region.pool.ptr, region.pool.len, span)?;
+                                }
                             }
                         }
                         if let Some(probe) = probe {
@@ -1298,16 +1453,19 @@ impl HvfPlatform {
                     nr::GETRANDOM => {
                         // The host's random bytes, into the program's memory (ADR 0027).
                         let (buf, len) = (args[0], args[1].min(256 << 10));
-                        let at = program_range(buf, len)?;
                         let mut bytes = vec![0u8; len as usize];
                         getrandom(&mut bytes)?;
-                        // SAFETY: `[at, at + len)` lies in the region, which the vCPU does not
-                        // touch while it is stopped here, and no reference to it is live.
-                        std::ptr::copy_nonoverlapping(
-                            bytes.as_ptr(),
-                            region.ptr.add(at),
-                            bytes.len(),
-                        );
+                        let mut done = 0usize;
+                        for (at, n) in program_pieces(region, buf, len)? {
+                            // SAFETY: `[at, at + n)` lies in the pool, which the vCPU does not
+                            // touch while it is stopped here, and no reference to it is live.
+                            std::ptr::copy_nonoverlapping(
+                                bytes.as_ptr().add(done),
+                                region.pool.ptr.add(at),
+                                n,
+                            );
+                            done += n;
+                        }
                         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
                     }
                     nr::WRITEV => {
@@ -1321,21 +1479,21 @@ impl HvfPlatform {
                             )?;
                             continue;
                         }
-                        let table = program_range(iov, count * 16)?;
+                        let table = program_read(region, iov, count * 16)?;
                         let mut total = 0u64;
                         let mut pieces = Vec::with_capacity(count as usize);
                         for i in 0..count as usize {
                             let word = |n: usize| {
-                                let at = table + i * 16 + n;
-                                u64::from_le_bytes(region.bytes()[at..at + 8].try_into().unwrap())
+                                let at = i * 16 + n;
+                                u64::from_le_bytes(table[at..at + 8].try_into().unwrap())
                             };
                             let (base, len) = (word(0), word(8));
-                            pieces.push((program_range(base, len)?, len as usize));
+                            pieces.extend(program_pieces(region, base, len)?);
                             total += len;
                         }
                         let mut sink = out.lock().expect("the output lock");
                         for (at, len) in pieces {
-                            sink.extend_from_slice(&region.bytes()[at..at + len]);
+                            sink.extend_from_slice(&region.pool.bytes()[at..at + len]);
                         }
                         drop(sink);
                         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, total))?;
@@ -1349,7 +1507,7 @@ impl HvfPlatform {
                         };
                         if remap {
                             if let Some(span) = batch.take() {
-                                remap_span(region.ptr, region.len, span)?;
+                                remap_span(region.pool.ptr, region.pool.len, span)?;
                             }
                         }
                         let output = std::mem::take(&mut *out.lock().expect("the output lock"));
@@ -1368,16 +1526,24 @@ impl HvfPlatform {
     }
 }
 
-/// The offset in the region of `[addr, addr + len)`, which must lie in the program's memory: a
-/// buffer the program names is checked by the host too.
-fn program_range(addr: u64, len: u64) -> Result<usize, Error> {
-    let inside = addr >= PROGRAM.0 && addr.checked_add(len).is_some_and(|e| e <= PROGRAM.1);
-    layout::offset(addr)
-        .filter(|_| inside)
-        .ok_or(Error::GuestFault {
+/// The pool's pieces of `[addr, addr + len)`, which must be the program's backed memory: a buffer
+/// the program names is checked by the host too, through the tables (ADR 0029).
+fn program_pieces(region: &Region, addr: u64, len: u64) -> Result<Vec<(usize, usize)>, Error> {
+    layout::pieces(region.block.bytes(), region.pool.len as u64, addr, len).ok_or(
+        Error::GuestFault {
             syndrome: 0,
             far: addr,
-        })
+        },
+    )
+}
+
+/// A copy of the program's `len` bytes at `addr`.
+fn program_read(region: &Region, addr: u64, len: u64) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::with_capacity(len as usize);
+    for (at, n) in program_pieces(region, addr, len)? {
+        out.extend_from_slice(&region.pool.bytes()[at..at + n]);
+    }
+    Ok(out)
 }
 
 unsafe fn sys(vcpu: u64, reg: u16, value: u64) -> Result<(), Error> {
@@ -1405,21 +1571,38 @@ unsafe fn get(vcpu: u64, reg: u32) -> u64 {
 mod clear_tests {
     use super::*;
 
-    /// ADR 0016, decision 4: a clear zeroes every byte of the region, wherever a world wrote.
+    /// ADR 0016, decision 4, and ADR 0029: a clear zeroes the sentry's block and every pool block
+    /// the dirty set names, and leaves a block the world did not use alone.
     #[test]
-    fn a_clear_zeroes_every_byte_of_the_region() {
-        let mut region = Mapping::anonymous(4 << 20).expect("a region");
-        region.bytes_mut().fill(0xAA);
-        region.bytes_mut()[(3 << 20) + 17] = 0x55;
+    fn a_clear_zeroes_the_block_and_the_dirty_pool_blocks() {
+        let mut region = Region {
+            block: Mapping::anonymous(REGION_SIZE as usize).expect("a block"),
+            pool: Mapping::anonymous(4 * BLOCK as usize).expect("a pool"),
+        };
+        region.block.bytes_mut().fill(0xAA);
+        let dirty = (DIRTY - REGION_BASE) as usize;
+        region.block.bytes_mut()[dirty..dirty + 8].copy_from_slice(&0b0101u64.to_le_bytes());
+        region.pool.bytes_mut().fill(0x55);
         let region = clear(region).expect("the clear");
-        assert!(region.bytes().iter().all(|&b| b == 0));
+        assert!(region.block.bytes().iter().all(|&b| b == 0));
+        let pool = region.pool.bytes();
+        let block = |i: usize| &pool[i * BLOCK as usize..(i + 1) * BLOCK as usize];
+        assert!(block(0).iter().all(|&b| b == 0) && block(2).iter().all(|&b| b == 0));
+        assert!(
+            block(1).iter().all(|&b| b == 0x55),
+            "a block the world did not use"
+        );
+        assert_eq!(
+            dirty_blocks(&[0u8; REGION_SIZE as usize], 4),
+            Vec::<u64>::new()
+        );
     }
 
     /// ADR 0016, decision 4: a clearing thread that fails is an error the caller sees, with its
     /// own identity, and no panic reaches the caller.
     #[test]
     fn a_failed_clear_is_a_host_error_and_not_a_panic() {
-        let handle: JoinHandle<Result<Mapping, Error>> =
+        let handle: JoinHandle<Result<Region, Error>> =
             std::thread::spawn(|| panic!("clear failed"));
         let failed = finish_clear(handle);
         assert!(matches!(failed, Err(Error::Host { call: "clear" })));

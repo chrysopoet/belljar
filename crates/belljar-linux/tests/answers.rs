@@ -443,15 +443,25 @@ fn a_path_longer_than_path_max_is_enametoolong() {
 #[test]
 fn the_host_gets_writes_to_standard_streams_exit_and_every_unknown_call() {
     let mut r = Rig::new();
+    let buf = r.area(4);
     let mut s = r.sentry();
     assert!(matches!(
-        s.syscall(nr::WRITE, [1, 0x20_0000, 4, 0, 0, 0]),
+        s.syscall(nr::WRITE, [1, buf, 4, 0, 0, 0]),
         Step::Forward { nr: 64, .. }
     ));
     assert!(matches!(
-        s.syscall(nr::WRITE, [2, 0x20_0000, 4, 0, 0, 0]),
+        s.syscall(nr::WRITE, [2, buf, 4, 0, 0, 0]),
         Step::Forward { nr: 64, .. }
     ));
+    // ADR 0029: the host reads only a buffer the memory holds.
+    assert_eq!(
+        ret(&mut s, nr::WRITE, [1, 0x20_0000, 4, 0, 0, 0]),
+        -errno::EFAULT
+    );
+    assert_eq!(
+        ret(&mut s, nr::GETRANDOM, [0x20_0000, 4, 0, 0, 0, 0]),
+        -errno::EFAULT
+    );
     assert_eq!(ret(&mut s, nr::WRITE, [3, 0, 0, 0, 0, 0]), -errno::EBADF);
     assert!(
         matches!(s.syscall(nr::EXIT_GROUP, [7, 0, 0, 0, 0, 0]), Step::Forward { nr: 94, args } if args[0] == 7)

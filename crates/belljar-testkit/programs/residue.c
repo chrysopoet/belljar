@@ -28,6 +28,8 @@ void c_main(i64 argc, char **argv) {
         put("scribbled\n");
         xexit(0);
     }
+    /* The break is grown before it is read: memory past it is not mapped (ADR 0029). */
+    if ((u64)xbrk(heap + HEAP_AT) != heap + HEAP_AT) xexit(3);
     u64 n = count_nonzero(stack_at, 4096) + count_nonzero((unsigned char *)heap, 4096) +
             count_nonzero(marker, 4096);
     put_u64(n);

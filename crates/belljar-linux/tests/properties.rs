@@ -230,8 +230,8 @@ fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {
             .collect();
         let misses: Vec<AtomicU64> = (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect();
         let mut program = vec![0u8; ARENA as usize];
-        let heap = belljar_linux::Heap::new(PROGRAM_BASE, PROGRAM_BASE + ARENA, 0, 1)
-            .expect("an aligned arena");
+        let heap =
+            belljar_linux::Heap::new(PROGRAM_BASE, PROGRAM_BASE + ARENA).expect("an aligned arena");
         let mut s = Sentry::new(
             Image::open(&image).expect("image"),
             SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image),

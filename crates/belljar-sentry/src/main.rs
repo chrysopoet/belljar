@@ -3,6 +3,11 @@
 //!
 //! The host writes the control block before the run and reads the result block after it. The
 //! sentry runs on one vCPU and one thread, so its state is a single static, with no lock.
+//!
+//! The program's memory is backed on first touch (ADR 0029): the sentry hands a block of the pool
+//! to each 2 MiB block of the program's address space the first time the program or the sentry
+//! touches it, and takes it back when nothing maps it. The addresses below are those of the host's
+//! `belljar-hvf/src/layout.rs`: a change there is a change here.
 
 #![no_std]
 #![no_main]
@@ -12,14 +17,29 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use belljar_linux::{nr, Clock, Heap, LayerZone, Memory, Release, Sentry, Step};
+use belljar_linux::{nr, Clock, Heap, LayerZone, Memory, Pool, Release, Sentry, Step};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
 global_asm!(include_str!("vectors.S"));
 
-/// The program's memory: where it may read and write. Its end is its stack's top.
-const PROGRAM: (u64, u64) = (0x4020_0000, 0x4400_0000);
+/// The program's loaded segments and its break.
+const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);
+/// The top of the program's stack, and of its address space.
+const STACK_END: u64 = 0x70_0000_0000;
+/// The bottom of the stack: 8 MiB, as `prlimit64` reports.
+const STACK_START: u64 = STACK_END - (8 << 20);
+/// The window of the program's mappings.
+const WINDOW: (u64, u64) = (0x1_0000_0000, STACK_START - BLOCK);
+/// A block of the program's address space and of the pool.
+const BLOCK: u64 = 2 << 20;
+/// Where the pool starts, in the guest's physical addresses.
+const POOL_BASE: u64 = 0x8_0000_0000;
+/// The page tables: level 1 first, then level 2 tables, each 4 KiB.
+const TABLES: u64 = 0x4018_0000;
+const TABLES_END: u64 = 0x401F_0000;
+/// The dirty set the host reads after the world: one bit for each pool block handed out.
+const DIRTY: u64 = 0x4010_1000;
 /// Where the host maps the image, read-only.
 const IMAGE_BASE: u64 = 0x8000_0000;
 /// Where the host maps a world's layer and the descriptors' paths, for EL1 only (ADR 0023).
@@ -40,6 +60,141 @@ const BITS_WORDS: usize = 1 << 14;
 static BITS: [AtomicU64; BITS_WORDS] = [const { AtomicU64::new(0) }; BITS_WORDS];
 static MISSES: [AtomicU64; DEFAULT_MISSES] = [const { AtomicU64::new(0) }; DEFAULT_MISSES];
 
+const TABLE_DESC: u64 = 0b11;
+const BLOCK_DESC: u64 = 0b01;
+const AF: u64 = 1 << 10;
+const SH_INNER: u64 = 0b11 << 8;
+const AP_EL0: u64 = 1 << 6;
+const PXN: u64 = 1 << 53;
+const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
+
+/// The pool, made in place (it is about 140 KiB, more than the sentry's stack).
+struct PoolCell(UnsafeCell<Pool>);
+// SAFETY: one thread of execution, as `Cell`.
+unsafe impl Sync for PoolCell {}
+static POOL: PoolCell = PoolCell(UnsafeCell::new(Pool::EMPTY));
+/// The tables written so far: the host's, then the sentry's.
+static TABLES_USED: AtomicU64 = AtomicU64::new(0);
+/// The block last found backed, plus one (0: none): most calls touch the block the last one did,
+/// so this spares them the walk of the tables. `unback` forgets it.
+static LAST_BACKED: AtomicU64 = AtomicU64::new(0);
+
+fn pool() -> &'static mut Pool {
+    // SAFETY: one thread of execution; no reference to the pool outlives the call that takes it.
+    unsafe { &mut *POOL.0.get() }
+}
+
+/// Whether `[addr, addr + len)` lies in the program's memory: its segments and break, its
+/// mappings, or its stack.
+fn in_program(addr: u64, len: u64) -> bool {
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    (addr >= PROGRAM.0 && end <= PROGRAM.1) || (addr >= WINDOW.0 && end <= STACK_END)
+}
+
+/// The level 2 entry of `va`, with its table made when `make` is set and it has none.
+fn entry(va: u64, make: bool) -> Option<*mut u64> {
+    let l1 = (TABLES + (va >> 30) * 8) as *mut u64;
+    // SAFETY: the level 1 table is in the sentry's block; `va` is below 2^39, so the index is too.
+    let mut desc = unsafe { core::ptr::read_volatile(l1) };
+    if desc & 0b11 != TABLE_DESC {
+        if !make {
+            return None;
+        }
+        let used = TABLES_USED.load(Ordering::Relaxed);
+        let at = TABLES + used * 0x1000;
+        if at >= TABLES_END {
+            return None;
+        }
+        TABLES_USED.store(used + 1, Ordering::Relaxed);
+        // SAFETY: the new table lies in the tables' range of the sentry's block, unused until now.
+        unsafe { core::ptr::write_bytes(at as *mut u8, 0, 0x1000) };
+        desc = at | TABLE_DESC;
+        // SAFETY: the table is zero before the walker can see it.
+        unsafe {
+            asm!("dsb ishst", options(nostack));
+            core::ptr::write_volatile(l1, desc);
+        }
+    }
+    Some(((desc & ADDRESS) + ((va >> 21) & 511) * 8) as *mut u64)
+}
+
+/// Whether the block of `va` is backed.
+fn backed(va: u64) -> bool {
+    if LAST_BACKED.load(Ordering::Relaxed) == va / BLOCK * BLOCK + 1 {
+        return true;
+    }
+    // SAFETY: the entry lies in a table of the sentry's block.
+    entry(va, false).is_some_and(|e| unsafe { core::ptr::read_volatile(e) } & 0b11 == BLOCK_DESC)
+}
+
+/// Backs the block of `va` with a block of the pool, zeroed if it was used before. `None` when
+/// the pool or the tables are full.
+fn back(va: u64) -> Option<()> {
+    let block_va = va / BLOCK * BLOCK;
+    if LAST_BACKED.load(Ordering::Relaxed) == block_va + 1 {
+        return Some(());
+    }
+    let e = entry(va, true)?;
+    // SAFETY: the entry lies in a table of the sentry's block.
+    if unsafe { core::ptr::read_volatile(e) } & 0b11 == BLOCK_DESC {
+        LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
+        return Some(());
+    }
+    let taken = pool().take()?;
+    let block = u64::from(taken.block);
+    let dirty = (DIRTY + block / 64 * 8) as *mut u64;
+    // SAFETY: the dirty set and the entry lie in the sentry's block. The new entry is seen by the
+    // walker after the barrier; an entry that was invalid is never in a TLB.
+    unsafe {
+        core::ptr::write_volatile(dirty, core::ptr::read_volatile(dirty) | 1 << (block % 64));
+        core::ptr::write_volatile(e, (POOL_BASE + block * BLOCK) | BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN);
+        asm!("dsb ishst", "isb", options(nostack));
+    }
+    if taken.zero {
+        zero_blocks(block_va, BLOCK as usize);
+    }
+    LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
+    Some(())
+}
+
+/// Takes the block of `va` back into the pool: its entry is cleared and its TLB entry removed.
+fn unback(va: u64) {
+    let Some(e) = entry(va, false) else {
+        return;
+    };
+    // SAFETY: the entry lies in a table of the sentry's block.
+    let desc = unsafe { core::ptr::read_volatile(e) };
+    if desc & 0b11 != BLOCK_DESC {
+        return;
+    }
+    LAST_BACKED.store(0, Ordering::Relaxed);
+    // SAFETY: as above; after the barriers and the invalidation no TLB holds the old entry.
+    unsafe {
+        core::ptr::write_volatile(e, 0);
+        asm!(
+            "dsb ishst",
+            "tlbi vaae1is, {}",
+            "dsb ish",
+            "isb",
+            in(reg) va >> 12,
+            options(nostack),
+        );
+    }
+    pool().free(((desc & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32, ticks());
+}
+
+/// Backs every block of `[addr, addr + len)`, which lies in the program's memory.
+fn back_range(addr: u64, len: u64) -> Option<()> {
+    let mut at = addr / BLOCK * BLOCK;
+    while at < addr + len {
+        back(at)?;
+        at += BLOCK;
+    }
+    Some(())
+}
+
 /// The guest's memory, as the addresses the host maps for it.
 struct GuestMemory {
     image_len: u64,
@@ -54,22 +209,25 @@ impl GuestMemory {
 impl Memory for GuestMemory {
     fn bytes(&self, addr: u64, len: usize) -> Option<&[u8]> {
         let image = (IMAGE_BASE, IMAGE_BASE + self.image_len);
-        if Self::inside(addr, len, PROGRAM) || Self::inside(addr, len, image) {
-            // SAFETY: the range lies in memory the host maps for the guest for the whole run.
-            Some(unsafe { core::slice::from_raw_parts(addr as *const u8, len) })
-        } else {
-            None
+        if in_program(addr, len as u64) {
+            back_range(addr, len as u64)?;
+        } else if !Self::inside(addr, len, image) {
+            return None;
         }
+        // SAFETY: the range lies in memory the guest maps for the whole run, backed above.
+        Some(unsafe { core::slice::from_raw_parts(addr as *const u8, len) })
     }
 
     fn bytes_mut(&mut self, addr: u64, len: usize) -> Option<&mut [u8]> {
-        if Self::inside(addr, len, PROGRAM) {
-            // SAFETY: the range lies in the program's memory, which only the sentry's callers write.
-            Some(unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, len) })
-        } else {
-            None
+        if !in_program(addr, len as u64) {
+            return None;
         }
+        back_range(addr, len as u64)?;
+        // SAFETY: the range lies in the program's memory, backed above, which only the sentry's
+        // callers write while the program waits.
+        Some(unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, len) })
     }
+
     fn image_address(&self, bytes: &[u8]) -> Option<u64> {
         // The image is mapped where the sentry reads it, so its bytes' address is the guest's.
         let addr = bytes.as_ptr() as u64;
@@ -80,12 +238,37 @@ impl Memory for GuestMemory {
         Some((IMAGE_BASE, IMAGE_BASE + self.image_len))
     }
 
+    /// Zeroes the backed parts of the range: a block not backed is zero when it is backed.
     fn zero(&mut self, addr: u64, len: usize) -> Option<()> {
-        if !Self::inside(addr, len, PROGRAM) {
+        if !in_program(addr, len as u64) {
             return None;
         }
-        zero_blocks(addr, len);
+        let end = addr + len as u64;
+        let mut at = addr;
+        while at < end {
+            let next = (at / BLOCK + 1) * BLOCK;
+            let n = next.min(end) - at;
+            if backed(at) {
+                zero_blocks(at, n as usize);
+            }
+            at += n;
+        }
         Some(())
+    }
+
+    fn release(&mut self, addr: u64, len: u64) {
+        if !in_program(addr, len) {
+            return;
+        }
+        let mut at = addr.div_ceil(BLOCK) * BLOCK;
+        while at + BLOCK <= addr + len {
+            unback(at);
+            at += BLOCK;
+        }
+    }
+
+    fn release_due(&mut self, now: u64) -> Option<Release> {
+        pool().release_due(now)
     }
 }
 
@@ -163,16 +346,25 @@ extern "C" fn sentry_start() {
         fault();
     }
     let reads = ReadSet::new(&BITS, &MISSES);
-    // The heap's bounds and the warm reserve, from the host (ADR 0010). The hold time is 250 ms.
-    let (heap_base, heap_limit, reserve) = (read_u64(CONTROL + 24), read_u64(CONTROL + 32), read_u64(CONTROL + 40));
+    // The break's base, the pool and the warm reserve, from the host (ADR 0010, ADR 0029). The
+    // hold time is 250 ms.
+    let (heap_base, pool_blocks, reserve) = (read_u64(CONTROL + 24), read_u64(CONTROL + 32), read_u64(CONTROL + 40));
+    let (loaded, tables) = (read_u64(CONTROL + 104), read_u64(CONTROL + 112));
     let hold = frequency() / 4;
-    // The program's segments lie below the arena, from the program memory's start (ADR 0027).
-    let Some(heap) = Heap::new(heap_base, heap_limit, reserve, hold).and_then(|h| h.with_floor(PROGRAM.0)) else {
-        fault();
-    };
-    if heap_limit > PROGRAM.1 {
+    if tables == 0 || TABLES + tables * 0x1000 > TABLES_END {
         fault();
     }
+    TABLES_USED.store(tables, Ordering::Relaxed);
+    if pool().reset(pool_blocks as usize, loaded as usize, reserve, hold).is_none() {
+        fault();
+    }
+    // The program's segments lie below the break, from the program memory's start (ADR 0027).
+    let Some(heap) = Heap::split(heap_base, PROGRAM.1, WINDOW.0, WINDOW.1)
+        .and_then(|h| h.with_floor(PROGRAM.0))
+        .and_then(|h| h.with_stack(STACK_START, STACK_END))
+    else {
+        fault();
+    };
     let mut sentry = Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap);
     // The layer, when the world writes one (ADR 0023): the host made it empty with carboy, in
     // memory the program cannot reach, with the descriptors' paths after it.
@@ -352,18 +544,40 @@ fn zero_blocks(addr: u64, len: usize) {
     }
 }
 
-/// Asks the host to give a block of the arena back (ADR 0010): `hvc #3`, with its address and
-/// length. The host unmaps it from the VM and maps it again, so its next use is fresh.
+/// Asks the host to give a block of the pool back (ADR 0010, ADR 0029): `hvc #3`, with its
+/// physical address and length. The host unmaps it from the VM and maps it again, so its next use
+/// is fresh. Nothing maps it now.
 fn give_back(release: Release) {
     // SAFETY: `hvc #3` is the host's give-back call; it returns with x0 and x1 unchanged or ignored.
     unsafe {
         asm!(
             "hvc #3",
-            inout("x0") release.addr => _,
-            inout("x1") release.len => _,
+            inout("x0") POOL_BASE + u64::from(release.block) * BLOCK => _,
+            inout("x1") BLOCK => _,
             options(nostack),
         );
     }
+}
+
+/// Called by the vectors for an abort from the program (ADR 0029): a translation fault on an
+/// address the program has mapped is backed, and the program goes on (0). Anything else is the
+/// program's fault, which ends the run (1).
+#[unsafe(no_mangle)]
+extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
+    let ec = esr >> 26;
+    let translation = (esr & 0x3f) >> 2 == 1;
+    if !(ec == 0x24 || ec == 0x20) || !translation {
+        return 1;
+    }
+    let state = STATE.0.get();
+    // SAFETY: the single thread of execution owns the state (see `Cell`).
+    let Some(sentry) = (unsafe { (*state).sentry.as_ref() }) else {
+        return 1;
+    };
+    if !sentry.covers(far, 1) || back(far).is_none() {
+        return 1;
+    }
+    0
 }
 
 /// Asks the host to spill data pages `first..first + count` of the layer (ADR 0023): `hvc #4`.

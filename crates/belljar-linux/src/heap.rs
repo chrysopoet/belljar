@@ -1,10 +1,11 @@
-//! The program's heap and anonymous mappings (belljar ADR 0010): a arena of 4 KiB pages inside the
-//! program's memory, answered by the sentry with no host call.
+//! The program's address space (belljar ADR 0010, ADR 0029): its loaded segments, its break, its
+//! anonymous mappings and its stack, answered by the sentry with no host call.
 //!
-//! The arena is `[base, limit)`, both 4 KiB aligned. Its pages are either in use (by the program
-//! break or a mapping) or free. A page handed out is zeroed first. A whole 2 MiB block that has
-//! stayed free for the hold time, while the world's free memory is above the warm reserve, is
-//! given back to the host: `release_due` names it, and the caller asks the host.
+//! The break grows up from `base` to `brk_limit`. Mappings are spans of 4 KiB pages in the window
+//! `[lo, hi)`, placed from the top down, or where `MAP_FIXED` asks. The stack is a range of its
+//! own. What backs a page is the memory's concern (`Memory`): a mapping costs nothing until it is
+//! touched, a page mapped again is zeroed through `Memory::zero`, and a 2 MiB block that nothing
+//! maps any more is given to `Memory::release`, so the pool can take it back (ADR 0029).
 
 use crate::Memory;
 use crate::errno;
@@ -17,16 +18,11 @@ fn page_span(len: u64) -> Option<u64> {
     Some(len.checked_add(PAGE - 1)? / PAGE * PAGE)
 }
 
-/// The size of a block the host can give back: 2 MiB, as the Hypervisor.framework mapping unit.
-pub const BLOCK: u64 = 2 << 20;
-/// Pages in a block.
-const BLOCK_PAGES: usize = (BLOCK / PAGE) as usize;
-/// The most pages an arena holds: the whole 64 MiB region, in 4 KiB pages.
-const MAX_PAGES: usize = 16384;
-/// The bitmap's words: one bit for each page.
-const WORDS: usize = MAX_PAGES / 64;
-/// The most 2 MiB blocks an arena holds.
-const MAX_BLOCKS: usize = MAX_PAGES / BLOCK_PAGES;
+pub use crate::pool::BLOCK;
+
+/// The most spans a program's mappings take. Neighbouring spans are merged, so a program's
+/// libraries, arenas and thread stacks take a few each; past it, `mmap` is `ENOMEM`.
+pub const MAX_SPANS: usize = 512;
 
 /// `mmap` protection bits, as Linux has them.
 pub mod prot {
@@ -64,81 +60,70 @@ pub mod advice {
     pub const FREE: u64 = 8;
 }
 
-/// A range of guest memory the caller gives back to the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Release {
-    /// The block's address.
-    pub addr: u64,
-    /// Its length: 2 MiB.
-    pub len: u64,
+struct Span {
+    start: u64,
+    end: u64,
 }
 
-/// The arena: which of its pages are in use, and when each block last became free.
+/// The program's address space: where its break, its mappings and its stack are.
 pub struct Heap {
     /// The program's memory starts here: its loaded segments are in `[floor, base)` (ADR 0027).
     floor: u64,
     base: u64,
-    limit: u64,
-    /// The program break, which grows up from `base`.
     brk: u64,
-    /// One bit for each page: set when in use.
-    used: [u64; WORDS],
-    /// For each block: the guest counter when it last became entirely free, or 0 when it has
-    /// pages in use or was not free since the arena's start.
-    free_since: [u64; MAX_BLOCKS],
-    /// For each block: given back to the host, so its next use is a fresh mapping.
-    released: [bool; MAX_BLOCKS],
-    /// The free memory a world keeps warm, in bytes. Free memory above it is given back.
-    reserve: u64,
-    /// How long a block stays free before it is given back: 250 ms in ticks.
-    hold: u64,
-    /// Set when a block became free, and cleared when no block is waiting: a call that frees
-    /// nothing costs the sentry no scan of the blocks.
-    waiting: bool,
+    brk_limit: u64,
+    /// The window of the mappings, `[lo, hi)`.
+    lo: u64,
+    hi: u64,
+    /// The stack, `[start, end)`: always mapped, backed when touched.
+    stack: Span,
+    /// The mappings, sorted and apart.
+    spans: [Span; MAX_SPANS],
+    count: usize,
 }
 
 impl Heap {
-    /// An arena with no pages: every call that needs memory answers `ENOMEM`. A sentry starts with
-    /// this until the host gives it an arena with [`Heap::new`].
+    /// An address space with nothing in it: every call that needs memory is `ENOMEM`.
     pub const EMPTY: Heap = Heap {
         floor: 0,
         base: 0,
-        limit: 0,
         brk: 0,
-        used: [0; WORDS],
-        free_since: [0; MAX_BLOCKS],
-        released: [false; MAX_BLOCKS],
-        reserve: 0,
-        hold: 0,
-        waiting: false,
+        brk_limit: 0,
+        lo: 0,
+        hi: 0,
+        stack: Span { start: 0, end: 0 },
+        spans: [Span { start: 0, end: 0 }; MAX_SPANS],
+        count: 0,
     };
 
-    /// An arena over `[base, limit)`. Gives `None` when the bounds are not 4 KiB aligned, are
-    /// reversed, or hold more than the region's pages.
-    pub fn new(base: u64, limit: u64, reserve: u64, hold: u64) -> Option<Heap> {
-        let aligned = base % PAGE == 0 && limit % PAGE == 0;
-        let pages = limit.checked_sub(base)? / PAGE;
-        if !aligned || pages > MAX_PAGES as u64 {
+    /// An address space whose break and mappings share `[base, limit)`: the break grows up from
+    /// `base`, mappings come down from `limit`. Both ends 4 KiB aligned, `base < limit`.
+    pub fn new(base: u64, limit: u64) -> Option<Heap> {
+        Heap::split(base, limit, base, limit)
+    }
+
+    /// An address space whose break grows in `[base, brk_limit)` and whose mappings are in the
+    /// window `[lo, hi)`, above it (ADR 0029). Every bound 4 KiB aligned.
+    pub fn split(base: u64, brk_limit: u64, lo: u64, hi: u64) -> Option<Heap> {
+        let aligned = [base, brk_limit, lo, hi].iter().all(|v| v % PAGE == 0);
+        let shared = lo == base && hi == brk_limit;
+        if !aligned || base >= brk_limit || lo >= hi || !(shared || brk_limit <= lo) {
             return None;
         }
         Some(Heap {
             floor: base,
             base,
-            limit,
             brk: base,
-            used: [0; WORDS],
-            free_since: [0; MAX_BLOCKS],
-            released: [false; MAX_BLOCKS],
-            reserve,
-            hold,
-            waiting: false,
+            brk_limit,
+            lo,
+            hi,
+            ..Heap::EMPTY
         })
     }
 
-    /// The same arena in a program's memory that starts at `floor`, below the arena: the loaded
-    /// segments lie in `[floor, base)`. `mprotect`, `munmap` and `madvise` are answered there too,
-    /// with nothing to do, as those pages stay the program's (ADR 0027). `None` when `floor` is
-    /// above the arena's base or not on a page.
+    /// The same address space with the program's loaded segments in `[floor, base)` (ADR 0027):
+    /// `mprotect` and `munmap` there answer 0 and change nothing.
     pub fn with_floor(mut self, floor: u64) -> Option<Heap> {
         if floor > self.base || floor % PAGE != 0 {
             return None;
@@ -147,121 +132,180 @@ impl Heap {
         Some(self)
     }
 
-    /// Whether `[addr, addr + len)` lies below the arena, in the loaded segments.
+    /// The same address space with the stack at `[start, end)`, which is always mapped (ADR 0029).
+    pub fn with_stack(mut self, start: u64, end: u64) -> Option<Heap> {
+        if start >= end || start % PAGE != 0 || end % PAGE != 0 {
+            return None;
+        }
+        self.stack = Span { start, end };
+        Some(self)
+    }
+
     fn in_loaded(&self, addr: u64, len: u64) -> bool {
         addr >= self.floor && addr.checked_add(len).is_some_and(|e| e <= self.base)
     }
 
-    fn pages(&self) -> usize {
-        ((self.limit - self.base) / PAGE) as usize
+    fn brk_end(&self) -> u64 {
+        self.brk.div_ceil(PAGE) * PAGE
     }
 
-    fn is_used(&self, page: usize) -> bool {
-        self.used[page / 64] & (1 << (page % 64)) != 0
-    }
-
-    fn set(&mut self, page: usize, value: bool) {
-        let bit = 1u64 << (page % 64);
-        if value {
-            self.used[page / 64] |= bit;
-        } else {
-            self.used[page / 64] &= !bit;
-        }
-    }
-
-    /// The highest run of `n` free pages, as the index of its first page. Mappings are placed from
-    /// the top down, as Linux places them, so the program break, which grows up from the base,
-    /// meets no mapping until the arena is nearly full.
-    fn find(&self, n: usize) -> Option<usize> {
-        let mut run = 0;
-        for page in (0..self.pages()).rev() {
-            if self.is_used(page) {
-                run = 0;
+    /// Whether every byte of `[addr, addr + len)` is mapped: a loaded segment, the break, a
+    /// mapping or the stack. A touch there is backed; anywhere else it is the program's fault.
+    pub fn covers(&self, addr: u64, len: u64) -> bool {
+        let Some(end) = addr.checked_add(len.max(1)) else {
+            return false;
+        };
+        let mut at = addr;
+        while at < end {
+            let reach = if (self.floor..self.brk_end()).contains(&at) {
+                self.brk_end()
+            } else if (self.stack.start..self.stack.end).contains(&at) {
+                self.stack.end
             } else {
-                run += 1;
-                if run == n {
-                    return Some(page);
+                match self.spans[..self.count]
+                    .iter()
+                    .find(|s| (s.start..s.end).contains(&at))
+                {
+                    Some(s) => s.end,
+                    None => return false,
                 }
+            };
+            at = reach;
+        }
+        true
+    }
+
+    /// Whether any byte of `[start, end)` is in use: a span, the break or the stack.
+    fn in_use(&self, start: u64, end: u64) -> bool {
+        let overlaps = |a: u64, b: u64| a < end && start < b;
+        overlaps(self.floor, self.brk_end())
+            || overlaps(self.stack.start, self.stack.end)
+            || self.spans[..self.count]
+                .iter()
+                .any(|s| overlaps(s.start, s.end))
+    }
+
+    /// The highest free range of `len` bytes in the window, above the break where they share it.
+    fn find(&self, len: u64) -> Option<u64> {
+        let floor = self.lo.max(self.brk_end());
+        let mut top = self.hi;
+        for s in self.spans[..self.count].iter().rev() {
+            if top >= s.end && top - s.end >= len && top - len >= floor {
+                return Some(top - len);
+            }
+            top = top.min(s.start);
+        }
+        (top >= floor && top - floor >= len).then(|| top - len)
+    }
+
+    /// Takes `[start, end)` out of the mappings, splitting a span that holds it. `ENOMEM` when a
+    /// split would need more spans than there are, and then nothing changes.
+    fn remove(&mut self, start: u64, end: u64) -> Result<(), i64> {
+        let splits = self.spans[..self.count]
+            .iter()
+            .any(|s| s.start < start && s.end > end);
+        if splits && self.count == MAX_SPANS {
+            return Err(errno::ENOMEM);
+        }
+        let mut out = 0;
+        let mut i = 0;
+        let mut tail = None;
+        while i < self.count {
+            let s = self.spans[i];
+            i += 1;
+            if s.end <= start || s.start >= end {
+                self.spans[out] = s;
+                out += 1;
+                continue;
+            }
+            if s.start < start {
+                self.spans[out] = Span {
+                    start: s.start,
+                    end: start,
+                };
+                out += 1;
+            }
+            if s.end > end {
+                tail = Some((
+                    out,
+                    Span {
+                        start: end,
+                        end: s.end,
+                    },
+                ));
             }
         }
-        None
+        self.count = out;
+        if let Some((at, span)) = tail {
+            self.spans.copy_within(at..self.count, at + 1);
+            self.spans[at] = span;
+            self.count += 1;
+        }
+        Ok(())
     }
 
-    /// The pages of `[addr, addr + len)` as indices, or `None` when the range is outside the arena.
-    fn range(&self, addr: u64, len: u64) -> Option<(usize, usize)> {
-        let end = addr.checked_add(len)?;
-        if addr < self.base || end > self.limit {
-            return None;
-        }
-        let first = ((addr - self.base) / PAGE) as usize;
-        let last = ((end - self.base).div_ceil(PAGE)) as usize;
-        Some((first, last))
-    }
-
-    fn blocks_of(first: usize, last: usize) -> core::ops::Range<usize> {
-        first / BLOCK_PAGES..last.div_ceil(BLOCK_PAGES)
-    }
-
-    /// Zeroes the pages `[first, last)`, then marks them in use. The program sees zero bytes.
-    fn take(&mut self, mem: &mut impl Memory, first: usize, last: usize) -> Option<()> {
-        let addr = self.base + first as u64 * PAGE;
-        let len = (last - first) * PAGE as usize;
-        mem.zero(addr, len)?;
-        for page in first..last {
-            self.set(page, true);
-        }
-        for block in Self::blocks_of(first, last) {
-            self.free_since[block] = 0;
-            self.released[block] = false;
-        }
-        Some(())
-    }
-
-    /// Frees the pages `[first, last)`, and notes the blocks that became entirely free.
-    fn free(&mut self, first: usize, last: usize, now: u64) {
-        for page in first..last {
-            self.set(page, false);
-        }
-        for block in Self::blocks_of(first, last) {
-            let start = block * BLOCK_PAGES;
-            if (start..start + BLOCK_PAGES).all(|p| !self.is_used(p)) && self.free_since[block] == 0
-            {
-                // A tick of 0 is no tick; a block free since the start counts as one tick later.
-                self.free_since[block] = now.max(1);
-                self.waiting = true;
+    /// Adds `[start, end)`, which overlaps no span, merging it with the spans it touches.
+    fn insert(&mut self, start: u64, end: u64) -> Result<(), i64> {
+        let at = self.spans[..self.count].partition_point(|s| s.end <= start);
+        let joins_left = at > 0 && self.spans[at - 1].end == start;
+        let joins_right = at < self.count && self.spans[at].start == end;
+        match (joins_left, joins_right) {
+            (true, true) => {
+                self.spans[at - 1].end = self.spans[at].end;
+                self.spans.copy_within(at + 1..self.count, at);
+                self.count -= 1;
+            }
+            (true, false) => self.spans[at - 1].end = end,
+            (false, true) => self.spans[at].start = start,
+            (false, false) => {
+                if self.count == MAX_SPANS {
+                    return Err(errno::ENOMEM);
+                }
+                self.spans.copy_within(at..self.count, at + 1);
+                self.spans[at] = Span { start, end };
+                self.count += 1;
             }
         }
+        Ok(())
     }
 
-    /// `brk`: moves the program break to `addr`, or reports the current break when `addr` is 0 or
-    /// cannot be given. A break never goes below the arena's base, nor above its limit.
-    pub fn brk(&mut self, mem: &mut impl Memory, addr: u64, now: u64) -> u64 {
-        if addr == 0 || addr < self.base || addr > self.limit {
+    /// Gives the memory every whole 2 MiB block of `[start, end)` that nothing maps any more.
+    fn release_unused(&self, mem: &mut impl Memory, start: u64, end: u64) {
+        let mut block = start / BLOCK * BLOCK;
+        while block < end {
+            if !self.in_use(block, block + BLOCK) {
+                mem.release(block, BLOCK);
+            }
+            block += BLOCK;
+        }
+    }
+
+    /// `brk`: moves the program break to `addr` if it can, and gives the break as it is after.
+    /// `addr` 0, below the base, or past the limit gives the break unchanged.
+    pub fn brk(&mut self, mem: &mut impl Memory, addr: u64) -> u64 {
+        if addr == 0 || addr < self.base || addr > self.brk_limit {
             return self.brk;
         }
         let new_end = addr.div_ceil(PAGE) * PAGE;
-        let old_end = self.brk.div_ceil(PAGE) * PAGE;
+        let old_end = self.brk_end();
         if new_end > old_end {
-            let first = ((old_end - self.base) / PAGE) as usize;
-            let last = ((new_end - self.base) / PAGE) as usize;
-            if (first..last).any(|p| self.is_used(p)) {
+            let over = self.spans[..self.count]
+                .iter()
+                .any(|s| s.start < new_end && old_end < s.end);
+            if over || mem.zero(old_end, (new_end - old_end) as usize).is_none() {
                 return self.brk;
             }
-            if self.take(mem, first, last).is_none() {
-                return self.brk;
+            self.brk = addr;
+        } else {
+            self.brk = addr;
+            if new_end < old_end {
+                self.release_unused(mem, new_end, old_end);
             }
-        } else if new_end < old_end {
-            let first = ((new_end - self.base) / PAGE) as usize;
-            let last = ((old_end - self.base) / PAGE) as usize;
-            self.free(first, last, now);
         }
-        self.brk = addr;
         self.brk
     }
 
-    /// `mmap` of anonymous private memory, zeroed: at `addr` with `FIXED` or `FIXED_NOREPLACE`,
-    /// else the highest free run of pages (a hint address is not used). Any protection of
-    /// [`prot::ALL`] is accepted and none is enforced (ADR 0027). Gives the address or the error.
+    /// `mmap` of anonymous memory: private, in the window, its pages zero.
     pub fn mmap(
         &mut self,
         mem: &mut impl Memory,
@@ -282,15 +326,15 @@ impl Heap {
         if flags & (map::FIXED | map::FIXED_NOREPLACE) != 0 {
             return self.take_at(mem, addr, len, flags & map::FIXED != 0);
         }
-        let n = page_span(len).ok_or(errno::ENOMEM)?.div_ceil(PAGE) as usize;
-        let first = self.find(n).ok_or(errno::ENOMEM)?;
-        self.take(mem, first, first + n).ok_or(errno::ENOMEM)?;
-        Ok(self.base + first as u64 * PAGE)
+        let span = page_span(len).ok_or(errno::ENOMEM)?;
+        let at = self.find(span).ok_or(errno::ENOMEM)?;
+        mem.zero(at, span as usize).ok_or(errno::ENOMEM)?;
+        self.insert(at, at + span)?;
+        Ok(at)
     }
 
-    /// The pages of `[addr, addr + len)`, zeroed and in use. With `replace`, pages already in use
-    /// are replaced, as `MAP_FIXED` does; without it, any page in use is `EEXIST`. A range outside
-    /// the arena is `ENOMEM`.
+    /// Maps `len` bytes at `addr`, in the window: with `replace`, over what was there; without
+    /// it, `EEXIST` if anything is.
     pub fn take_at(
         &mut self,
         mem: &mut impl Memory,
@@ -302,39 +346,48 @@ impl Heap {
             return Err(errno::EINVAL);
         }
         let span = page_span(len).ok_or(errno::ENOMEM)?;
-        let (first, last) = self.range(addr, span).ok_or(errno::ENOMEM)?;
-        if !replace && (first..last).any(|p| self.is_used(p)) {
+        let end = addr.checked_add(span).ok_or(errno::ENOMEM)?;
+        if addr < self.lo.max(self.brk_end()) || end > self.hi {
+            return Err(errno::ENOMEM);
+        }
+        if !replace && self.in_use(addr, end) {
             return Err(errno::EEXIST);
         }
-        self.take(mem, first, last).ok_or(errno::ENOMEM)?;
+        self.remove(addr, end)?;
+        mem.zero(addr, span as usize).ok_or(errno::ENOMEM)?;
+        self.insert(addr, end)?;
         Ok(addr)
     }
 
-    /// `munmap` of a range of the arena. Unmapped pages in it are fine, as Linux allows.
-    pub fn munmap(&mut self, addr: u64, len: u64, now: u64) -> i64 {
+    /// `munmap`: the range is no longer mapped, and blocks nothing maps go back to the memory.
+    pub fn munmap(&mut self, mem: &mut impl Memory, addr: u64, len: u64) -> i64 {
         if addr % PAGE != 0 || len == 0 {
             return -errno::EINVAL;
         }
         let span = page_span(len).unwrap_or(u64::MAX);
         if self.in_loaded(addr, span) {
-            // The loaded segments' pages are not the arena's: nothing to free.
             return 0;
         }
-        let Some((first, last)) = self.range(addr, span) else {
+        let Some(end) = addr.checked_add(span) else {
             return -errno::EINVAL;
         };
-        self.free(first, last, now);
+        if addr < self.lo || end > self.hi {
+            return -errno::EINVAL;
+        }
+        if let Err(e) = self.remove(addr, end) {
+            return -e;
+        }
+        self.release_unused(mem, addr, end);
         0
     }
 
-    /// `mprotect`: answers `0` when the range is inside the arena and the protection is one of
-    /// [`prot::ALL`]; it is accepted and not enforced (ADR 0027).
+    /// `mprotect`: every protection is accepted on mapped memory and none is enforced (ADR 0027).
     pub fn mprotect(&self, addr: u64, len: u64, prot_bits: u64) -> i64 {
         if addr % PAGE != 0 {
             return -errno::EINVAL;
         }
         let span = page_span(len).unwrap_or(u64::MAX);
-        if self.range(addr, span).is_none() && !self.in_loaded(addr, span) {
+        if !self.in_loaded(addr, span) && !self.covers(addr, span) {
             return -errno::ENOMEM;
         }
         if prot_bits & !prot::ALL == 0 {
@@ -344,8 +397,8 @@ impl Heap {
         }
     }
 
-    /// `madvise`: `NORMAL` is accepted; `DONTNEED` and `FREE` zero the pages in place, and keep
-    /// them mapped, as Linux does for private memory. Any other advice is `EINVAL`.
+    /// `madvise`: `DONTNEED` and `FREE` leave the range mapped and reading as zero: its whole
+    /// blocks go back to the memory, and the pages at its edges are zeroed (ADR 0029).
     pub fn madvise(&mut self, mem: &mut impl Memory, addr: u64, len: u64, advice_nr: u64) -> i64 {
         if addr % PAGE != 0 {
             return -errno::EINVAL;
@@ -353,71 +406,45 @@ impl Heap {
         match advice_nr {
             advice::NORMAL => 0,
             advice::DONTNEED | advice::FREE => {
-                let Some((first, last)) = self.range(addr, page_span(len).unwrap_or(u64::MAX))
-                else {
+                let Some(span) = page_span(len) else {
                     return -errno::ENOMEM;
                 };
-                let start = self.base + first as u64 * PAGE;
-                let bytes = (last - first) * PAGE as usize;
-                mem.zero(start, bytes).map_or(-errno::ENOMEM, |()| 0)
+                if span == 0 {
+                    return 0;
+                }
+                if !self.covers(addr, span) {
+                    return -errno::ENOMEM;
+                }
+                let end = addr + span;
+                let first = addr.div_ceil(BLOCK) * BLOCK;
+                let last = end / BLOCK * BLOCK;
+                if first >= last {
+                    return mem.zero(addr, span as usize).map_or(-errno::ENOMEM, |()| 0);
+                }
+                let edges = [(addr, first), (last, end)];
+                for (a, b) in edges {
+                    if a < b && mem.zero(a, (b - a) as usize).is_none() {
+                        return -errno::ENOMEM;
+                    }
+                }
+                mem.release(first, last - first);
+                0
             }
             _ => -errno::EINVAL,
         }
-    }
-
-    /// Free pages that are not given back: the memory a world keeps warm.
-    fn warm_free(&self) -> u64 {
-        let free = (0..self.pages()).filter(|&p| !self.is_used(p)).count() as u64;
-        let released = self.released.iter().filter(|r| **r).count() as u64;
-        (free - released * BLOCK_PAGES as u64) * PAGE
-    }
-
-    /// The next block to give back at tick `now`, if any: a whole block free for the hold time,
-    /// while the warm free memory is above the reserve. Marks it released, so the caller asks the
-    /// host once, and the block's next use is a fresh mapping.
-    pub fn release_due(&mut self, now: u64) -> Option<Release> {
-        if !self.waiting {
-            return None;
-        }
-        let blocks = self.pages() / BLOCK_PAGES;
-        let mut waiting = false;
-        for block in 0..blocks {
-            let since = self.free_since[block];
-            if since == 0 || self.released[block] {
-                continue;
-            }
-            waiting = true;
-            if now.saturating_sub(since) < self.hold {
-                continue;
-            }
-            let start = block * BLOCK_PAGES;
-            if (start..start + BLOCK_PAGES).any(|p| self.is_used(p)) {
-                continue;
-            }
-            if self.warm_free() <= self.reserve {
-                return None;
-            }
-            self.released[block] = true;
-            return Some(Release {
-                addr: self.base + (start as u64) * PAGE,
-                len: BLOCK,
-            });
-        }
-        // Nothing is waiting now. A block that is waiting for the hold, or for the reserve, keeps
-        // the flag set, so the next call looks again.
-        self.waiting = waiting;
-        None
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::vec::Vec;
 
-    /// A program's memory of `len` bytes at 0x1000.
+    /// A memory over a vector, which records what is released.
     struct Mem {
         base: u64,
-        bytes: std::vec::Vec<u8>,
+        bytes: Vec<u8>,
+        released: Vec<(u64, u64)>,
     }
 
     impl Memory for Mem {
@@ -429,18 +456,21 @@ mod tests {
             let at = addr.checked_sub(self.base)? as usize;
             self.bytes.get_mut(at..at.checked_add(len)?)
         }
+        fn release(&mut self, addr: u64, len: u64) {
+            self.released.push((addr, len));
+            let _ = self.zero(addr, len as usize);
+        }
     }
 
-    const BASE: u64 = 0x10_0000;
+    const BASE: u64 = 0x20_0000;
     const SIZE: u64 = 64 << 20;
-    /// The top block of the arena: where the first mapping goes.
-    const TOP: u64 = BASE + SIZE - BLOCK;
 
-    fn arena(reserve: u64, hold: u64) -> (Heap, Mem) {
-        let heap = Heap::new(BASE, BASE + SIZE, reserve, hold).expect("aligned arena");
+    fn arena() -> (Heap, Mem) {
+        let heap = Heap::new(BASE, BASE + SIZE).expect("aligned arena");
         let mem = Mem {
             base: BASE,
             bytes: std::vec![0xAB; SIZE as usize],
+            released: Vec::new(),
         };
         (heap, mem)
     }
@@ -450,16 +480,26 @@ mod tests {
     }
 
     #[test]
-    fn an_arena_must_be_page_aligned_and_fit_the_region() {
-        assert!(Heap::new(BASE + 1, BASE + SIZE, 0, 0).is_none());
-        assert!(Heap::new(BASE, BASE + SIZE + PAGE, 0, 0).is_none());
-        assert!(Heap::new(BASE + SIZE, BASE, 0, 0).is_none());
-        assert!(Heap::new(BASE, BASE + SIZE, 0, 0).is_some());
+    fn an_address_space_must_be_page_aligned_and_ordered() {
+        assert!(Heap::new(BASE + 1, BASE + SIZE).is_none());
+        assert!(Heap::new(BASE + SIZE, BASE).is_none());
+        assert!(Heap::new(BASE, BASE + SIZE).is_some());
+        assert!(Heap::split(BASE, BASE + SIZE, BASE + SIZE, BASE + 2 * SIZE).is_some());
+        assert!(
+            Heap::split(BASE, BASE + SIZE, BASE + PAGE, BASE + 2 * SIZE).is_none(),
+            "a window that overlaps the break"
+        );
+        assert!(
+            Heap::new(BASE, BASE + SIZE)
+                .unwrap()
+                .with_stack(PAGE, 0)
+                .is_none()
+        );
     }
 
     #[test]
     fn a_new_mapping_is_zero_even_over_old_bytes() {
-        let (mut heap, mut mem) = arena(0, 0);
+        let (mut heap, mut mem) = arena();
         let at = heap
             .mmap(&mut mem, 0, 3 * PAGE, prot::READ | prot::WRITE, anon())
             .unwrap();
@@ -470,23 +510,18 @@ mod tests {
                 .iter()
                 .all(|b| *b == 0)
         );
-        // The bytes before it were not touched.
         assert_eq!(mem.bytes(at - 1, 1).unwrap(), &[0xAB]);
     }
 
     #[test]
     fn mmap_refuses_what_is_not_supported_with_its_own_error() {
-        let (mut heap, mut mem) = arena(0, 0);
+        let (mut heap, mut mem) = arena();
         assert_eq!(
             heap.mmap(&mut mem, 0, PAGE, 3, map::FIXED | anon()),
             Err(errno::ENOMEM),
-            "a fixed address outside the arena"
+            "a fixed address outside the window"
         );
-        assert_eq!(
-            heap.mmap(&mut mem, 0, PAGE, 8, anon()),
-            Err(errno::EINVAL),
-            "a protection Linux does not have"
-        );
+        assert_eq!(heap.mmap(&mut mem, 0, PAGE, 8, anon()), Err(errno::EINVAL));
         assert_eq!(
             heap.mmap(&mut mem, 0, PAGE, 3, map::SHARED | anon()),
             Err(errno::ENOSYS)
@@ -503,8 +538,8 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_mapping_takes_its_pages_zeroed_and_replaces_what_was_there() {
-        let (mut heap, mut mem) = arena(0, 0);
+    fn a_fixed_mapping_is_zeroed_and_replaces_what_was_there() {
+        let (mut heap, mut mem) = arena();
         let at = BASE + 16 * PAGE;
         mem.bytes_mut(at, 1).unwrap()[0] = 9;
         assert_eq!(
@@ -515,8 +550,7 @@ mod tests {
         mem.bytes_mut(at, 1).unwrap()[0] = 9;
         assert_eq!(
             heap.mmap(&mut mem, at, PAGE, 3, map::FIXED_NOREPLACE | anon()),
-            Err(errno::EEXIST),
-            "NOREPLACE over pages in use"
+            Err(errno::EEXIST)
         );
         assert_eq!(mem.bytes(at, 1).unwrap(), &[9], "and nothing was changed");
         assert_eq!(
@@ -524,206 +558,210 @@ mod tests {
             Ok(at)
         );
         assert_eq!(mem.bytes(at, 1).unwrap(), &[0], "FIXED replaces");
-        assert_eq!(
-            heap.mmap(&mut mem, at + 1, PAGE, 3, map::FIXED | anon()),
-            Err(errno::EINVAL),
-            "a fixed address off a page"
-        );
-        // A later mapping does not take the fixed pages.
-        let free = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
-        assert!(free >= at + 2 * PAGE || free + PAGE <= at);
+        assert_eq!(heap.count, 1, "the replaced range stays one span");
+        assert!(heap.covers(at, 2 * PAGE));
     }
 
     #[test]
     fn every_protection_is_accepted_and_none_is_refused_as_unsupported() {
-        let (mut heap, mut mem) = arena(0, 0);
-        for p in [0, prot::READ, prot::READ | prot::EXEC, prot::ALL] {
-            let at = heap.mmap(&mut mem, 0, PAGE, p, anon()).expect("accepted");
+        let (mut heap, mut mem) = arena();
+        let at = heap.mmap(&mut mem, 0, PAGE, 0, anon()).unwrap();
+        for p in 0..=7 {
             assert_eq!(heap.mprotect(at, PAGE, p), 0);
         }
-        assert_eq!(heap.mprotect(BASE, PAGE, 8), -errno::EINVAL);
+        assert_eq!(heap.mprotect(at, PAGE, 8), -errno::EINVAL);
     }
 
     #[test]
-    fn the_loaded_segments_below_the_arena_take_mprotect_and_munmap() {
-        let (heap, _mem) = arena(0, 0);
-        assert!(
-            heap.with_floor(BASE + PAGE).is_none(),
-            "a floor above the base"
-        );
-        let (heap, _mem) = arena(0, 0);
-        let mut heap = heap.with_floor(BASE - 16 * PAGE).expect("a floor below");
+    fn the_loaded_segments_below_the_base_take_mprotect_and_munmap() {
+        let (heap, mut mem) = arena();
+        let mut heap = heap.with_floor(BASE - 8 * PAGE).unwrap();
         assert_eq!(heap.mprotect(BASE - 4 * PAGE, 2 * PAGE, prot::READ), 0);
-        assert_eq!(heap.munmap(BASE - 4 * PAGE, 2 * PAGE, 1), 0);
-        assert_eq!(
-            heap.mprotect(BASE - 17 * PAGE, PAGE, prot::READ),
-            -errno::ENOMEM
-        );
+        assert_eq!(heap.munmap(&mut mem, BASE - 4 * PAGE, 2 * PAGE), 0);
+        assert!(heap.covers(BASE - 4 * PAGE, PAGE), "and they stay mapped");
+        assert!(heap.with_floor(BASE + PAGE).is_none());
     }
 
     #[test]
     fn munmap_frees_pages_and_the_next_mapping_reuses_them_zeroed() {
-        let (mut heap, mut mem) = arena(0, 0);
+        let (mut heap, mut mem) = arena();
         let a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
         mem.bytes_mut(a, 1).unwrap()[0] = 7;
-        assert_eq!(heap.munmap(a, PAGE, 2), 0);
+        assert_eq!(heap.munmap(&mut mem, a, PAGE), 0);
+        assert!(!heap.covers(a, 1));
         let b = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
         assert_eq!(a, b);
         assert_eq!(mem.bytes(b, 1).unwrap(), &[0]);
     }
 
     #[test]
-    fn munmap_refuses_a_misaligned_address_and_a_range_outside_the_arena() {
-        let (mut heap, _mem) = arena(0, 0);
-        assert_eq!(heap.munmap(BASE + 1, PAGE, 1), -errno::EINVAL);
-        assert_eq!(heap.munmap(BASE - PAGE, PAGE, 1), -errno::EINVAL);
+    fn munmap_in_the_middle_splits_a_span() {
+        let (mut heap, mut mem) = arena();
+        let a = heap.mmap(&mut mem, 0, 3 * PAGE, 3, anon()).unwrap();
+        assert_eq!(heap.munmap(&mut mem, a + PAGE, PAGE), 0);
+        assert_eq!(heap.count, 2);
+        assert!(heap.covers(a, PAGE) && heap.covers(a + 2 * PAGE, PAGE));
+        assert!(!heap.covers(a + PAGE, PAGE));
+        assert!(!heap.covers(a, 3 * PAGE));
+    }
+
+    #[test]
+    fn munmap_refuses_a_misaligned_address_and_a_range_outside_the_window() {
+        let (mut heap, mut mem) = arena();
+        assert_eq!(heap.munmap(&mut mem, BASE + 1, PAGE), -errno::EINVAL);
+        assert_eq!(heap.munmap(&mut mem, BASE - PAGE, PAGE), -errno::EINVAL);
+        assert_eq!(heap.munmap(&mut mem, BASE, u64::MAX), -errno::EINVAL);
+    }
+
+    #[test]
+    fn a_block_nothing_maps_goes_back_to_the_memory() {
+        let (mut heap, mut mem) = arena();
+        let a = heap.mmap(&mut mem, 0, 2 * BLOCK, 3, anon()).unwrap();
+        let b = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
+        assert_eq!(a % BLOCK, 0, "the window's top is a block boundary");
+        assert_eq!(heap.munmap(&mut mem, a, BLOCK + PAGE), 0);
+        assert_eq!(
+            mem.released,
+            [(a, BLOCK)],
+            "the second block still holds a page"
+        );
+        assert_eq!(heap.munmap(&mut mem, a + BLOCK + PAGE, BLOCK - PAGE), 0);
+        assert_eq!(mem.released.last(), Some(&(a + BLOCK, BLOCK)));
+        let _ = b;
     }
 
     #[test]
     fn brk_grows_zeroed_and_shrinks_and_refuses_what_it_cannot_give() {
-        let (mut heap, mut mem) = arena(0, 0);
-        assert_eq!(heap.brk(&mut mem, 0, 1), BASE);
-        assert_eq!(
-            heap.brk(&mut mem, BASE + 2 * PAGE + 5, 1),
-            BASE + 2 * PAGE + 5
-        );
+        let (mut heap, mut mem) = arena();
+        assert_eq!(heap.brk(&mut mem, 0), BASE);
+        assert_eq!(heap.brk(&mut mem, BASE + 2 * PAGE + 5), BASE + 2 * PAGE + 5);
         assert!(
-            mem.bytes(BASE, (2 * PAGE) as usize)
+            mem.bytes(BASE, (3 * PAGE) as usize)
                 .unwrap()
                 .iter()
                 .all(|b| *b == 0)
         );
-        // Below the base, and above the limit, the break stays where it was.
-        assert_eq!(heap.brk(&mut mem, BASE - PAGE, 1), BASE + 2 * PAGE + 5);
-        assert_eq!(
-            heap.brk(&mut mem, BASE + SIZE + PAGE, 1),
-            BASE + 2 * PAGE + 5
-        );
-        // Shrinking frees the pages, which a mapping then takes.
-        assert_eq!(heap.brk(&mut mem, BASE, 1), BASE);
-        // Mappings are placed from the top: the freed pages at the base are not the first choice.
-        assert_eq!(
-            heap.mmap(&mut mem, 0, 2 * PAGE, 3, anon()),
-            Ok(BASE + SIZE - 2 * PAGE)
-        );
+        assert!(heap.covers(BASE, 3 * PAGE));
+        assert_eq!(heap.brk(&mut mem, BASE - PAGE), BASE + 2 * PAGE + 5);
+        assert_eq!(heap.brk(&mut mem, BASE + SIZE + PAGE), BASE + 2 * PAGE + 5);
+        assert_eq!(heap.brk(&mut mem, BASE), BASE);
+        assert!(!heap.covers(BASE, 1));
     }
 
     #[test]
     fn brk_does_not_grow_over_a_mapping() {
-        let (mut heap, mut mem) = arena(0, 0);
+        let (mut heap, mut mem) = arena();
         let a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
         assert_eq!(a, BASE + SIZE - PAGE);
-        // The break grows over the free pages below the mapping, and not over the mapping.
-        assert_eq!(heap.brk(&mut mem, BASE + PAGE, 1), BASE + PAGE);
-        assert_eq!(heap.brk(&mut mem, a + PAGE, 1), BASE + PAGE);
+        assert_eq!(heap.brk(&mut mem, BASE + PAGE), BASE + PAGE);
+        assert_eq!(heap.brk(&mut mem, a + PAGE), BASE + PAGE);
     }
 
     #[test]
-    fn madvise_zeroes_in_place_and_keeps_the_mapping() {
-        let (mut heap, mut mem) = arena(0, 0);
-        let a = heap.mmap(&mut mem, 0, 2 * PAGE, 3, anon()).unwrap();
-        mem.bytes_mut(a, 2 * PAGE as usize).unwrap().fill(9);
-        assert_eq!(heap.madvise(&mut mem, a, 2 * PAGE, advice::DONTNEED), 0);
+    fn a_split_space_keeps_the_break_and_the_mappings_apart() {
+        let lo = BASE + SIZE;
+        let mut heap = Heap::split(BASE, BASE + SIZE, lo, lo + SIZE)
+            .unwrap()
+            .with_stack(lo + 2 * SIZE, lo + 2 * SIZE + BLOCK)
+            .unwrap();
+        let mut mem = Mem {
+            base: BASE,
+            bytes: std::vec![0; (3 * SIZE + BLOCK) as usize],
+            released: Vec::new(),
+        };
+        assert_eq!(
+            heap.brk(&mut mem, BASE + SIZE),
+            BASE + SIZE,
+            "the whole break"
+        );
+        assert_eq!(
+            heap.mmap(&mut mem, 0, PAGE, 3, anon()),
+            Ok(lo + SIZE - PAGE)
+        );
+        assert_eq!(
+            heap.mmap(&mut mem, BASE + SIZE - PAGE, PAGE, 3, map::FIXED | anon()),
+            Err(errno::ENOMEM),
+            "a fixed mapping stays in the window"
+        );
+        assert!(heap.covers(lo + 2 * SIZE + 5, 8), "the stack is mapped");
+        assert!(!heap.covers(lo + 2 * SIZE - 1, 2), "below it is not");
+    }
+
+    #[test]
+    fn madvise_releases_whole_blocks_zeroes_the_edges_and_keeps_the_mapping() {
+        let (mut heap, mut mem) = arena();
+        let a = heap.mmap(&mut mem, 0, 3 * BLOCK, 3, anon()).unwrap();
+        mem.bytes_mut(a, (3 * BLOCK) as usize).unwrap().fill(1);
+        let from = a + BLOCK - PAGE;
+        assert_eq!(
+            heap.madvise(&mut mem, from, BLOCK + 2 * PAGE, advice::DONTNEED),
+            0
+        );
+        assert_eq!(mem.released, [(a + BLOCK, BLOCK)]);
         assert!(
-            mem.bytes(a, 2 * PAGE as usize)
+            mem.bytes(from, (BLOCK + 2 * PAGE) as usize)
                 .unwrap()
                 .iter()
                 .all(|b| *b == 0)
         );
-        // Still in use: the next mapping does not take these pages.
-        assert_eq!(heap.mmap(&mut mem, 0, PAGE, 3, anon()), Ok(a - PAGE));
+        assert_eq!(mem.bytes(from - 1, 1).unwrap(), &[1]);
+        assert_eq!(mem.bytes(a + 2 * BLOCK + PAGE, 1).unwrap(), &[1]);
+        assert!(heap.covers(a, 3 * BLOCK));
         assert_eq!(heap.madvise(&mut mem, a, PAGE, 99), -errno::EINVAL);
         assert_eq!(heap.madvise(&mut mem, a, PAGE, advice::NORMAL), 0);
-    }
-
-    /// A length near the top of the address space overflowed when rounded to pages, which panicked
-    /// the sentry (found by the property test of memory calls). It is an errno now.
-    #[test]
-    fn a_huge_length_is_an_errno_and_not_a_panic() {
-        let (mut heap, mut mem) = arena(0, 0);
-        let a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
-        assert_eq!(heap.mprotect(a, u64::MAX, 3), -errno::ENOMEM);
-        assert_eq!(heap.munmap(a, u64::MAX, 1), -errno::EINVAL);
         assert_eq!(
-            heap.madvise(&mut mem, a, u64::MAX, advice::DONTNEED),
+            heap.madvise(&mut mem, BASE, PAGE, advice::DONTNEED),
             -errno::ENOMEM
         );
+    }
+
+    #[test]
+    fn a_huge_length_is_an_errno_and_not_a_panic() {
+        let (mut heap, mut mem) = arena();
+        let a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
+        assert_eq!(heap.mprotect(a, u64::MAX, 3), -errno::ENOMEM);
+        assert_eq!(heap.munmap(&mut mem, a, u64::MAX), -errno::EINVAL);
         assert_eq!(
             heap.mmap(&mut mem, 0, u64::MAX, 3, anon()),
             Err(errno::ENOMEM)
         );
+        assert_eq!(
+            heap.madvise(&mut mem, a, u64::MAX, advice::DONTNEED),
+            -errno::ENOMEM
+        );
+        assert!(!heap.covers(a, u64::MAX));
     }
 
     #[test]
-    fn mprotect_accepts_every_protection_linux_has_and_checks_the_range() {
-        let (mut heap, mut mem) = arena(0, 0);
+    fn mprotect_checks_the_range_is_mapped() {
+        let (mut heap, mut mem) = arena();
         let a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
         assert_eq!(heap.mprotect(a, PAGE, prot::READ | prot::WRITE), 0);
-        assert_eq!(
-            heap.mprotect(a, PAGE, prot::READ),
-            0,
-            "accepted, not enforced (ADR 0027)"
-        );
         assert_eq!(heap.mprotect(a + 1, PAGE, 3), -errno::EINVAL);
+        assert_eq!(heap.mprotect(a - PAGE, PAGE, 3), -errno::ENOMEM);
         assert_eq!(heap.mprotect(BASE + SIZE, PAGE, 3), -errno::ENOMEM);
     }
 
     #[test]
-    fn a_block_free_for_the_hold_time_is_given_back_only_above_the_reserve() {
-        let hold = 100;
-        let (mut heap, mut mem) = arena(0, hold);
-        // Use one block, then free it: it is free from tick 10.
-        let a = heap.mmap(&mut mem, 0, BLOCK, 3, anon()).unwrap();
-        assert_eq!(heap.munmap(a, BLOCK, 10), 0);
-        // Not yet: the hold has not passed.
-        assert_eq!(heap.release_due(50), None);
-        // Given back once the hold has passed, with the whole block.
+    fn too_many_spans_is_enomem_and_changes_nothing() {
+        let (mut heap, mut mem) = arena();
+        for i in 0..MAX_SPANS as u64 {
+            heap.take_at(&mut mem, BASE + 4 * i * PAGE, 3 * PAGE, false)
+                .unwrap();
+        }
+        assert_eq!(heap.count, MAX_SPANS);
         assert_eq!(
-            heap.release_due(10 + hold),
-            Some(Release {
-                addr: TOP,
-                len: BLOCK
-            })
+            heap.munmap(&mut mem, BASE + PAGE, PAGE),
+            -errno::ENOMEM,
+            "a split needs one more span"
         );
-        // Released once: nothing more is due for it.
-        assert_eq!(heap.release_due(10 + hold + 1), None);
-    }
-
-    #[test]
-    fn a_reserve_keeps_free_memory_warm() {
-        let hold = 100;
-        // A reserve bigger than the free memory keeps everything warm.
-        let (mut heap, mut mem) = arena(SIZE, hold);
-        let a = heap.mmap(&mut mem, 0, BLOCK, 3, anon()).unwrap();
-        heap.munmap(a, BLOCK, 10);
-        assert_eq!(heap.release_due(10 + hold), None);
-    }
-
-    #[test]
-    fn a_reused_block_is_not_due_until_it_is_free_again() {
-        let hold = 100;
-        let (mut heap, mut mem) = arena(0, hold);
-        let a = heap.mmap(&mut mem, 0, BLOCK, 3, anon()).unwrap();
-        heap.munmap(a, BLOCK, 10);
-        // The page is taken from the top block, which is in use again.
-        let b = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
-        assert_eq!(b, TOP + BLOCK - PAGE);
-        assert_eq!(heap.release_due(10 + hold), None);
-        heap.munmap(b, PAGE, 30);
-        // Free again from tick 30: due at 30 plus the hold, with no reserve.
+        assert!(heap.covers(BASE, 3 * PAGE), "and nothing changed");
+        assert_eq!(heap.mmap(&mut mem, 0, PAGE, 3, anon()), Err(errno::ENOMEM));
         assert_eq!(
-            heap.release_due(30 + hold),
-            Some(Release {
-                addr: TOP,
-                len: BLOCK
-            })
+            heap.munmap(&mut mem, BASE, 3 * PAGE),
+            0,
+            "a whole span goes"
         );
-    }
-
-    #[test]
-    fn a_block_with_a_page_in_use_is_never_due() {
-        let (mut heap, mut mem) = arena(0, 0);
-        let _a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
-        assert_eq!(heap.release_due(1 << 40), None);
+        assert_eq!(heap.count, MAX_SPANS - 1);
     }
 }

@@ -74,6 +74,11 @@ pub const SPILL_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spill_big
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const MAP_FILES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_files.elf"));
 
+/// Maps `MIB` MiB, touches each page, and prints the touch's ticks as JSON; `touch_big MIB u`
+/// reads an address nothing maps, which must fault (ADR 0029).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const TOUCH_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch_big.elf"));
+
 /// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
 /// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -103,6 +108,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("heap_loop", HEAP_LOOP),
     ("write_big", WRITE_BIG),
     ("write_small", WRITE_SMALL),
+    ("touch_big", TOUCH_BIG),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),
