@@ -21,6 +21,7 @@
 #![warn(missing_docs)]
 
 pub mod batch;
+pub mod crew;
 pub mod elf;
 pub mod layout;
 

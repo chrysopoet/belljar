@@ -5,6 +5,8 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::AsRawFd;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use belljar::{Error, Outcome, Platform, ReadSummary, World};
@@ -13,6 +15,7 @@ use carboy::layer::Capacity;
 use carboy_fs::{LayerFile, MappedImage};
 
 use crate::batch::{Span, TouchedBatch};
+use crate::crew::{Crew, WaitEnd};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
@@ -43,6 +46,7 @@ unsafe extern "C" {
     fn hv_vcpu_create(vcpu: *mut u64, exit: *mut *const ExitInfo, config: *mut c_void) -> i32;
     fn hv_vcpu_destroy(vcpu: u64) -> i32;
     fn hv_vcpu_run(vcpu: u64) -> i32;
+    fn hv_vcpus_exit(vcpus: *const u64, count: u32) -> i32;
     fn hv_vcpu_get_reg(vcpu: u64, reg: u32, value: *mut u64) -> i32;
     fn hv_vcpu_set_reg(vcpu: u64, reg: u32, value: u64) -> i32;
     fn hv_vcpu_get_sys_reg(vcpu: u64, reg: u16, value: *mut u64) -> i32;
@@ -177,12 +181,16 @@ const MAP_ANON: i32 = 0x1000;
 const HV_MEMORY_READ: u64 = 1 << 0;
 const HV_MEMORY_RWX: u64 = 0b111;
 const EXIT_EXCEPTION: u32 = 1;
+/// The run was stopped by `hv_vcpus_exit` (ADR 0030).
+const EXIT_CANCELED: u32 = 0;
 const EC_HVC64: u64 = 0x16;
 const EC_SHIFT: u32 = 26;
 
 const X0: u32 = 0;
 const X30: u32 = 30;
 const PC: u32 = 31;
+const FPCR: u32 = 32;
+const FPSR: u32 = 33;
 const CPSR: u32 = 34;
 
 const SCTLR_EL1: u16 = 0xc080;
@@ -194,10 +202,23 @@ const ELR_EL1: u16 = 0xc201;
 const SP_EL0: u16 = 0xc208;
 
 const FAR_EL1: u16 = 0xc300;
+const ESR_EL1: u16 = 0xc290;
 const MAIR_EL1: u16 = 0xc510;
 const VBAR_EL1: u16 = 0xc600;
 const CNTKCTL_EL1: u16 = 0xc708;
 const SP_EL1: u16 = 0xe208;
+const TPIDR_EL1: u16 = 0xc684;
+const TPIDR_EL0: u16 = 0xde82;
+/// Where the sentry copies the frame of a thread's `clone`, 256 bytes a slot (ADR 0030).
+const CLONE_FRAMES: u64 = 0x4010_2000;
+/// The CPUs the program is told of (ADR 0030).
+const CONTROL_CPUS: u64 = CONTROL + 120;
+/// How often the world's first thread stops the vCPUs still running once the world has ended.
+const STOP_EVERY: std::time::Duration = std::time::Duration::from_millis(1);
+const EAGAIN: i64 = 11;
+const EFAULT: i64 = 14;
+const EINVAL: i64 = 22;
+const ETIMEDOUT: i64 = 110;
 
 const ID_AA64MMFR1_EL1: u16 = 0xc039;
 /// T0SZ 25 (39-bit), walks cached write-back, inner shareable, 4 KiB granule, no TTBR1 walks,
@@ -777,6 +798,9 @@ impl HvfPlatform {
                 .concat(),
         );
 
+        let cpus = (CONTROL_CPUS - REGION_BASE) as usize;
+        region.block.bytes_mut()[cpus..cpus + 8].copy_from_slice(&host_cpus().to_le_bytes());
+
         // The ring's flag (ADR 0021): 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
         region.block.bytes_mut()[flag..flag + 8]
@@ -802,6 +826,23 @@ impl HvfPlatform {
             spilled_bytes: ended.spilled_bytes,
         })
     }
+}
+
+/// The CPUs the host has, from `hw.activecpu`; 1 when it cannot say.
+fn host_cpus() -> u64 {
+    let mut n: i32 = 0;
+    let mut len = std::mem::size_of::<i32>();
+    // SAFETY: the name is NUL-terminated and the output fits an i32, which `hw.activecpu` is.
+    let r = unsafe {
+        sysctlbyname(
+            c"hw.activecpu".as_ptr().cast(),
+            (&mut n as *mut i32).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if r != 0 || n < 1 { 1 } else { n as u64 }
 }
 
 /// What the sentry wrote at the end of a run.
@@ -1307,223 +1348,496 @@ impl HvfPlatform {
         self
     }
 
-    /// Sets the registers of a run, then steps the vCPU until the program ends.
+    /// Sets the registers of a run, then runs the world's threads until the program ends: the
+    /// first on this platform's vCPU, here, and each one the program starts on a vCPU of its own,
+    /// on a host thread of its own (ADR 0030).
     fn step(
         &mut self,
         entry: u64,
         sp: u64,
         region: &Region,
-        mut layer: Option<&mut LayerHost<'_, '_>>,
+        layer: Option<&mut LayerHost<'_, '_>>,
     ) -> Result<Ended, Error> {
         let vcpu = self.vcpu;
-        let (remap, probe) = (self.remap, self.probe);
         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
         // the run, and the exit information is read after each run returns.
         unsafe {
-            sys(vcpu, MAIR_EL1, 0xff)?;
-            sys(vcpu, TCR_EL1, TCR)?;
-            sys(vcpu, TTBR0_EL1, TABLES)?;
-            sys(vcpu, VBAR_EL1, SENTRY_BASE)?;
-            sys(vcpu, CPACR_EL1, 3 << 20)?;
-            sys(vcpu, CNTKCTL_EL1, 0b11)?;
+            set_system(vcpu, self.sctlr)?;
             sys(vcpu, SP_EL1, SENTRY_STACK_TOP)?;
+            sys(vcpu, TPIDR_EL1, 0)?;
             sys(vcpu, SP_EL0, sp)?;
             sys(vcpu, ELR_EL1, entry)?;
             sys(vcpu, SPSR_EL1, 0x3c0)?;
-            sys(vcpu, SCTLR_EL1, self.sctlr)?;
             for r in X0..=X30 {
                 hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, r, 0))?;
             }
             hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, SENTRY_START))?;
             hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, 0x3c5))?;
+        }
+        // The world's output, shared with the ring's thread: a write by either goes here in order.
+        let out = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let responder = self.ring.then(|| {
+            crate::ring::Responder::start(
+                crate::ring::Guest {
+                    block: region.block.ptr as usize,
+                    pool: region.pool.ptr as usize,
+                    pool_len: region.pool.len,
+                },
+                out.clone(),
+                self.remap,
+            )
+        });
+        let shared = Shared {
+            region,
+            layer: Mutex::new(layer),
+            out: out.clone(),
+            responder: Mutex::new(responder),
+            crew: Crew::default(),
+            remap: self.remap,
+            probe: self.probe,
+            sctlr: self.sctlr,
+            exits: AtomicU64::new(0),
+            spills: AtomicU64::new(0),
+            spilled_bytes: AtomicU64::new(0),
+        };
+        let exit = self.exit;
+        let end = std::thread::scope(|scope| {
+            shared.crew.join(0, vcpu);
+            // SAFETY: this platform's vCPU, on its own thread.
+            let left = unsafe { serve(vcpu, exit, &shared, scope) };
+            shared.crew.leave(0);
+            finish(&shared, left);
+            shared.crew.wait_end(0, STOP_EVERY, stop)
+        });
+        // Every thread has ended: stop the ring's thread before the output is taken, as it may
+        // still be answering a request whose bytes are in `out`.
+        let responder = shared.responder.lock().expect("the responder lock").take();
+        self.last_ring = match responder {
+            Some(r) => Some(r.finish()?),
+            None => None,
+        };
+        let status = end?;
+        let output = std::mem::take(&mut *out.lock().expect("the output lock"));
+        Ok(Ended {
+            status,
+            output,
+            exits: shared.exits.into_inner(),
+            spills: shared.spills.into_inner(),
+            spilled_bytes: shared.spilled_bytes.into_inner(),
+        })
+    }
+}
 
-            // The world's output, shared with the ring's thread: a write by either goes here in order.
-            let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let mut responder = if self.ring {
-                Some(crate::ring::Responder::start(
-                    crate::ring::Guest {
-                        block: region.block.ptr as usize,
-                        pool: region.pool.ptr as usize,
-                        pool_len: region.pool.len,
-                    },
-                    out.clone(),
-                    remap,
-                ))
+/// What the host threads of one world share (ADR 0030).
+struct Shared<'w, 'l, 'a, 'b> {
+    region: &'w Region,
+    layer: Mutex<Option<&'l mut LayerHost<'a, 'b>>>,
+    out: std::sync::Arc<Mutex<Vec<u8>>>,
+    responder: Mutex<Option<crate::ring::Responder>>,
+    crew: Crew<Error>,
+    remap: bool,
+    probe: Option<fn(&'static str, u64)>,
+    sctlr: u64,
+    exits: AtomicU64,
+    spills: AtomicU64,
+    spilled_bytes: AtomicU64,
+}
+
+// SAFETY: the region's and the layer's raw pointers are to mappings that outlive every host thread
+// of the world (they are joined in `step`). The layer is reached only under its mutex. The pool is
+// memory the guest's threads share as on any machine, and the host writes only the buffers a
+// stopped vCPU named.
+unsafe impl Sync for Shared<'_, '_, '_, '_> {}
+
+/// How one vCPU's loop ended.
+enum Leave {
+    /// The program ended the world, with this status.
+    Group(i32),
+    /// This thread ended; the world goes on.
+    Thread,
+    /// The world is ending: the vCPU was stopped.
+    Stopped,
+}
+
+/// Ends the world when a vCPU's loop ended it, and stops the vCPUs that still run.
+fn finish(shared: &Shared<'_, '_, '_, '_>, left: Result<Leave, Error>) {
+    match left {
+        Ok(Leave::Group(status)) => stop(&shared.crew.finish(Ok(status))),
+        Err(e) => stop(&shared.crew.finish(Err(e))),
+        Ok(Leave::Thread | Leave::Stopped) => {}
+    }
+}
+
+/// Stops the runs of `vcpus`: each returns with `EXIT_CANCELED`. A vCPU that has just ended is
+/// ignored by Hypervisor.framework.
+fn stop(vcpus: &[u64]) {
+    // SAFETY: the IDs are of vCPUs of this VM; `hv_vcpus_exit` may be called from any thread.
+    unsafe { hv_vcpus_exit(vcpus.as_ptr(), vcpus.len() as u32) };
+}
+
+/// The system registers every vCPU of a world starts with.
+unsafe fn set_system(vcpu: u64, sctlr: u64) -> Result<(), Error> {
+    // SAFETY: the caller owns the vCPU, on this thread.
+    unsafe {
+        sys(vcpu, MAIR_EL1, 0xff)?;
+        sys(vcpu, TCR_EL1, TCR)?;
+        sys(vcpu, TTBR0_EL1, TABLES)?;
+        sys(vcpu, VBAR_EL1, SENTRY_BASE)?;
+        sys(vcpu, CPACR_EL1, 3 << 20)?;
+        sys(vcpu, CNTKCTL_EL1, 0b11)?;
+        sys(vcpu, SCTLR_EL1, sctlr)
+    }
+}
+
+/// A thread the program started, as the parent's vCPU left it at `hvc #5` (ADR 0030).
+struct Start {
+    slot: u32,
+    stack: u64,
+    tls: u64,
+    regs: [u64; 31],
+    elr: u64,
+    spsr: u64,
+    fpcr: u64,
+    fpsr: u64,
+}
+
+/// Starts the thread `t` on a new vCPU, on a new host thread of the world's scope. Gives 0 once
+/// it runs, or `-EAGAIN` when no vCPU could be made.
+fn start_thread<'scope, 'env>(
+    t: Start,
+    shared: &'scope Shared<'_, '_, '_, '_>,
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+) -> i64 {
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
+        let mut vcpu = 0u64;
+        let mut exit: *const ExitInfo = std::ptr::null();
+        // SAFETY: the vCPU is made, run and destroyed on this thread only.
+        unsafe {
+            if hv_vcpu_create(&mut vcpu, &mut exit, std::ptr::null_mut()) != 0 {
+                let _ = tx.send(false);
+                return;
+            }
+            if thread_registers(vcpu, &t, shared.sctlr).is_err() || !shared.crew.join(t.slot, vcpu)
+            {
+                hv_vcpu_destroy(vcpu);
+                let _ = tx.send(false);
+                return;
+            }
+            let _ = tx.send(true);
+            let left = serve(vcpu, exit, shared, scope);
+            shared.crew.leave(t.slot);
+            finish(shared, left);
+            hv_vcpu_destroy(vcpu);
+        }
+    });
+    match spawned {
+        Ok(_) if rx.recv() == Ok(true) => 0,
+        _ => -EAGAIN,
+    }
+}
+
+/// The registers a new thread starts with: the parent's, with `x0` zero, its own stack and thread
+/// pointer, and its sentry stack and slot. It starts in the program, where the parent's call
+/// returns.
+unsafe fn thread_registers(vcpu: u64, t: &Start, sctlr: u64) -> Result<(), Error> {
+    // SAFETY: the caller owns the vCPU, on this thread.
+    unsafe {
+        set_system(vcpu, sctlr)?;
+        sys(vcpu, SP_EL1, layout::thread_stack_top(t.slot))?;
+        sys(vcpu, TPIDR_EL1, u64::from(t.slot))?;
+        sys(vcpu, SP_EL0, t.stack)?;
+        sys(vcpu, TPIDR_EL0, t.tls)?;
+        for (r, &v) in (X0..=X30).zip(t.regs.iter()) {
+            hv(
+                "hv_vcpu_set_reg",
+                hv_vcpu_set_reg(vcpu, r, if r == X0 { 0 } else { v }),
+            )?;
+        }
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, FPCR, t.fpcr))?;
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, FPSR, t.fpsr))?;
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, t.elr))?;
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, t.spsr))
+    }
+}
+
+/// The 32-bit word of the program's memory at `addr`, read through the tables, or `None` when it
+/// is not backed program memory.
+fn program_word(region: &Region, addr: u64) -> Option<u32> {
+    if addr % 4 != 0 {
+        return None;
+    }
+    let at = layout::translate(region.block.bytes(), region.pool.len as u64, addr)? as usize;
+    if at + 4 > region.pool.len {
+        return None;
+    }
+    // SAFETY: the word lies in the pool and is aligned; another vCPU may write it meanwhile, so it
+    // is read as an atomic.
+    let word = unsafe { &*(region.pool.ptr.add(at) as *const std::sync::atomic::AtomicU32) };
+    Some(word.load(Ordering::SeqCst))
+}
+
+/// Runs one vCPU of the world until its thread ends, the world ends, or a fault (ADR 0030).
+unsafe fn serve<'scope, 'env>(
+    vcpu: u64,
+    exit: *const ExitInfo,
+    shared: &'scope Shared<'_, '_, '_, '_>,
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+) -> Result<Leave, Error> {
+    let region = shared.region;
+    let (remap, probe) = (shared.remap, shared.probe);
+    let set_x0 = |v: u64| -> Result<(), Error> {
+        // SAFETY: the caller's vCPU, stopped on this thread.
+        hv("hv_vcpu_set_reg", unsafe { hv_vcpu_set_reg(vcpu, X0, v) })
+    };
+    // The vCPU's own writes, remapped in batches (ADR 0022).
+    let mut batch = TouchedBatch::default();
+    let left = 'run: loop {
+        if shared.crew.ending() {
+            break Ok(Leave::Stopped);
+        }
+        // SAFETY: the caller's vCPU, on this thread; the exit information is read after the run.
+        hv("hv_vcpu_run", unsafe { hv_vcpu_run(vcpu) })?;
+        shared.exits.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: Hypervisor.framework keeps the exit information valid for the vCPU's life.
+        let info = unsafe { &*exit };
+        if info.reason == EXIT_CANCELED {
+            continue;
+        }
+        let ec = info.syndrome >> EC_SHIFT;
+        if info.reason != EXIT_EXCEPTION || ec != EC_HVC64 {
+            let syndrome = if info.reason != EXIT_EXCEPTION {
+                info.reason as u64
             } else {
-                None
+                info.syndrome
             };
-            let mut exits = 0u64;
-            let mut spills = 0u64;
-            let mut spilled_bytes = 0u64;
-            // The vCPU's own writes, remapped in batches (ADR 0022).
-            let mut batch = TouchedBatch::default();
-            loop {
-                hv("hv_vcpu_run", hv_vcpu_run(vcpu))?;
-                exits += 1;
-                let info = &*self.exit;
-                let ec = info.syndrome >> EC_SHIFT;
-                if info.reason != EXIT_EXCEPTION {
-                    return Err(Error::GuestFault {
-                        syndrome: info.reason as u64,
-                        far: info.virtual_address,
-                    });
-                }
-                if ec != EC_HVC64 {
-                    return Err(Error::GuestFault {
+            break Err(Error::GuestFault {
+                syndrome,
+                far: info.virtual_address,
+            });
+        }
+        // SAFETY: the caller's vCPU, stopped on this thread.
+        let reg = |r: u32| unsafe { get(vcpu, r) };
+        let imm = info.syndrome & 0xffff;
+        match imm {
+            3 => {
+                // The sentry gives a block of the arena back to the host (ADR 0010).
+                give_back(region, reg(0), reg(1))?;
+                set_x0(0)?;
+                continue;
+            }
+            4 => {
+                // The layer asks for a spill (ADR 0023). A world without a layer cannot ask.
+                let mut layer = shared.layer.lock().expect("the layer lock");
+                let Some(layer) = layer.as_deref_mut() else {
+                    break Err(Error::GuestFault {
                         syndrome: info.syndrome,
-                        far: info.virtual_address,
+                        far: 0,
                     });
+                };
+                if let Some(probe) = probe {
+                    probe("before-spill", crate::footprint::process_footprint());
                 }
-                let imm = info.syndrome & 0xffff;
-                if imm == 3 {
-                    // The sentry gives a block of the arena back to the host (ADR 0010).
-                    give_back(region, get(vcpu, 0), get(vcpu, 1))?;
-                    hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, 0))?;
+                let n = layer.spill(reg(0), reg(1))?;
+                if let Some(probe) = probe {
+                    probe("spilled", crate::footprint::process_footprint());
+                }
+                shared.spilled_bytes.fetch_add(n, Ordering::Relaxed);
+                shared.spills.fetch_add(1, Ordering::Relaxed);
+                set_x0(0)?;
+                continue;
+            }
+            5 => {
+                // A thread to start (ADR 0030): the parent's registers are in the slot's frame.
+                let new_slot = reg(0) as u32;
+                if new_slot == 0 || new_slot as usize >= belljar_linux::MAX_THREADS {
+                    set_x0((-EINVAL) as u64)?;
                     continue;
                 }
-                if imm == 4 {
-                    // The layer asks for a spill (ADR 0023). A world without a layer cannot ask.
-                    let Some(layer) = layer.as_deref_mut() else {
-                        return Err(Error::GuestFault {
+                let at = (CLONE_FRAMES - REGION_BASE) as usize + new_slot as usize * 256;
+                let frame = &region.block.bytes()[at..at + 31 * 8];
+                let mut regs = [0u64; 31];
+                for (i, r) in regs.iter_mut().enumerate() {
+                    *r = u64::from_le_bytes(frame[i * 8..i * 8 + 8].try_into().unwrap());
+                }
+                // SAFETY: the caller's vCPU, stopped on this thread.
+                let (elr, spsr, tls) = unsafe {
+                    (
+                        get_sys(vcpu, ELR_EL1),
+                        get_sys(vcpu, SPSR_EL1),
+                        if reg(3) != 0 {
+                            reg(2)
+                        } else {
+                            get_sys(vcpu, TPIDR_EL0)
+                        },
+                    )
+                };
+                let t = Start {
+                    slot: new_slot,
+                    stack: reg(1),
+                    tls,
+                    regs,
+                    elr,
+                    spsr,
+                    fpcr: reg(FPCR),
+                    fpsr: reg(FPSR),
+                };
+                set_x0(start_thread(t, shared, scope) as u64)?;
+                continue;
+            }
+            6 => {
+                // A call about this thread, made without the sentry's lock (ADR 0030).
+                let answer: i64 = match reg(0) {
+                    0 => {
+                        let timeout = match reg(4) {
+                            u64::MAX => None,
+                            ns => Some(std::time::Duration::from_nanos(ns)),
+                        };
+                        let addr = reg(1);
+                        match shared
+                            .crew
+                            .wait(addr, reg(2) as u32, reg(3) as u32, timeout, || {
+                                program_word(region, addr)
+                            }) {
+                            WaitEnd::Woken => 0,
+                            WaitEnd::Changed => -EAGAIN,
+                            WaitEnd::TimedOut => -ETIMEDOUT,
+                            WaitEnd::Unmapped => -EFAULT,
+                            WaitEnd::Ended => break 'run Ok(Leave::Stopped),
+                        }
+                    }
+                    1 => i64::from(shared.crew.wake(reg(1), reg(2) as u32, reg(3) as u32)),
+                    2 => {
+                        if !shared.crew.sleep(std::time::Duration::from_nanos(reg(1))) {
+                            break 'run Ok(Leave::Stopped);
+                        }
+                        0
+                    }
+                    3 => {
+                        // The thread's end: one waiter on its cleared ID word is woken (a join).
+                        if reg(2) != 0 {
+                            shared.crew.wake(reg(2), 1, u32::MAX);
+                        }
+                        break 'run Ok(Leave::Thread);
+                    }
+                    _ => {
+                        break 'run Err(Error::GuestFault {
                             syndrome: info.syndrome,
                             far: 0,
                         });
-                    };
-                    if let Some(probe) = probe {
-                        probe("before-spill", crate::footprint::process_footprint());
                     }
-                    spilled_bytes += layer.spill(get(vcpu, 0), get(vcpu, 1))?;
-                    if let Some(probe) = probe {
-                        probe("spilled", crate::footprint::process_footprint());
-                    }
-                    spills += 1;
-                    hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, 0))?;
-                    continue;
-                }
-                if imm != 0 {
-                    // 1: the program faulted; 2: the sentry met something it did not expect.
-                    return Err(Error::GuestFault {
-                        syndrome: info.syndrome,
-                        far: get_sys(vcpu, FAR_EL1),
-                    });
-                }
-                let call = get(vcpu, 8);
-                let args = [
-                    get(vcpu, 0),
-                    get(vcpu, 1),
-                    get(vcpu, 2),
-                    get(vcpu, 3),
-                    get(vcpu, 4),
-                    get(vcpu, 5),
-                ];
-                match call {
-                    nr::WRITE => {
-                        // The sentry's ordinary write: the fallback, or a write the ring does not
-                        // carry. A burst that starts here wakes the ring's thread (ADR 0021).
-                        if let Some(r) = responder.as_mut() {
-                            r.fallback();
-                        }
-                        // The sentry forwards only descriptors 1 and 2. The buffer is checked here
-                        // too: it must be the program's backed memory (ADR 0029).
-                        let (buf, len) = (args[1], args[2]);
-                        let pieces = program_pieces(region, buf, len)?;
-                        if let Some(probe) = probe {
-                            probe("before-read", crate::footprint::process_footprint());
-                        }
-                        let mut sink = out.lock().expect("the output lock");
-                        for &(at, n) in &pieces {
-                            sink.extend_from_slice(&region.pool.bytes()[at..at + n]);
-                        }
-                        drop(sink);
-                        if let Some(probe) = probe {
-                            probe("read", crate::footprint::process_footprint());
-                        }
-                        if remap {
-                            for &(at, n) in &pieces {
-                                if let Some(span) = batch.touch(at, n, region.pool.len) {
-                                    remap_span(region.pool.ptr, region.pool.len, span)?;
-                                }
-                            }
-                        }
-                        if let Some(probe) = probe {
-                            probe("remapped", crate::footprint::process_footprint());
-                        }
-                        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
-                    }
-                    nr::GETRANDOM => {
-                        // The host's random bytes, into the program's memory (ADR 0027).
-                        let (buf, len) = (args[0], args[1].min(256 << 10));
-                        let mut bytes = vec![0u8; len as usize];
-                        getrandom(&mut bytes)?;
-                        let mut done = 0usize;
-                        for (at, n) in program_pieces(region, buf, len)? {
-                            // SAFETY: `[at, at + n)` lies in the pool, which the vCPU does not
-                            // touch while it is stopped here, and no reference to it is live.
-                            std::ptr::copy_nonoverlapping(
-                                bytes.as_ptr().add(done),
-                                region.pool.ptr.add(at),
-                                n,
-                            );
-                            done += n;
-                        }
-                        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, len))?;
-                    }
-                    nr::WRITEV => {
-                        // A gathered write to descriptor 1 or 2: each piece in turn, as one write
-                        // (ADR 0027). The sentry forwards only those two descriptors.
-                        let (iov, count) = (args[1], args[2]);
-                        if count > 1024 {
-                            hv(
-                                "hv_vcpu_set_reg",
-                                hv_vcpu_set_reg(vcpu, X0, (-22i64) as u64),
-                            )?;
-                            continue;
-                        }
-                        let table = program_read(region, iov, count * 16)?;
-                        let mut total = 0u64;
-                        let mut pieces = Vec::with_capacity(count as usize);
-                        for i in 0..count as usize {
-                            let word = |n: usize| {
-                                let at = i * 16 + n;
-                                u64::from_le_bytes(table[at..at + 8].try_into().unwrap())
-                            };
-                            let (base, len) = (word(0), word(8));
-                            pieces.extend(program_pieces(region, base, len)?);
-                            total += len;
-                        }
-                        let mut sink = out.lock().expect("the output lock");
-                        for (at, len) in pieces {
-                            sink.extend_from_slice(&region.pool.bytes()[at..at + len]);
-                        }
-                        drop(sink);
-                        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, X0, total))?;
-                    }
-                    nr::EXIT_GROUP | nr::EXIT => {
-                        // Stop the ring's thread before the output is taken: it may still be
-                        // answering a request whose bytes are in `out`.
-                        self.last_ring = match responder.take() {
-                            Some(r) => Some(r.finish()?),
-                            None => None,
-                        };
-                        if remap {
-                            if let Some(span) = batch.take() {
-                                remap_span(region.pool.ptr, region.pool.len, span)?;
-                            }
-                        }
-                        let output = std::mem::take(&mut *out.lock().expect("the output lock"));
-                        return Ok(Ended {
-                            status: args[0] as i32,
-                            output,
-                            exits,
-                            spills,
-                            spilled_bytes,
-                        });
-                    }
-                    other => return Err(Error::UnknownCall { nr: other }),
-                }
+                };
+                set_x0(answer as u64)?;
+                continue;
+            }
+            0 => {}
+            _ => {
+                // 1: the program faulted, and ESR_EL1 holds its syndrome; 2: the sentry met
+                // something it did not expect.
+                // SAFETY: the caller's vCPU, stopped on this thread.
+                let (far, esr) = unsafe { (get_sys(vcpu, FAR_EL1), get_sys(vcpu, ESR_EL1)) };
+                let syndrome = if imm == 1 { esr } else { info.syndrome };
+                break Err(Error::GuestFault { syndrome, far });
             }
         }
+        let call = reg(8);
+        let args = [reg(0), reg(1), reg(2), reg(3), reg(4), reg(5)];
+        match call {
+            nr::WRITE => {
+                // The sentry's ordinary write: the fallback, or a write the ring does not carry. A
+                // burst that starts here wakes the ring's thread (ADR 0021).
+                if let Some(r) = shared
+                    .responder
+                    .lock()
+                    .expect("the responder lock")
+                    .as_mut()
+                {
+                    r.fallback();
+                }
+                // The sentry forwards only descriptors 1 and 2. The buffer is checked here too: it
+                // must be the program's backed memory (ADR 0029).
+                let (buf, len) = (args[1], args[2]);
+                let pieces = program_pieces(region, buf, len)?;
+                if let Some(probe) = probe {
+                    probe("before-read", crate::footprint::process_footprint());
+                }
+                let mut sink = shared.out.lock().expect("the output lock");
+                for &(at, n) in &pieces {
+                    sink.extend_from_slice(&region.pool.bytes()[at..at + n]);
+                }
+                drop(sink);
+                if let Some(probe) = probe {
+                    probe("read", crate::footprint::process_footprint());
+                }
+                if remap {
+                    for &(at, n) in &pieces {
+                        if let Some(span) = batch.touch(at, n, region.pool.len) {
+                            remap_span(region.pool.ptr, region.pool.len, span)?;
+                        }
+                    }
+                }
+                if let Some(probe) = probe {
+                    probe("remapped", crate::footprint::process_footprint());
+                }
+                set_x0(len)?;
+            }
+            nr::GETRANDOM => {
+                // The host's random bytes, into the program's memory (ADR 0027).
+                let (buf, len) = (args[0], args[1].min(256 << 10));
+                let mut bytes = vec![0u8; len as usize];
+                getrandom(&mut bytes)?;
+                let mut done = 0usize;
+                for (at, n) in program_pieces(region, buf, len)? {
+                    // SAFETY: `[at, at + n)` lies in the pool, the buffer the stopped vCPU named,
+                    // and no reference to it is live.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            bytes.as_ptr().add(done),
+                            region.pool.ptr.add(at),
+                            n,
+                        );
+                    }
+                    done += n;
+                }
+                set_x0(len)?;
+            }
+            nr::WRITEV => {
+                // A gathered write to descriptor 1 or 2: each piece in turn, as one write
+                // (ADR 0027). The sentry forwards only those two descriptors.
+                let (iov, count) = (args[1], args[2]);
+                if count > 1024 {
+                    set_x0((-EINVAL) as u64)?;
+                    continue;
+                }
+                let table = program_read(region, iov, count * 16)?;
+                let mut total = 0u64;
+                let mut pieces = Vec::with_capacity(count as usize);
+                for i in 0..count as usize {
+                    let word = |n: usize| {
+                        let at = i * 16 + n;
+                        u64::from_le_bytes(table[at..at + 8].try_into().unwrap())
+                    };
+                    let (base, len) = (word(0), word(8));
+                    pieces.extend(program_pieces(region, base, len)?);
+                    total += len;
+                }
+                let mut sink = shared.out.lock().expect("the output lock");
+                for (at, len) in pieces {
+                    sink.extend_from_slice(&region.pool.bytes()[at..at + len]);
+                }
+                drop(sink);
+                set_x0(total)?;
+            }
+            nr::EXIT_GROUP => break Ok(Leave::Group(args[0] as i32)),
+            other => break Err(Error::UnknownCall { nr: other }),
+        }
+    };
+    if remap {
+        if let Some(span) = batch.take() {
+            remap_span(region.pool.ptr, region.pool.len, span)?;
+        }
     }
+    left
 }
 
 /// The pool's pieces of `[addr, addr + len)`, which must be the program's backed memory: a buffer

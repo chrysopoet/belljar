@@ -14,8 +14,10 @@
 //! are answered too (ADR 0027): the process calls (`process` module: ids, limits, `uname`, the
 //! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
 //! `faccessat`, `statx`, `statfs`, `fcntl`, `flock`, `fadvise64` and the xattr calls. A `write`
-//! or `writev` to descriptor 1 or 2, `getrandom`, `exit` and `exit_group` are forwarded to the
-//! host. Any other call is forwarded too, and the host refuses
+//! or `writev` to descriptor 1 or 2, `getrandom` and `exit_group` (and the last thread's `exit`)
+//! are forwarded to the host. The threads (ADR 0030, the `thread` module) are decided here, and
+//! what blocks or starts a vCPU is a step the host carries out: `clone` of a thread, `exit` of
+//! one, the futex, `nanosleep` and `clock_nanosleep`. Any other call is forwarded too, and the host refuses
 //! the run with its number: nothing answers it with a guess.
 //!
 //! # Start here
@@ -28,6 +30,8 @@
 //!     Step::Return(value) => { let _ = value; }
 //!     Step::Forward { nr, args } => { let _ = (nr, args); }
 //!     Step::Spill { first, count } => { let _ = (first, count); }
+//!     // A thread to start, a wait or a sleep, which the host carries out (ADR 0030).
+//!     other => { let _ = other; }
 //! }
 //! # }
 //! ```
@@ -43,15 +47,37 @@ pub mod heap;
 pub mod layer;
 pub mod pool;
 mod process;
+pub mod thread;
 pub use device::Device;
 pub use heap::Heap;
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
 pub use pool::{Pool, Release, Taken};
 pub use process::PID;
+pub use thread::{MAX_THREADS, NewThread, ThreadExit, Wait, Wake};
 
 /// Linux system call numbers for aarch64 (the generic table).
 pub mod nr {
+    /// `futex`.
+    pub const FUTEX: u64 = 98;
+    /// `nanosleep`.
+    pub const NANOSLEEP: u64 = 101;
+    /// `clock_nanosleep`.
+    pub const CLOCK_NANOSLEEP: u64 = 115;
+    /// `sched_setaffinity`.
+    pub const SCHED_SETAFFINITY: u64 = 122;
+    /// `sched_getscheduler`.
+    pub const SCHED_GETSCHEDULER: u64 = 120;
+    /// `sched_getparam`.
+    pub const SCHED_GETPARAM: u64 = 121;
+    /// `sched_yield`.
+    pub const SCHED_YIELD: u64 = 124;
+    /// `ppoll`.
+    pub const PPOLL: u64 = 73;
+    /// `clone`.
+    pub const CLONE: u64 = 220;
+    /// `clone3`.
+    pub const CLONE3: u64 = 435;
     /// `getcwd`.
     pub const GETCWD: u64 = 17;
     /// `mkdirat`.
@@ -250,6 +276,10 @@ pub mod errno {
     pub const ENOSYS: i64 = 38;
     /// Bad descriptor for the directory: the folder is not one the descriptor names.
     pub const EBADFD: i64 = 77;
+    /// Try again: no thread slot is free, or a futex's word has already changed.
+    pub const EAGAIN: i64 = 11;
+    /// The time given ran out.
+    pub const ETIMEDOUT: i64 = 110;
     /// No such process.
     pub const ESRCH: i64 = 3;
     /// No data: the attribute asked for is not there.
@@ -344,6 +374,19 @@ pub enum Step {
         /// How many.
         count: u32,
     },
+    /// Start a thread on a new vCPU (ADR 0030). The caller answers the parent with the thread's
+    /// ID, or, when the host cannot start it, calls [`Sentry::thread_failed`] and answers
+    /// `-EAGAIN`.
+    Start(NewThread),
+    /// Wait on a futex on the host, after letting go of the sentry (ADR 0030). The answer is 0
+    /// when woken, `-EAGAIN` when the word had changed, `-ETIMEDOUT` when the time ran out.
+    Wait(Wait),
+    /// Wake futex waiters on the host (ADR 0030). The answer is the number woken.
+    Wake(Wake),
+    /// Sleep on the host for this many nanoseconds, then answer 0 (ADR 0030).
+    Sleep(u64),
+    /// End this thread, which is not the last: the caller ends its vCPU (ADR 0030).
+    ExitThread(ThreadExit),
 }
 
 /// An open descriptor. Small and `Copy`, so opening and closing one moves a few words: a file
@@ -398,6 +441,10 @@ pub struct Sentry<'a, M: Memory> {
     changes: u64,
     /// The wall clock, read from the guest counter (ADR 0027).
     clock: Clock,
+    /// The world's threads (ADR 0030).
+    threads: thread::Threads,
+    /// The CPUs the program is told it may run on (ADR 0030).
+    cpus: u32,
 }
 
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
@@ -427,12 +474,21 @@ impl<'a, M: Memory> Sentry<'a, M> {
             layer: None,
             changes: 0,
             clock: Clock::default(),
+            threads: thread::Threads::new(),
+            cpus: 1,
         }
     }
 
     /// The same sentry with the world's wall clock.
     pub fn with_clock(mut self, clock: Clock) -> Sentry<'a, M> {
         self.clock = clock;
+        self
+    }
+
+    /// The same sentry, telling the program it may run on `cpus` CPUs, from 1 to 64 (ADR 0030):
+    /// the host's, so a program sizes its threads to the machine.
+    pub fn with_cpus(mut self, cpus: u32) -> Sentry<'a, M> {
+        self.cpus = cpus.clamp(1, 64);
         self
     }
 
@@ -479,6 +535,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub fn syscall(&mut self, nr: u64, args: [u64; 6]) -> Step {
         // The calls about the process, its standard streams and its devices are the same in every
         // world.
+        if let Some(step) = self.thread_call(nr, args) {
+            return step;
+        }
         if let Some(value) = self.process_call(nr, args) {
             return Step::Return(value);
         }

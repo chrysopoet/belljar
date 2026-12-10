@@ -102,6 +102,12 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                     );
                 }
                 Step::Spill { .. } => panic!("seed {seed}: a sealed world asked for a spill"),
+                // A thread call the host carries out (ADR 0030).
+                Step::Start(_)
+                | Step::Wait(_)
+                | Step::Wake(_)
+                | Step::Sleep(_)
+                | Step::ExitThread(_) => {}
             }
         }
     }

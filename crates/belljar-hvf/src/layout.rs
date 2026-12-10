@@ -34,6 +34,12 @@ pub const TABLES_END: u64 = 0x401F_0000;
 pub const MAX_TABLES: usize = ((TABLES_END - TABLES) / 0x1000) as usize;
 /// The top of the sentry's stack: the 64 KiB below the sentry's block's end.
 pub const SENTRY_STACK_TOP: u64 = 0x4020_0000;
+/// The top of the sentry's stack for the thread in `slot`, 1 and up: a pool block at
+/// `slot * BLOCK`, below the program's memory, which only EL1 reaches (ADR 0030). The first
+/// thread's is [`SENTRY_STACK_TOP`].
+pub const fn thread_stack_top(slot: u32) -> u64 {
+    (slot as u64 + 1) * BLOCK
+}
 /// Where the pool starts, in the guest's physical addresses.
 pub const POOL_BASE: u64 = 0x8_0000_0000;
 /// The largest pool: 32 GiB, which ends below the 36-bit physical address space.

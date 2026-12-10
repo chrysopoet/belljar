@@ -676,6 +676,12 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                     assert!(count > 0, "seed {seed}: a spill of no pages");
                     spills += 1;
                 }
+                // A thread call the host carries out (ADR 0030).
+                Step::Start(_)
+                | Step::Wait(_)
+                | Step::Wake(_)
+                | Step::Sleep(_)
+                | Step::ExitThread(_) => {}
             }
         }
         eprintln!("seed {seed}: {answered} calls succeeded, {spills} spill requests");

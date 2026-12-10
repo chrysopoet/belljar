@@ -99,6 +99,7 @@ fn ret(s: &mut Sentry<'_, SliceMemory<'_>>, nr: u64, args: [u64; 6]) -> i64 {
         Step::Return(v) => v,
         Step::Forward { nr, .. } => panic!("call {nr} was forwarded, not answered"),
         Step::Spill { .. } => panic!("a sealed world asked for a spill"),
+        other => panic!("the call asked the host for {other:?}"),
     }
 }
 

@@ -1,5 +1,5 @@
 //! The calls about the process itself (ADR 0027): who it is, its limits, its signals' set-up and
-//! the system's name. A world is one process of one thread, run by the world's user, uid 0, so
+//! the system's name. A world is one process (its threads are in `thread.rs`), run by the world's user, uid 0, so
 //! each is answered from fixed facts, with no host call. Signals are not delivered yet: a handler
 //! is accepted and kept by nobody, as no signal reaches the world.
 
@@ -82,7 +82,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             // A world reaches no socket: no network, no other process (deny by default).
             nr::SOCKET | nr::SOCKETPAIR => -errno::EACCES,
-            nr::SET_TID_ADDRESS | nr::GETPID | nr::GETTID => PID,
+            nr::GETPID => PID,
             nr::GETPPID => 0,
             nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID => 0,
             nr::SET_ROBUST_LIST => 0,
@@ -297,7 +297,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The clock `id` now, in nanoseconds: the wall clock for the real-time clocks, the time since
     /// the run's start for the others. `None` for a clock Linux does not have.
-    fn clock_of(&self, id: u64) -> Option<i64> {
+    pub(crate) fn clock_of(&self, id: u64) -> Option<i64> {
         let since_start = self.clock_ns().saturating_sub(self.clock.epoch_ns);
         match id {
             CLOCK_REALTIME | CLOCK_REALTIME_COARSE | CLOCK_TAI => Some(self.clock_ns()),
@@ -383,7 +383,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some(out) = self.mem.bytes_mut(mask, 8) else {
             return -errno::EFAULT;
         };
-        put_u64(out, 0, 1);
+        let mask = if self.cpus >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << self.cpus) - 1
+        };
+        put_u64(out, 0, mask);
         8
     }
 }

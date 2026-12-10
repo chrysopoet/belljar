@@ -12,6 +12,7 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `map_files` | Reads every file twice, by mapping it (`map`, the default) or by reading it into one buffer of 1 MiB (`read`), summing every 8-byte word; prints one JSON line with each pass's ticks and the sum (ADR 0026) |
   | `cat`, `exit_status`, `unknown_call`, `fault` | One file to standard output; status 42; a call nothing answers; a write to the sentry's memory |
   | `bench_calls` | 100,000 calls of each kind the sentry answers on `ws-100000`, as one JSON object of ticks |
+  | `threads` | Raw `clone` with glibc's flags, joined through the cleared ID word and the futex (ADR 0030); its first argument is the case: `sum`, `pingpong`, `create`, `calls`, `many`, `group`, `busy`, `fault`, `last`, `sleep` (listed in `programs/threads.c`) |
   | `simd_kept` | Fills `v0` to `v31`, makes calls, and checks each register is kept |
   | `heap`, `heap_release`, `heap_loop` | The memory calls (ADR 0010): 20 checks of `brk`, `mmap`, `munmap`, `mprotect` and `madvise` with the zeroing rule, a block given back and mapped again reads as zero, and a loop of allocating and freeing 56 MiB, for the gates of [ADR 0011](../../docs/adr/0011-runtime-guest-memory-as-built.md) |
 
