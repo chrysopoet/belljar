@@ -13,6 +13,10 @@ Decisions 1 to 7 were approved by the owner on 2026-12-09. Decisions 8 to 16, on
 
 A second sitting of probes, the same evening, measured what the first left to step 4 or to an open question: the floor of a system call, a ring whose host thread parks, handing freed memory out again, the host's touch of guest pages, and decision 9's probe of files read or mapped ([The second sitting](#the-second-sitting)). It changes decisions 2, 4, 5 and 9, and the improvements recommended for implementation, with the step and the phase of the organisation's ADR 0003 that builds each, are in [What is implemented](#what-is-implemented).
 
+A third sitting measured the open questions that a probe could answer: a pool of started processes, many worlds mapping one image, part of a file read or mapped, and the warm reserve ([The third sitting](#the-third-sitting)). It changes decisions 1, 3, 5 and 9, the improvements recommended for implementation, and the open questions. The owner chose to merge it into this ADR rather than keep it apart, so the ADR was Proposed again.
+
+A fourth sitting, on 2026-12-10, traced real programs in a Linux container for the two questions left to a real program: whether a shim for fused calls is worth it, and how soon programs take back the memory they free ([The fourth sitting](#the-fourth-sitting)). It changes decisions 5 and 10. The owner's choices of 2026-12-10 on the other open questions (one VM for each world, a reserve of 64 MiB, the memory snapshot in carboy's file of extents) are in decisions 5 and 6. The owner approved the third and fourth sittings' changes on 2026-12-10.
+
 ## Context
 
 ### The gains at a glance
@@ -29,10 +33,12 @@ Each gain is the baseline divided by the after-value, for the same work. Where t
 |---|---|---|---|---|---|
 | A new world's VM, in a process that has one | not measured | a new VM for each world: 72 µs ⁵ | a kept VM, reset: **1.2 µs** | **60×** | not measured |
 | A world's start, from its process to its exit, with no pool ⁸ | 3.7 ms, an entitled C program that returns (no VM) | a microVM running `true`: 251 ms (ADR 0003) | **6.0 ms** (5.8 to 6.1) | **42×** | 1.6× slower |
+| A world in a waiting pool process, the round trip over a pipe ¹¹ | not measured | a new process for each world: 6.0 ms | **5.8 µs** (5.3 to 11.6); the first in a process 34 µs | **about 1,000×** | not measured |
 | A system call the sentry answers (`getpid`) | 81.7 ns | spike 1: 31.6 ns | 35 ns ² | 0.9×, 10% slower | 2.3× faster |
 | A system call that crosses to the host | 81.5 ns | spike 1: 729 ns, an `hvc` | **183 ns**, a ring ³ | **4.0×** | 2.2× slower |
 | An image: load and a first pass over 64 MiB, 4 KiB pages ⁴ | about 2.6 ms: 0.40 ms mapped, then 134 ns a page | a copy into guest memory: about 11.4 ms (6.2 ms, then 319 ns a page) | mapped: about **4.8 ms** (0.26 ms, then 278 ns a page) | **2.4×** | 1.8× slower |
 | Footprint after reading the image | 0.03 MiB | copy: 128.5 MiB | mapped: **0.45 MiB** | **128 MiB less** | 0.4 MiB more |
+| Eight worlds reading one 64 MiB image: footprint of each ¹¹ | not measured | a copy each: 128.5 MiB, 1,028 MiB in all | mapped: **0.47 MiB**, 3.75 MiB in all | **273× less** | not measured |
 | Warm read of a page | 4.1 ns | copy: 4.8 ns | 4.4 ns | the same | the same |
 | First touch of a 16 KiB page of new memory | 732 ns | spike 1: 1,277 ns | 1,277 ns ⁶ | none, by design | 1.7× slower |
 | Giving back 64 MiB that was used | 233 µs, to 0.03 MiB | not in spike 1: 64 MiB stays charged | **253 µs, to 0 MiB** | **64 MiB given back** | the same time |
@@ -54,6 +60,7 @@ For comparison, a microVM with a guest kernel took 251 ms to run `true`, with a 
 8. Measured on the same machine with sequester ADR 0005's wait, as the start below. Its figure is a wall time from the start of the process to its exit, so it includes the process's own start.
 9. The second sitting, decision 9's probe. Spike 1 reads no file, so the baseline is the guest copying each file as a `read` does. On the first pass, where the hypervisor maps the pages, the mapping gains only 1.16× (114.4 against 98.4 ms).
 10. The second sitting's ring. In a burst, calls closer than 5 µs, the ring stays at 150 to 190 ns (decision 2).
+11. The third sitting. The pool's world includes the pipe both ways. A copy of the image is charged twice its size to each process.
 
 ### What was left open
 
@@ -281,14 +288,113 @@ The first sitting left five choices to step 4 or to an open question. The same p
 | Guest, copied as by `read` | 114.4 ms (113.8 to 115.3) | 38.3 ms (38.2 to 38.5) | 1.92 MiB |
 | Guest, mapped | 98.4 ms (98.0 to 99.6) | 22.1 ms (22.0 to 22.1) | 0.91 MiB |
 
-- **The mapping takes 0.86 of the read's time on the first pass, and 0.58 warm.** Decision 9's bar was at most half, so it is not met, on either pass. The program here reads every byte; one that reads part of a file gains more from a mapping, and is not measured.
+- **The mapping takes 0.86 of the read's time on the first pass, and 0.58 warm.** Decision 9's bar was at most half, so it is not met, on either pass. The program here reads every byte; one that reads only part of each file gains no more (the third sitting).
 - **Warm, the guest's mapped read equals the host's** (22.1 against 21.9 ms), and its copied read is faster than the host's `pread` (38.3 against 56.4 ms), which crosses into the kernel for each file.
 - **The first pass is where the guest is slower:** the hypervisor maps the image's pages, 41 ms per 1000 MiB more than the host, about 0.64 µs per 16 KiB page.
 - **The footprint is what the mapping saves.** Both ways here reuse a 1 MiB buffer or nothing. But a guest that maps a file, as `rustc` maps its libraries and `git` its packs, gets either the image's pages, charged nothing, or a copy in its own memory, charged in full: the first sitting's copy of a 64 MiB image was charged 64.5 MiB at best.
 
+### The third sitting
+
+The second sitting left five open questions that a probe could answer before step 4: whether a pool's processes can be started ahead, what a pool costs per world, many worlds mapping one image, a guest that maps part of a file, and the warm reserve of decision 5. The tuning probe gained four probes, each with a test, and four specs, recorded on 2026-12-09 on the same Mac. Every spec has ten runs a cell after one warm-up, interleaved, and every run passed its own checks: the sums of what was read, and the zero of every page handed out again.
+
+| Measurement | Batch | Runs | Decides |
+|---|---|---|---|
+| `belljar-tuning-1-pool` | `20261209T230118-8362` | 10 for each of 3 cells | A pool of started processes: a world's time, and a process's cost (decision 1) |
+| `belljar-tuning-1-share` | `20261209T230119-905a` | 10 for each of 6 cells | Many worlds as processes mapping one image (decision 3) |
+| `belljar-tuning-1-part` | `20261209T230128-4edc` | 10 for each of 16 cells | Part of each file read or mapped (decision 9) |
+| `belljar-tuning-1-reserve` | `20261209T230109-769d` | 10 for each of 6 cells | The warm reserve (decision 5) |
+
+**A pool of started processes.** K processes each make their VM and wait. Then 200 worlds run through them in turn, each a round trip over a pipe to a kept VM that is reset:
+
+| Processes | Until all are ready | First world | A world, median | Footprint of a waiting process | Tree footprint of the pool |
+|---|---|---|---|---|---|
+| 1 | 5.3 ms (5.0 to 9.2) | 34 µs | 5.8 µs (5.3 to 11.6) | 1.94 MiB | 3.8 MiB |
+| 4 | 12.5 ms (11.9 to 16.9) | 37 µs | 6.5 µs (6.0 to 8.2) | 1.94 MiB | 9.8 MiB |
+| 16 | 42.9 ms (40.8 to 44.8) | 44 µs | 7.4 µs (7.0 to 10.2) | 1.94 MiB | 32.4 MiB |
+
+- **A pool's processes can be started ahead.** A process's start, about 5 ms, is paid before a world arrives. A world in a waiting process then takes 5.8 µs, pipe included, against 6.0 ms in a new process: about a thousand times less. That is well under the 1.1 to 1.3 ms first expected, because the VM is already made and only reset. The pool needs no clone to give this.
+- **A pool costs about 2 MiB of footprint per world** (1.94 MiB waiting, 2.13 MiB after a world). Sixteen processes hold a tree of 32.4 MiB.
+
+**Many worlds as processes mapping one image.** K processes, each its own VM, map the same 64 MiB image file privately, read it all, and hold it until all have. The control gives each process a private copy:
+
+| Processes | Mapped from the file: per process | Total | A private copy: per process | Total |
+|---|---|---|---|---|
+| 1 | 0.47 MiB | 0.47 MiB | 128.5 MiB | 128.5 MiB |
+| 4 | 0.47 MiB | 1.88 MiB | 128.5 MiB | 513.9 MiB |
+| 8 | 0.47 MiB | 3.75 MiB | 128.5 MiB | 1,027.9 MiB |
+
+- **An image is not charged to the worlds that map it,** however many there are. A private copy is charged twice its size to each process, so eight copies cost a gigabyte.
+- **A first read is a little slower when many read at once:** 268 ns a page for one process, 327 ns for four, 358 ns for eight.
+- **The sharing of the physical pages is not measured.** The pages of a file mapped privately and only read are the page cache's, so the system holds one copy; that follows from how macOS maps files. An attempt to read it from the system's free pages failed its control, because a gigabyte of private copies did not move that count either.
+
+**Part of each file.** Decision 9's probe reads only the first part of each of the 1,000 files. Mapping time over read time:
+
+| Part of each file | First pass, map / read | Warm, map / read | Guest map against the host's map, first pass |
+|---|---|---|---|
+| 16 KiB | 1.73 / 1.89 ms = 0.92 | 0.54 / 0.76 ms = 0.71 | 1.6× slower |
+| 64 KiB | 6.44 / 7.91 ms = 0.81 | 1.68 / 2.84 ms = 0.59 | 1.6× slower |
+| 256 KiB | 26.1 / 30.6 ms = 0.85 | 5.82 / 10.29 ms = 0.57 | 1.6× slower |
+| 1 MiB, the whole file | 104.2 / 118.6 ms = 0.88 | 22.2 / 38.1 ms = 0.58 | 1.7× slower |
+
+- **A mapping does not gain more on part of a file.** The ratio is the same as for the whole file, or worse for the smallest part, so the bar of at most half is met at no size.
+- **Warm, the guest's map is as fast as the host's** at every size.
+- The read is the probe's copy, as in the second sitting. A real `read` also pays a crossing, about 0.2 ms for 1,000 files at 183 ns each. That moves the 16 KiB ratio from 0.92 to about 0.84, and the larger parts by less.
+
+**The warm reserve.** A guest frees and allocates 64 MiB in a loop, 50 times, zeroing each page with `dc zva` before use. After each loop the host gives back what is above the reserve, which stays mapped:
+
+| Reserve | A loop | Giving back | Footprint between loops |
+|---|---|---|---|
+| 0 MiB | 4.02 ms (4.01 to 4.13) | 159 µs | 0.44 MiB |
+| 8 MiB | 3.56 ms | 138 µs | 8.44 MiB |
+| 16 MiB | 3.10 ms | 119 µs | 16.44 MiB |
+| 32 MiB | 2.17 ms | 77 µs | 32.45 MiB |
+| 48 MiB | 1.25 ms | 38 µs | 48.45 MiB |
+| 64 MiB, all kept | 0.33 ms (0.33 to 0.34) | none | 64.48 MiB |
+
+- **The cost is a straight line.** Every MiB given back costs 58 µs each time it is used again, about 0.9 µs a 16 KiB page, as the second sitting found. Every MiB kept costs 1 MiB of footprint. The line has no knee, so the reserve's size is a choice between footprint and time, made from this rate.
+- **How long a block stays free before it is given back** depends on how often a program reuses memory, and is not a figure of this probe.
+
+### The fourth sitting
+
+The questions left open after the third sitting needed real programs, not probes. Four workloads ran in a Linux container (Docker on the same Mac, Linux aarch64), each traced with `strace -f` and read by the organisation's `fsworkload` tool (`calls` and `memory`), and each timed again untraced. The workloads and specs are in the organisation's `measurements/belljar/workloads`. Every run passed, and the counts are the same in every run of a workload.
+
+| Measurement | Batch | Runs | Decides |
+|---|---|---|---|
+| `belljar-workloads-time` | `20261209T232309-2799` | 5 for each of 4 workloads, after one warm-up | Each program's own time, untraced |
+| `belljar-workloads-calls` | `20261209T232441-da2c` | 3 for each of 4 workloads | The calls a shim for fused calls would save (decision 10) |
+| `belljar-workloads-memory` | `20261209T232750-0a24` | 3 for each of 4 workloads | How soon freed memory is taken again, and what a reserve keeps (decision 5) |
+
+The workloads: `git status` and `rg -c fn .` on a clone of a Rust product's repository, `cargo build --release` of a small crate with no dependencies, and `find . -type f | xargs cat` over the 100,000 files of `ws-100000`, the read-everything case.
+
+**Fused calls.** A run a shim could fuse is an `open` that succeeds, then only reads, stats of that descriptor, `lseek` and `fadvise64`, then its `close`. The time saved is each saved call at about 45 ns, decision 8's estimate for a file call answered from the image's tables (18.3 ms for 404,007 calls):
+
+| Workload | Calls | File calls | Fusable runs | Calls saved | Time saved | The program's time, untraced |
+|---|---|---|---|---|---|---|
+| `git status` | 1,026 | 865 | 126 | 282 | 13 µs | 3 ms (2 to 3), 0.4% |
+| `rg` | 1,385 | 880 | 104 | 409 | 18 µs | 3 ms (3 to 4), 0.6% |
+| `cargo build` | 27,157 | 17,171 | 265 | 1,032 | 46 µs | 451 ms (443 to 459), 0.01% |
+| `cat` of 100,000 files | 916,780 | 510,740 | 100,037 | 500,097 | 22.6 ms | about half of its calls' time |
+
+- **A shim saves under 1% of a real program's time.** Only a program that does nothing but read small files gains much, as the first estimate of about 10 ms of 18 said.
+- `cat`'s time in the container, 13.2 s, is Docker's sharing of a folder of the Mac, not the program's, so it is not compared.
+
+**Memory freed and taken again.** The replay follows each address space's anonymous mappings: what is mapped, freed, and mapped again over memory freed before, newest first, and after how long. A reserve keeps freed memory up to its size; what is taken again beyond it faults in again. The delays are measured under `strace`, which made the build 5.6 times slower (2,540 ms against 451), so they are upper bounds:
+
+| Workload | Mapped | Peak live | Taken again | Delay p50 / p90 / p99 | Faults in again with a reserve of 16 / 64 / 256 MiB |
+|---|---|---|---|---|---|
+| `git status` | 1.2 MiB | 1.2 MiB | 0 | none | 0 / 0 / 0 |
+| `rg` | 27.9 MiB | 27.7 MiB | 0.2 MiB | 2.5 / 2.5 / 2.8 ms | 0 / 0 / 0 |
+| `cargo build` | 756 MiB | 424 MiB | 332 MiB | 94 / 244 / 1,203 ms | 236 / 144 / 0 MiB |
+| `cat` of 100,000 files | 12.97 GiB | 1.4 MiB | 12.97 GiB | 0.28 / 0.34 / 0.72 ms | 0 / 0 / 0 |
+
+- **Small programs take back little or nothing;** what they free goes at their end.
+- **A loop of small buffers is taken again within a millisecond.** `cat` maps and frees a 136 KiB buffer for each file; any reserve keeps it all.
+- **A build takes memory back across its processes,** from one `rustc` to the next, after tens to hundreds of milliseconds. With the chosen reserve of 64 MiB, 144 MiB faults in again, about 8.4 ms at the third sitting's 58 µs a MiB: 1.9% of the build's 451 ms. A reserve of 16 MiB costs 13.7 ms (3.0%); one of 256 MiB costs nothing more and holds four times the footprint.
+- **The trace sees `mmap` and `munmap`, not `malloc`'s reuse inside a mapping.** Memory a process's allocator keeps for itself never reaches the sentry, so the replay counts only what a world's sentry would see.
+
 ## Decision
 
-Decisions 1 to 7 were approved for implementation; 8 to 16 are proposed, and the second sitting's changes to 2, 4, 5 and 9 are proposed. The alternatives named under each are rejected unless it says otherwise.
+Decisions 1 to 16 were approved for implementation, with the second sitting's changes to 2, 4, 5 and 9. The third sitting's changes to 1, 3, 5 and 9, the fourth sitting's to 5 and 10, and the owner's choices in 5 and 6 were approved on 2026-12-10. The alternatives named under each are rejected unless it says otherwise.
 
 ### What is implemented
 
@@ -303,26 +409,25 @@ These improvements are recommended for implementation, each in the step of [ADR 
 |---|---|---|---|---|
 | A world is a reset of a kept VM | 1 | 4 | 3 | 1.2 µs against 72 µs for a new VM, 60× |
 | Crossings through a ring, whose host thread spins 5 µs, then parks; a parked call answered on the vCPU's thread, which wakes the thread only in a burst | 2 | 4 | 3 | In a burst 183 ns against spike 1's 729 ns, 4.0× (150 to 190 ns in the second sitting); between bursts 0% of a core, at 0.76 to 2.1 µs a call |
-| An image mapped from its file, privately, never copied | 3 | 4 | 3 | 2.4× over a first pass; 0.45 MiB of footprint against 128.5 MiB |
+| An image mapped from its file, privately, never copied, and shared by every world that maps it | 3 | 4 | 3 | 2.4× over a first pass; 0.45 MiB of footprint against 128.5 MiB; 0.47 MiB a world however many map it, against 128.5 MiB a world for a copy |
 | A program loaded by mapping its file; every range the host touched remapped onto itself, in batches | 4 | 4 | 3 | 64 MiB less for each 64 MiB the host touches, in 136 µs |
-| Freed memory kept warm, and given back in 2 MiB blocks with `MADV_FREE_REUSABLE` when it stays free; the sentry zeroes a page it hands out | 5 | 4 | 3 | 64 MiB given back in 169 µs; reuse 14× cheaper kept warm |
+| Freed memory kept warm up to a reserve of 64 MiB, and given back above it in 2 MiB blocks with `MADV_FREE_REUSABLE` after 250 ms free; all of it given back when the world is idle or ends; the sentry zeroes a page it hands out | 5 | 4 | 3 | a 64 MiB loop: 0.33 ms kept warm against 4.02 ms given back each time; 58 µs per MiB reused against 1 MiB held; a build faults in again 1.9% of its time |
 | The sentry's allocator fills whole 16 KiB pages and reuses warm memory | 7 | 4 | 3 | avoids 1.2 µs a page of first touch |
 | A file call answered from the image's tables, allocating nothing | 8 | 4 | 3 | the whole read of `ws-100000` estimated at 18.3 ms, against the host's 2,106 ms |
 | carboy's `no_std` crate reads the image and writes the layer in the sentry | 11 | 4 (reading), 5 (writing) | 3; carboy's crate in 2 | one reader of carboy's format |
 | A spilled range of a layer mapped back as clean file pages | 15 | 4 | 3 | to be measured in step 4 (decision 15) |
-| A guest's `mmap` of an image file points at the image's pages | 9 | 5 | 3 | footprint: under 1 MiB against the file's size for a copy; 0.58 of a read's time warm |
+| A guest's `mmap` of an image file points at the image's pages | 9 | 5 | 3 | footprint: under 1 MiB against the file's size for a copy; 0.57 to 0.71 of a read's time warm, for a whole file or a part |
 | carboy decides what a read is; every access reported, misses included | 12 | 5 | 3 | a reuse that relied on a missing path is checked |
 | `openat` relative to a folder, resolved by carboy | 13 | 5 | 3 | no copy of a path for each call |
 | The same inode number across a refresh | 14 | 5 | 3 | `git status` hashes one file, not 100,000 (step 5) |
-| A clone maps a memory snapshot from a file, privately; the pool of processes is built with it | 6, 1 | 7 | 5 | 0.35 ms against 4.3 ms; charged 16.45 MiB against 80.5 MiB |
+| A pool of processes started ahead, each with its VM made and waiting; a world runs in a waiting process | 1 | 7 | 5 | 5.8 µs a world against 6.0 ms in a new process, about 1,000×; about 2 MiB of footprint a process |
+| A clone maps a memory snapshot, kept in carboy's file of extents, privately | 6 | 7 | 5 | 0.35 ms against 4.3 ms; charged 16.45 MiB against 80.5 MiB |
 | A pooled world starts with its last read set in the page cache | 16 | 7 | 5 | built if step 7 shows a gain of 5 ms or more |
 
 ### Not implemented now
 
 | Improvement | Why not now | When to take it up |
 |---|---|---|
-| Several worlds in one VM | The hardware would no longer separate worlds | If a pool's cost per world is too high (open questions) |
-| A guest-side shim for fused calls (decision 10) | Ties a program to belljar; the floor shows a call is the hardware's 30 ns, so only fewer calls help | When a measured program spends most of its time in small-file calls (open questions) |
 | A host thread for the ring that waits with `wfe` on the ring's cache line, not spinning | Not measured; it saves power, not a core, since the thread stays scheduled | If an idle world's spinning shows in a measurement of power |
 
 ### Not recommended
@@ -334,10 +439,14 @@ These improvements are recommended for implementation, each in the step of [ADR 
 - **A spin time of 50 µs or more.** It saves a guest that calls every 5 to 50 µs between 11% and 1% of its time, for a whole core.
 - **A faster dispatch in the sentry as a gain of its own.** The sentry's code is 1.3 ns of a 31.3 ns call. Decision 8 still dispatches a file call first, because it costs nothing.
 - **Accepting the second charge for pages the guest touched first.** Any touch of the host makes it, and the remap removes it in 136 µs per 64 MiB.
+- **A private copy of an image for each world.** It charges each world twice the image's size: eight worlds with a 64 MiB image cost 1,028 MiB, against 3.75 MiB mapped (third sitting).
+- **A guest-side shim for fused calls** (decision 10). It saves under 1% of the time of `git status`, `rg` and a build, and ties a program to belljar; only a program that does nothing but read small files gains about half (fourth sitting).
+- **Several worlds in one VM.** The hardware would no longer separate worlds, and a pool costs only about 2 MiB of footprint a world (third sitting). The owner closed the question on 2026-12-10: one VM for each world.
+- **A guest's `mmap` of an image file as a speed gain.** Mapping does not halve a read's time for a whole file or for any part of one (third sitting); decision 9 rests on the footprint alone.
 
 ### The decisions
 
-1. **A world is a reset of a kept VM.** The Hypervisor.framework adapter keeps its VM and vCPU after a world ends. The next world loads its memory and resets the vCPU: 1.2 µs, against 72 µs for a new VM in a process that has one, and 719 µs for the first VM of a process. Hypervisor.framework allows one VM per process, so worlds that run at the same time need a process each. A pool of started processes gives them; the pool is built with clone, in step 7. The pool also removes the process's start of 4.7 ms (linked with the framework) from each world, which is most of a world's start (see the start in [What was measured](#what-was-measured)).
+1. **A world is a reset of a kept VM.** The Hypervisor.framework adapter keeps its VM and vCPU after a world ends. The next world loads its memory and resets the vCPU: 1.2 µs, against 72 µs for a new VM in a process that has one, and 719 µs for the first VM of a process. Hypervisor.framework allows one VM per process, so worlds that run at the same time need a process each. A pool of processes started ahead gives them, each with its VM made and waiting, built in step 7. The pool removes the process's start of 4.7 ms (linked with the framework) from each world, which is most of a world's start (see the start in [What was measured](#what-was-measured)). Measured in the third sitting: a world in a waiting process takes 5.8 µs, the round trip over a pipe included, and the first world in a process 34 µs. A process costs about 2 MiB of footprint, and needs no clone to be started.
 2. **Crossings to the host go through a ring.** The sentry writes the call into a ring in shared memory, and a host thread polls it and answers: 183 ns, against 729 ns for spike 1's `hvc`.
    - The host thread spins for 5 µs with no request, then parks, so an idle world costs no core ([ADR 0001](0001-belljar-product.md)).
    - A guest that finds it parked makes an `hvc`. The vCPU's thread answers that call itself, and wakes the host thread only when the previous such `hvc` came within the spin time, so a burst of calls goes back to the ring and a lone call costs no wake (second sitting: 0.76 to 2.1 µs a call, and 0% of a core, against 1.3 to 9 µs when every call wakes the thread).
@@ -346,15 +455,17 @@ These improvements are recommended for implementation, each in the step of [ADR 
 3. **An image is mapped from its file, privately, and never copied.** A carboy image is mapped with `mmap` (`MAP_PRIVATE`), and the guest gets it read-only through its page tables and the hypervisor's mapping.
    - A load and a first pass over 64 MiB take about 4.8 ms, against about 11.4 ms for a copy: 2.4×.
    - Reading it costs 0.45 MiB of footprint, against 128.5 MiB.
-   - Its pages are shared, through the page cache, by every world that maps it.
+   - Its pages are shared, through the page cache, by every world that maps it. Eight worlds that map one 64 MiB image are charged 0.47 MiB each, as one is, against 128.5 MiB each for a copy (third sitting).
    - A shared mapping is refused by the hypervisor, so it is not an option.
 4. **The host does not touch a page of guest memory before the guest has.**
    - belljar loads a program by mapping its file, as for an image.
    - A boundary call that makes the host read or write guest pages, such as a `write` to a host port, makes the second charge, even on pages the guest touched first: a read of 64 MiB by the host took the footprint from 64 to 128 MiB (second sitting). The adapter therefore remaps the ranges such calls touched onto themselves, in batches, as ampoule ADR 0071 does: 136 µs per 64 MiB brings the footprint back to 64 MiB, and the guest does not fault on those pages again.
 5. **Freed memory leaves the VM in 2 MiB blocks, when it stays free.** The sentry gathers freed pages. When a whole 2 MiB block is free, the adapter unmaps it from the VM, marks it `MADV_FREE_REUSABLE`, and maps it again: 253 µs per 64 MiB, to a footprint of 0.
    - The contents may remain until the system takes the pages, so the sentry zeroes a page with `dc zva` when it hands it out again, as Linux requires of fresh memory. Measured in the second sitting: a freed 64 MiB handed out again costs 4.09 ms this way, against 4.91 ms for a block replaced with fresh memory, so the block is never replaced.
-   - **A freed block stays warm until it has stayed free.** A page given back costs about 1 µs when it is used again, 14 times the 72 ns of zeroing a warm page. So the sentry keeps freed blocks for its own allocations, and gives back the blocks a world does not reuse: those above a warm reserve, and all of them when the world is idle or ends. The size of the reserve and the time a block must stay free are chosen in step 4, on a program that frees and allocates in a loop.
-6. **A clone maps a snapshot of the world's memory from a file, privately** (step 7). It takes 0.35 ms per 64 MiB, against 4.3 ms for a full copy, and is charged exactly the pages it writes (16.45 MiB, against 80.5). Its writes run at full speed after the first. The snapshot is a file, so carboy can keep it.
+   - **A freed block stays warm until it has stayed free.** A page given back costs about 1 µs when it is used again, 14 times the 72 ns of zeroing a warm page. So the sentry keeps freed blocks for its own allocations, and gives back the blocks a world does not reuse: those above a warm reserve, and all of them when the world is idle or ends.
+   - **The reserve's rate is measured** (third sitting, on a program that frees and allocates 64 MiB in a loop): each MiB given back costs 58 µs each time it is used again, and each MiB kept costs 1 MiB of footprint, in a straight line with no knee. Step 4's bar of at most 1 ms per 64 MiB loop needs a reserve of about 52 MiB of the 64. **The owner chose a reserve of 64 MiB for each world** on 2026-12-10, so that loop runs warm (0.33 ms), and all of it is given back when the world is idle or ends.
+   - **A block above the reserve is given back after it has stayed free for 250 ms** (fourth sitting). Real programs take memory back within 3 ms inside a process, and a build takes it back across its processes after 94 ms at the median and 244 ms at p90, measured under `strace`, which slows it 5.6 times, so 250 ms covers nearly all of it untraced. With the 64 MiB reserve, what a build still faults in again costs about 1.9% of its time. Step 4 checks the hold time on the same build in a world.
+6. **A clone maps a snapshot of the world's memory from a file, privately** (step 7). It takes 0.35 ms per 64 MiB, against 4.3 ms for a full copy, and is charged exactly the pages it writes (16.45 MiB, against 80.5). Its writes run at full speed after the first. **carboy keeps the snapshot in its file of extents, with a digest; belljar owns what is in it** (the owner, 2026-12-10). carboy stores and names the bytes as it does a layer's, and knows nothing of a VM: the registers, the memory map and the meaning of each range are belljar's.
 7. **The sentry's allocator fills whole 16 KiB host pages, and a kept VM keeps its warm memory.** A first touch costs about 1.2 µs per host page whatever is done before it, so a world that touches 1 GiB of new memory pays about 77 ms. Reusing warm memory is the only way around it.
 8. **The sentry answers a file call on an image from the image's tables, and allocates nothing for it.**
    - A file descriptor is a slot in a table of fixed size, holding an entry number and an offset.
@@ -363,10 +474,10 @@ These improvements are recommended for implementation, each in the step of [ADR 
    - The read set is a bitmap in the world's own memory, with a bit for each entry. carboy defines its type, and when a bit is set (decision 12).
    - A file call is dispatched before the checks the probes' sentry makes for other calls (about 3 ns, note 2).
 9. **A guest's `mmap` of a file of an image points the guest's page tables at the image's pages,** read-only or private, with no copy. It is built in step 5, where `mmap` is added.
-   - **The probe ran, and the speed criterion is not met.** On 1,000 files of 1 MiB read whole, the mapping took 0.86 of the read's time on the first pass and 0.58 warm, against a bar of at most half (second sitting).
+   - **The probe ran, and the speed criterion is not met.** On 1,000 files of 1 MiB read whole, the mapping took 0.86 of the read's time on the first pass and 0.58 warm, against a bar of at most half (second sitting). Reading only part of each file, 16 KiB to 256 KiB, does not change it: 0.81 to 0.92 on the first pass and 0.57 to 0.71 warm (third sitting).
    - **It is recommended for memory instead, and the owner decides.** A guest's `mmap` of an image file is either the image's pages, charged nothing (0.91 MiB for 1000 MiB of files), or a copy in the world's memory, charged in full. Programs map large files (`rustc` its libraries, `git` its packs), so a copy charges a world their size, against expectation 3 of the organisation's ADR 0003. The criterion becomes: a guest's `mmap` of 1000 MiB of image files adds under 2 MiB of footprint, and its warm read takes no longer than the copy's.
    - **Files of 16 KiB or more must start on a page boundary in carboy's image,** for this mapping to need no copy. carboy's step 1 decides it (carboy's ADR 0004, open questions); belljar asks for it.
-10. **No fused call is offered to a guest.** No guest-side shim makes `open`, `read` and `close` one call, and no `getdents` returns bytes. It would save about 10 ms of 18 for a program that loads the shim, and ties a program to belljar. The owner may reopen it (open questions).
+10. **No fused call is offered to a guest.** No guest-side shim makes `open`, `read` and `close` one call, and no `getdents` returns bytes. It ties a program to belljar, and saves under 1% of the time of `git status` (0.4%), `rg` (0.6%) and a build (0.01%); only a program that does nothing but read small files saves about half (fourth sitting).
 11. **The sentry uses carboy's own code to read an image and write a layer, with no copy of either format in belljar.** carboy's core crate is `no_std`, with no allocation and no call to the host (carboy's ADR 0004, decision 9). The sentry links it, and holds no code that knows carboy's formats.
    - It gives the crate the memory for a layer's pages and for a read set's buffer of misses, from the world's memory.
    - carboy decides when a range is spilled, and names it; the adapter has `carboy-fs` write it on the host, then maps it back (decision 15).
@@ -384,16 +495,16 @@ The format of a world's memory snapshot (decision 6) is belljar's. If carboy off
 | Step | Phase | Added to "done when" |
 |---|---|---|
 | Before carboy's step 1 | 2 | Done: the probe of decision 9 is recorded (second sitting, batch `20261209T175449-227d`) |
-| 4, static programs over an image | 3 | The image is mapped from its file, and the guest's read of a 64 MiB image adds under 1 MiB of footprint. A crossing through the ring has a median under 300 ns, in a burst. A call to a parked host thread, answered on the vCPU's thread, has a median under 2.5 µs, and a world that calls less often than the spin time costs its host thread under 1% of a core. A freed 2 MiB block brings the footprint back down within 1 MiB. A page handed out again after a free reads as zero. A program that frees and allocates 64 MiB in a loop pays no more than 1 ms per loop for it, so its blocks stay warm. After a boundary call that touched 64 MiB of guest pages, and its remap, the footprint is within 1 MiB of what it was. An idle world's host thread is parked. The table of gains above is measured again on the real crates. The whole read of `ws-100000` in a world has a median of at most 20 ms (18.3 ms estimated), and so at most 50 ns for each call. The read of `ws-1m` is within 1.25 times the host's. A read of `ws-1m` by `read` and by a mapping is recorded. The sentry links carboy's core crate, reads the image and writes the layer with it, and holds no code of its own for either format. A damaged image is refused on the host before it is mapped. A spilled range is mapped back, and reads the same bytes. A spilled 64 MiB range costs under 1 MiB of footprint (decision 15) |
+| 4, static programs over an image | 3 | The image is mapped from its file, and the guest's read of a 64 MiB image adds under 1 MiB of footprint. Eight worlds reading one image add under 1 MiB each for it. A crossing through the ring has a median under 300 ns, in a burst. A call to a parked host thread, answered on the vCPU's thread, has a median under 2.5 µs, and a world that calls less often than the spin time costs its host thread under 1% of a core. A freed 2 MiB block brings the footprint back down within 1 MiB. A page handed out again after a free reads as zero. A program that frees and allocates 64 MiB in a loop pays no more than 1 ms per loop for it, so its blocks stay warm. After a boundary call that touched 64 MiB of guest pages, and its remap, the footprint is within 1 MiB of what it was. An idle world's host thread is parked. The table of gains above is measured again on the real crates. The whole read of `ws-100000` in a world has a median of at most 20 ms (18.3 ms estimated), and so at most 50 ns for each call. The read of `ws-1m` is within 1.25 times the host's. A read of `ws-1m` by `read` and by a mapping is recorded. The sentry links carboy's core crate, reads the image and writes the layer with it, and holds no code of its own for either format. A damaged image is refused on the host before it is mapped. A spilled range is mapped back, and reads the same bytes. A spilled 64 MiB range costs under 1 MiB of footprint (decision 15) |
 | 5, `git` and `cargo build` | 3 | A guest's `mmap` of an image file copies nothing: mapping 1000 MiB of image files adds under 2 MiB of footprint, and a warm read of them takes no longer than with `read` (decision 9). `openat` relative to a folder makes no copy of the path (decision 13). After a refresh that changed one file, `git status` hashes one file (decision 14). A lookup that found nothing is in the read set, and a full buffer of misses gives a read set marked incomplete (decision 12). A symlink to another zone is followed, and one that loops gives `ELOOP` (decision 13) |
-| 7, clone | 5 | A clone of 64 MiB is made in under 1 ms, and is charged within 1 MiB of what it writes. A pool of kept processes gives a world in under 10 µs. A pooled world's first cold read of `ws-100000` is recorded with and without the read-ahead (decision 16) |
+| 7, clone | 5 | A clone of 64 MiB is made in under 1 ms, and is charged within 1 MiB of what it writes. A pool of kept processes gives a world in under 10 µs, and a waiting process costs under 3 MiB of footprint. A pooled world's first cold read of `ws-100000` is recorded with and without the read-ahead (decision 16) |
 
 ## Consequences
 
 **Positive**
-- Starting a world is near 1 µs in a kept process, so a world for each tool call is cheap.
+- Starting a world is near 1 µs in a kept process, and 5.8 µs through a pool of waiting processes, so a world for each tool call is cheap.
 - A crossing to the host costs a quarter of spike 1's, without an exit (a round trip with a polling thread, note 3).
-- An image costs a world no memory of its own, as on the host, and every world shares its pages.
+- An image costs a world no memory of its own, as on the host, and every world shares its pages: eight worlds pay 0.47 MiB each for one image.
 - Memory a guest frees goes back to the system, as on the host. ADR 0001 claimed it, and this shows how.
 - A clone is charged only what it writes.
 
@@ -426,13 +537,16 @@ The format of a world's memory snapshot (decision 6) is belljar's. If carboy off
 - Keeping entry numbers across a refresh constrains carboy's pack.
 
 - Decision 9 is recommended against its own speed criterion, which failed; it rests on the footprint instead, and the owner decides.
-- A warm reserve and a time a block must stay free are two figures to choose in step 4, and a world holds its reserve while it runs.
+- A world holds a warm reserve of 64 MiB while it runs, and gives back a block above it after 250 ms free. A build then faults in again about 1.9% of its time (fourth sitting).
+- A pool holds about 2 MiB of footprint for each waiting process.
 - A call to a parked host thread costs about an `hvc`, several times a call through a spinning ring.
 - The ring's spin time was chosen on a guest that waits a fixed time between calls, not on a real program; step 4 checks it on one.
 
 ## Alternatives considered
 
 - **For 1, one process and one VM for each world.** Simpler, but each world pays a process (4.7 ms, linked with the framework) and its first VM (719 µs). Rejected.
+- **For 1, a pool built only with clone.** Not needed: processes started ahead give a world in 5.8 µs (third sitting). Clone stays for snapshots (decision 6).
+- **For 3, reading the sharing of an image's pages from the system's free pages.** Rejected as a measure: a gigabyte of private copies did not move the count, so it cannot show sharing (third sitting).
 - **For 2, an `hvc` for every crossing.** No host thread, but four times the cost. Rejected.
 - **For 2, the arguments of an `hvc` in a mailbox in memory.** No gain over reading the registers (786 against 819 ns). Rejected.
 - **For 2, a host thread that always spins.** The fastest at every gap, but a whole core for each world. Rejected.
@@ -447,12 +561,12 @@ The format of a world's memory snapshot (decision 6) is belljar's. If carboy off
 - **For 6, a full copy.** It costs the whole memory for each clone. Rejected.
 - **For 7, touching or locking guest memory from the host before the guest uses it.** It saves about 10% of a first touch, and makes the second charge. Rejected.
 - **Moving `x0` out of the way before an `hvc`,** in case the framework took SMCCC-like calls. Not needed on this macOS. A test keeps checking it on each new macOS.
-- **Several worlds in one VM,** each in its own address space, so that one process holds many worlds. The sentry would then be the only boundary between worlds, not the hardware. Rejected. It is an open question below.
+- **Several worlds in one VM,** each in its own address space, so that one process holds many worlds. The sentry would then be the only boundary between worlds, not the hardware. Rejected, and closed by the owner on 2026-12-10.
 - **Waiting for the real crates before measuring.** The decisions above shape the crates of step 4, so they come first.
 
 - **For 8, building the path index when an image is opened.** No change to carboy's format, but a world pays 18.8 ms at 1,000,000 entries and 8 MiB of memory. Rejected by carboy's ADR 0004.
 - **For 9, reading large files through `read` only, and a guest's `mmap` of an image file as a copy.** Simple, and the mapping did not halve the read's time (second sitting). Rejected because the copy charges a world the mapped file's size; the owner may choose it.
-- **For 10, a guest-side shim for fused calls.** Saves about 10 ms of 18, but only for a program that loads it. Rejected for now: belljar runs unmodified programs ([ADR 0001](0001-belljar-product.md)).
+- **For 10, a guest-side shim for fused calls.** Saves about 10 ms of 18, but only for a program that loads it. Rejected: under 1% of a real program's time (fourth sitting), and belljar runs unmodified programs ([ADR 0001](0001-belljar-product.md)).
 - **For 11, a reader of carboy's format written in belljar.** No `no_std` constraint on carboy, but the format would be read by two pieces of code in two products. Rejected.
 - **For 12, setting a bit on open only.** Simpler, but a reuse after a path appears is wrong. Rejected.
 - **For 11, writing the layer in belljar's sentry, with carboy only reading.** carboy's crate stays smaller, but belljar would hold carboy's layer format. Rejected.
@@ -466,11 +580,11 @@ The format of a world's memory snapshot (decision 6) is belljar's. If carboy off
 ## Open questions
 
 - **Resolved:** a process alone holds 0.5 MiB of the framework (footprint), and a VM alive 0.6 MiB more. So a pool of processes costs about 1.8 MiB of footprint per process, not 5.6 MiB.
-- **Whether several worlds should ever share one VM.** The owner decides, if a pool's cost per world turns out too high.
-- **Whether a pool's processes can be started before a world needs them,** so that a world's start is only its own 1.1 to 1.3 ms. The pool is step 7's; its start-up cost is measured there.
-- **Many worlds as processes mapping one image:** their footprint and the sharing of its pages are not measured. The tuning probes measured one process, and carboy's ADR 0004 measured threads sharing one mapping.
-- **Whether a shim for fused calls is ever worth it** (decision 10), for a program whose time is mostly small-file calls. The owner decides, with a measured program.
 - **Resolved:** the hardware's `svc` and `eret` are 30.0 ns of a 31.3 ns call the sentry answers (second sitting). Decision 8's fast path gains little, and costs nothing.
-- **The warm reserve of decision 5,** and how long a block stays free before it is given back. Chosen in step 4 on a program that frees and allocates in a loop.
-- **A guest that maps part of a file,** where a mapping should gain more than on a whole read. Not measured.
-- **Whether carboy keeps a world's memory snapshot** in its file of extents (carboy's ADR 0004, open questions), or belljar keeps it alone.
+- **Resolved:** a pool's processes can be started ahead of a world. A world in a waiting process takes 5.8 µs, the first 34 µs (third sitting).
+- **Resolved:** many worlds as processes mapping one image are charged 0.47 MiB each for it, however many there are (third sitting). The sharing of the physical pages follows from the page cache and is not measured itself.
+- **Resolved:** a guest that maps part of a file gains no more than one that maps it whole (third sitting).
+- **Resolved:** several worlds never share one VM. A pool costs about 2 MiB of footprint a world (third sitting), and the owner closed the question on 2026-12-10.
+- **Resolved:** the warm reserve is 64 MiB, chosen by the owner on 2026-12-10, and a block above it is given back after 250 ms free, from how soon real programs take memory back (fourth sitting; decision 5).
+- **Resolved:** a shim for fused calls is not worth it. It saves under 1% of a real program's time (fourth sitting; decision 10).
+- **Resolved:** carboy keeps a world's memory snapshot in its file of extents, with a digest, and belljar owns its content (the owner, 2026-12-10; decision 6). carboy's ADR 0004 still lists the same question as open; carboy records its side in an ADR of its own.
