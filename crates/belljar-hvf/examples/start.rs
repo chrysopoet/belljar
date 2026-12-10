@@ -1,10 +1,14 @@
 //! Times a world's start on one kept platform (ADR 0012, decision 1): runs the smallest program
 //! `--worlds` times and prints one JSON line with the median host time of a whole run.
 //!
-//!     start --worlds N --image IMAGE
+//!     start --worlds N --image IMAGE [--gap-ms MS]
 //!
-//! Each run is the platform's `run`: the file open, the image check, the load, the vCPU's run and
-//! the unmapping. The program exits at once, so the time is the cost of starting a world.
+//! Each run is the platform's `run`: the file open, the image check, the load, the vCPU's run, and
+//! the clear of the region that follows it (ADR 0016, decision 4). The program exits at once, so
+//! the time is the cost of starting a world. `--gap-ms` waits between worlds, outside the timing,
+//! so the clear has ended when the next world starts; without it, each start waits for the clear.
+//! The output also carries the process's footprint after the last world (ADR 0001: an idle world
+//! costs nothing).
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn main() {
@@ -20,6 +24,7 @@ fn main() {
     use belljar_hvf::HvfPlatform;
 
     let mut worlds = 101usize;
+    let mut gap = std::time::Duration::ZERO;
     let mut image = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -31,6 +36,13 @@ fn main() {
                     .unwrap_or_else(|| panic!("--worlds needs a number"))
             }
             "--image" => image = args.next().map(std::path::PathBuf::from),
+            "--gap-ms" => {
+                gap = std::time::Duration::from_millis(
+                    args.next()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or_else(|| panic!("--gap-ms needs a number")),
+                )
+            }
             other => panic!("unknown argument {other}"),
         }
     }
@@ -47,19 +59,27 @@ fn main() {
         let out = platform.run(&world).unwrap_or_else(|e| panic!("run: {e}"));
         times.push(t.elapsed().as_nanos() as u64);
         status_ok &= out.status == 42;
+        if !gap.is_zero() {
+            std::thread::sleep(gap);
+        }
     }
+    // Idle: the platform holds the image and the cleared region, and nothing runs.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let idle_footprint = belljar_hvf::footprint::process_footprint();
     // The first world of a process pays for the VM's first vCPU use; it is reported apart.
     let first = times[0];
     let mut rest = times[1..].to_vec();
     rest.sort_unstable();
     let median = rest[rest.len() / 2];
     println!(
-        "{{\"median_ns\":{},\"first_ns\":{},\"worlds\":{},\"min_ns\":{},\"max_ns\":{},\"ran\":{}}}",
+        "{{\"median_ns\":{},\"first_ns\":{},\"worlds\":{},\"min_ns\":{},\"max_ns\":{},\"gap_ms\":{},\"idle_footprint_bytes\":{},\"ran\":{}}}",
         median,
         first,
         worlds,
         rest[0],
         rest[rest.len() - 1],
+        gap.as_millis(),
+        idle_footprint,
         status_ok
     );
 }
