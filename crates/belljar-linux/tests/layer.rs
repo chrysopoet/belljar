@@ -675,3 +675,32 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
         );
     }
 }
+
+/// A read whose count runs past the program's memory is answered from the file's size: the bytes
+/// the file still has fit, so it is not `EFAULT` (ADR 0024).
+#[test]
+fn a_read_past_the_programs_memory_gives_the_bytes_the_file_has() {
+    let mut r = Rig::new(64);
+    let p = r.path("new.txt");
+    let data = r.put(b"hello");
+    let mut s = r.sentry();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644) as u64;
+    assert_eq!(ret(&mut s, nr::WRITE, [fd, data, 5, 0, 0, 0]), 5);
+    let near_end = PROGRAM_BASE + PROGRAM_SIZE as u64 - 16;
+    assert_eq!(
+        ret(&mut s, nr::PREAD64, [fd, near_end, 1 << 40, 0, 0, 0]),
+        5
+    );
+    assert_eq!(s.memory().bytes(near_end, 5), Some(&b"hello"[..]));
+    // Past the end of the file, nothing is read and nothing faults.
+    assert_eq!(
+        ret(&mut s, nr::PREAD64, [fd, near_end, 1 << 40, 5, 0, 0]),
+        0
+    );
+    // A buffer that cannot hold the bytes the file has is EFAULT.
+    let last = PROGRAM_BASE + PROGRAM_SIZE as u64 - 2;
+    assert_eq!(
+        ret(&mut s, nr::PREAD64, [fd, last, 1 << 40, 0, 0, 0]),
+        -errno::EFAULT
+    );
+}

@@ -90,7 +90,8 @@ pub fn layer_errno(e: LayerError) -> i64 {
 }
 
 /// A path on the sentry's stack: relative to the world's root, normalised, with no leading `/`.
-/// The root is the empty path.
+/// The root is the empty path. It is 4 KiB, so it is filled where its owner keeps it and never
+/// moved: every function that makes a path takes `&mut PathBuf` (ADR 0024).
 pub(crate) struct PathBuf {
     /// Only the first `n` bytes are written; the rest is never read, so it is not cleared.
     b: core::mem::MaybeUninit<[u8; PATH_MAX]>,
@@ -98,6 +99,7 @@ pub(crate) struct PathBuf {
 }
 
 impl PathBuf {
+    #[inline(always)]
     pub(crate) fn root() -> PathBuf {
         PathBuf {
             b: core::mem::MaybeUninit::uninit(),
@@ -111,15 +113,29 @@ impl PathBuf {
         unsafe { core::slice::from_raw_parts_mut(self.b.as_mut_ptr().cast::<u8>(), PATH_MAX) }
     }
 
-    /// A copy of `raw`, as given: not normalised.
-    pub(crate) fn raw_from(raw: &[u8]) -> Result<PathBuf, i64> {
-        PathBuf::raw(raw)
+    /// Makes the path the root.
+    fn clear(&mut self) {
+        self.n = 0;
     }
 
-    fn raw(raw: &[u8]) -> Result<PathBuf, i64> {
-        let mut p = PathBuf::root();
-        p.append(raw)?;
-        Ok(p)
+    /// Makes the path a copy of `bytes`, as given: not normalised.
+    pub(crate) fn set(&mut self, bytes: &[u8]) -> Result<(), i64> {
+        self.n = 0;
+        self.append(bytes)
+    }
+
+    /// Replaces the bytes before `pos` with `head`: what follows `pos` moves to after `head`.
+    fn splice(&mut self, pos: usize, head: &[u8]) -> Result<(), i64> {
+        let tail = self.n - pos;
+        let end = head.len() + tail;
+        if end >= PATH_MAX {
+            return Err(errno::ENAMETOOLONG);
+        }
+        let b = self.bytes_mut();
+        b.copy_within(pos..pos + tail, head.len());
+        b[..head.len()].copy_from_slice(head);
+        self.n = end;
+        Ok(())
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
@@ -156,9 +172,8 @@ impl PathBuf {
     }
 }
 
-/// What a resolution found.
+/// What a resolution found; its path is in the buffer the caller gave.
 pub(crate) struct Found {
-    pub(crate) path: PathBuf,
     /// What the path is, or `None` when only its last name is missing: its folder exists.
     pub(crate) stat: Option<Stat>,
     /// Whether the path the program gave ended with `/`.
@@ -248,35 +263,30 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(r)
     }
 
-    /// The path of the program's NUL-terminated string at `addr`, copied to the stack.
-    fn raw_path(&self, addr: u64) -> Result<PathBuf, i64> {
-        let path = self.path(addr)?;
-        PathBuf::raw(path)
-    }
-
     /// The path an open descriptor names, from the pool, or from the image for one opened while
-    /// the layer had no change.
-    fn slot_path(&self, fd: usize, len: u16) -> Result<PathBuf, i64> {
+    /// the layer had no change, into `out`.
+    fn slot_path(&self, fd: usize, len: u16, out: &mut PathBuf) -> Result<(), i64> {
         if len == PATH_UNKNOWN {
             let Some(Some(Slot::Node { number, .. })) = self.fds.get(fd) else {
                 return Err(errno::EBADF);
             };
-            return image_path(&self.image, *number);
+            return image_path(&self.image, *number, out);
         }
         let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
         let at = fd * PATH_MAX;
-        PathBuf::raw(&zone.paths[at..at + len as usize])
+        out.set(&zone.paths[at..at + len as usize])
     }
 
-    /// The folder `dirfd` names, as a path: the root for `AT_FDCWD`.
-    fn base_path(&self, dirfd: u64) -> Result<PathBuf, i64> {
+    /// The folder `dirfd` names, as a path into `out`: the root for `AT_FDCWD`.
+    fn base_path(&self, dirfd: u64, out: &mut PathBuf) -> Result<(), i64> {
         if dirfd == flags::AT_FDCWD {
-            return Ok(PathBuf::root());
+            out.clear();
+            return Ok(());
         }
         match self.slot(dirfd)? {
             Slot::Node {
                 path, folder: true, ..
-            } => self.slot_path(dirfd as usize, path),
+            } => self.slot_path(dirfd as usize, path, out),
             Slot::Node { .. } => Err(errno::ENOTDIR),
             _ => Err(errno::EBADF),
         }
@@ -289,33 +299,29 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// Resolves `raw` from the folder `base` through the layer: `.`, `..` and symlinks are
-    /// followed, a symlink in the last name only when `follow` says so.
-    pub(crate) fn resolve_in_layer(
+    /// Resolves the program's path at `addr` from `dirfd` through the layer, into `out`: `.`,
+    /// `..` and symlinks are followed, a symlink in the last name only when `follow` says so.
+    fn lookup_in_layer(
         &self,
-        base: &PathBuf,
-        raw: &PathBuf,
+        dirfd: u64,
+        addr: u64,
         follow: bool,
+        out: &mut PathBuf,
     ) -> Result<Found, i64> {
+        let raw = self.path(addr)?;
+        if raw.is_empty() {
+            return Err(errno::ENOENT);
+        }
+        self.base_path(dirfd, out)?;
         let view = self.view()?;
         resolve_path(
             &view,
-            base,
             raw,
             follow,
+            out,
             &|st| self.record(Access::Stat, st),
             &|p| self.reads.record_miss(&[p]),
         )
-    }
-
-    /// Resolves the program's path at `addr` from `dirfd`.
-    fn lookup_in_layer(&self, dirfd: u64, addr: u64, follow: bool) -> Result<Found, i64> {
-        let raw = self.raw_path(addr)?;
-        if raw.as_bytes().is_empty() {
-            return Err(errno::ENOENT);
-        }
-        let base = self.base_path(dirfd)?;
-        self.resolve_in_layer(&base, &raw, follow)
     }
 
     /// `openat` to read while the layer has no change: the sealed world's lookup, by number, so a
@@ -403,7 +409,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             2 => (true, true),
             _ => return Err(Flow::Err(errno::EINVAL)),
         };
-        let found = self.lookup_in_layer(dirfd, addr, oflags & open::NOFOLLOW == 0)?;
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(dirfd, addr, oflags & open::NOFOLLOW == 0, &mut path)?;
         let fd = self.fds[FIRST_FD..]
             .iter()
             .position(|s| s.is_none())
@@ -424,7 +431,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     _ => {}
                 }
                 if write && st.kind == Kind::File && oflags & flags::TRUNC != 0 && st.size != 0 {
-                    let p = found.path.as_bytes();
+                    let p = path.as_bytes();
                     self.change(|l| l.truncate(p, 0, now))?;
                     self.view()?.stat(p).map_err(layer_errno)?
                 } else {
@@ -438,7 +445,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 if found.trailing || oflags & flags::DIRECTORY != 0 {
                     return Err(Flow::Err(errno::EISDIR));
                 }
-                let p = found.path.as_bytes();
+                let p = path.as_bytes();
                 let perm = (mode as u32) & 0o7777 & !UMASK;
                 self.change(|l| l.create_file(p, perm, now))?;
                 self.view()?.stat(p).map_err(layer_errno)?
@@ -454,7 +461,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         } else {
             None
         };
-        let p = found.path.as_bytes();
+        let p = path.as_bytes();
         let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
         zone.paths[fd * PATH_MAX..fd * PATH_MAX + p.len()].copy_from_slice(p);
         self.fds[fd] = Some(Slot::Node {
@@ -470,10 +477,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(fd as i64)
     }
 
-    fn node(&self, fd: u64) -> Result<(PathBuf, Slot<'a>), i64> {
+    /// The slot of `fd`, with the path it names into `out`.
+    fn node(&self, fd: u64, out: &mut PathBuf) -> Result<Slot<'a>, i64> {
         let slot = self.slot(fd)?;
         match slot {
-            Slot::Node { path, .. } => Ok((self.slot_path(fd as usize, path)?, slot)),
+            Slot::Node { path, .. } => {
+                self.slot_path(fd as usize, path, out)?;
+                Ok(slot)
+            }
             _ => Err(errno::EBADF),
         }
     }
@@ -507,17 +518,29 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 n
             }
             None => {
-                let path = self.node(fd)?.0;
+                let mut path = PathBuf::root();
+                self.node(fd, &mut path)?;
                 let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
                 let view = LayerView::open(zone.mem, &self.image).map_err(|_| errno::EIO)?;
-                let st = view.stat(path.as_bytes()).map_err(layer_errno)?;
-                let n = st.size.saturating_sub(from).min(count) as usize;
-                let out = self.mem.bytes_mut(buf, n).ok_or(errno::EFAULT)?;
+                let count = usize::try_from(count).unwrap_or(usize::MAX);
+                // One lookup when the whole buffer is the program's, as it nearly always is; a
+                // buffer that is not is valid for the bytes the file still has, so its size is
+                // asked first (ADR 0024).
+                let out = match self.mem.bytes_mut(buf, count) {
+                    Some(out) => out,
+                    None => {
+                        let size = view.stat(path.as_bytes()).map_err(layer_errno)?.size;
+                        let n = (size.saturating_sub(from) as usize).min(count);
+                        self.mem.bytes_mut(buf, n).ok_or(errno::EFAULT)?
+                    }
+                };
                 let n = view
                     .read_at(path.as_bytes(), from, out)
                     .map_err(layer_errno)?;
-                if st.number < self.image.number_space() {
-                    self.reads.record(Access::Read, st.number);
+                if let Some(Slot::Node { number, .. }) = self.fds[fd as usize] {
+                    if number < self.image.number_space() {
+                        self.reads.record(Access::Read, number);
+                    }
                 }
                 n
             }
@@ -555,7 +578,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         count: u64,
         at: Option<u64>,
     ) -> Result<i64, Flow> {
-        let (path, slot) = self.node(fd)?;
+        let mut path = PathBuf::root();
+        let slot = self.node(fd, &mut path)?;
         let Slot::Node {
             folder,
             write,
@@ -602,7 +626,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     pub(crate) fn l_lseek(&mut self, fd: u64, off: i64, whence: u64) -> i64 {
-        let (path, slot) = match self.node(fd) {
+        let mut path = PathBuf::root();
+        let slot = match self.node(fd, &mut path) {
             Ok(x) => x,
             Err(e) => return -e,
         };
@@ -636,7 +661,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     pub(crate) fn l_getdents(&mut self, fd: u64, buf: u64, count: u64) -> i64 {
-        let (path, slot) = match self.node(fd) {
+        let mut path = PathBuf::root();
+        let slot = match self.node(fd, &mut path) {
             Ok(x) => x,
             Err(e) => return -e,
         };
@@ -658,12 +684,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(st) => st,
             Err(e) => return -layer_errno(e),
         };
-        let mut parent_path = PathBuf::raw(path.as_bytes()).unwrap_or_else(|_| PathBuf::root());
-        parent_path.pop();
+        let here_len = path.n;
+        path.pop();
         let parent = view
-            .stat(parent_path.as_bytes())
+            .stat(path.as_bytes())
             .map(|s| s.number)
             .unwrap_or(here.number);
+        path.n = here_len;
         let count = count as usize;
         let Some(out) = self.mem.bytes_mut(buf, count) else {
             return -errno::EFAULT;
@@ -739,9 +766,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     pub(crate) fn l_fstat(&mut self, fd: u64, buf: u64) -> i64 {
+        let mut path = PathBuf::root();
         let st = match self
-            .node(fd)
-            .and_then(|(p, _)| self.view()?.stat(p.as_bytes()).map_err(layer_errno))
+            .node(fd, &mut path)
+            .and_then(|_| self.view()?.stat(path.as_bytes()).map_err(layer_errno))
         {
             Ok(st) => st,
             Err(e) => return -e,
@@ -751,7 +779,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     pub(crate) fn l_newfstatat(&mut self, dirfd: u64, addr: u64, buf: u64, at_flags: u64) -> i64 {
         let follow = at_flags & flags::AT_SYMLINK_NOFOLLOW == 0;
-        match self.lookup_in_layer(dirfd, addr, follow) {
+        let mut path = PathBuf::root();
+        match self.lookup_in_layer(dirfd, addr, follow, &mut path) {
             Ok(Found { stat: Some(st), .. }) => self.write_layer_stat(&st, buf),
             Ok(Found { stat: None, .. }) => -errno::ENOENT,
             Err(e) => -e,
@@ -759,31 +788,33 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     pub(crate) fn l_mkdirat(&mut self, dirfd: u64, addr: u64, mode: u64) -> Result<i64, Flow> {
-        let found = self.lookup_in_layer(dirfd, addr, false)?;
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(dirfd, addr, false, &mut path)?;
         if found.stat.is_some() {
             return Err(Flow::Err(errno::EEXIST));
         }
         let now = self.clock_ns();
-        let p = found.path.as_bytes();
+        let p = path.as_bytes();
         self.change(|l| l.mkdir(p, (mode as u32) & 0o7777 & !UMASK, now))?;
         Ok(0)
     }
 
     pub(crate) fn l_unlinkat(&mut self, dirfd: u64, addr: u64, at_flags: u64) -> Result<i64, Flow> {
-        let found = self.lookup_in_layer(dirfd, addr, false)?;
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(dirfd, addr, false, &mut path)?;
         let st = found.stat.ok_or(Flow::Err(errno::ENOENT))?;
         let folder = st.kind == Kind::Folder;
         if at_flags & AT_REMOVEDIR != 0 {
             if !folder {
                 return Err(Flow::Err(errno::ENOTDIR));
             }
-            if found.path.as_bytes().is_empty() {
+            if path.as_bytes().is_empty() {
                 return Err(Flow::Err(errno::EBUSY));
             }
         } else if folder {
             return Err(Flow::Err(errno::EISDIR));
         }
-        let p = found.path.as_bytes();
+        let p = path.as_bytes();
         self.change(|l| l.remove(p))?;
         Ok(0)
     }
@@ -799,8 +830,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if rflags & !RENAME_NOREPLACE != 0 {
             return Err(Flow::Err(errno::EINVAL));
         }
-        let from = self.lookup_in_layer(olddir, old, false)?;
-        let to = self.lookup_in_layer(newdir, new, false)?;
+        let (mut from_path, mut to_path) = (PathBuf::root(), PathBuf::root());
+        let from = self.lookup_in_layer(olddir, old, false, &mut from_path)?;
+        let to = self.lookup_in_layer(newdir, new, false, &mut to_path)?;
         let src = from.stat.ok_or(Flow::Err(errno::ENOENT))?;
         if let Some(dst) = to.stat {
             if rflags & RENAME_NOREPLACE != 0 {
@@ -812,22 +844,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 _ => {}
             }
         }
-        let (f, t) = (from.path.as_bytes(), to.path.as_bytes());
+        let (f, t) = (from_path.as_bytes(), to_path.as_bytes());
         self.change(|l| l.rename(f, t))?;
         Ok(0)
     }
 
     pub(crate) fn l_symlinkat(&mut self, target: u64, newdir: u64, link: u64) -> Result<i64, Flow> {
-        let t = self.raw_path(target)?;
+        let mut t = PathBuf::root();
+        t.set(self.path(target)?)?;
         if t.as_bytes().is_empty() {
             return Err(Flow::Err(errno::ENOENT));
         }
-        let found = self.lookup_in_layer(newdir, link, false)?;
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(newdir, link, false, &mut path)?;
         if found.stat.is_some() {
             return Err(Flow::Err(errno::EEXIST));
         }
         let now = self.clock_ns();
-        let p = found.path.as_bytes();
+        let p = path.as_bytes();
         self.change(|l| l.symlink(p, t.as_bytes(), now))?;
         Ok(0)
     }
@@ -836,7 +870,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if (size as i64) <= 0 {
             return -errno::EINVAL;
         }
-        let found = match self.lookup_in_layer(dirfd, addr, false) {
+        let mut path = PathBuf::root();
+        let found = match self.lookup_in_layer(dirfd, addr, false, &mut path) {
             Ok(f) => f,
             Err(e) => return -e,
         };
@@ -851,7 +886,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Ok(view) = LayerView::open(zone.mem, &self.image) else {
             return -errno::EIO;
         };
-        let target = match view.read_link(found.path.as_bytes()) {
+        let target = match view.read_link(path.as_bytes()) {
             Ok(t) => t,
             Err(e) => return -layer_errno(e),
         };
@@ -867,7 +902,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if (len as i64) < 0 {
             return Err(Flow::Err(errno::EINVAL));
         }
-        let (path, slot) = self.node(fd)?;
+        let mut path = PathBuf::root();
+        let slot = self.node(fd, &mut path)?;
         match slot {
             Slot::Node { folder: true, .. } => return Err(Flow::Err(errno::EISDIR)),
             Slot::Node { write: false, .. } => return Err(Flow::Err(errno::EINVAL)),
@@ -880,7 +916,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     pub(crate) fn l_fchmod(&mut self, fd: u64, mode: u64) -> Result<i64, Flow> {
-        let (path, _) = self.node(fd)?;
+        let mut path = PathBuf::root();
+        self.node(fd, &mut path)?;
         let now = self.clock_ns();
         let p = path.as_bytes();
         self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
@@ -888,12 +925,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     pub(crate) fn l_fchmodat(&mut self, dirfd: u64, addr: u64, mode: u64) -> Result<i64, Flow> {
-        let found = self.lookup_in_layer(dirfd, addr, true)?;
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(dirfd, addr, true, &mut path)?;
         if found.stat.is_none() {
             return Err(Flow::Err(errno::ENOENT));
         }
         let now = self.clock_ns();
-        let p = found.path.as_bytes();
+        let p = path.as_bytes();
         self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
         Ok(0)
     }
@@ -907,16 +945,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
         times: u64,
         at_flags: u64,
     ) -> Result<i64, Flow> {
-        let path = if addr == 0 {
-            self.node(dirfd)?.0
+        let mut path = PathBuf::root();
+        if addr == 0 {
+            self.node(dirfd, &mut path)?;
         } else {
-            let found =
-                self.lookup_in_layer(dirfd, addr, at_flags & flags::AT_SYMLINK_NOFOLLOW == 0)?;
+            let follow = at_flags & flags::AT_SYMLINK_NOFOLLOW == 0;
+            let found = self.lookup_in_layer(dirfd, addr, follow, &mut path)?;
             if found.stat.is_none() {
                 return Err(Flow::Err(errno::ENOENT));
             }
-            found.path
-        };
+        }
         let now = self.clock_ns();
         let time = if times == 0 {
             now
@@ -995,25 +1033,24 @@ impl Tree for ImageTree<'_, '_> {
     }
 }
 
-/// Resolves `raw` from the folder `base` in `tree`: `.` and `..` are taken by name, `..` at the
+/// Resolves `raw` in `tree` from the folder `out` holds, and leaves the path found in `out`: `.` and `..` are taken by name, `..` at the
 /// root stays at the root, and a symlink is followed, its absolute target from the world's root,
 /// at most `MAX_LINKS` times. A symlink in the last name is followed only when `follow` says so,
 /// or when the path ends with `/`. Each entry found is passed to `stat`, each path not found to
 /// `miss`.
 pub(crate) fn resolve_path(
     tree: &dyn Tree,
-    base: &PathBuf,
-    raw: &PathBuf,
+    raw: &[u8],
     follow: bool,
+    out: &mut PathBuf,
     stat: &dyn Fn(&Stat),
     miss: &dyn Fn(&[u8]),
 ) -> Result<Found, i64> {
-    let mut out = if raw.as_bytes().first() == Some(&b'/') {
-        PathBuf::root()
-    } else {
-        PathBuf::raw(base.as_bytes())?
-    };
-    let mut rest = PathBuf::raw(raw.as_bytes())?;
+    if raw.first() == Some(&b'/') {
+        out.clear();
+    }
+    let mut rest = PathBuf::root();
+    rest.set(raw)?;
     let mut pos = 0usize;
     let mut links = 0u32;
     loop {
@@ -1029,7 +1066,6 @@ pub(crate) fn resolve_path(
             }
             stat(&st);
             return Ok(Found {
-                path: out,
                 stat: Some(st),
                 trailing: true,
             });
@@ -1051,7 +1087,6 @@ pub(crate) fn resolve_path(
                 let st = tree.stat(out.as_bytes()).map_err(layer_errno)?;
                 stat(&st);
                 return Ok(Found {
-                    path: out,
                     stat: Some(st),
                     trailing,
                 });
@@ -1068,7 +1103,6 @@ pub(crate) fn resolve_path(
                 miss(out.as_bytes());
                 if last {
                     return Ok(Found {
-                        path: out,
                         stat: None,
                         trailing,
                     });
@@ -1090,13 +1124,11 @@ pub(crate) fn resolve_path(
             out.pop();
             if target[0] == b'/' {
                 // The world's root is the image's: an absolute target starts there.
-                out = PathBuf::root();
+                out.clear();
             }
             // What follows the link, from its `/`: nothing when the link was the last name, so a
             // file target stays a file.
-            let mut next = PathBuf::raw(target)?;
-            next.append(&rest.as_bytes()[pos..])?;
-            rest = next;
+            rest.splice(pos, target)?;
             pos = 0;
             continue;
         }
@@ -1109,7 +1141,6 @@ pub(crate) fn resolve_path(
             }
             stat(&st);
             return Ok(Found {
-                path: out,
                 stat: Some(st),
                 trailing,
             });
@@ -1117,30 +1148,12 @@ pub(crate) fn resolve_path(
     }
 }
 
-/// The path of the image's entry `number`, from the root: its names up the folders.
+/// The path of the image's entry `number`, from the root, into `out`.
 pub(crate) fn image_path(
     image: &carboy::Image<'_>,
     number: carboy::Number,
-) -> Result<PathBuf, i64> {
-    let root = image.root().map_err(|_| errno::EIO)?.number();
-    let mut names: [(usize, usize); 64] = [(0, 0); 64];
-    let mut scratch = PathBuf::root();
-    let mut depth = 0usize;
-    let mut e = image.entry(number).map_err(|_| errno::EIO)?;
-    while e.number() != root {
-        if depth == names.len() {
-            return Err(errno::ENAMETOOLONG);
-        }
-        let at = scratch.n;
-        scratch.append(e.name())?;
-        names[depth] = (at, scratch.n);
-        depth += 1;
-        e = image.parent(&e).map_err(|_| errno::EIO)?;
-    }
-    let mut out = PathBuf::root();
-    for &(a, b) in names[..depth].iter().rev() {
-        let name = &scratch.as_bytes()[a..b];
-        out.push(name)?;
-    }
-    Ok(out)
+    out: &mut PathBuf,
+) -> Result<(), i64> {
+    let e = image.entry(number).map_err(|_| errno::EIO)?;
+    out.set(e.path())
 }
