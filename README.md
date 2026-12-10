@@ -1,41 +1,69 @@
 # belljar
 
-Process VM. Runs an untrusted Linux program in a hardware-isolated process with no guest kernel, on macOS, Linux and Windows: a small sentry of its own answers the program's system calls, and a running world can be cloned.
+belljar runs an untrusted Linux program in a hardware-isolated process with no guest kernel. The program's files are a read-only image of a folder, and it reaches nothing outside that image.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating. macOS (Apple silicon, Hypervisor.framework) is the verified system; Linux and Windows are not verified in behaviour.
+Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating (the interface may still change). It is verified in behaviour on macOS on Apple silicon only; Linux and Windows are not verified.
 
-## Golden path
+## Why belljar
 
-Needs a static aarch64 Linux program and a carboy image (carboy is the image format product; its crate is named in the core):
+- **Reads every file of a 100,000-file tree in about 15 ms** on an Apple M5 Pro, with its file calls answered inside the machine.
+- **Maps a sealed image read-only from its file,** so reading the whole of a 64 MiB image adds no memory to the host process.
+- **Gives back the memory a program frees,** in whole 2 MiB blocks, so the host's memory falls again after the program lets go of it.
+- **Checks an image once and refuses a damaged one** before a program runs, and does not check an unchanged image again on later runs.
 
-```sh
-cargo run -p belljar-cli -- run --image tree.img -- ./read_tree
-```
+### How it works
 
-The run prints the program's standard output and exits with its status. A test runs this command as written (`the_golden_path_of_the_readme_runs`). `--json` prints the run's output, read set and ticks; `belljar schema` describes both.
+Each program runs in its own machine: the host gives it memory and a processor, and no kernel runs in between. A small sentry runs in that machine at kernel privilege and answers the program's system calls. File calls are answered inside the machine, from the image's index. The program's output and its exit reach the host; a call the sentry cannot answer ends the run with an error, and is never guessed. The [macOS platform](crates/belljar-hvf/README.md) runs the machine, and the [sentry's answers](crates/belljar-linux/README.md) cover the file calls.
 
-## Parts
+Before a run, the host checks the image's structure and maps it read-only from its file, so its pages are the host's page cache and not a copy. The [core](crates/belljar/README.md) defines a run and the platform port that runs it. The command is one adapter over it, and other programs can use the same libraries ([consumer tests](crates/belljar-consumer/README.md)).
 
-- [`belljar`](crates/belljar/README.md): the core: the world, the outcome, the platform port and its errors.
-- [`belljar-linux`](crates/belljar-linux/README.md): the sentry's answers to the file calls, `no_std`, for the guest.
-- [`belljar-sentry`](crates/belljar-sentry/README.md): the guest program that runs `belljar-linux` at EL1, built for `aarch64-unknown-none-softfloat`.
-- [`belljar-hvf`](crates/belljar-hvf/README.md): the macOS platform on Hypervisor.framework.
-- [`belljar-cli`](crates/belljar-cli/README.md): the `belljar` command.
-- [`belljar-testkit`](crates/belljar-testkit/README.md): test programs and a scripted platform.
-- [`belljar-consumer`](crates/belljar-consumer/README.md): tests that use only the libraries, as another product would.
+## Quick start
 
-## Decisions
+### Install
 
-The design is recorded in [`docs/adr/`](docs/adr/). Start with [ADR 0001](docs/adr/0001-belljar-product.md); step 4a and its measured gates are in [ADR 0007](docs/adr/0007-step-4a-a-static-program-reads-an-image.md), [ADR 0008](docs/adr/0008-step-4a-measured-gates-and-the-open-gaps.md) and [ADR 0009](docs/adr/0009-step-4a-the-walk-meets-its-gate.md).
+You need:
 
-## Build and test
-
-Needs Rust with the `aarch64-unknown-none-softfloat` target and `ld.lld` for the sentry, and macOS on Apple silicon for the hypervisor. The rustup toolchain is used by `belljar-hvf`'s build script.
+- A Mac with Apple silicon, running macOS. It is the one system verified in behaviour.
+- Rust with the `aarch64-unknown-none-softfloat` target, which builds the sentry.
+- The LLVM linker `ld.lld`, which links the sentry.
+- clang, from the Xcode command line tools, which builds the test programs used in the example below.
+- [carboy](https://github.com/chrysopoet/carboy), cloned beside belljar. belljar uses it as a path dependency.
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+rustup target add aarch64-unknown-none-softfloat
+brew install lld
+mkdir -p repos/belljar repos/carboy
+git clone https://github.com/chrysopoet/belljar repos/belljar/src
+git clone https://github.com/chrysopoet/carboy repos/carboy/src
+cd repos/belljar/src
+cargo build -p belljar-cli
 ```
 
-The hypervisor tests need the `com.apple.security.hypervisor` entitlement. `.cargo/config.toml` signs test and run binaries with `.cargo/sign-and-run.sh`, so `cargo test` signs first. The hypervisor and CLI tests are in the local 5-minute group; the walk measurement is in `measurements/belljar/` of the organisation repository and runs with ledgerbook.
+Run the command with `cargo run -p belljar-cli -- ...`. It signs the binary with the hypervisor entitlement before it runs.
+
+### Use
+
+Pack a folder into an image, then run a program on it:
+
+```sh
+demo=$(mktemp -d)
+mkdir "$demo/tree" && printf 'hello from the image\n' > "$demo/tree/hello.txt"
+# carboy packs the folder into an image; its measure example does it, as carboy has no command yet
+cargo run -q --manifest-path ../../carboy/src/Cargo.toml --example measure -- pack "$demo/tree" "$demo/project.img" > /dev/null
+# the test programs, as static aarch64 Linux files; any such program works
+cargo run -q -p belljar-testkit --example programs -- "$demo/programs"
+cargo run -q -p belljar-cli -- run --image "$demo/project.img" -- "$demo/programs/cat.elf" hello.txt
+```
+
+```text
+hello from the image
+belljar: the program exited with status 0
+```
+
+## Explore further
+
+- **Commands and formats:** `belljar --help` shows the usage and the exit codes; `belljar schema` prints the JSON Schema of the `--json` output and of the error codes.
+- **Decisions:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR 0001](docs/adr/0001-belljar-product.md).
+- **Parts:** each crate in [`crates/`](crates/) has its own README.
+
+## License
