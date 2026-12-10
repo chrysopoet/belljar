@@ -47,6 +47,14 @@ pub const HEAP_RELEASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap_r
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const HEAP_LOOP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap_loop.elf"));
 
+/// Maps 56 MiB, touches it, and writes it in one call: the host reads all of it (ADR 0019).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const WRITE_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_big.elf"));
+
+/// Maps 56 MiB, touches it, and writes it in 4 KiB calls: the host serves each one (ADR 0020).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const WRITE_SMALL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_small.elf"));
+
 /// Every program, by the name its source has.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PROGRAMS: &[(&str, &[u8])] = &[
@@ -61,6 +69,8 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("heap", HEAP),
     ("heap_release", HEAP_RELEASE),
     ("heap_loop", HEAP_LOOP),
+    ("write_big", WRITE_BIG),
+    ("write_small", WRITE_SMALL),
 ];
 
 use std::collections::VecDeque;

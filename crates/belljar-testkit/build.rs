@@ -23,6 +23,8 @@ const PROGRAMS: &[&str] = &[
     "heap",
     "heap_release",
     "heap_loop",
+    "write_big",
+    "write_small",
 ];
 
 fn main() {
