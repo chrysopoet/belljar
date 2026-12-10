@@ -57,3 +57,34 @@ fn a_block_given_back_reads_as_zero_when_it_is_mapped_again() {
 fn the_warm_reserve_of_a_world_is_64_mib() {
     assert_eq!(WARM_RESERVE, 64 << 20);
 }
+
+/// ADR 0029: a world maps and touches 1 GiB, many times the old 64 MiB region, its pages read as
+/// zero after it maps them again, and a second world on the platform finds the memory zeroed.
+#[test]
+fn a_world_maps_and_touches_one_gib_backed_on_first_touch() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    for _ in 0..2 {
+        let world = World::new(belljar_testkit::TOUCH_BIG.to_vec())
+            .image(image())
+            .args(vec![b"touch_big".to_vec(), b"1024".to_vec()]);
+        let out = platform.run(&world).expect("the world runs");
+        let text = String::from_utf8_lossy(&out.output);
+        assert_eq!(out.status, 0, "check {} failed: {text}", out.status);
+        assert!(text.contains("\"mib\":1024"), "{text}");
+    }
+}
+
+/// ADR 0029: a touch of an address nothing maps is the program's fault, and is never backed.
+#[test]
+fn a_touch_of_an_address_nothing_maps_is_the_programs_fault() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let world = World::new(belljar_testkit::TOUCH_BIG.to_vec())
+        .image(image())
+        .args(vec![b"touch_big".to_vec(), b"1".to_vec(), b"u".to_vec()]);
+    match platform.run(&world) {
+        Err(belljar::Error::GuestFault { far, .. }) => assert_eq!(far, 0x1_0000_0000),
+        other => panic!("not a fault: {other:?}"),
+    }
+}

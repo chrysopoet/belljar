@@ -62,7 +62,7 @@ impl Rig {
 
     fn sentry(&mut self) -> Sentry<'_, SliceMemory<'_>> {
         // The paths sit in the first page; the arena starts after them.
-        let heap = Heap::new(PROGRAM_BASE + (1 << 20), PROGRAM_BASE + ARENA, 0, 1).unwrap();
+        let heap = Heap::new(PROGRAM_BASE + (1 << 20), PROGRAM_BASE + ARENA).unwrap();
         Sentry::new(
             Image::open(&self.image).unwrap(),
             SliceMemory::new(PROGRAM_BASE, &mut self.program, IMAGE_BASE, &self.image),

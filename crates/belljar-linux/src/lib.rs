@@ -41,11 +41,13 @@ mod device;
 mod filemap;
 pub mod heap;
 pub mod layer;
+pub mod pool;
 mod process;
 pub use device::Device;
-pub use heap::{Heap, Release};
+pub use heap::Heap;
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
+pub use pool::{Pool, Release, Taken};
 pub use process::PID;
 
 /// Linux system call numbers for aarch64 (the generic table).
@@ -308,6 +310,18 @@ pub trait Memory {
     fn image_span(&self) -> Option<(u64, u64)> {
         None
     }
+    /// The whole 2 MiB blocks at `[addr, addr + len)` are not needed: nothing maps them, or the
+    /// program said so with `madvise`. They read as zero when next touched, and the memory may
+    /// take back what backs them (ADR 0029). The default zeroes them.
+    fn release(&mut self, addr: u64, len: u64) {
+        let _ = self.zero(addr, len as usize);
+    }
+    /// The next block of memory to give back to the host at counter `now`, if one is due
+    /// (ADR 0010, decision 4; ADR 0029). The default holds no blocks.
+    fn release_due(&mut self, now: u64) -> Option<Release> {
+        let _ = now;
+        None
+    }
 }
 
 /// What the sentry does with one system call.
@@ -434,10 +448,21 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.now = now;
     }
 
-    /// The next block of the arena to give back to the host, if one is due (ADR 0010). The caller
-    /// asks the host for each in turn, after the call that freed it.
+    /// The next block of memory to give back to the host, if one is due (ADR 0010, ADR 0029). The
+    /// caller asks the host for each in turn, after the call that freed it.
     pub fn release_due(&mut self) -> Option<Release> {
-        self.heap.release_due(self.now)
+        self.mem.release_due(self.now)
+    }
+
+    /// Whether every byte of `[addr, addr + len)` is mapped in the program's address space, so a
+    /// touch there is backed rather than the program's fault (ADR 0029).
+    pub fn covers(&self, addr: u64, len: u64) -> bool {
+        self.heap.covers(addr, len)
+    }
+
+    /// The guest's memory, to change: a fault backs a page through it (ADR 0029).
+    pub fn memory_mut(&mut self) -> &mut M {
+        &mut self.mem
     }
 
     /// The read set, as the run leaves it.
@@ -457,10 +482,49 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if let Some(value) = self.process_call(nr, args) {
             return Step::Return(value);
         }
-        if let Some(step) = self.device_call(nr, args) {
+        let step = match self.device_call(nr, args) {
+            Some(step) => step,
+            None => self.syscall_on_slot(nr, args),
+        };
+        self.check_forward(step)
+    }
+
+    /// A call the host answers by reading or writing the program's memory has its buffers checked
+    /// here, so the host finds them backed: one the memory does not hold is `EFAULT` (ADR 0029).
+    fn check_forward(&mut self, step: Step) -> Step {
+        let Step::Forward { nr, args } = step else {
             return step;
+        };
+        let ok = match nr {
+            nr::WRITE => self.buffer(args[1], args[2]),
+            nr::GETRANDOM => self.buffer(args[0], args[1]),
+            nr::WRITEV if args[2] <= 1024 => {
+                self.buffer(args[1], args[2] * 16)
+                    && (0..args[2]).all(|i| {
+                        let at = args[1] + i * 16;
+                        let word = |n: u64| {
+                            self.mem
+                                .bytes(at + n, 8)
+                                .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
+                        };
+                        match (word(0), word(8)) {
+                            (Some(base), Some(len)) => self.buffer(base, len),
+                            _ => false,
+                        }
+                    })
+            }
+            _ => true,
+        };
+        if ok {
+            step
+        } else {
+            Step::Return(-errno::EFAULT)
         }
-        self.syscall_on_slot(nr, args)
+    }
+
+    /// Whether `len` bytes at `addr` are readable through the memory, which backs them.
+    fn buffer(&self, addr: u64, len: u64) -> bool {
+        len == 0 || usize::try_from(len).is_ok_and(|n| self.mem.bytes(addr, n).is_some())
     }
 
     /// Answers a call about the image or the layer: every call but the process's and the devices'.
@@ -496,7 +560,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::BRK => self.heap_brk(args[0]),
             nr::MMAP => self.heap_mmap(args[0], args[1], args[2], args[3], args[4], args[5]),
             nr::MUNMAP if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
-            nr::MUNMAP => self.heap.munmap(args[0], args[1], self.now),
+            nr::MUNMAP => self.heap.munmap(&mut self.mem, args[0], args[1]),
             nr::MPROTECT if self.in_image(args[0], args[1]) => match args[2] & heap::prot::WRITE {
                 0 => self.image_range_call(args[0]),
                 _ => -errno::ENOSYS,
@@ -600,7 +664,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     fn heap_brk(&mut self, addr: u64) -> i64 {
-        self.heap.brk(&mut self.mem, addr, self.now) as i64
+        self.heap.brk(&mut self.mem, addr) as i64
     }
 
     fn heap_mmap(

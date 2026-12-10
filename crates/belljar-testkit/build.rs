@@ -30,6 +30,7 @@ const PROGRAMS: &[&str] = &[
     "heap_loop",
     "write_big",
     "write_small",
+    "touch_big",
 ];
 
 /// The position-independent programs (ADR 0027): an interpreter, and a program that names it by

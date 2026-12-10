@@ -7,5 +7,7 @@ SECTIONS
     .rodata : { *(.rodata .rodata.*) }
     .data : { *(.data .data.*) }
     .bss (NOLOAD) : { *(.bss .bss.*) *(COMMON) }
+    /* The statics end below the control block (0x40100000), which the host writes. */
+    ASSERT(. <= 0x40100000, "belljar-sentry: the statics overlap the control block")
     /DISCARD/ : { *(.eh_frame*) *(.note*) }
 }

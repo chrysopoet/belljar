@@ -120,7 +120,7 @@ impl Rig {
     /// As `sentry`, with an arena in the second half of the program's memory for mappings.
     fn sentry_with_arena(&mut self) -> Sentry<'_, SliceMemory<'_>> {
         let half = PROGRAM_BASE + (PROGRAM_SIZE as u64 / 2);
-        let heap = belljar_linux::heap::Heap::new(half, PROGRAM_BASE + PROGRAM_SIZE as u64, 0, 1)
+        let heap = belljar_linux::heap::Heap::new(half, PROGRAM_BASE + PROGRAM_SIZE as u64)
             .expect("an aligned arena");
         self.sentry().with_heap(heap)
     }

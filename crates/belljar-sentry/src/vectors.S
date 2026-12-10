@@ -2,7 +2,9 @@
 // from the program is answered by `sentry_svc`, which either writes the result into the saved
 // frame, or asks for the host's answer: then the frame's registers go to the host with `hvc #0`,
 // and the host's answer comes back in x0. Anything else the sentry does not expect reports to the
-// host with `hvc #1` (from the program) or `hvc #2` (unexpected), and the host ends the run.
+// host with `hvc #1` (from the program) or `hvc #2` (unexpected), and the host ends the run. An
+// abort from the program on memory it mapped and never touched is backed by `sentry_abort` and the
+// instruction runs again (ADR 0029).
 //
 // The frame is 24 slots of 8 bytes: x0 to x18 at 0 to 144, x29 at 152, x30 at 160.
 
@@ -71,7 +73,13 @@ sync_lower:
     mrs x9, esr_el1
     lsr x10, x9, #26
     cmp x10, #0x15              // EC: SVC from AArch64
-    b.ne fault
+    b.eq 2f
+    mov x0, x9                  // an abort: a first touch is backed (ADR 0029), else a fault
+    mrs x1, far_el1
+    bl sentry_abort             // 0: backed, run the instruction again; 1: the program's fault
+    cbz x0, 1f
+    b fault
+2:
     mov x0, sp
     bl sentry_svc               // 0: answered, the result is in the frame; 1: forward it
     cbz x0, 1f

@@ -1,14 +1,20 @@
 //! The guest's address space and its page tables. Pure: it writes bytes, and runs anywhere.
 //!
-//! The sentry's block is the first 2 MiB of the region, and the program's blocks follow it. The
-//! image is mapped at its own address, read-only, from its file (see `mac`).
+//! Guest memory is two parts (ADR 0029): the sentry's block, 2 MiB at `REGION_BASE`, which holds
+//! the sentry, its control and result blocks, its page tables and its stack; and the pool, 2 MiB
+//! blocks at `POOL_BASE` that back the program's address space, block by block, when it is first
+//! touched. The program sees its own addresses: its loaded segments and its break in `PROGRAM`,
+//! its mappings in `WINDOW`, its stack below `STACK_END`. The image is mapped at its own address,
+//! read-only, from its file (see `mac`), and a layer above it, for the sentry only.
+//!
+//! The sentry (`belljar-sentry`) holds the same addresses: a change here is a change there.
 
 use belljar::Error;
 
-/// The region of the guest's memory: 64 MiB, one VM mapping.
+/// The sentry's block, in the guest's physical and virtual addresses alike.
 pub const REGION_BASE: u64 = 0x4000_0000;
-/// The size of the region.
-pub const REGION_SIZE: u64 = 64 << 20;
+/// The size of the sentry's block.
+pub const REGION_SIZE: u64 = BLOCK;
 /// The sentry's block, and its vectors' base: the vector table is first.
 pub const SENTRY_BASE: u64 = REGION_BASE;
 /// The sentry's entry, at the offset the sentry's build checks: right after the vector table.
@@ -17,12 +23,30 @@ pub const SENTRY_START: u64 = REGION_BASE + 0x800;
 pub const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end of the run.
 pub const RESULT: u64 = 0x4010_0100;
-/// The page tables: the level 1 table, then the level 2 tables for the region and the image.
+/// The dirty set: one bit for each pool block the world used, set by the host for the blocks it
+/// loads and by the sentry for each it hands out (ADR 0029). The host zeroes those after a world.
+pub const DIRTY: u64 = 0x4010_1000;
+/// The page tables: the level 1 table first, then level 2 tables, each 4 KiB, to `TABLES_END`.
 pub const TABLES: u64 = 0x4018_0000;
+/// The end of the tables, where the sentry's stack begins.
+pub const TABLES_END: u64 = 0x401F_0000;
+/// The most tables a world has, the level 1 table among them.
+pub const MAX_TABLES: usize = ((TABLES_END - TABLES) / 0x1000) as usize;
 /// The top of the sentry's stack: the 64 KiB below the sentry's block's end.
 pub const SENTRY_STACK_TOP: u64 = 0x4020_0000;
-/// The program's memory: its segments and its stack, from its base to the region's end.
-pub const PROGRAM: (u64, u64) = (0x4020_0000, REGION_BASE + REGION_SIZE);
+/// Where the pool starts, in the guest's physical addresses.
+pub const POOL_BASE: u64 = 0x8_0000_0000;
+/// The largest pool: 32 GiB, which ends below the 36-bit physical address space.
+pub const POOL_MAX: u64 = 32 << 30;
+/// The program's loaded segments and its break (ADR 0029): a static program is linked here, a
+/// position-independent one is placed at its start.
+pub const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);
+/// The top of the program's stack, and of its address space.
+pub const STACK_END: u64 = 0x70_0000_0000;
+/// The bottom of the stack: Linux's 8 MiB, which `prlimit64` reports.
+pub const STACK_START: u64 = STACK_END - (8 << 20);
+/// The window of the program's mappings, below the stack and a free block under it.
+pub const WINDOW: (u64, u64) = (0x1_0000_0000, STACK_START - BLOCK);
 /// Where the image is mapped, read-only.
 pub const IMAGE_BASE: u64 = 0x8000_0000;
 /// The largest image a world maps: one level 1 entry of 2 MiB blocks.
@@ -33,27 +57,32 @@ pub const LAYER_BASE: u64 = 0xC000_0000;
 pub const LAYER_MAX: u64 = 1 << 30;
 /// Hypervisor.framework maps in units of the host's page, 16 KiB on Apple silicon.
 pub const HOST_PAGE: u64 = 16 << 10;
+/// A block: the unit of the program's page tables and of the pool.
+pub const BLOCK: u64 = 2 << 20;
 
-const BLOCK: u64 = 0b01;
-const TABLE: u64 = 0b11;
+const BLOCK_DESC: u64 = 0b01;
+const TABLE_DESC: u64 = 0b11;
 const AF: u64 = 1 << 10;
 /// Inner shareable.
 const SH_INNER: u64 = 0b11 << 8;
 /// Access from EL0: the program's blocks and the image.
-const AP_EL0: u64 = 1 << 6;
+pub const AP_EL0: u64 = 1 << 6;
 /// Read-only for EL0 and EL1 both (AP[2]).
 const AP_RO: u64 = 1 << 7;
-const PXN: u64 = 1 << 53;
+/// Not run at EL1.
+pub const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
+/// The output address bits of a descriptor.
+const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
 
 /// The block of 2 MiB at `addr`, with its attributes.
-fn block(addr: u64, attrs: u64) -> u64 {
-    addr | BLOCK | AF | SH_INNER | attrs
+pub fn block(addr: u64, attrs: u64) -> u64 {
+    addr | BLOCK_DESC | AF | SH_INNER | attrs
 }
 
 /// The level 1 table's entry for a level 2 table at `addr`.
 fn table(addr: u64) -> u64 {
-    addr | TABLE
+    addr | TABLE_DESC
 }
 
 /// SCTLR_EL1's RES1 bits on a CPU without FEAT_ExS, with EIS (22) and EOS (11) among them.
@@ -79,107 +108,302 @@ pub fn sctlr(mmfr1: u64) -> u64 {
     }
 }
 
-/// Writes the page tables of a world into `region` (the region's bytes, from `REGION_BASE`), for
-/// an image of `image_len` bytes and a layer of `layer_len` bytes (0 for none, ADR 0023). Gives
-/// the root of TTBR0. Refuses an image of more than 1 GiB; a layer of more is the platform's
-/// error, as its size is the platform's own.
-pub fn write_tables(region: &mut [u8], image_len: u64, layer_len: u64) -> Result<u64, Error> {
-    if image_len > IMAGE_MAX {
-        return Err(Error::ImageTooLarge { len: image_len });
-    }
-    if layer_len > LAYER_MAX {
-        return Err(Error::Host {
-            call: "the layer does not fit its address range",
-        });
-    }
-    let l1 = (TABLES - REGION_BASE) as usize;
-    let l2_region = l1 + 0x1000;
-    let l2_image = l1 + 0x2000;
-    let l2_layer = l1 + 0x3000;
-    region[l1..l1 + 0x4000].fill(0);
-    put(region, l1, 1, table(TABLES + 0x1000));
-    put(region, l1, 2, table(TABLES + 0x2000));
-    if layer_len > 0 {
-        put(region, l1, 3, table(TABLES + 0x3000));
-    }
-    // The layer: the sentry reads and writes it; the program has no access, and nothing runs it.
-    for i in 0..layer_len.div_ceil(2 << 20) as usize {
-        let addr = LAYER_BASE + (i as u64) * (2 << 20);
-        put(region, l2_layer, i, block(addr, PXN | UXN));
-    }
-
-    // The sentry's block: EL1 reads, writes and runs it; EL0 has no access to it.
-    put(region, l2_region, 0, block(SENTRY_BASE, UXN));
-    // The program's blocks: EL0 reads, writes and runs them; EL1 does not run them.
-    let program_blocks = (REGION_SIZE / (2 << 20)) as usize;
-    for i in 1..program_blocks {
-        let addr = REGION_BASE + (i as u64) * (2 << 20);
-        put(region, l2_region, i, block(addr, AP_EL0 | PXN));
-    }
-    // The image: read-only for both; the program may run it, as a library's code mapped from it
-    // runs in place (ADR 0027); the sentry never does.
-    for i in 0..image_len.div_ceil(2 << 20) as usize {
-        let addr = IMAGE_BASE + (i as u64) * (2 << 20);
-        put(region, l2_image, i, block(addr, AP_EL0 | AP_RO | PXN));
-    }
-    Ok(TABLES)
+/// Whether `addr` is in the program's memory: its segments and break, its mappings or its stack.
+pub fn in_program(addr: u64) -> bool {
+    (PROGRAM.0..PROGRAM.1).contains(&addr) || (WINDOW.0..STACK_END).contains(&addr)
 }
 
-/// Writes `value` as entry `index` of the table at byte offset `table_at`.
-fn put(region: &mut [u8], table_at: usize, index: usize, value: u64) {
-    let at = table_at + index * 8;
-    region[at..at + 8].copy_from_slice(&value.to_le_bytes());
+fn read(bytes: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
 }
 
-/// Translates a guest address to its offset in the region, if the region holds it.
-pub fn offset(addr: u64) -> Option<usize> {
-    if (REGION_BASE..REGION_BASE + REGION_SIZE).contains(&addr) {
-        Some((addr - REGION_BASE) as usize)
-    } else {
-        None
+fn write(bytes: &mut [u8], at: usize, value: u64) {
+    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+/// The offset in the sentry's block of `addr`, which must lie in it.
+fn in_block(addr: u64) -> usize {
+    (addr - REGION_BASE) as usize
+}
+
+/// A world's page tables, as the host writes them before the run: the sentry's block, the image,
+/// the layer, and the program's first blocks, each backed by the next block of the pool. The
+/// sentry takes the tables over at its start, and adds to them.
+pub struct Tables<'a> {
+    region: &'a mut [u8],
+    used: usize,
+    loaded: u64,
+    pool_blocks: u64,
+}
+
+impl<'a> Tables<'a> {
+    /// Writes the tables of a world into `region` (the sentry's block): the sentry's block for EL1,
+    /// an image of `image_len` bytes read-only, and a layer of `layer_len` bytes (0 for none, ADR
+    /// 0023) for EL1. The program's blocks are added by `back`, from a pool of `pool_blocks`.
+    /// Refuses an image of more than 1 GiB; a layer of more is the platform's error, as its size is
+    /// the platform's own.
+    pub fn write(
+        region: &'a mut [u8],
+        image_len: u64,
+        layer_len: u64,
+        pool_blocks: u64,
+    ) -> Result<Tables<'a>, Error> {
+        if image_len > IMAGE_MAX {
+            return Err(Error::ImageTooLarge { len: image_len });
+        }
+        if layer_len > LAYER_MAX {
+            return Err(Error::Host {
+                call: "the layer does not fit its address range",
+            });
+        }
+        // Only the level 1 table is zeroed here, and each level 2 table as it is made: zeroing the
+        // whole range would touch 448 KiB the clear released (ADR 0029).
+        let l1 = in_block(TABLES);
+        region[l1..l1 + 0x1000].fill(0);
+        let mut tables = Tables {
+            region,
+            used: 1,
+            loaded: 0,
+            pool_blocks,
+        };
+        // The sentry's block: EL1 reads, writes and runs it; EL0 has no access to it.
+        tables.put(SENTRY_BASE, block(SENTRY_BASE, UXN))?;
+        // The image: read-only for both; the program may run it, as a library's code mapped from
+        // it runs in place (ADR 0027); the sentry never does.
+        for i in 0..image_len.div_ceil(BLOCK) {
+            let addr = IMAGE_BASE + i * BLOCK;
+            tables.put(addr, block(addr, AP_EL0 | AP_RO | PXN))?;
+        }
+        // The layer: the sentry reads and writes it; the program has no access, and nothing runs it.
+        for i in 0..layer_len.div_ceil(BLOCK) {
+            let addr = LAYER_BASE + i * BLOCK;
+            tables.put(addr, block(addr, PXN | UXN))?;
+        }
+        Ok(tables)
     }
+
+    /// The level 2 entry's offset for `va`, with its table made if it has none.
+    fn entry(&mut self, va: u64) -> Result<usize, Error> {
+        let l1 = in_block(TABLES) + ((va >> 30) as usize) * 8;
+        let mut desc = read(self.region, l1).unwrap_or(0);
+        if desc & 0b11 != TABLE_DESC {
+            if self.used == MAX_TABLES {
+                return Err(Error::Host {
+                    call: "the page tables are full",
+                });
+            }
+            let at = TABLES + (self.used as u64) * 0x1000;
+            self.used += 1;
+            self.region[in_block(at)..in_block(at) + 0x1000].fill(0);
+            desc = table(at);
+            write(self.region, l1, desc);
+        }
+        Ok(in_block(desc & ADDRESS) + (((va >> 21) & 511) as usize) * 8)
+    }
+
+    fn put(&mut self, va: u64, desc: u64) -> Result<(), Error> {
+        let at = self.entry(va)?;
+        write(self.region, at, desc);
+        Ok(())
+    }
+
+    /// Backs the program's block at `va` with the next block of the pool, unless it is backed.
+    /// Gives the pool offset of the block. `va` must be in the program's memory.
+    pub fn back(&mut self, va: u64) -> Result<u64, Error> {
+        if !in_program(va) {
+            return Err(Error::SegmentOutside);
+        }
+        let at = self.entry(va)?;
+        let desc = read(self.region, at).unwrap_or(0);
+        if desc & 0b11 == BLOCK_DESC {
+            return Ok((desc & ADDRESS) - POOL_BASE);
+        }
+        if self.loaded == self.pool_blocks {
+            return Err(Error::Host {
+                call: "the pool is too small for the program",
+            });
+        }
+        let offset = self.loaded * BLOCK;
+        self.loaded += 1;
+        write(self.region, at, block(POOL_BASE + offset, AP_EL0 | PXN));
+        let dirty = in_block(DIRTY) + (offset / BLOCK / 64) as usize * 8;
+        let bits = read(self.region, dirty).unwrap_or(0) | 1 << (offset / BLOCK % 64);
+        write(self.region, dirty, bits);
+        Ok(offset)
+    }
+
+    /// The tables written so far, the level 1 table among them: the sentry adds after them.
+    pub fn used(&self) -> usize {
+        self.used
+    }
+
+    /// The pool blocks the host backed: the pool's first blocks, in use when the sentry starts.
+    pub fn loaded(&self) -> u64 {
+        self.loaded
+    }
+}
+
+/// The pool offset of the program's address `va`, if the tables in `region` (the sentry's block)
+/// map it to a block of a pool of `pool_len` bytes. A table outside the tables' range, an entry
+/// that is not the program's, or a block outside the pool gives `None`: the host trusts the
+/// tables only as far as they point into the pool.
+pub fn translate(region: &[u8], pool_len: u64, va: u64) -> Option<u64> {
+    if !in_program(va) {
+        return None;
+    }
+    let l1 = read(region, in_block(TABLES) + ((va >> 30) as usize) * 8)?;
+    let l2 = l1 & ADDRESS;
+    if l1 & 0b11 != TABLE_DESC || !(TABLES + 0x1000..TABLES_END).contains(&l2) {
+        return None;
+    }
+    let desc = read(region, in_block(l2) + (((va >> 21) & 511) as usize) * 8)?;
+    let ipa = desc & ADDRESS & !(BLOCK - 1);
+    let program = desc & 0b11 == BLOCK_DESC && desc & (AP_EL0 | AP_RO) == AP_EL0;
+    if !program || ipa < POOL_BASE || ipa - POOL_BASE >= pool_len {
+        return None;
+    }
+    Some(ipa - POOL_BASE + (va & (BLOCK - 1)))
+}
+
+/// The pool's pieces of `[va, va + len)`, in order, as offsets and lengths: one for each block the
+/// range covers. `None` when any byte is not the program's backed memory.
+pub fn pieces(region: &[u8], pool_len: u64, va: u64, len: u64) -> Option<Vec<(usize, usize)>> {
+    let end = va.checked_add(len)?;
+    let mut out = Vec::new();
+    let mut at = va;
+    while at < end {
+        let next = ((at / BLOCK) + 1) * BLOCK;
+        let n = next.min(end) - at;
+        let off = translate(region, pool_len, at)?;
+        out.push((off as usize, n as usize));
+        at += n;
+    }
+    Some(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn region() -> Vec<u8> {
+        vec![0u8; REGION_SIZE as usize]
+    }
+
+    fn entry(region: &[u8], va: u64) -> u64 {
+        let l1 = read(region, in_block(TABLES) + ((va >> 30) as usize) * 8).unwrap();
+        assert_eq!(l1 & 0b11, TABLE_DESC, "a level 2 table for {va:#x}");
+        read(
+            region,
+            in_block(l1 & ADDRESS) + (((va >> 21) & 511) as usize) * 8,
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn the_tables_map_the_sentry_program_and_image_with_the_right_access() {
-        let mut region = vec![0u8; REGION_SIZE as usize];
-        let root = write_tables(&mut region, 5 << 20, 0).expect("tables");
-        assert_eq!(root, TABLES);
-        let l2 = (TABLES + 0x1000 - REGION_BASE) as usize;
-        let entry = |base: usize, i: usize| {
-            u64::from_le_bytes(region[base + i * 8..base + i * 8 + 8].try_into().unwrap())
-        };
-        let sentry = entry(l2, 0);
-        assert_eq!(
-            sentry & UXN,
-            UXN,
-            "the sentry's block is not run by the program"
-        );
+    fn the_tables_map_the_sentry_and_image_with_the_right_access() {
+        let mut region = region();
+        Tables::write(&mut region, 5 << 20, 0, 16).expect("tables");
+        let sentry = entry(&region, SENTRY_BASE);
+        assert_eq!(sentry & UXN, UXN, "the program does not run the sentry");
         assert_eq!(
             sentry & AP_EL0,
             0,
             "the program cannot touch the sentry's block"
         );
-        let prog = entry(l2, 1);
-        assert_eq!(prog & AP_EL0, AP_EL0);
-        assert_eq!(prog & UXN, 0, "the program's block runs at EL0");
-        assert_eq!(prog & PXN, PXN, "the sentry does not run program code");
-        let img = (TABLES + 0x2000 - REGION_BASE) as usize;
-        let first = entry(img, 0);
+        let first = entry(&region, IMAGE_BASE);
         assert_eq!(first & AP_RO, AP_RO, "the image is read-only");
         assert_eq!(first & PXN, PXN, "the sentry never runs the image");
         assert_eq!(first & UXN, 0, "the program may run the image (ADR 0027)");
-        assert_eq!(first & 0x0000_ffff_ffe0_0000, IMAGE_BASE);
+        assert_eq!(first & ADDRESS, IMAGE_BASE);
         assert_eq!(
-            entry(img, 2) & 0x0000_ffff_ffe0_0000,
-            IMAGE_BASE + 2 * (2 << 20),
-            "the third block is the image's last block"
+            entry(&region, IMAGE_BASE + 2 * BLOCK) & ADDRESS,
+            IMAGE_BASE + 2 * BLOCK
         );
-        assert_eq!(entry(img, 3), 0, "a block past the image is not mapped");
+        assert_eq!(entry(&region, IMAGE_BASE + 3 * BLOCK), 0, "past the image");
+        assert_eq!(
+            entry(&region, PROGRAM.0),
+            0,
+            "the program's blocks wait to be touched"
+        );
+    }
+
+    /// ADR 0029: the program's blocks are backed by the pool, in order, and marked dirty.
+    #[test]
+    fn a_program_block_is_backed_by_the_next_pool_block_once() {
+        let mut region = region();
+        let mut t = Tables::write(&mut region, BLOCK, 0, 4).unwrap();
+        assert_eq!(t.back(PROGRAM.0 + 5), Ok(0));
+        assert_eq!(t.back(STACK_END - 1), Ok(BLOCK));
+        assert_eq!(
+            t.back(PROGRAM.0),
+            Ok(0),
+            "a backed block is not backed again"
+        );
+        assert_eq!(t.loaded(), 2);
+        assert_eq!(
+            t.used(),
+            4,
+            "level 1, the low gigabyte, the image, the stack's gigabyte"
+        );
+        assert_eq!(t.back(IMAGE_BASE), Err(Error::SegmentOutside));
+        let e = entry(&region, PROGRAM.0);
+        assert_eq!(e & ADDRESS, POOL_BASE);
+        assert_eq!(e & AP_EL0, AP_EL0, "the program reads and writes it");
+        assert_eq!(
+            e & (PXN | UXN),
+            PXN,
+            "the program runs it; the sentry does not"
+        );
+        assert_eq!(read(&region, in_block(DIRTY)), Some(0b11));
+    }
+
+    #[test]
+    fn a_pool_too_small_for_the_program_is_refused() {
+        let mut region = region();
+        let mut t = Tables::write(&mut region, BLOCK, 0, 1).unwrap();
+        t.back(PROGRAM.0).unwrap();
+        assert!(matches!(t.back(PROGRAM.0 + BLOCK), Err(Error::Host { .. })));
+    }
+
+    #[test]
+    fn translation_follows_the_tables_into_the_pool_and_refuses_anything_else() {
+        let mut region = region();
+        let mut t = Tables::write(&mut region, BLOCK, 0, 8).unwrap();
+        t.back(WINDOW.0).unwrap();
+        t.back(WINDOW.0 + BLOCK).unwrap();
+        let pool = 8 * BLOCK;
+        assert_eq!(translate(&region, pool, WINDOW.0 + 7), Some(7));
+        assert_eq!(
+            translate(&region, pool, WINDOW.0 + 2 * BLOCK),
+            None,
+            "not backed"
+        );
+        assert_eq!(
+            translate(&region, pool, IMAGE_BASE),
+            None,
+            "not the program's"
+        );
+        assert_eq!(translate(&region, pool, SENTRY_BASE), None);
+        assert_eq!(
+            translate(&region, BLOCK, WINDOW.0 + BLOCK),
+            None,
+            "past the pool"
+        );
+        assert_eq!(
+            pieces(&region, pool, WINDOW.0 + BLOCK - 3, 5),
+            Some(vec![(BLOCK as usize - 3, 3), (BLOCK as usize, 2)])
+        );
+        assert_eq!(pieces(&region, pool, WINDOW.0 + BLOCK, 2 * BLOCK), None);
+        assert_eq!(pieces(&region, pool, u64::MAX - 1, 5), None);
+    }
+
+    #[test]
+    fn a_forged_table_address_is_not_followed() {
+        let mut region = region();
+        Tables::write(&mut region, BLOCK, 0, 8).unwrap();
+        let l1 = in_block(TABLES) + ((WINDOW.0 >> 30) as usize) * 8;
+        write(&mut region, l1, table(CONTROL));
+        assert_eq!(translate(&region, 8 * BLOCK, WINDOW.0), None);
     }
 
     #[test]
@@ -197,40 +421,38 @@ mod tests {
     /// ADR 0023: the layer is mapped for the sentry only, and never run; no layer, no table.
     #[test]
     fn the_layer_is_the_sentrys_alone() {
-        let mut region = vec![0u8; REGION_SIZE as usize];
-        let l1 = (TABLES - REGION_BASE) as usize;
-        let entry = |region: &[u8], base: usize, i: usize| {
-            u64::from_le_bytes(region[base + i * 8..base + i * 8 + 8].try_into().unwrap())
-        };
-        write_tables(&mut region, 1 << 20, 0).unwrap();
-        assert_eq!(entry(&region, l1, 3), 0, "no layer, no table");
-        write_tables(&mut region, 1 << 20, 3 << 20).unwrap();
-        assert_ne!(entry(&region, l1, 3), 0);
-        let l2 = l1 + 0x3000;
+        let mut region = region();
+        let l1 = in_block(TABLES);
+        Tables::write(&mut region, 1 << 20, 0, 1).unwrap();
+        assert_eq!(read(&region, l1 + 3 * 8), Some(0), "no layer, no table");
+        Tables::write(&mut region, 1 << 20, 3 << 20, 1).unwrap();
         for i in 0..2 {
-            let e = entry(&region, l2, i);
+            let e = entry(&region, LAYER_BASE + i * BLOCK);
             assert_eq!(e & AP_EL0, 0, "the program cannot reach the layer");
             assert_eq!(e & AP_RO, 0, "the sentry writes it");
             assert_eq!(e & (PXN | UXN), PXN | UXN, "nothing runs it");
-            assert_eq!(
-                e & 0x0000_ffff_ffe0_0000,
-                LAYER_BASE + (i as u64) * (2 << 20)
-            );
+            assert_eq!(e & ADDRESS, LAYER_BASE + i * BLOCK);
         }
-        assert_eq!(
-            entry(&region, l2, 2),
-            0,
-            "a block past the layer is not mapped"
-        );
-        assert!(write_tables(&mut region, 1 << 20, LAYER_MAX + 1).is_err());
+        assert_eq!(entry(&region, LAYER_BASE + 2 * BLOCK), 0);
+        assert!(Tables::write(&mut region, 1 << 20, LAYER_MAX + 1, 1).is_err());
     }
 
     #[test]
     fn an_image_over_one_gib_is_refused() {
-        let mut region = vec![0u8; REGION_SIZE as usize];
-        assert_eq!(
-            write_tables(&mut region, IMAGE_MAX + 1, 0),
-            Err(Error::ImageTooLarge { len: IMAGE_MAX + 1 })
-        );
+        let mut region = region();
+        assert!(matches!(
+            Tables::write(&mut region, IMAGE_MAX + 1, 0, 1),
+            Err(Error::ImageTooLarge { len }) if len == IMAGE_MAX + 1
+        ));
+    }
+
+    #[test]
+    fn the_windows_do_not_overlap() {
+        const {
+            assert!(PROGRAM.1 <= IMAGE_BASE && LAYER_BASE + LAYER_MAX <= WINDOW.0);
+            assert!(WINDOW.1 < STACK_START && STACK_END <= 1 << 39);
+            assert!(POOL_BASE + POOL_MAX <= 1 << 36);
+            assert!(DIRTY + (POOL_MAX / BLOCK / 8) <= TABLES);
+        }
     }
 }
