@@ -135,6 +135,16 @@ pub enum Error {
         /// The file.
         path: PathBuf,
     },
+    /// The layer's file is already there: a run makes its layer and never replaces a file (ADR 0054).
+    LayerExists {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The program file could not be read.
+    ProgramUnreadable {
+        /// The file.
+        path: PathBuf,
+    },
     /// The program is not an aarch64 Linux executable that belljar loads: a static one, a
     /// position-independent one, or one with an interpreter (ADR 0027).
     NotAarch64Program {
@@ -192,6 +202,12 @@ impl fmt::Display for Error {
             }
             Error::LayerUnwritable { path } => {
                 write!(f, "cannot write the layer {}", path.display())
+            }
+            Error::LayerExists { path } => {
+                write!(f, "the layer {} already exists", path.display())
+            }
+            Error::ProgramUnreadable { path } => {
+                write!(f, "cannot read the program {}", path.display())
             }
             Error::NotAarch64Program { reason } => {
                 write!(

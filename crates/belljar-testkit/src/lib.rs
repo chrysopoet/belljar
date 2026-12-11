@@ -306,4 +306,17 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
         matches!(platform.run(&missing), Err(Error::ImageUnreadable { .. })),
         "an image that does not exist is refused, not run with nothing"
     );
+
+    // A run makes its layer and never replaces a file (ADR 0054).
+    let taken = std::env::temp_dir().join(format!("belljar-contract-layer-{}", std::process::id()));
+    std::fs::write(&taken, b"keep me").expect("a file to be taken");
+    let world = World::new(EXIT_STATUS.to_vec()).image(image).layer(&taken);
+    let refused = platform.run(&world);
+    let kept = std::fs::read(&taken).expect("the file is still there");
+    let _ = std::fs::remove_file(&taken);
+    assert!(
+        matches!(refused, Err(Error::LayerExists { .. })),
+        "a layer file that exists is refused"
+    );
+    assert_eq!(kept, b"keep me", "and left as it was");
 }

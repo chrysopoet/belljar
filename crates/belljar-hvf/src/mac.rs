@@ -920,6 +920,12 @@ impl<'i, 'a> LayerHost<'i, 'a> {
         path: &std::path::Path,
         image: &'i carboy::Image<'a>,
     ) -> Result<LayerHost<'i, 'a>, Error> {
+        // A run makes its layer: a file that is there is refused, not truncated (ADR 0054).
+        if std::fs::symlink_metadata(path).is_ok() {
+            return Err(Error::LayerExists {
+                path: path.to_path_buf(),
+            });
+        }
         let lay = carboy::layer::LayerLayout::new(LAYER_CAPACITY).ok_or(Error::Host {
             call: "the layer's layout",
         })?;

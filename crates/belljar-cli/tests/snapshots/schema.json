@@ -30,7 +30,7 @@
     "type": "object",
     "required": ["code", "message"],
     "properties": {
-      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "not_aarch64_program", "interpreter_not_found", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
+      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "layer_exists", "program_unreadable", "not_aarch64_program", "interpreter_not_found", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
       "message": {"type": "string"}
     }
   }

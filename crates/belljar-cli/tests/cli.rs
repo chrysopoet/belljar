@@ -1,9 +1,9 @@
 //! The command, as a person or a script runs it: its output, its errors and their codes, its exit
-//! codes, and its `--json` shape checked against `schema`. macOS on Apple silicon, because a run
-//! needs the hypervisor; the binary is run through the signing script, as cargo runs tests.
+//! codes, and its `--json` shape checked against `schema`. The tests that need no hypervisor (help,
+//! version, usage, the schema) run on every system; a run needs the hypervisor, so those tests are
+//! macOS on Apple silicon only, and the binary is signed first, as cargo runs tests.
 
-#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
-
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -15,8 +15,10 @@ fn belljar(args: &[&str]) -> Output {
 fn belljar_in(dir: Option<&std::path::Path>, args: &[&str]) -> Output {
     // Signed once for this test process: the tests run in parallel, and signing the binary again
     // while another test runs it makes that run fail.
+    #[cfg(target_os = "macos")]
     static SIGNED: std::sync::Once = std::sync::Once::new();
     let bin = env!("CARGO_BIN_EXE_belljar");
+    #[cfg(target_os = "macos")]
     SIGNED.call_once(|| {
         let entitlements = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -38,6 +40,7 @@ fn belljar_in(dir: Option<&std::path::Path>, args: &[&str]) -> Output {
 /// The golden path of the main README, as written: `run --image tree.img -- ./read_tree`, from
 /// the folder that holds both. Its output is the program's; its status is 0.
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn the_golden_path_of_the_readme_runs() {
     let dir = scratch("golden-path");
     let mut tree = carboy_testkit::FakeTree::new();
@@ -56,12 +59,14 @@ fn the_golden_path_of_the_readme_runs() {
     );
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("belljar-cli-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
     dir
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn image_with_readme() -> PathBuf {
     let mut tree = carboy_testkit::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
@@ -70,6 +75,7 @@ fn image_with_readme() -> PathBuf {
     path
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn program(bytes: &[u8], name: &str) -> PathBuf {
     // Its own folder: tests run in parallel, and one must not overwrite a program another runs.
     let path = scratch(&format!("program-{name}")).join(name);
@@ -128,6 +134,7 @@ fn a_run_without_an_image_is_a_usage_error_with_a_json_code() {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_missing_image_is_refused_with_its_code_and_exit_2() {
     let program = program(belljar_testkit::EXIT_STATUS, "exit.elf");
     let out = belljar(&[
@@ -143,6 +150,7 @@ fn a_missing_image_is_refused_with_its_code_and_exit_2() {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_program_runs_and_its_output_and_status_come_back() {
     let image = image_with_readme();
     let program = program(belljar_testkit::EXIT_STATUS, "exit.elf");
@@ -162,6 +170,7 @@ fn a_program_runs_and_its_output_and_status_come_back() {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn json_output_matches_the_schema_it_names() {
     let image = image_with_readme();
     let program = program(belljar_testkit::EXIT_STATUS, "exit.elf");
@@ -185,6 +194,7 @@ fn json_output_matches_the_schema_it_names() {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_call_belljar_does_not_answer_is_a_failed_run_with_exit_1() {
     let image = image_with_readme();
     let program = program(belljar_testkit::UNKNOWN_CALL, "unknown.elf");
@@ -203,6 +213,7 @@ fn a_call_belljar_does_not_answer_is_a_failed_run_with_exit_1() {
 }
 
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_program_that_is_not_an_executable_is_refused_with_exit_2() {
     let image = image_with_readme();
     let not_a_program = program(b"#!/bin/sh\n", "script.sh");
@@ -233,6 +244,7 @@ fn the_schema_is_the_reviewed_snapshot() {
 /// ADR 0023: with `--layer`, the program's writes go to a new layer file, and the JSON output
 /// counts the spills.
 #[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_run_with_a_layer_writes_the_layer_file() {
     let image = image_with_readme();
     let program = program(belljar_testkit::WRITE_TREE, "write_tree.elf");
@@ -287,4 +299,79 @@ fn every_command_takes_help_and_a_help_after_the_separator_is_the_programs() {
     let out = belljar(&["run", "--", "prog", "--help"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(!String::from_utf8_lossy(&out.stdout).contains("Usage:"));
+}
+
+/// `--version` and `-V` answer for every command too, before the program's `--`.
+#[test]
+fn every_command_takes_version() {
+    for args in [vec!["run", "--version"], vec!["schema", "-V"], vec!["-V"]] {
+        let out = belljar(&args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).starts_with("belljar "),
+            "{args:?}"
+        );
+    }
+}
+
+/// `schema` takes no argument: an extra one is a usage error, in JSON with `--json`.
+#[test]
+fn schema_refuses_an_argument() {
+    let out = belljar(&["schema", "--json", "extra"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["code"], "usage");
+}
+
+/// A program file that is not there is its own error, and the request's fault (exit 2).
+#[test]
+fn a_missing_program_is_refused_with_its_own_code() {
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        "x.img",
+        "--",
+        "/nonexistent/none",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["code"], "program_unreadable");
+}
+
+/// ADR 0054: a layer file that is there is refused, and left as it was.
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn a_layer_that_exists_is_refused_and_not_truncated() {
+    let image = image_with_readme();
+    let program = program(belljar_testkit::EXIT_STATUS, "exit.elf");
+    let layer = scratch("layer-exists").join("run.layer");
+    std::fs::write(&layer, b"keep me").unwrap();
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        image.to_str().unwrap(),
+        "--layer",
+        layer.to_str().unwrap(),
+        "--",
+        program.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["code"], "layer_exists");
+    assert_eq!(std::fs::read(&layer).unwrap(), b"keep me");
+}
+
+/// A closed standard output is exit 141, not a panic.
+#[test]
+#[cfg(unix)]
+fn a_closed_output_is_exit_141() {
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_belljar"))
+        .arg("schema")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let status = child.wait().unwrap();
+    // The write may land before the reader closes: both a clean exit and 141 are right, a panic is not.
+    assert!(matches!(status.code(), Some(0) | Some(141)), "{status:?}");
 }
