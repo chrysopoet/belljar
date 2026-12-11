@@ -2,12 +2,14 @@
 number: 0070
 title: "A world's program counters sampled for a profile"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: []
 needs: [0030, 0056, 0068, 0069]
 ---
 # ADR 0070: A world's program counters sampled for a profile
+
+Approved by the owner on 2026-12-12.
 
 ## Context
 
