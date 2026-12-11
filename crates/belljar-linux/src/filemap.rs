@@ -38,6 +38,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Slot::Node { folder: true, .. }
             | Slot::Folder { .. }
             | Slot::Device(_)
+            | Slot::Proc { .. }
             | Slot::Stream(_)
             | Slot::Pipe { .. }
             | Slot::Socket { .. }

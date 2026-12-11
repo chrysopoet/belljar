@@ -122,7 +122,7 @@ struct Thread {
 pub(crate) struct Threads {
     slots: [Option<Thread>; MAX_THREADS],
     current: usize,
-    next_tid: i64,
+    pub(crate) next_tid: i64,
     /// The slots of threads the host is starting, a bit each: not running yet, so a stop of their
     /// process cannot reach them (ADR 0048).
     starting: u64,
