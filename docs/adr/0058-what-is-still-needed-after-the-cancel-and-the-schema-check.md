@@ -30,7 +30,7 @@ Recommended, in this order.
 
 ### The whole product against the principles, when the loop closed
 
-Checked on main (0ed4cb9) on 2026-12-11. The code on main is the same as at ADR 0055's whole-product pass, so that pass stands. It was run again: fmt, clippy with warnings as errors, 367 tests, the two opt-in tests of the local 30-minute group, readmecheck, linkcheck and adrindex pass, and the cr8 grep finds nothing.
+Checked on main (0ed4cb9) on 2026-12-11. The code on main is the same as at ADR 0055's whole-product pass, so that pass stands. It was run again: fmt, clippy with warnings as errors, 367 tests, the two opt-in tests of the local 30-minute group, readmecheck, linkcheck and adrindex pass, and no file of the product names a program that uses it.
 
 | Principle | On main | Why, and what meets it |
 |---|---|---|
