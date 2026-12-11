@@ -270,8 +270,16 @@ fn answer(
     let (nr, fd, buf, len) = ring::request(&words);
     let call = ring::write_call(nr, fd, buf, len, (PROGRAM.0, STACK_END)).ok();
     // The tables say where the bytes are in the pool (ADR 0029); a buffer not backed is refused.
-    let pieces =
-        call.and_then(|c| layout::pieces(region.block(), region.pool_len as u64, c.buf, c.len));
+    let pieces = call.and_then(|c| {
+        // The sentry puts on the ring only the writes of the first address space (ADR 0034).
+        layout::pieces(
+            region.block(),
+            region.pool_len as u64,
+            layout::TABLES,
+            c.buf,
+            c.len,
+        )
+    });
     let result = match (call, pieces) {
         (Some(call), Some(pieces)) => {
             let mut sink = out.lock().expect("the output lock");

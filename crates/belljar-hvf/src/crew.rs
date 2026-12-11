@@ -2,7 +2,7 @@
 //! sleeps, and the world's end, which stops them all. It knows nothing of a hypervisor, so it is
 //! tested on every system.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,9 @@ pub struct Crew<E> {
     cond: Condvar,
     /// Set with `end`, so a vCPU's loop asks without the lock.
     ended: AtomicBool,
+    /// The slots whose threads are stopped, a bit each: their process ended (ADR 0034). Changed
+    /// under the lock, and read without it by a vCPU's loop.
+    stopped: AtomicU64,
 }
 
 impl<E> Default for Crew<E> {
@@ -56,8 +59,14 @@ impl<E> Default for Crew<E> {
             }),
             cond: Condvar::new(),
             ended: AtomicBool::new(false),
+            stopped: AtomicU64::new(0),
         }
     }
+}
+
+/// The bit of `slot` in a set of slots.
+fn bit(slot: u32) -> u64 {
+    1u64.checked_shl(slot).unwrap_or(0)
 }
 
 impl<E> Crew<E> {
@@ -67,15 +76,62 @@ impl<E> Crew<E> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Records that `vcpu` runs the thread in `slot`. Gives false, and records nothing, when the
-    /// world is already ending: the thread must not start.
+    /// Records that `vcpu` runs the thread in `slot`, once the vCPU that ran the slot before has
+    /// left: an ended thread lets go of its slot just before it leaves, and the two must not share
+    /// the slot's sentry stack. Gives false, and records nothing, when the world is already
+    /// ending: the thread must not start.
     pub fn join(&self, slot: u32, vcpu: u64) -> bool {
         let mut s = self.lock();
+        while s.end.is_none() && s.running.iter().any(|&(t, _)| t == slot) {
+            s = self.cond.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
         if s.end.is_some() {
             return false;
         }
+        self.stopped.fetch_and(!bit(slot), Ordering::AcqRel);
         s.running.push((slot, vcpu));
         true
+    }
+
+    /// Stops the threads in `slots`, a bit each, whose process ended (ADR 0034): their waits and
+    /// sleeps return, and `stopped` tells their loops to leave. Calls `stop` with the vCPUs that
+    /// still run every `every`, until none does or the world ends, as a vCPU leaves only where it
+    /// is safe to (see `stopped`).
+    pub fn stop_slots(&self, slots: u64, every: Duration, stop: impl Fn(&[u64])) {
+        let mut s = self.lock();
+        self.stopped.fetch_or(slots, Ordering::AcqRel);
+        self.cond.notify_all();
+        // The vCPUs that run those slots now: a slot taken again later is another thread's.
+        let stopped: Vec<(u32, u64)> = s
+            .running
+            .iter()
+            .filter(|&&(t, _)| slots & bit(t) != 0)
+            .copied()
+            .collect();
+        loop {
+            let still: Vec<u64> = stopped
+                .iter()
+                .filter(|run| s.running.contains(run))
+                .map(|&(_, v)| v)
+                .collect();
+            if still.is_empty() || s.end.is_some() {
+                return;
+            }
+            drop(s);
+            stop(&still);
+            s = self.lock();
+            s = self
+                .cond
+                .wait_timeout(s, every)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    /// Whether the thread in `slot` was stopped: its loop leaves when its vCPU is in the program
+    /// or waits on the host, never while it runs the sentry, which may hold the sentry's lock.
+    pub fn stopped(&self, slot: u32) -> bool {
+        self.stopped.load(Ordering::Acquire) & bit(slot) != 0
     }
 
     /// Records that the thread in `slot` no longer runs.
@@ -140,6 +196,7 @@ impl<E> Crew<E> {
     /// after the word changed is never missed.
     pub fn wait(
         &self,
+        slot: u32,
         addr: u64,
         value: u32,
         bitset: u32,
@@ -149,7 +206,7 @@ impl<E> Crew<E> {
         // A timeout past what the clock can count is no limit.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let mut s = self.lock();
-        if s.end.is_some() {
+        if s.end.is_some() || self.stopped(slot) {
             return WaitEnd::Ended;
         }
         match read() {
@@ -170,7 +227,7 @@ impl<E> Crew<E> {
             if at.is_none_or(|i| s.waiters[i].woken) {
                 break WaitEnd::Woken;
             }
-            if s.end.is_some() {
+            if s.end.is_some() || self.stopped(slot) {
                 break WaitEnd::Ended;
             }
             s = match deadline {
@@ -212,13 +269,14 @@ impl<E> Crew<E> {
         woken
     }
 
-    /// Sleeps for `d`, or until the world's end. Gives false when the world is ending. A time past
-    /// what the clock can count lasts until the end.
-    pub fn sleep(&self, d: Duration) -> bool {
+    /// Sleeps for `d`, or until the world's end or the thread in `slot` is stopped. Gives false
+    /// when the world is ending or the thread stopped. A time past what the clock can count lasts
+    /// until the end.
+    pub fn sleep(&self, slot: u32, d: Duration) -> bool {
         let deadline = Instant::now().checked_add(d);
         let mut s = self.lock();
         loop {
-            if s.end.is_some() {
+            if s.end.is_some() || self.stopped(slot) {
                 return false;
             }
             s = match deadline {
@@ -250,7 +308,9 @@ mod tests {
         let word = Arc::new(AtomicU32::new(0));
         let (c, w) = (crew.clone(), word.clone());
         let waiter = std::thread::spawn(move || {
-            c.wait(0x100, 0, u32::MAX, None, || Some(w.load(Ordering::SeqCst)))
+            c.wait(1, 0x100, 0, u32::MAX, None, || {
+                Some(w.load(Ordering::SeqCst))
+            })
         });
         // The wake comes once the waiter is queued: retried until it reaches one.
         word.store(1, Ordering::SeqCst);
@@ -275,17 +335,22 @@ mod tests {
     fn a_changed_word_an_unmapped_word_and_a_timeout_do_not_sleep_forever() {
         let crew = Crew::<()>::default();
         assert_eq!(
-            crew.wait(8, 1, u32::MAX, None, || Some(2)),
+            crew.wait(1, 8, 1, u32::MAX, None, || Some(2)),
             WaitEnd::Changed
         );
-        assert_eq!(crew.wait(8, 1, u32::MAX, None, || None), WaitEnd::Unmapped);
+        assert_eq!(
+            crew.wait(1, 8, 1, u32::MAX, None, || None),
+            WaitEnd::Unmapped
+        );
         let t = Instant::now();
         assert_eq!(
-            crew.wait(8, 1, u32::MAX, Some(Duration::from_millis(20)), || Some(1)),
+            crew.wait(1, 8, 1, u32::MAX, Some(Duration::from_millis(20)), || Some(
+                1
+            )),
             WaitEnd::TimedOut
         );
         assert!(t.elapsed() >= Duration::from_millis(20));
-        assert!(crew.sleep(Duration::from_millis(1)));
+        assert!(crew.sleep(1, Duration::from_millis(1)));
     }
 
     #[test]
@@ -294,7 +359,7 @@ mod tests {
         let spawn = |bitset: u32| {
             let c = crew.clone();
             std::thread::spawn(move || {
-                c.wait(4, 0, bitset, Some(Duration::from_secs(5)), || Some(0))
+                c.wait(1, 4, 0, bitset, Some(Duration::from_secs(5)), || Some(0))
             })
         };
         let (a, b, c) = (spawn(0b01), spawn(0b10), spawn(0b01));
@@ -315,8 +380,8 @@ mod tests {
         let crew = Arc::new(Crew::<&'static str>::default());
         assert!(crew.join(0, 10) && crew.join(1, 11));
         let (c1, c2) = (crew.clone(), crew.clone());
-        let waiter = std::thread::spawn(move || c1.wait(4, 0, u32::MAX, None, || Some(0)));
-        let sleeper = std::thread::spawn(move || c2.sleep(Duration::from_secs(60)));
+        let waiter = std::thread::spawn(move || c1.wait(1, 4, 0, u32::MAX, None, || Some(0)));
+        let sleeper = std::thread::spawn(move || c2.sleep(1, Duration::from_secs(60)));
         while crew.lock().waiters.is_empty() {
             std::thread::yield_now();
         }
@@ -327,7 +392,7 @@ mod tests {
         assert_eq!(waiter.join().unwrap(), WaitEnd::Ended);
         assert!(!sleeper.join().unwrap());
         assert!(
-            !crew.sleep(Duration::MAX),
+            !crew.sleep(1, Duration::MAX),
             "a sleep without end returns at the end"
         );
         assert!(!crew.join(2, 12), "no thread starts once the world ends");
@@ -347,5 +412,45 @@ mod tests {
         });
         leaver.join().unwrap();
         assert_eq!(end, Ok(3));
+    }
+
+    /// ADR 0034: stopping a process's threads ends their waits and sleeps, and waits until their
+    /// vCPUs have left; a new thread takes a slot only once the old one has left it.
+    #[test]
+    fn stopped_slots_end_their_waits_and_a_slot_is_taken_again_after_it_is_left() {
+        let crew: Arc<Crew<()>> = Arc::new(Crew::default());
+        assert!(crew.join(2, 20) && crew.join(3, 30) && crew.join(4, 40));
+        let (c1, c2) = (crew.clone(), crew.clone());
+        let waiter = std::thread::spawn(move || c1.wait(2, 4, 0, u32::MAX, None, || Some(0)));
+        let sleeper = std::thread::spawn(move || c2.sleep(3, Duration::from_secs(60)));
+        std::thread::sleep(Duration::from_millis(20));
+        let stopper = {
+            let c = crew.clone();
+            std::thread::spawn(move || {
+                let asked = std::sync::Mutex::new(Vec::new());
+                c.stop_slots(0b1100, Duration::from_millis(5), |v| {
+                    asked.lock().unwrap().extend_from_slice(v)
+                });
+                asked.into_inner().unwrap()
+            })
+        };
+        assert_eq!(waiter.join().unwrap(), WaitEnd::Ended);
+        assert!(!sleeper.join().unwrap());
+        assert!(crew.stopped(2) && crew.stopped(3) && !crew.stopped(4));
+        // A new thread for slot 2 waits until the stopped one leaves.
+        let starter = {
+            let c = crew.clone();
+            std::thread::spawn(move || c.join(2, 21))
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!starter.is_finished(), "slot 2 is still run");
+        crew.leave(2);
+        crew.leave(3);
+        let asked = stopper.join().unwrap();
+        assert!(!asked.is_empty() && asked.iter().all(|v| *v == 20 || *v == 30));
+        assert!(starter.join().unwrap());
+        assert!(!crew.stopped(2), "the new thread is not stopped");
+        // The other process's thread was not touched.
+        assert!(crew.sleep(4, Duration::from_millis(1)));
     }
 }

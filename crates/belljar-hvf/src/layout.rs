@@ -26,11 +26,11 @@ pub const RESULT: u64 = 0x4010_0100;
 /// The dirty set: one bit for each pool block the world used, set by the host for the blocks it
 /// loads and by the sentry for each it hands out (ADR 0029). The host zeroes those after a world.
 pub const DIRTY: u64 = 0x4010_1000;
-/// The pipes' change counters, a 32-bit word each, which the sentry alone writes and the host
-/// reads for a pipe's wait (ADR 0033).
-pub const PIPE_WORDS: u64 = 0x4010_6000;
-/// The end of the pipes' counters.
-pub const PIPE_WORDS_END: u64 = PIPE_WORDS + 4 * belljar_linux::PIPES as u64;
+/// The wait words, a 32-bit word each, which the sentry alone writes and the host reads for a
+/// wait: each pipe's change counter (ADR 0033), then each process's (ADR 0034).
+pub const WAIT_WORDS: u64 = 0x4010_6000;
+/// The end of the wait words.
+pub const WAIT_WORDS_END: u64 = WAIT_WORDS + 4 * belljar_linux::WAIT_WORDS as u64;
 /// The page tables: the level 1 table first, then level 2 tables, each 4 KiB, to `TABLES_END`.
 pub const TABLES: u64 = 0x4018_0000;
 /// The end of the tables, where the sentry's stack begins.
@@ -66,6 +66,11 @@ pub const IMAGE_MAX: u64 = 1 << 30;
 pub const LAYER_BASE: u64 = 0xC000_0000;
 /// The most a layer and its paths take: one level 1 entry of 2 MiB blocks.
 pub const LAYER_MAX: u64 = 1 << 30;
+/// Where the pool is mapped for EL1 in every address space, with level 1 blocks of 1 GiB, so the
+/// sentry reaches any pool block from any space (ADR 0034).
+pub const PHYSMAP: u64 = 0x78_0000_0000;
+/// The ASID's bits in `TTBR0_EL1`: an address space's name (ADR 0034).
+pub const ASID_MASK: u64 = 0xffff << 48;
 /// Hypervisor.framework maps in units of the host's page, 16 KiB on Apple silicon.
 pub const HOST_PAGE: u64 = 16 << 10;
 /// A block: the unit of the program's page tables and of the pool.
@@ -74,6 +79,8 @@ pub const BLOCK: u64 = 2 << 20;
 const BLOCK_DESC: u64 = 0b01;
 const TABLE_DESC: u64 = 0b11;
 const AF: u64 = 1 << 10;
+/// Not global: a program's entry is of its address space's ASID alone (ADR 0034).
+pub const NG: u64 = 1 << 11;
 /// Inner shareable.
 const SH_INNER: u64 = 0b11 << 8;
 /// Access from EL0: the program's blocks and the image.
@@ -190,6 +197,11 @@ impl<'a> Tables<'a> {
             let addr = LAYER_BASE + i * BLOCK;
             tables.put(addr, block(addr, PXN | UXN))?;
         }
+        // The physmap: each GiB of the pool, for EL1 alone, which nothing runs (ADR 0034).
+        for i in 0..(pool_blocks * BLOCK).div_ceil(1 << 30).min(POOL_MAX >> 30) {
+            let at = l1 + (((PHYSMAP >> 30) + i) as usize) * 8;
+            write(tables.region, at, block(POOL_BASE + (i << 30), PXN | UXN));
+        }
         Ok(tables)
     }
 
@@ -236,7 +248,11 @@ impl<'a> Tables<'a> {
         }
         let offset = self.loaded * BLOCK;
         self.loaded += 1;
-        write(self.region, at, block(POOL_BASE + offset, AP_EL0 | PXN));
+        write(
+            self.region,
+            at,
+            block(POOL_BASE + offset, AP_EL0 | PXN | NG),
+        );
         let dirty = in_block(DIRTY) + (offset / BLOCK / 64) as usize * 8;
         let bits = read(self.region, dirty).unwrap_or(0) | 1 << (offset / BLOCK % 64);
         write(self.region, dirty, bits);
@@ -255,14 +271,16 @@ impl<'a> Tables<'a> {
 }
 
 /// The pool offset of the program's address `va`, if the tables in `region` (the sentry's block)
-/// map it to a block of a pool of `pool_len` bytes. A table outside the tables' range, an entry
-/// that is not the program's, or a block outside the pool gives `None`: the host trusts the
-/// tables only as far as they point into the pool.
-pub fn translate(region: &[u8], pool_len: u64, va: u64) -> Option<u64> {
-    if !in_program(va) {
+/// map it to a block of a pool of `pool_len` bytes, from the level 1 table at `l1`: the address
+/// space of the vCPU that asked, its `TTBR0_EL1` (ADR 0034). A table outside the tables' range,
+/// an entry that is not the program's, or a block outside the pool gives `None`: the host trusts
+/// the tables only as far as they point into the pool.
+pub fn translate(region: &[u8], pool_len: u64, l1: u64, va: u64) -> Option<u64> {
+    let l1 = l1 & !ASID_MASK;
+    if !in_program(va) || !(TABLES..TABLES_END).contains(&l1) || l1 % 0x1000 != 0 {
         return None;
     }
-    let l1 = read(region, in_block(TABLES) + ((va >> 30) as usize) * 8)?;
+    let l1 = read(region, in_block(l1) + ((va >> 30) as usize) * 8)?;
     let l2 = l1 & ADDRESS;
     if l1 & 0b11 != TABLE_DESC || !(TABLES + 0x1000..TABLES_END).contains(&l2) {
         return None;
@@ -278,14 +296,20 @@ pub fn translate(region: &[u8], pool_len: u64, va: u64) -> Option<u64> {
 
 /// The pool's pieces of `[va, va + len)`, in order, as offsets and lengths: one for each block the
 /// range covers. `None` when any byte is not the program's backed memory.
-pub fn pieces(region: &[u8], pool_len: u64, va: u64, len: u64) -> Option<Vec<(usize, usize)>> {
+pub fn pieces(
+    region: &[u8],
+    pool_len: u64,
+    l1: u64,
+    va: u64,
+    len: u64,
+) -> Option<Vec<(usize, usize)>> {
     let end = va.checked_add(len)?;
     let mut out = Vec::new();
     let mut at = va;
     while at < end {
         let next = ((at / BLOCK) + 1) * BLOCK;
         let n = next.min(end) - at;
-        let off = translate(region, pool_len, at)?;
+        let off = translate(region, pool_len, l1, at)?;
         out.push((off as usize, n as usize));
         at += n;
     }
@@ -311,11 +335,67 @@ mod tests {
     }
 
     #[test]
-    fn the_pipes_counters_lie_in_free_words_of_the_sentrys_block() {
+    fn the_wait_words_lie_in_free_words_of_the_sentrys_block() {
         // After the clone frames (64 slots of 256 bytes from 0x4010_2000), before the tables,
-        // and outside the program's memory, so no futex of the program reaches them (ADR 0033).
-        const { assert!(PIPE_WORDS >= 0x4010_2000 + 64 * 256 && PIPE_WORDS_END <= TABLES) };
-        assert!(!in_program(PIPE_WORDS) && !in_program(PIPE_WORDS_END - 4));
+        // and outside the program's memory, so no futex of the program reaches them (ADR 0033,
+        // ADR 0034).
+        const { assert!(WAIT_WORDS >= 0x4010_2000 + 64 * 256 && WAIT_WORDS_END <= TABLES) };
+        assert!(!in_program(WAIT_WORDS) && !in_program(WAIT_WORDS_END - 4));
+    }
+
+    /// ADR 0034: the pool is mapped for EL1 at the physmap, a level 1 block for each GiB.
+    #[test]
+    fn the_physmap_maps_each_gib_of_the_pool_for_the_sentry_alone() {
+        let mut region = region();
+        // 600 blocks: 1.17 GiB, so two level 1 blocks.
+        Tables::write(&mut region, BLOCK, 0, 600).unwrap();
+        let l1 = |i: u64| {
+            read(
+                &region,
+                in_block(TABLES) + ((PHYSMAP >> 30) + i) as usize * 8,
+            )
+        };
+        for i in 0..2 {
+            let e = l1(i).unwrap();
+            assert_eq!(e & 0b11, BLOCK_DESC);
+            assert_eq!(e & ADDRESS, POOL_BASE + (i << 30));
+            assert_eq!(e & (AP_EL0 | PXN | UXN), PXN | UXN, "EL1 only, never run");
+            assert_eq!(e & NG, 0, "the same in every space");
+        }
+        assert_eq!(l1(2), Some(0), "past the pool");
+        assert!(!in_program(PHYSMAP));
+        const { assert!(PHYSMAP > STACK_END && PHYSMAP + POOL_MAX <= 1 << 39) };
+    }
+
+    /// ADR 0034: translation follows the level 1 table it is given, which must be a table.
+    #[test]
+    fn translation_follows_the_space_of_the_vcpu_that_asked() {
+        let mut region = region();
+        let mut t = Tables::write(&mut region, BLOCK, 0, 8).unwrap();
+        t.back(WINDOW.0).unwrap();
+        // A second space: its own level 1 and level 2 tables, mapping the window's first block
+        // to the pool's third.
+        let (l1, l2) = (TABLES + 10 * 0x1000, TABLES + 11 * 0x1000);
+        write(
+            &mut region,
+            in_block(l1) + (WINDOW.0 >> 30) as usize * 8,
+            table(l2),
+        );
+        write(
+            &mut region,
+            in_block(l2),
+            block(POOL_BASE + 2 * BLOCK, AP_EL0 | PXN | NG),
+        );
+        let pool = 8 * BLOCK;
+        assert_eq!(translate(&region, pool, TABLES, WINDOW.0 + 1), Some(1));
+        let asid = 3u64 << 48;
+        assert_eq!(
+            translate(&region, pool, l1 | asid, WINDOW.0 + 1),
+            Some(2 * BLOCK + 1)
+        );
+        assert_eq!(translate(&region, pool, CONTROL, WINDOW.0), None);
+        assert_eq!(translate(&region, pool, l1 + 8, WINDOW.0), None);
+        assert_eq!(translate(&region, pool, TABLES_END, WINDOW.0), None);
     }
 
     #[test]
@@ -391,29 +471,32 @@ mod tests {
         t.back(WINDOW.0).unwrap();
         t.back(WINDOW.0 + BLOCK).unwrap();
         let pool = 8 * BLOCK;
-        assert_eq!(translate(&region, pool, WINDOW.0 + 7), Some(7));
+        assert_eq!(translate(&region, pool, TABLES, WINDOW.0 + 7), Some(7));
         assert_eq!(
-            translate(&region, pool, WINDOW.0 + 2 * BLOCK),
+            translate(&region, pool, TABLES, WINDOW.0 + 2 * BLOCK),
             None,
             "not backed"
         );
         assert_eq!(
-            translate(&region, pool, IMAGE_BASE),
+            translate(&region, pool, TABLES, IMAGE_BASE),
             None,
             "not the program's"
         );
-        assert_eq!(translate(&region, pool, SENTRY_BASE), None);
+        assert_eq!(translate(&region, pool, TABLES, SENTRY_BASE), None);
         assert_eq!(
-            translate(&region, BLOCK, WINDOW.0 + BLOCK),
+            translate(&region, BLOCK, TABLES, WINDOW.0 + BLOCK),
             None,
             "past the pool"
         );
         assert_eq!(
-            pieces(&region, pool, WINDOW.0 + BLOCK - 3, 5),
+            pieces(&region, pool, TABLES, WINDOW.0 + BLOCK - 3, 5),
             Some(vec![(BLOCK as usize - 3, 3), (BLOCK as usize, 2)])
         );
-        assert_eq!(pieces(&region, pool, WINDOW.0 + BLOCK, 2 * BLOCK), None);
-        assert_eq!(pieces(&region, pool, u64::MAX - 1, 5), None);
+        assert_eq!(
+            pieces(&region, pool, TABLES, WINDOW.0 + BLOCK, 2 * BLOCK),
+            None
+        );
+        assert_eq!(pieces(&region, pool, TABLES, u64::MAX - 1, 5), None);
     }
 
     #[test]
@@ -422,7 +505,7 @@ mod tests {
         Tables::write(&mut region, BLOCK, 0, 8).unwrap();
         let l1 = in_block(TABLES) + ((WINDOW.0 >> 30) as usize) * 8;
         write(&mut region, l1, table(CONTROL));
-        assert_eq!(translate(&region, 8 * BLOCK, WINDOW.0), None);
+        assert_eq!(translate(&region, 8 * BLOCK, TABLES, WINDOW.0), None);
     }
 
     #[test]

@@ -140,7 +140,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             seq,
             ..Pipe::default()
         };
-        pipe.word = self.mem.set_pipe_word(p, seq);
+        pipe.word = self.mem.set_wait_word(p, seq);
         if let Some(bytes) = self.mem.bytes_mut(out, 8) {
             bytes[..4].copy_from_slice(&ends[0].to_le_bytes());
             bytes[4..].copy_from_slice(&ends[1].to_le_bytes());
@@ -306,7 +306,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if core::mem::take(&mut pipe.waiting) {
             self.pipes.wakes |= 1 << p;
         }
-        self.mem.set_pipe_word(p, seq);
+        self.mem.set_wait_word(p, seq);
     }
 
     /// The last descriptor of an end of pipe `p` closed.
@@ -337,9 +337,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The next futex wake the caller carries out after a call, for a pipe that changed while a
     /// thread waited on it (ADR 0033); one each, until `None`.
+    #[inline]
     pub fn wake_due(&mut self) -> Option<Wake> {
-        if self.pipes.wakes == 0 {
+        if self.pipes.wakes == 0 && !self.procs.waking() {
             return None;
+        }
+        if self.pipes.wakes == 0 {
+            // Then a process whose children changed (ADR 0034).
+            return self.process_wake_due().map(|addr| Wake {
+                addr,
+                count: i32::MAX as u32,
+                bitset: u32::MAX,
+            });
         }
         let p = self.pipes.wakes.trailing_zeros() as usize;
         self.pipes.wakes &= !(1 << p);

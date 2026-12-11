@@ -95,6 +95,11 @@ pub const ARGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/args.elf"));
 /// `bench M` (listed in `programs/pipes.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PIPES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pipes.elf"));
+/// Processes (ADR 0034): `vfork` and `execve` of itself by its `argv[0]`, then `wait4`; its first
+/// argument is the case, `status N`, `shared`, `concurrent N`, `threads`, `futex` or `bench M`
+/// (listed in `programs/spawn.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const SPAWN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spawn.elf"));
 
 /// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
 /// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
@@ -130,6 +135,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("exec", EXEC),
     ("args", ARGS),
     ("pipes", PIPES),
+    ("spawn", SPAWN),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),

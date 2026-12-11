@@ -80,10 +80,15 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::GETXATTR,
             nr::LLISTXATTR,
             nr::PRCTL,
+            // Processes (ADR 0034): a vfork, a wait, an exit of a child, from random threads.
+            nr::CLONE,
+            nr::WAIT4,
+            nr::GETPPID,
             999,
         ];
         for _ in 0..2_000 {
             let call = calls[cases.below(calls.len() as u64) as usize];
+            s.on_thread(cases.below(4) as u32);
             let mut args = [0u64; 6];
             for a in args.iter_mut() {
                 *a = match cases.below(4) {
@@ -92,6 +97,10 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                     2 => (-100i64) as u64,
                     _ => cases.number(),
                 };
+            }
+            if call == nr::CLONE && cases.below(2) == 0 {
+                args[0] = 0x4111;
+                args[1] &= !15;
             }
             match s.syscall(call, args) {
                 Step::Return(v) => {
@@ -113,7 +122,8 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                 | Step::Wait(_)
                 | Step::Wake(_)
                 | Step::Sleep(_)
-                | Step::ExitThread(_) => {}
+                | Step::ExitThread(_)
+                | Step::ExitProcess(_) => {}
                 // A random path that names a program replaces the one running (ADR 0032).
                 Step::Exec(_) => {}
                 Step::ExecFailed => panic!("seed {seed}: an execve failed past its checks"),

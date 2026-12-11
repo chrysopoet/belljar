@@ -163,19 +163,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if at_flags != 0 {
             return Step::Return(-errno::EINVAL);
         }
-        if self.threads() > 1 {
+        if self.process_threads() > 1 {
             return Step::Return(-errno::EAGAIN);
         }
-        let Some(stage) = self.heap.gap() else {
+        let Some(gap) = self.heap.gap() else {
             return Step::Return(-errno::ENOMEM);
         };
-        if self.mem.bytes_mut(stage, STAGE).is_none() {
+        let Some(stage) = self.mem.back_stage(gap) else {
             return Step::Return(-errno::ENOMEM);
-        }
+        };
         let step = self.exec_staged(stage, dirfd, path, argv, envp);
         if !matches!(step, Step::Exec(_)) {
             // A refusal leaves the old program as it was, with the staging block given back.
-            self.mem.release(stage, STAGE as u64);
+            self.mem.release_stage(stage);
         }
         step
     }
@@ -310,6 +310,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             )
             .map_err(|_| errno::E2BIG)?;
             let image_len = (top - stack.sp) as usize;
+            // A process that shares its parent's space gets its own, the last check (ADR 0034).
+            let space = self.exec_space()?;
             Ok((
                 main,
                 main_elf,
@@ -319,18 +321,28 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 stack,
                 need - image_len,
                 image_len,
+                space,
             ))
         })();
-        let (main, main_elf, interp, placed, heap, stack, image_at, image_len) = match checked {
-            Ok(c) => c,
-            Err(e) => return Step::Return(-e),
-        };
+        let (main, main_elf, interp, placed, heap, stack, image_at, image_len, space) =
+            match checked {
+                Ok(c) => c,
+                Err(e) => return Step::Return(-e),
+            };
 
-        // The point of no return: the old program goes.
-        self.heap.release_all(&mut self.mem);
-        self.heap = heap;
+        // The point of no return: the old program goes, or, in a space another process runs, the
+        // process moves to a new one and leaves the old as it was.
+        match space {
+            Some(new) => self.move_to_space(new, heap),
+            None => {
+                self.heap.release_all(&mut self.mem);
+                self.heap = heap;
+            }
+        }
         self.close_on_exec();
         self.threads.exec();
+        // A parent waiting since `vfork` goes on (ADR 0034).
+        self.release_vfork(self.procs.cur);
         let loaded = (|| {
             for seg in main_elf.segments() {
                 self.load_segment(main, main_path.as_bytes(), seg, placed.bias)?;
@@ -342,7 +354,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             self.copy_stack(stage + (IMAGE + image_at) as u64, stack.sp, image_len)
         })();
-        self.mem.release(stage, STAGE as u64);
+        self.mem.release_stage(stage);
         match loaded {
             Some(()) => Step::Exec(ExecStart {
                 entry: placed.entry,

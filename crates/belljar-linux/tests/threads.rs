@@ -98,7 +98,8 @@ fn a_thread_clone_asks_the_host_to_start_it_and_writes_its_id() {
             slot: 1,
             tid: 2,
             stack: BASE + 0x8000,
-            tls: Some(0x77)
+            tls: Some(0x77),
+            vfork: false,
         })
     );
     assert_eq!(word(&s, ptid), 2, "CLONE_PARENT_SETTID");

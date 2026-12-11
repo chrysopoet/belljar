@@ -1,0 +1,437 @@
+//! The processes of a world (ADR 0034): `vfork`, `wait4`, a process's `exit_group`, and the
+//! address spaces they run in. Each process has its own descriptor table; each address space its
+//! own record of the program's memory (a [`Heap`]). A process shares its parent's space after
+//! `vfork` and gets one of its own at `execve`.
+
+use crate::thread::NewThread;
+use crate::{FDS, Heap, Memory, PIPES, Sentry, Step, Wait, errno, nr};
+
+/// The most processes a world has at once.
+pub const MAX_PROCS: usize = 16;
+/// The words a wait may be on: one for each pipe, then one for each process (ADR 0033, 0034).
+pub const WAIT_WORDS: usize = PIPES + MAX_PROCS;
+
+const CLONE_VM: u64 = 0x100;
+const CLONE_VFORK: u64 = 0x4000;
+const SIGCHLD: u64 = 17;
+const WNOHANG: u64 = 1;
+/// The options `wait4` accepts: `WNOHANG`, `WUNTRACED`, `WCONTINUED`, `__WNOTHREAD`, `__WALL`
+/// and `__WCLONE`. No child stops or continues, as no signal reaches a world.
+const WAIT_OPTIONS: u64 = 1 | 2 | 8 | 0x2000_0000 | 0x4000_0000 | 0x8000_0000;
+/// No child to wait for.
+const ECHILD: i64 = 10;
+/// `struct rusage` on aarch64.
+const RUSAGE_SIZE: usize = 144;
+
+/// A process's state.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum State {
+    Free,
+    Running,
+    /// Ended with this status, `exit_group`'s argument, until its parent reaps it.
+    Ended(i32),
+}
+
+/// One process.
+#[derive(Clone, Copy)]
+pub(crate) struct Proc {
+    pub(crate) state: State,
+    pub(crate) pid: i64,
+    pub(crate) parent: u8,
+    /// The address space it runs.
+    pub(crate) space: u8,
+    /// Its descriptors, each naming a description (ADR 0033), while another process runs; the
+    /// running process's are the sentry's own.
+    pub(crate) fds: [Option<u8>; FDS],
+    /// Its descriptors marked close-on-exec, a bit each (ADR 0032), kept as `fds` is.
+    pub(crate) cloexec: u64,
+    /// Whether the parent waits for this child's `execve` or end (`CLONE_VFORK`).
+    vforked: bool,
+    /// A space this process ended in and no other runs, whose tables go when it is reaped.
+    drop_space: Option<u8>,
+    /// The counter of this process's children's changes, a wait word.
+    seq: u32,
+    word: u64,
+    waiting: bool,
+}
+
+impl Proc {
+    pub(crate) const FREE: Proc = Proc {
+        state: State::Free,
+        pid: 0,
+        parent: 0,
+        space: 0,
+        fds: [None; FDS],
+        cloexec: 0,
+        vforked: false,
+        drop_space: None,
+        seq: 0,
+        word: 0,
+        waiting: false,
+    };
+}
+
+/// One address space: the processes that run it, and the memory's name for it.
+#[derive(Clone, Copy)]
+pub(crate) struct Space {
+    pub(crate) users: u8,
+    pub(crate) id: u32,
+}
+
+/// The process table and the address spaces.
+pub(crate) struct Procs<'a> {
+    pub(crate) procs: [Proc; MAX_PROCS],
+    /// The process whose call is answered.
+    pub(crate) cur: usize,
+    pub(crate) spaces: [Space; MAX_PROCS],
+    /// The space whose record is the sentry's `heap`; every other's is in `heaps`.
+    pub(crate) loaded: usize,
+    /// The records of the spaces not loaded, given by the caller; `None`: one space only.
+    pub(crate) heaps: Option<&'a mut [Heap]>,
+    /// The processes whose waiters must be woken, a bit each.
+    wakes: u32,
+    /// Whether a second process was ever started: until then a call needs no process found.
+    pub(crate) many: bool,
+}
+
+impl<'a> Procs<'a> {
+    /// The first process, PID 1, in the first space; its descriptors are the sentry's.
+    pub(crate) const fn new() -> Procs<'a> {
+        let mut procs = [Proc::FREE; MAX_PROCS];
+        procs[0].state = State::Running;
+        procs[0].pid = crate::process::PID;
+        let mut spaces = [Space { users: 0, id: 0 }; MAX_PROCS];
+        spaces[0].users = 1;
+        Procs {
+            procs,
+            cur: 0,
+            spaces,
+            loaded: 0,
+            heaps: None,
+            wakes: 0,
+            many: false,
+        }
+    }
+
+    /// Whether a process's waiters must be woken.
+    #[inline]
+    pub(crate) fn waking(&self) -> bool {
+        self.wakes != 0
+    }
+}
+
+/// Whether `nr` may be a call about processes: the test every call passes, kept to a few
+/// comparisons.
+#[inline(always)]
+pub(crate) fn is_proc_call(nr: u64) -> bool {
+    matches!(
+        nr,
+        nr::CLONE | nr::WAIT4 | nr::EXIT_GROUP | nr::GETPID | nr::GETPPID
+    )
+}
+
+impl<'a, M: Memory> Sentry<'a, M> {
+    /// Gives the sentry the records of the address spaces it does not run at the moment, at least
+    /// [`MAX_PROCS`] of them: without them a world has one address space, and an `execve` that
+    /// needs a new one is `ENOMEM` (ADR 0034).
+    pub fn with_spaces(mut self, heaps: &'a mut [Heap]) -> Self {
+        self.procs.heaps = (heaps.len() >= MAX_PROCS).then_some(heaps);
+        self
+    }
+
+    /// The process whose call is answered: `p`'s descriptors, and its space's record loaded.
+    pub(crate) fn enter_process(&mut self, p: usize) {
+        let cur = self.procs.cur;
+        if p != cur {
+            self.procs.procs[cur].fds = self.fds;
+            self.procs.procs[cur].cloexec = self.cloexec;
+            self.fds = self.procs.procs[p].fds;
+            self.cloexec = self.procs.procs[p].cloexec;
+        }
+        self.procs.cur = p;
+        let space = usize::from(self.procs.procs[p].space);
+        if space != self.procs.loaded {
+            if let Some(heaps) = self.procs.heaps.as_deref_mut() {
+                core::mem::swap(&mut self.heap, &mut heaps[self.procs.loaded]);
+                core::mem::swap(&mut self.heap, &mut heaps[space]);
+                self.procs.loaded = space;
+            }
+        }
+    }
+
+    /// The calling process's PID, and its parent's (0 for PID 1).
+    pub(crate) fn pids(&self) -> (i64, i64) {
+        let p = &self.procs.procs[self.procs.cur];
+        let parent = if self.procs.cur == 0 {
+            0
+        } else {
+            self.procs.procs[usize::from(p.parent)].pid
+        };
+        (p.pid, parent)
+    }
+
+    /// Answers a call about processes, or `None` when `nr` is not one.
+    pub(crate) fn proc_call(&mut self, nr: u64, a: [u64; 6]) -> Option<Step> {
+        Some(match nr {
+            nr::CLONE if a[0] & CLONE_VFORK != 0 => self.vfork(a[0], a[1]),
+            nr::WAIT4 => self.wait4(a[0] as i64, a[1], a[2], a[3]),
+            nr::EXIT_GROUP if self.procs.cur != 0 => self.exit_process(a[0] as i32),
+            nr::GETPID => Step::Return(self.pids().0),
+            nr::GETPPID => Step::Return(self.pids().1),
+            _ => return None,
+        })
+    }
+
+    /// `clone(CLONE_VM | CLONE_VFORK | SIGCHLD)`: a child in this process's space, on a new
+    /// vCPU, while this thread waits for its `execve` or its end. Asked again after each wait, the
+    /// call finds the child it started and answers its PID once the child has let go.
+    fn vfork(&mut self, flags: u64, stack: u64) -> Step {
+        let me = self.threads.slot();
+        if let Some(child) = self.threads.vfork_child(me) {
+            let c = &self.procs.procs[usize::from(child)];
+            if c.vforked {
+                return self.block_on_process(self.procs.cur);
+            }
+            self.threads.set_vfork_child(me, None);
+            return Step::Return(c.pid);
+        }
+        let exit_signal = flags & 0xff;
+        if flags & !0xff != CLONE_VM | CLONE_VFORK || (exit_signal != SIGCHLD && exit_signal != 0) {
+            return Step::Return(-errno::ENOSYS);
+        }
+        if stack % 16 != 0 {
+            return Step::Return(-errno::EINVAL);
+        }
+        let Some(child) = self.procs.procs.iter().position(|p| p.state == State::Free) else {
+            return Step::Return(-errno::EAGAIN);
+        };
+        let parent = self.procs.cur;
+        let Some((slot, tid)) = self.threads.add(child as u8) else {
+            return Step::Return(-errno::EAGAIN);
+        };
+        // The child's descriptors name the parent's descriptions.
+        let fds = self.fds;
+        for d in fds.iter().flatten() {
+            if let Some(desc) = self.descs[usize::from(*d)].as_mut() {
+                desc.refs += 1;
+            }
+        }
+        let space = self.procs.procs[parent].space;
+        self.procs.spaces[usize::from(space)].users += 1;
+        let seq = self.procs.procs[child].seq.wrapping_add(1);
+        self.procs.procs[child] = Proc {
+            state: State::Running,
+            pid: tid,
+            parent: parent as u8,
+            space,
+            fds,
+            cloexec: self.cloexec,
+            vforked: true,
+            drop_space: None,
+            seq,
+            word: self.mem.set_wait_word(PIPES + child, seq),
+            waiting: false,
+        };
+        self.threads.set_vfork_child(me, Some(child as u8));
+        self.procs.many = true;
+        Step::Start(NewThread {
+            slot,
+            tid,
+            stack,
+            tls: None,
+            vfork: true,
+        })
+    }
+
+    /// The host could not start process `p`'s first thread: the process is undone.
+    pub(crate) fn process_failed(&mut self, p: usize) {
+        let me = self.threads.slot();
+        self.threads.set_vfork_child(me, None);
+        self.close_all(p);
+        let space = usize::from(self.procs.procs[p].space);
+        self.procs.spaces[space].users -= 1;
+        self.procs.procs[p].state = State::Free;
+    }
+
+    /// Closes every descriptor of process `p`.
+    fn close_all(&mut self, p: usize) {
+        let other = p != self.procs.cur;
+        if other {
+            self.swap_tables(p);
+        }
+        for fd in 0..FDS {
+            if self.fds[fd].is_some() {
+                self.close(fd as u64);
+            }
+        }
+        if other {
+            self.swap_tables(p);
+        }
+    }
+
+    /// Swaps the sentry's descriptor table and marks with process `p`'s.
+    fn swap_tables(&mut self, p: usize) {
+        core::mem::swap(&mut self.fds, &mut self.procs.procs[p].fds);
+        core::mem::swap(&mut self.cloexec, &mut self.procs.procs[p].cloexec);
+    }
+
+    /// A child that a parent waits for after `vfork` has called `execve` or ended: the parent goes
+    /// on.
+    pub(crate) fn release_vfork(&mut self, p: usize) {
+        if core::mem::take(&mut self.procs.procs[p].vforked) {
+            self.process_changed(usize::from(self.procs.procs[p].parent));
+        }
+    }
+
+    /// The process's children changed: its waiters are woken after the call.
+    fn process_changed(&mut self, p: usize) {
+        let proc = &mut self.procs.procs[p];
+        proc.seq = proc.seq.wrapping_add(1);
+        let seq = proc.seq;
+        if core::mem::take(&mut proc.waiting) {
+            self.procs.wakes |= 1 << p;
+        }
+        proc.word = self.mem.set_wait_word(PIPES + p, seq);
+    }
+
+    /// The thread waits for a change of process `p`'s children.
+    fn block_on_process(&mut self, p: usize) -> Step {
+        let proc = &mut self.procs.procs[p];
+        if proc.word == 0 {
+            proc.word = self.mem.set_wait_word(PIPES + p, proc.seq);
+        }
+        proc.waiting = true;
+        Step::Block(Wait {
+            addr: proc.word,
+            value: proc.seq,
+            bitset: u32::MAX,
+            timeout_ns: None,
+        })
+    }
+
+    /// The next wake of a process's waiters, after a call.
+    pub(crate) fn process_wake_due(&mut self) -> Option<u64> {
+        if self.procs.wakes == 0 {
+            return None;
+        }
+        let p = self.procs.wakes.trailing_zeros() as usize;
+        self.procs.wakes &= !(1 << p);
+        Some(self.procs.procs[p].word)
+    }
+
+    /// The end of the calling process, which is not PID 1: its other threads stop, its
+    /// descriptors close, its space's memory goes when no other process runs it, and it waits to
+    /// be reaped.
+    pub(crate) fn exit_process(&mut self, status: i32) -> Step {
+        let p = self.procs.cur;
+        let me = self.threads.slot();
+        let stop = self.threads.remove_process(p as u8, me);
+        self.close_all(p);
+        let space = usize::from(self.procs.procs[p].space);
+        self.procs.spaces[space].users -= 1;
+        if self.procs.spaces[space].users == 0 {
+            self.heap.release_all(&mut self.mem);
+            self.heap = Heap::EMPTY;
+            self.procs.procs[p].drop_space = Some(space as u8);
+        }
+        // Its children are PID 1's from now on.
+        for (q, child) in self.procs.procs.iter_mut().enumerate() {
+            if q != p && child.state != State::Free && usize::from(child.parent) == p {
+                child.parent = 0;
+            }
+        }
+        self.release_vfork(p);
+        self.procs.procs[p].state = State::Ended(status);
+        self.process_changed(usize::from(self.procs.procs[p].parent));
+        Step::ExitProcess(crate::ProcessExit { status, stop })
+    }
+
+    /// `wait4`: reaps an ended child, or waits for one.
+    fn wait4(&mut self, pid: i64, status: u64, options: u64, rusage: u64) -> Step {
+        if options & !WAIT_OPTIONS != 0 {
+            return Step::Return(-errno::EINVAL);
+        }
+        let me = self.procs.cur;
+        // Every process of a world is in one group, so a group's children are all of them.
+        let matches = |q: &Proc| {
+            q.state != State::Free && usize::from(q.parent) == me && (pid <= 0 || q.pid == pid)
+        };
+        let mut any = false;
+        let mut ended = None;
+        for (q, proc) in self.procs.procs.iter().enumerate() {
+            if q != me && matches(proc) {
+                any = true;
+                if let State::Ended(code) = proc.state {
+                    ended = Some((q, code));
+                    break;
+                }
+            }
+        }
+        let Some((q, code)) = ended else {
+            return match (any, options & WNOHANG != 0) {
+                (false, _) => Step::Return(-ECHILD),
+                (true, true) => Step::Return(0),
+                (true, false) => self.block_on_process(me),
+            };
+        };
+        if status != 0 {
+            let Some(out) = self.mem.bytes_mut(status, 4) else {
+                return Step::Return(-errno::EFAULT);
+            };
+            out.copy_from_slice(&(((code & 0xff) as u32) << 8).to_le_bytes());
+        }
+        if rusage != 0 {
+            let Some(out) = self.mem.bytes_mut(rusage, RUSAGE_SIZE) else {
+                return Step::Return(-errno::EFAULT);
+            };
+            out.fill(0);
+        }
+        let reaped = self.procs.procs[q];
+        if let Some(space) = reaped.drop_space {
+            let id = self.procs.spaces[usize::from(space)].id;
+            self.mem.drop_space(id);
+        }
+        self.procs.procs[q].state = State::Free;
+        Step::Return(reaped.pid)
+    }
+
+    /// For `execve` (ADR 0034): when another process runs this one's space, a new space for it,
+    /// made before the point of no return. `Ok(None)` when the space is its own.
+    pub(crate) fn exec_space(&mut self) -> Result<Option<(usize, u32)>, i64> {
+        let space = usize::from(self.procs.procs[self.procs.cur].space);
+        if self.procs.spaces[space].users <= 1 {
+            return Ok(None);
+        }
+        if self.procs.heaps.is_none() {
+            return Err(errno::ENOMEM);
+        }
+        let Some(free) = self.procs.spaces.iter().position(|s| s.users == 0) else {
+            return Err(errno::ENOMEM);
+        };
+        // A space whose last process ended keeps its tables until that process is reaped.
+        if self
+            .procs
+            .procs
+            .iter()
+            .any(|p| p.drop_space == Some(free as u8) && p.state != State::Free)
+        {
+            return Err(errno::ENOMEM);
+        }
+        let id = self.mem.new_space().ok_or(errno::ENOMEM)?;
+        Ok(Some((free, id)))
+    }
+
+    /// Past `execve`'s point of no return: the process leaves the space it shared for `new`,
+    /// whose record is `heap`, and its processor runs it from now on.
+    pub(crate) fn move_to_space(&mut self, (new, id): (usize, u32), heap: Heap) {
+        let old = self.procs.loaded;
+        self.procs.spaces[old].users -= 1;
+        if let Some(heaps) = self.procs.heaps.as_deref_mut() {
+            heaps[old] = core::mem::replace(&mut self.heap, heap);
+        }
+        self.procs.spaces[new] = Space { users: 1, id };
+        self.procs.procs[self.procs.cur].space = new as u8;
+        self.procs.loaded = new;
+        self.mem.enter_space(id);
+    }
+}
