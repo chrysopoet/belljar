@@ -6,11 +6,11 @@ use std::arch::asm;
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use belljar::{Error, Outcome, Platform, ReadSummary, World};
+use belljar::{Cancel, Error, Outcome, Platform, ReadSummary, World};
 use belljar_linux::{LayerZone, nr};
 use carboy::layer::Capacity;
 use carboy_fs::{LayerFile, MappedImage};
@@ -610,6 +610,10 @@ impl Drop for HvfPlatform {
 
 impl Platform for HvfPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
+        // A cancel before the run ends it before anything is made (ADR 0056).
+        if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+            return Err(Error::Cancelled);
+        }
         let image_path = world
             .image
             .as_deref()
@@ -825,7 +829,13 @@ impl HvfPlatform {
             .copy_from_slice(&u64::from(self.ring).to_le_bytes());
 
         // SAFETY: the VM maps the region and the image, both kept by this platform.
-        let ended = self.step(program.entry, sp, region, layer.as_deref_mut())?;
+        let ended = self.step(
+            program.entry,
+            sp,
+            region,
+            layer.as_deref_mut(),
+            world.cancel.as_ref(),
+        )?;
         if let Some(layer) = layer {
             // The program has ended: the layer's file is written whole (ADR 0023).
             layer.flush()?;
@@ -1351,13 +1361,15 @@ impl HvfPlatform {
 
     /// Sets the registers of a run, then runs the world's threads until the program ends: the
     /// first on this platform's vCPU, here, and each one the program starts on a vCPU of its own,
-    /// on a host thread of its own (ADR 0030).
+    /// on a host thread of its own (ADR 0030). A cancel ends the world as a fault does
+    /// (ADR 0056).
     fn step(
         &mut self,
         entry: u64,
         sp: u64,
         region: &Region,
         layer: Option<&mut LayerHost<'_, '_>>,
+        cancel: Option<&Cancel>,
     ) -> Result<Ended, Error> {
         let vcpu = self.vcpu;
         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
@@ -1398,7 +1410,7 @@ impl HvfPlatform {
             layer: Mutex::new(layer),
             out: out.clone(),
             responder: Mutex::new(responder),
-            crew: Crew::default(),
+            crew: Arc::default(),
             remap: self.remap,
             probe: self.probe,
             sctlr: self.sctlr,
@@ -1408,11 +1420,18 @@ impl HvfPlatform {
         };
         let exit = self.exit;
         shared.crew.join(0, vcpu);
+        // From here a cancel ends the world, with every vCPU that runs stopped; one made already
+        // ends it before the first instruction (ADR 0056).
+        let watch = cancel.map(|c| {
+            let crew = shared.crew.clone();
+            c.watch(move || stop(&crew.finish(Err(Error::Cancelled))))
+        });
         // SAFETY: this platform's vCPU, on its own thread.
         let left = unsafe { serve(vcpu, 0, exit, &shared) };
         shared.crew.leave(0);
         finish(&shared, left);
         let end = shared.crew.wait_end(0, STOP_EVERY, stop);
+        drop(watch);
         // Every thread has left the world; the kept vCPUs that ran them finish their jobs before
         // `shared`, which the jobs borrow, goes (ADR 0036).
         shared.jobs.wait_none();
@@ -1479,7 +1498,7 @@ struct Shared<'w, 'l, 'a, 'b> {
     layer: Mutex<Option<&'l mut LayerHost<'a, 'b>>>,
     out: std::sync::Arc<Mutex<Vec<u8>>>,
     responder: Mutex<Option<crate::ring::Responder>>,
-    crew: Crew<Error>,
+    crew: Arc<Crew<Error>>,
     remap: bool,
     probe: Option<fn(&'static str, u64)>,
     sctlr: u64,

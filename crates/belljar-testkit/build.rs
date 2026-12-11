@@ -40,6 +40,7 @@ const PROGRAMS: &[&str] = &[
     "signals",
     "devices",
     "regs_at_start",
+    "forever",
 ];
 
 /// The programs built a second time, linked at 0x400000 (`programs/low.ld`) to `<name>_low.elf`:

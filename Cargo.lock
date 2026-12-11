@@ -14,6 +14,7 @@ dependencies = [
  "belljar-hvf",
  "belljar-testkit",
  "carboy-testkit",
+ "libc",
  "serde_json",
 ]
 
