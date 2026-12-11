@@ -479,7 +479,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Step::ExitThread(ThreadExit { status, clear_tid })
     }
 
-    /// The futex: a wait or a wake, private or shared alike, as a world is one process.
+    /// The futex: a wait or a wake, private or shared alike; the host keys a wait by the process's
+    /// space and the address (ADR 0034).
     fn futex(&mut self, a: [u64; 6]) -> Step {
         let (addr, op) = (a[0], a[1]);
         let cmd = op & !(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME);
