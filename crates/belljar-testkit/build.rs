@@ -35,6 +35,7 @@ const PROGRAMS: &[&str] = &[
     "exec",
     "args",
     "pipes",
+    "events",
     "spawn",
     "fork",
     "signals",

@@ -3,7 +3,7 @@
 //! block, or start a vCPU, is a [`Step`] the caller carries out on the host, after it has let go
 //! of the sentry, so a thread that waits never holds up another.
 
-use crate::{Memory, Sentry, Slot, Step, errno, nr, process::PID};
+use crate::{Memory, Sentry, Step, errno, nr, process::PID};
 
 /// The most threads a world runs at once: the vCPUs a VM may have.
 pub const MAX_THREADS: usize = 64;
@@ -545,18 +545,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `ppoll`: a file or a device reads and writes at once, standard input is a closed pipe
-    /// (`POLLHUP`), the output streams take writes, and a pipe is reported as it is (ADR 0033).
-    /// The answer does not wait for a pipe: when nothing is ready it is a sleep for the timeout,
-    /// as waking on a pipe's change is the `poll` ADR's. The signal mask is not used, as no signal
-    /// reaches a world.
+    /// (`POLLHUP`), the output streams take writes, and a pipe, a socket, an event counter and an
+    /// epoll set are reported as they are (ADR 0033, ADR 0061). With nothing ready it waits for a
+    /// change until its limit (ADR 0040). The signal mask is not used.
     fn ppoll(&mut self, fds: u64, nfds: u64, timeout: u64) -> Step {
-        const POLLIN: u16 = 0x1;
-        const POLLOUT: u16 = 0x4;
-        const POLLERR: u16 = 0x8;
-        const POLLHUP: u16 = 0x10;
         const POLLNVAL: u16 = 0x20;
-        const POLLRDNORM: u16 = 0x40;
-        const POLLWRNORM: u16 = 0x100;
         if nfds > crate::FDS as u64 * 4 {
             return Step::Return(-errno::EINVAL);
         }
@@ -573,37 +566,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             } else {
                 match self.slot(fd as u64) {
                     Err(_) => POLLNVAL,
-                    Ok(Slot::Stream(0)) => POLLHUP,
-                    Ok(Slot::Stream(_)) => events & (POLLOUT | POLLWRNORM),
-                    Ok(Slot::Pipe { pipe, write }) => {
-                        let (readable, writable, broken) =
-                            self.pipe_events(usize::from(pipe), write);
-                        let mut r = 0;
-                        if readable {
-                            r |= events & (POLLIN | POLLRDNORM);
-                        }
-                        if writable {
-                            r |= events & (POLLOUT | POLLWRNORM);
-                        }
-                        match (broken, write) {
-                            (true, true) => r | POLLERR,
-                            (true, false) => r | POLLHUP,
-                            _ => r,
-                        }
-                    }
-                    Ok(Slot::Socket { rx, tx }) => {
-                        let (readable, writable, hung_up) =
-                            self.socket_events(usize::from(rx), usize::from(tx));
-                        let mut r = 0;
-                        if readable {
-                            r |= events & (POLLIN | POLLRDNORM);
-                        }
-                        if writable {
-                            r |= events & (POLLOUT | POLLWRNORM);
-                        }
-                        if hung_up { r | POLLHUP } else { r }
-                    }
-                    _ => events & (POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM),
+                    Ok(slot) => self.poll_events(slot, u32::from(events)) as u16,
                 }
             };
             ready += i64::from(revents != 0);
@@ -612,18 +575,29 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 None => return Step::Return(-errno::EFAULT),
             }
         }
+        let limit = match timeout {
+            0 => Ok(None),
+            at => self.timeout(at, false, 1).map(Some),
+        };
+        self.poll_answer(ready, limit)
+    }
+
+    /// The end of a `poll` or an epoll wait that found `ready` (ADR 0040): answers them, or, with
+    /// none, waits for a change of any pipe or counter until `limit`, from the call's first try
+    /// (`None` for ever, `Some(0)` not at all). The call is made again after each wake, and the
+    /// time it gives up at is kept in the thread meanwhile.
+    pub(crate) fn poll_answer(&mut self, ready: i64, limit: Result<Option<u64>, i64>) -> Step {
         if ready > 0 {
             self.set_poll_until(0);
             return Step::Return(ready);
         }
-        // Nothing is ready: wait for a change of a pipe, until the time given (ADR 0040). The
-        // call is made again after each wake, and the time it gives up at is kept meanwhile.
         let now = self.clock_of(1).unwrap_or(0) as u64;
         let mut until = self.poll_until();
-        if until == 0 && timeout != 0 {
-            match self.timeout(timeout, false, 1) {
-                Ok(0) => return Step::Return(0),
-                Ok(ns) => until = now.saturating_add(ns).max(1),
+        if until == 0 {
+            match limit {
+                Ok(None) => {}
+                Ok(Some(0)) => return Step::Return(0),
+                Ok(Some(ns)) => until = now.saturating_add(ns).max(1),
                 Err(e) => return Step::Return(-e),
             }
         }
@@ -652,7 +626,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The nanoseconds from now to the `struct timespec` at `at`: a duration, or with `absolute`
     /// a time on `clock`, zero when it has passed. Err is the errno.
-    fn timeout(&self, at: u64, absolute: bool, clock: u64) -> Result<u64, i64> {
+    pub(crate) fn timeout(&self, at: u64, absolute: bool, clock: u64) -> Result<u64, i64> {
         let ts = self.mem.bytes(at, 16).ok_or(errno::EFAULT)?;
         let secs = i64::from_le_bytes(ts[..8].try_into().unwrap_or_default());
         let nsec = i64::from_le_bytes(ts[8..].try_into().unwrap_or_default());

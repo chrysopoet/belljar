@@ -22,6 +22,18 @@ const MSG_DONTWAIT: u64 = 0x40;
 const MSG_NOSIGNAL: u64 = 0x4000;
 /// A socket's `st_mode`: a socket every user may use, as Linux gives one with no file.
 const SOCKET_MODE: u32 = 0o140000 | 0o777;
+/// What `shutdown` closed of a socket: its reading side, its writing side (ADR 0061).
+pub(crate) const SHUT_READ: u8 = 1;
+pub(crate) const SHUT_WRITE: u8 = 2;
+/// Broken pipe: a write to a side `shutdown` closed.
+const EPIPE: i64 = 32;
+/// `getsockopt`'s socket level and the options a pair answers (ADR 0061).
+const SOL_SOCKET: u64 = 1;
+const SO_ERROR: u64 = 4;
+const SO_SNDBUF: u64 = 7;
+const SO_RCVBUF: u64 = 8;
+/// Protocol not available: an option a pair does not answer.
+const ENOPROTOOPT: i64 = 92;
 /// What `getsockname` writes for a socket with no name: its family, `AF_UNIX`, and no path.
 const UNNAMED_LEN: u32 = 2;
 
@@ -63,6 +75,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             let Ok(fd) = self.install(Slot::Socket {
                 rx: rx as u8,
                 tx: tx as u8,
+                shut: 0,
             }) else {
                 return -errno::EMFILE;
             };
@@ -82,16 +95,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
         0
     }
 
-    /// A call on a socket that reads pipe `rx` and writes pipe `tx`.
+    /// A call on a socket, description `d`, that reads pipe `rx` and writes pipe `tx`, with what
+    /// `shutdown` closed of it.
     pub(crate) fn on_socket(
         &mut self,
-        rx: usize,
-        tx: usize,
+        d: usize,
+        (rx, tx, shut): (usize, usize, u8),
         nonblock: bool,
         nr: u64,
         a: [u64; 6],
     ) -> Option<Step> {
+        // A side that `shutdown` closed reads its end and refuses a write (ADR 0061).
+        let read_shut = shut & SHUT_READ != 0;
+        let write_shut = shut & SHUT_WRITE != 0;
         Some(match nr {
+            nr::READ | nr::RECVFROM if read_shut => Step::Return(0),
+            nr::WRITE | nr::WRITEV if write_shut => self.write_shut(true),
+            nr::SENDTO if write_shut => self.write_shut(a[3] & MSG_NOSIGNAL == 0),
+            nr::SHUTDOWN => Step::Return(self.shutdown(d, a[1])),
             nr::READ => self.pipe_read(rx, nonblock, a[1], a[2]),
             nr::WRITE => self.pipe_write(tx, nonblock, Pieces::One(a[1], a[2]), true),
             nr::WRITEV if a[2] > UIO_MAXIOV => Step::Return(-errno::EINVAL),
@@ -129,8 +150,89 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 )
             }
             nr::GETSOCKNAME | nr::GETPEERNAME => Step::Return(self.unnamed(a[1], a[2])),
+            nr::GETSOCKOPT => Step::Return(self.getsockopt(a[1], a[2], a[3], a[4])),
             _ => return self.on_fifo(nr, a, self.pipes_waiting(rx), SOCKET_MODE),
         })
+    }
+
+    /// A write after `shutdown` closed the writing side: `EPIPE`, after `SIGPIPE` when `signal`.
+    fn write_shut(&mut self, signal: bool) -> Step {
+        let answer = Step::Return(-EPIPE);
+        if !signal {
+            return answer;
+        }
+        self.raise(crate::signal::SIGPIPE).unwrap_or(answer)
+    }
+
+    /// `shutdown` of the socket that is description `d` (ADR 0061): `SHUT_RD` closes its reading
+    /// side, so it reads its end and its peer's writes break; `SHUT_WR` its writing side, so its
+    /// peer reads its end; `SHUT_RDWR` both. A side closed twice changes nothing more.
+    fn shutdown(&mut self, d: usize, how: u64) -> i64 {
+        let close = match how {
+            0 => SHUT_READ,
+            1 => SHUT_WRITE,
+            2 => SHUT_READ | SHUT_WRITE,
+            _ => return -errno::EINVAL,
+        };
+        let Some(Slot::Socket { rx, tx, shut }) = self.descs[d].map(|desc| desc.slot) else {
+            return -errno::EBADF;
+        };
+        let new = close & !shut;
+        if new & SHUT_READ != 0 {
+            self.pipe_end_closed(usize::from(rx), false);
+        }
+        if new & SHUT_WRITE != 0 {
+            self.pipe_end_closed(usize::from(tx), true);
+        }
+        if let Some(desc) = self.descs[d].as_mut() {
+            desc.slot = Slot::Socket {
+                rx,
+                tx,
+                shut: shut | close,
+            };
+        }
+        0
+    }
+
+    /// A socket's description closed for the last time: the ends `shutdown` left open close.
+    pub(crate) fn socket_closed(&mut self, rx: u8, tx: u8, shut: u8) {
+        if shut & SHUT_READ == 0 {
+            self.pipe_end_closed(usize::from(rx), false);
+        }
+        if shut & SHUT_WRITE == 0 {
+            self.pipe_end_closed(usize::from(tx), true);
+        }
+    }
+
+    /// `getsockopt` of a socket at the socket level (ADR 0061): the buffer sizes, which are a
+    /// pipe's, and no pending error. Any other option is `ENOPROTOOPT`.
+    fn getsockopt(&mut self, level: u64, name: u64, value: u64, len: u64) -> i64 {
+        if level != SOL_SOCKET {
+            return -ENOPROTOOPT;
+        }
+        let answer: i32 = match name {
+            SO_ERROR => 0,
+            SO_SNDBUF | SO_RCVBUF => crate::PIPE_SIZE as i32,
+            _ => return -ENOPROTOOPT,
+        };
+        let Some(given) = self.mem.bytes(len, 4) else {
+            return -errno::EFAULT;
+        };
+        let room = i32::from_le_bytes(given.try_into().unwrap_or_default());
+        if room < 0 {
+            return -errno::EINVAL;
+        }
+        let bytes = answer.to_le_bytes();
+        let n = (room as usize).min(bytes.len());
+        match self.mem.bytes_mut(value, n) {
+            Some(out) => out.copy_from_slice(&bytes[..n]),
+            None => return -errno::EFAULT,
+        }
+        match self.mem.bytes_mut(len, 4) {
+            Some(out) => out.copy_from_slice(&(n as u32).to_le_bytes()),
+            None => return -errno::EFAULT,
+        }
+        0
     }
 
     /// `getsockname` and `getpeername` of a socket with no name: the family, and a length of 2.
@@ -155,10 +257,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// The `poll` events of a socket (ADR 0041), readable, writable and hung up: readable with
     /// bytes or with the peer gone (a read answers 0), writable with room, hung up with the peer
     /// gone.
-    pub(crate) fn socket_events(&self, rx: usize, tx: usize) -> (bool, bool, bool) {
+    pub(crate) fn socket_events(&self, rx: usize, tx: usize, shut: u8) -> (bool, bool, bool) {
         let (readable, _, peer_gone) = self.pipe_events(rx, false);
         let (_, writable, _) = self.pipe_events(tx, true);
-        (readable || peer_gone, writable, peer_gone)
+        // A reading side closed by `shutdown` reads its end at once (ADR 0061).
+        let read_shut = shut & SHUT_READ != 0;
+        let hung_up = peer_gone || shut == SHUT_READ | SHUT_WRITE;
+        (readable || peer_gone || read_shut, writable, hung_up)
     }
 }
 

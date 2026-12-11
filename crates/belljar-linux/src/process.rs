@@ -50,6 +50,11 @@ const AT_NO_AUTOMOUNT: u64 = 0x800;
 const AT_STATX_SYNC: u64 = 0x6000;
 /// `struct utsname`: six fields of 65 bytes.
 const UTS_FIELD: usize = 65;
+/// The capability header's versions (`_LINUX_CAPABILITY_VERSION_1` to `_3`), and how many
+/// 12-byte sets each carries.
+const CAP_V1: u32 = 0x1998_0330;
+const CAP_V2: u32 = 0x2007_1026;
+const CAP_V3: u32 = 0x2008_0522;
 
 impl<'a, M: Memory> Sentry<'a, M> {
     /// Answers a call about the process, or `None` when `nr` is not one.
@@ -78,22 +83,29 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::SOCKET => -errno::EACCES,
             // Only a socket pair is a socket (ADR 0041), and its calls are answered with the
             // descriptors'; any other descriptor is not: bash asks of its input at start.
-            nr::GETSOCKNAME | nr::GETPEERNAME | nr::RECVFROM | nr::SENDTO => {
-                match self.is_open(a[0]) {
-                    true => -errno::ENOTSOCK,
-                    false => -errno::EBADF,
-                }
-            }
+            nr::GETSOCKNAME
+            | nr::GETPEERNAME
+            | nr::GETSOCKOPT
+            | nr::SHUTDOWN
+            | nr::RECVFROM
+            | nr::SENDTO => match self.is_open(a[0]) {
+                true => -errno::ENOTSOCK,
+                false => -errno::EBADF,
+            },
             nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID => 0,
             nr::SET_ROBUST_LIST => 0,
             // Restartable sequences need the kernel to rewrite a thread's state on preemption;
             // the C library goes on without them.
             nr::RSEQ => -errno::ENOSYS,
+            // io_uring needs a kernel's queues; libuv falls back to epoll and its thread pool
+            // (ADR 0061).
+            nr::IO_URING_SETUP | nr::IO_URING_ENTER | nr::IO_URING_REGISTER => -errno::ENOSYS,
             // A program that copies a file falls back to `read` and `write` on `ENOSYS`, as the
             // standard library of Rust and `cp` do (ADR 0044).
             nr::COPY_FILE_RANGE | nr::SENDFILE | nr::SPLICE => -errno::ENOSYS,
             nr::PRLIMIT64 => self.prlimit(a[0], a[1], a[2], a[3]),
             nr::UNAME => self.uname(a[0]),
+            nr::CAPGET => self.capget(a[0], a[1]),
             nr::IOCTL => match a[1] {
                 TCGETS | TIOCGWINSZ => -ENOTTY,
                 _ => -ENOTTY,
@@ -122,6 +134,42 @@ impl<'a, M: Memory> Sentry<'a, M> {
             },
             _ => return None,
         })
+    }
+
+    /// `capget`: the world's process holds no capability. An unknown version is answered with the
+    /// one this world knows and `EINVAL`, or 0 when no data is asked, as Linux does.
+    fn capget(&mut self, header: u64, data: u64) -> i64 {
+        let Some(h) = self.mem.bytes_mut(header, 8) else {
+            return -errno::EFAULT;
+        };
+        let version = u32::from_le_bytes(h[..4].try_into().unwrap_or_default());
+        let pid = i32::from_le_bytes(h[4..].try_into().unwrap_or_default());
+        let sets = match version {
+            CAP_V1 => 1,
+            CAP_V2 | CAP_V3 => 2,
+            _ => {
+                h[..4].copy_from_slice(&CAP_V3.to_le_bytes());
+                return if data == 0 { 0 } else { -errno::EINVAL };
+            }
+        };
+        if data == 0 {
+            return 0;
+        }
+        if pid < 0 {
+            return -errno::EINVAL;
+        }
+        let named =
+            |p: &crate::proc::Proc| p.state != crate::proc::State::Free && p.pid == i64::from(pid);
+        if pid != 0 && !self.procs.procs.iter().any(named) {
+            return -errno::ESRCH;
+        }
+        match self.mem.bytes_mut(data, 12 * sets) {
+            Some(out) => {
+                out.fill(0);
+                0
+            }
+            None => -errno::EFAULT,
+        }
     }
 
     /// `statx`: what `newfstatat` gives for the same path and flags, in `struct statx` (ADR 0027).

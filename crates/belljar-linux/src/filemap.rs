@@ -40,7 +40,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Device(_)
             | Slot::Stream(_)
             | Slot::Pipe { .. }
-            | Slot::Socket { .. } => {
+            | Slot::Socket { .. }
+            | Slot::Event(_)
+            | Slot::Epoll(_) => {
                 return Err(errno::ENODEV);
             }
             Slot::Node { read: false, .. } => return Err(errno::EACCES),

@@ -1,0 +1,94 @@
+//! Node in a world (ADR 0061, the sandbox design's step 6): Node 26 from Wolfi, on the root that
+//! the organisation's `measurements/belljar/step-6h/make-root.sh` builds, pinned by its carboy
+//! digest. A harness on Node uses an event loop (epoll and event counters), V8's code written at
+//! run time, the thread pool, worker threads, child processes over socket pairs, and files in a
+//! layer. Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
+
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+
+use belljar::{Platform, World};
+use belljar_hvf::HvfPlatform;
+
+/// The root with Node, and its digest, which `make-root.sh` prints.
+const ROOT: &str = "/tmp/belljar-6h/node.img";
+const ROOT_DIGEST: &str = "52d5ebbae6dc3924ef3fb82d0910426316799aa6c56fd916a231978d2bc2e0cc";
+
+/// Runs `node -e script` in a world with a layer; its status and output.
+fn node(platform: &mut HvfPlatform, program: &[u8], script: &str) -> (i32, String) {
+    let layer = std::env::temp_dir().join(format!("belljar-node-{}.layer", std::process::id()));
+    let _ = std::fs::remove_file(&layer);
+    let argv = ["/usr/bin/node", "-e", script];
+    let world = World::new(program.to_vec())
+        .image(ROOT)
+        .layer(&layer)
+        .args(argv.iter().map(|a| a.as_bytes().to_vec()).collect());
+    let out = platform.run(&world).expect("the world runs");
+    let _ = std::fs::remove_file(&layer);
+    (
+        out.status,
+        String::from_utf8_lossy(&out.output).into_owned(),
+    )
+}
+
+#[test]
+#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+fn node_runs_what_a_harness_needs() {
+    let Ok(bytes) = std::fs::read(ROOT) else {
+        panic!("no {ROOT}: run the organisation's measurements/belljar/step-6h/make-root.sh first");
+    };
+    let image = carboy::Image::open(&bytes).expect("the image opens");
+    let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(digest, ROOT_DIGEST, "the pinned Node root");
+    let entry = image
+        .find(b"usr/bin/node")
+        .expect("a lookup")
+        .expect("node in the root");
+    let program = image.content(&entry).expect("its bytes").to_vec();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let cases = [
+        ("console.log(1 + 1)", "2\n"),
+        // The event loop's timer, and the thread pool behind a promise of the file system.
+        ("setTimeout(() => console.log('timer'), 20)", "timer\n"),
+        (
+            "require('fs').promises.readFile('/etc/os-release', 'utf8').then(s => console.log(s.split('\\n')[0]))",
+            "ID=wolfi\n",
+        ),
+        // A file written to the layer and read back.
+        (
+            "const fs = require('fs'); fs.writeFileSync('/tmp/a', 'kept'); console.log(fs.readFileSync('/tmp/a', 'utf8'))",
+            "kept\n",
+        ),
+        (
+            "const { Worker } = require('worker_threads'); new Worker('require(\"worker_threads\").parentPort.postMessage(42)', { eval: true }).on('message', m => console.log('worker', m))",
+            "worker 42\n",
+        ),
+        // Child processes: their output through a socket pair, their status, and a kill.
+        (
+            "console.log(require('child_process').execSync('echo sub').toString().trim())",
+            "sub\n",
+        ),
+        (
+            "const c = require('child_process').spawn('/bin/ls', ['/usr']); let o = ''; c.stdout.on('data', d => o += d); c.on('close', x => console.log(o.split('\\n').includes('bin'), x))",
+            "true 0\n",
+        ),
+        (
+            "console.log(require('child_process').spawnSync('/bin/sh', ['-c', 'exit 3']).status)",
+            "3\n",
+        ),
+        (
+            "const p = require('child_process').spawn('/bin/sleep', ['10']); setTimeout(() => p.kill(), 50); p.on('exit', (c, s) => console.log(c, s))",
+            "null SIGTERM\n",
+        ),
+        (
+            "console.log(require('crypto').createHash('sha256').update('x').digest('hex').slice(0, 8))",
+            "2d711642\n",
+        ),
+    ];
+    for (script, expected) in cases {
+        assert_eq!(
+            node(&mut platform, &program, script),
+            (0, expected.to_string()),
+            "{script}"
+        );
+    }
+}

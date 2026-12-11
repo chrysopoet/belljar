@@ -76,7 +76,7 @@ pub(crate) struct Pipes {
     poll: PollWord,
 }
 
-/// The word every waiting `poll` waits on: any change of a pipe moves it, as a change of one of
+/// The word every waiting `poll` waits on: any change of a pipe or an event counter moves it, as a change of one of
 /// the descriptors polled may be what the poll waits for.
 #[derive(Clone, Copy, Default)]
 struct PollWord {
@@ -350,9 +350,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.pipes.wakes |= 1 << p;
         }
         self.mem.set_wait_word(p, seq);
+        self.any_changed();
+    }
+
+    /// A pipe or an event counter changed: a `poll` that waits is woken (ADR 0040, ADR 0061).
+    pub(crate) fn any_changed(&mut self) {
         if self.pipes.poll.waiting {
             self.poll_changed();
         }
+    }
+
+    /// Pipe `p`'s change counter, for an edge-triggered epoll entry (ADR 0061).
+    pub(crate) fn pipe_seq(&self, p: usize) -> u32 {
+        self.pipes.pipes[p].seq
     }
 
     /// A pipe changed while a `poll` waits: the poll word moves on and its waiters are woken.

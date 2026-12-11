@@ -45,6 +45,7 @@ use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 mod cwd;
 mod device;
 pub mod elf;
+mod event;
 mod exec;
 mod fd;
 mod filemap;
@@ -59,6 +60,7 @@ pub mod signal;
 mod socket;
 pub mod thread;
 pub use device::Device;
+pub use event::{EPOLL_ENTRIES, EPOLL_SETS, EVENTFDS};
 pub use exec::ExecStart;
 pub use heap::Heap;
 use layer::Flow;
@@ -88,6 +90,28 @@ pub mod nr {
     pub const SCHED_YIELD: u64 = 124;
     /// `ppoll`.
     pub const PPOLL: u64 = 73;
+    /// `eventfd2(initval, flags)` (ADR 0061).
+    pub const EVENTFD2: u64 = 19;
+    /// `epoll_create1(flags)`.
+    pub const EPOLL_CREATE1: u64 = 20;
+    /// `epoll_ctl(epfd, op, fd, event)`.
+    pub const EPOLL_CTL: u64 = 21;
+    /// `epoll_pwait(epfd, events, maxevents, timeout, sigmask, sigsetsize)`.
+    pub const EPOLL_PWAIT: u64 = 22;
+    /// `epoll_pwait2(epfd, events, maxevents, timeout, sigmask, sigsetsize)`.
+    pub const EPOLL_PWAIT2: u64 = 441;
+    /// `getsockopt(fd, level, name, value, len)` (ADR 0061).
+    pub const GETSOCKOPT: u64 = 209;
+    /// `shutdown(fd, how)` (ADR 0061).
+    pub const SHUTDOWN: u64 = 210;
+    /// `capget(header, data)`.
+    pub const CAPGET: u64 = 90;
+    /// `io_uring_setup`, answered `ENOSYS` (ADR 0061).
+    pub const IO_URING_SETUP: u64 = 425;
+    /// `io_uring_enter`.
+    pub const IO_URING_ENTER: u64 = 426;
+    /// `io_uring_register`.
+    pub const IO_URING_REGISTER: u64 = 427;
     /// `clone`.
     pub const CLONE: u64 = 220;
     /// `clone3`.
@@ -640,7 +664,13 @@ enum Slot<'a> {
         rx: u8,
         /// The pipe this end writes.
         tx: u8,
+        /// What `shutdown` closed of it: its reading side, its writing side, a bit each (ADR 0061).
+        shut: u8,
     },
+    /// An event counter, by its index (ADR 0061).
+    Event(u8),
+    /// An epoll set, by its index (ADR 0061).
+    Epoll(u8),
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -659,6 +689,8 @@ pub struct Sentry<'a, M: Memory> {
     descs: [Option<fd::Desc<'a>>; FDS],
     /// The pipes (ADR 0033).
     pipes: pipe::Pipes,
+    /// The event counters and epoll sets (ADR 0061).
+    events: event::Events,
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -723,6 +755,8 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::SENDTO,
     nr::GETSOCKNAME,
     nr::GETPEERNAME,
+    nr::GETSOCKOPT,
+    nr::SHUTDOWN,
     nr::DUP,
     nr::DUP3,
     nr::OPENAT,
@@ -744,11 +778,15 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::LINKAT,
     nr::RENAMEAT,
     nr::RENAMEAT2,
+    nr::EPOLL_CTL,
+    nr::EPOLL_PWAIT,
+    nr::EPOLL_PWAIT2,
 ]);
 
 /// The calls with another argument that is an `int`, besides the first: `dup3` and `tgkill` the
-/// second, `linkat` and the renames the third, `symlinkat` its second only.
+/// second, `linkat`, the renames and `epoll_ctl` the third, `symlinkat` its second only.
 const INT_OTHER: [u64; 7] = bits(&[
+    nr::EPOLL_CTL,
     nr::DUP3,
     nr::TGKILL,
     nr::LINKAT,
@@ -816,6 +854,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             procs: proc::Procs::new(),
             descs,
             pipes: pipe::Pipes::new(),
+            events: event::Events::new(),
             root,
             heap: Heap::EMPTY,
             now: 0,
@@ -1036,6 +1075,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Err(e) => -e,
             },
             // Anything else, and the program's end, goes to the host, which refuses an unknown call.
+            // Event counters and epoll sets (ADR 0061), last, so the calls of every world do not
+            // test for them first.
+            nr::EVENTFD2
+            | nr::EPOLL_CREATE1
+            | nr::EPOLL_CTL
+            | nr::EPOLL_PWAIT
+            | nr::EPOLL_PWAIT2 => {
+                return self
+                    .event_call(nr, args)
+                    .unwrap_or(Step::Forward { nr, args });
+            }
             _ => return Step::Forward { nr, args },
         };
         Step::Return(value)
@@ -1245,7 +1295,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Device(_)
             | Slot::Stream(_)
             | Slot::Pipe { .. }
-            | Slot::Socket { .. } => Err(errno::ENOTDIR),
+            | Slot::Socket { .. }
+            | Slot::Event(_)
+            | Slot::Epoll(_) => Err(errno::ENOTDIR),
         }
     }
 
@@ -1318,7 +1370,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     Slot::Folder { .. } => flags::DIRECTORY,
                     Slot::Stream(n) => u64::from(n != 0),
                     Slot::Pipe { write, .. } => u64::from(write),
-                    Slot::Socket { .. } => 2,
+                    Slot::Socket { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
                     Slot::Node {
                         read,
                         write,
@@ -1560,7 +1612,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(Slot::Node { number, .. }) if self.changes == 0 => number,
             Ok(Slot::Node { .. }) => return -errno::EBADF,
             // A device's, a stream's and a pipe's stat are their own calls'; this is not reached.
-            Ok(Slot::Device(_) | Slot::Stream(_) | Slot::Pipe { .. } | Slot::Socket { .. }) => {
+            Ok(
+                Slot::Device(_)
+                | Slot::Stream(_)
+                | Slot::Pipe { .. }
+                | Slot::Socket { .. }
+                | Slot::Event(_)
+                | Slot::Epoll(_),
+            ) => {
                 return -errno::EBADF;
             }
             Err(e) => return -e,
