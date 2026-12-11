@@ -99,3 +99,11 @@ fn a_child_does_not_see_the_writes_of_a_thread_its_parent_runs() {
     let _turn = turn();
     assert_eq!(run(&["threads"]), (0, "threads ok\n".to_string()));
 }
+
+#[test]
+fn a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent() {
+    let _turn = turn();
+    // The channel `cargo` opens to each process it starts (ADR 0041): the parent waits in
+    // `recvfrom`, and reads 0 when the child's `execve` closes its ends.
+    assert_eq!(run(&["socket"]), (0, "socket ok\n".to_string()));
+}

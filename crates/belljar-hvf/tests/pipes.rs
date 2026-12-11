@@ -80,3 +80,11 @@ fn round_trips_that_wait_in_poll_complete() {
     assert_eq!(status, 0, "{text}");
     assert!(text.contains("\"rounds\":1000"), "{text}");
 }
+
+#[test]
+fn round_trips_over_a_socket_pair_complete() {
+    let _turn = turn();
+    let (status, text) = run(&["sockbench", "1000"]);
+    assert_eq!(status, 0, "{text}");
+    assert!(text.contains("\"rounds\":1000"), "{text}");
+}

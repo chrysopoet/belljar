@@ -54,6 +54,7 @@ pub mod pool;
 mod proc;
 mod process;
 pub mod signal;
+mod socket;
 pub mod thread;
 pub use device::Device;
 pub use exec::ExecStart;
@@ -261,6 +262,10 @@ pub mod nr {
     pub const GETSOCKNAME: u64 = 204;
     /// `getpeername(fd, addr, len)`.
     pub const GETPEERNAME: u64 = 205;
+    /// `sendto(fd, buf, len, flags, addr, addrlen)`.
+    pub const SENDTO: u64 = 206;
+    /// `recvfrom(fd, buf, len, flags, addr, addrlen)`.
+    pub const RECVFROM: u64 = 207;
     /// `fadvise64(fd, offset, len, advice)`.
     pub const FADVISE64: u64 = 223;
     /// `statx(dirfd, path, flags, mask, buf)`.
@@ -329,6 +334,14 @@ pub mod errno {
     pub const ENOSYS: i64 = 38;
     /// Not a socket.
     pub const ENOTSOCK: i64 = 88;
+    /// A socket is connected: `sendto` named a destination.
+    pub const EISCONN: i64 = 106;
+    /// No protocol of that number.
+    pub const EPROTONOSUPPORT: i64 = 93;
+    /// No socket of that type.
+    pub const ESOCKTNOSUPPORT: i64 = 94;
+    /// No address family of that number.
+    pub const EAFNOSUPPORT: i64 = 97;
     /// Bad descriptor for the directory: the folder is not one the descriptor names.
     pub const EBADFD: i64 = 77;
     /// Try again: no thread slot is free, or a futex's word has already changed.
@@ -592,6 +605,14 @@ enum Slot<'a> {
         pipe: u8,
         /// The write end, or the read end.
         write: bool,
+    },
+    /// One end of a pair of connected sockets, which is two pipes, one for each direction
+    /// (ADR 0041).
+    Socket {
+        /// The pipe this end reads.
+        rx: u8,
+        /// The pipe this end writes.
+        tx: u8,
     },
 }
 
@@ -1079,7 +1100,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Node { .. }
             | Slot::Device(_)
             | Slot::Stream(_)
-            | Slot::Pipe { .. } => Err(errno::ENOTDIR),
+            | Slot::Pipe { .. }
+            | Slot::Socket { .. } => Err(errno::ENOTDIR),
         }
     }
 
@@ -1152,6 +1174,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     Slot::Folder { .. } => flags::DIRECTORY,
                     Slot::Stream(n) => u64::from(n != 0),
                     Slot::Pipe { write, .. } => u64::from(write),
+                    Slot::Socket { .. } => 2,
                     Slot::Node {
                         read,
                         write,
@@ -1393,7 +1416,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(Slot::Node { number, .. }) if self.changes == 0 => number,
             Ok(Slot::Node { .. }) => return -errno::EBADF,
             // A device's, a stream's and a pipe's stat are their own calls'; this is not reached.
-            Ok(Slot::Device(_) | Slot::Stream(_) | Slot::Pipe { .. }) => return -errno::EBADF,
+            Ok(Slot::Device(_) | Slot::Stream(_) | Slot::Pipe { .. } | Slot::Socket { .. }) => {
+                return -errno::EBADF;
+            }
             Err(e) => return -e,
         };
         match self.entry(number) {

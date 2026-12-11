@@ -25,6 +25,8 @@ pub(crate) const O_NONBLOCK: u64 = 0o4000;
 pub(crate) const O_CLOEXEC: u64 = 0o2000000;
 /// `ioctl` request for the bytes waiting in a pipe.
 const FIONREAD: u64 = 0x541B;
+/// A pipe's `st_mode`: a FIFO only its owner reads and writes.
+pub(crate) const FIFO_MODE: u32 = 0o010000 | 0o600;
 /// `ioctl` on a descriptor that is not a terminal.
 const ENOTTY: i64 = 25;
 
@@ -132,8 +134,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if desc.refs == 0 {
             let slot = desc.slot;
             self.descs[d] = None;
-            if let Slot::Pipe { pipe, write } = slot {
-                self.pipe_end_closed(usize::from(pipe), write);
+            match slot {
+                Slot::Pipe { pipe, write } => self.pipe_end_closed(usize::from(pipe), write),
+                Slot::Socket { rx, tx } => {
+                    self.pipe_end_closed(usize::from(rx), false);
+                    self.pipe_end_closed(usize::from(tx), true);
+                }
+                _ => {}
             }
         }
     }
@@ -192,9 +199,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::DUP => self.dupfd(a[0], 0, false),
             nr::DUP3 => self.dup3(a[0], a[1], a[2]),
             nr::PIPE2 => self.pipe2(a[0], a[1]),
+            nr::SOCKETPAIR => self.socketpair(a[0], a[1], a[2], a[3]),
             nr::READ
             | nr::WRITE
             | nr::WRITEV
+            | nr::RECVFROM
+            | nr::SENDTO
+            | nr::GETSOCKNAME
+            | nr::GETPEERNAME
             | nr::PREAD64
             | nr::PWRITE64
             | nr::LSEEK
@@ -216,6 +228,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         let nonblock = desc.nonblock;
                         self.on_pipe(usize::from(pipe), write, nonblock, nr, a)
                     }
+                    Slot::Socket { rx, tx } => {
+                        let nonblock = desc.nonblock;
+                        self.on_socket(usize::from(rx), usize::from(tx), nonblock, nr, a)
+                    }
                     _ => None,
                 };
             }
@@ -235,18 +251,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return Some(Step::Forward { nr, args });
             }
             nr::READ | nr::WRITE | nr::WRITEV => -errno::EBADF,
-            _ => return self.on_fifo(nr, a, 0),
+            _ => return self.on_fifo(nr, a, 0, FIFO_MODE),
         }))
     }
 
     /// The calls a pipe and a standard stream answer alike, as both are pipes; `waiting` is the
     /// bytes `FIONREAD` reports.
-    pub(crate) fn on_fifo(&mut self, nr: u64, a: [u64; 6], waiting: u32) -> Option<Step> {
+    pub(crate) fn on_fifo(
+        &mut self,
+        nr: u64,
+        a: [u64; 6],
+        waiting: u32,
+        mode: u32,
+    ) -> Option<Step> {
         Some(Step::Return(match nr {
             nr::PREAD64 | nr::PWRITE64 | nr::LSEEK | nr::FADVISE64 => -errno::ESPIPE,
-            nr::FSTAT => self.write_fifo_stat(a[1]),
+            nr::FSTAT => self.write_fifo_stat(a[1], mode),
             nr::NEWFSTATAT if a[3] & flags::AT_EMPTY_PATH != 0 && self.is_empty_path(a[1]) => {
-                self.write_fifo_stat(a[2])
+                self.write_fifo_stat(a[2], mode)
             }
             nr::NEWFSTATAT => return None,
             nr::GETDENTS64 => -errno::ENOTDIR,
@@ -263,14 +285,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }))
     }
 
-    /// Writes `struct stat` of a pipe at `buf`: a FIFO only its owner reads and writes.
-    pub(crate) fn write_fifo_stat(&mut self, buf: u64) -> i64 {
+    /// Writes `struct stat` of a pipe or a socket at `buf`, with `mode`: a FIFO only its owner
+    /// reads and writes, or a socket.
+    pub(crate) fn write_fifo_stat(&mut self, buf: u64, mode: u32) -> i64 {
         let Some(out) = self.mem.bytes_mut(buf, STAT_SIZE) else {
             return -errno::EFAULT;
         };
         out.fill(0);
         put_u64(out, 0, 2); // st_dev: not the image's
-        put_u32(out, 16, 0o010000 | 0o600); // st_mode: a FIFO
+        put_u32(out, 16, mode); // st_mode
         put_u32(out, 20, 1); // st_nlink
         put_u32(out, 56, 4096); // st_blksize
         0

@@ -9,6 +9,8 @@
                   prints "poll ok"
      pollbench M  M round trips of one byte between two threads over two pipes, each waiting
                   in `ppoll` before it reads; prints {"round_trip","rounds","frequency"}
+     sockbench M  M round trips of one byte between two threads over a pair of connected
+                  sockets, with `sendto` and `recvfrom`; prints {"round_trip","rounds","frequency"}
      bench M      M rounds of a 4 KiB write and read in one thread, then M round trips of one
                   byte between two threads over two pipes; prints
                   {"write_read","round_trip","rounds","frequency"}, ticks for all the rounds
@@ -20,6 +22,11 @@
 #define SYS_pipe2 59
 #define SYS_dup 23
 #define SYS_ppoll 73
+#define SYS_socketpair 199
+#define SYS_sendto 206
+#define SYS_recvfrom 207
+#define AF_UNIX 1
+#define SOCK_SEQPACKET 5
 #define SYS_nanosleep 101
 #define POLLIN 1
 #define POLLHUP 0x10
@@ -224,11 +231,44 @@ static void poll_bench_case(u64 m) {
     put("}\n");
 }
 
+static int pair[2];
+
+static void sock_echo(struct thread *t) {
+    (void)t;
+    char c;
+    for (u64 i = 0; i < rounds; i++) {
+        if (sc(SYS_recvfrom, pair[1], (i64)&c, 1, 0, 0, 0) != 1) xexit(60);
+        if (sc(SYS_sendto, pair[1], (i64)&c, 1, 0, 0, 0) != 1) xexit(61);
+    }
+}
+
+static void sock_bench_case(u64 m) {
+    rounds = m;
+    if (sc(SYS_socketpair, AF_UNIX, SOCK_SEQPACKET, 0, (i64)pair, 0, 0) != 0) xexit(62);
+    if (spawn(1, sock_echo) <= 0) xexit(63);
+    char c = 'x';
+    u64 t0 = guest_ticks();
+    for (u64 i = 0; i < m; i++) {
+        if (sc(SYS_sendto, pair[0], (i64)&c, 1, 0, 0, 0) != 1) xexit(64);
+        if (sc(SYS_recvfrom, pair[0], (i64)&c, 1, 0, 0, 0) != 1) xexit(65);
+    }
+    u64 ticks = guest_ticks() - t0;
+    join(1);
+    put("{\"round_trip\":");
+    put_u64(ticks);
+    put(",\"rounds\":");
+    put_u64(m);
+    put(",\"frequency\":");
+    put_u64(guest_ticks_per_second());
+    put("}\n");
+}
+
 void c_main(i64 argc, char **argv) {
     if (argc < 2) xexit(2);
     if (same(argv[1], "self")) self_case();
     else if (same(argv[1], "threads") && argc > 2) threads_case(number(argv[2]));
     else if (same(argv[1], "poll")) poll_case();
+    else if (same(argv[1], "sockbench") && argc > 2) sock_bench_case(number(argv[2]));
     else if (same(argv[1], "pollbench") && argc > 2) poll_bench_case(number(argv[2]));
     else if (same(argv[1], "bench") && argc > 2) bench_case(number(argv[2]));
     else xexit(3);

@@ -16,6 +16,10 @@
      ids           the child's `gettid` is its `getpid`, and its ID word, set by the fork, holds it
                    and is not the parent's; prints "ids ok"
      exec          a child calls `execve` on this program with `child exit`; prints "exec ok"
+     socket        the channel `cargo` opens to each process it starts: a `socketpair` of
+                   `SOCK_SEQPACKET | SOCK_CLOEXEC`; the parent waits in `recvfrom` for its end to be
+                   read as 0 when the child's `execve` closes the child's ends, and in a second
+                   pair for the child's four bytes and then 0; prints "socket ok"
      memory        the memory a fork costs: `sysinfo`'s free memory falls by the three blocks a
                    child needs to run and by no block of the shared 16 MiB, then by one block for
                    each of its blocks a child writes, and returns when the child ends; prints
@@ -41,6 +45,12 @@
 #define SYS_pipe2 59
 #define SYS_getrandom 278
 #define SYS_sysinfo 179
+#define SYS_socketpair 199
+#define SYS_sendto 206
+#define SYS_recvfrom 207
+#define AF_UNIX 1
+#define SOCK_SEQPACKET 5
+#define SOCK_CLOEXEC 02000000
 #define SIGCHLD 17
 #define CLONE_CHILD_CLEARTID 0x00200000
 #define CLONE_CHILD_SETTID 0x01000000
@@ -267,6 +277,36 @@ static void exec_case(void) {
     put("exec ok\n");
 }
 
+static void socket_case(void) {
+    int sv[2];
+    char buf[16];
+    if (sc(SYS_socketpair, AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, (i64)sv, 0, 0) != 0) xexit(120);
+    i64 pid = fork();
+    if (pid < 0) xexit(121);
+    if (pid == 0) {
+        char *argv[] = {self, "child", "exit", 0};
+        sc(SYS_execve, (i64)self, (i64)argv, (i64)env, 0, 0, 0);
+        xexit(122);
+    }
+    /* The parent keeps its end; the exec closes both ends of the child. */
+    xclose(sv[1]);
+    if (sc(SYS_recvfrom, sv[0], (i64)buf, sizeof buf, 0, 0, 0) != 0) xexit(123);
+    if (reap(pid) != 0) xexit(124);
+    xclose(sv[0]);
+    if (sc(SYS_socketpair, AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, (i64)sv, 0, 0) != 0) xexit(125);
+    pid = fork();
+    if (pid < 0) xexit(126);
+    if (pid == 0) {
+        if (sc(SYS_sendto, sv[1], (i64)"oops", 4, 0, 0, 0) != 4) xexit(127);
+        xexit(0);
+    }
+    xclose(sv[1]);
+    if (sc(SYS_recvfrom, sv[0], (i64)buf, sizeof buf, 0, 0, 0) != 4 || buf[0] != 'o' || buf[3] != 's') xexit(128);
+    if (sc(SYS_recvfrom, sv[0], (i64)buf, sizeof buf, 0, 0, 0) != 0) xexit(129);
+    if (reap(pid) != 0) xexit(130);
+    put("socket ok\n");
+}
+
 static void fail_with(int code, u64 a, u64 b) {
     put("memory check "); put_u64((u64)code); put(": "); put_u64(a); put(" "); put_u64(b); put("\n");
     xexit(code);
@@ -386,6 +426,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(what, "calls")) calls_case();
     else if (same(what, "ids")) ids_case();
     else if (same(what, "exec")) exec_case();
+    else if (same(what, "socket")) socket_case();
     else if (same(what, "memory")) memory_case();
     else if (same(what, "tables")) tables_case();
     else if (same(what, "threads")) threads_case();

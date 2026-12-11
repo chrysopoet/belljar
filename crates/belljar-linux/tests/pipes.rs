@@ -807,3 +807,306 @@ fn a_poll_that_finds_something_ready_forgets_its_time() {
         "{step:?}"
     );
 }
+
+const AF_UNIX: u64 = 1;
+const SOCK_STREAM: u64 = 1;
+const SOCK_DGRAM: u64 = 2;
+const SOCK_SEQPACKET: u64 = 5;
+const MSG_DONTWAIT: u64 = 0x40;
+const MSG_NOSIGNAL: u64 = 0x4000;
+const MSG_PEEK: u64 = 2;
+const SIGPIPE: u64 = 13;
+const SIG_IGN: u64 = 1;
+const ENOTSOCK: i64 = 88;
+const EISCONN: i64 = 106;
+const S_IFSOCK: u32 = 0o140000;
+
+/// A pair of connected sockets, as `socketpair` makes them.
+fn socketpair(s: &mut Sentry<'_, SliceMemory<'_>>, out: u64, kind: u64) -> (i64, i64) {
+    assert_eq!(ret(s, nr::SOCKETPAIR, [AF_UNIX, kind, 0, out, 0, 0]), 0);
+    let b = s.memory().bytes(out, 8).unwrap();
+    (
+        i64::from(i32::from_le_bytes(b[..4].try_into().unwrap())),
+        i64::from(i32::from_le_bytes(b[4..].try_into().unwrap())),
+    )
+}
+
+fn send(s: &mut Sentry<'_, SliceMemory<'_>>, fd: i64, buf: u64, n: u64, flags: u64) -> Step {
+    s.syscall(nr::SENDTO, [fd as u64, buf, n, flags, 0, 0])
+}
+
+fn recv(s: &mut Sentry<'_, SliceMemory<'_>>, fd: i64, buf: u64, n: u64, flags: u64) -> Step {
+    s.syscall(nr::RECVFROM, [fd as u64, buf, n, flags, 0, 0])
+}
+
+#[test]
+fn a_socket_pair_carries_bytes_both_ways_as_two_pipes() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let ping = rig.put(b"ping");
+    let pong = rig.put(b"pong!");
+    let buf = rig.area(64);
+    let mut s = rig.sealed();
+    for kind in [SOCK_STREAM, SOCK_SEQPACKET] {
+        let (a, b) = socketpair(&mut s, out, kind);
+        assert_ne!(a, b);
+        assert_eq!(ret(&mut s, nr::WRITE, [a as u64, ping, 4, 0, 0, 0]), 4);
+        assert_eq!(read(&mut s, b, buf, 64), b"ping");
+        assert_eq!(send(&mut s, b, pong, 5, 0), Step::Return(5));
+        assert_eq!(recv(&mut s, a, buf, 64, 0), Step::Return(5));
+        assert_eq!(s.memory().bytes(buf, 5).unwrap(), b"pong!");
+        // A direction is its own: what a wrote is not what a reads.
+        assert_eq!(ret(&mut s, nr::WRITE, [a as u64, ping, 4, 0, 0, 0]), 4);
+        assert_eq!(
+            recv(&mut s, a, buf, 64, MSG_DONTWAIT),
+            Step::Return(-errno::EAGAIN)
+        );
+        for fd in [a, b] {
+            assert_eq!(ret(&mut s, nr::CLOSE, [fd as u64, 0, 0, 0, 0, 0]), 0);
+        }
+    }
+}
+
+#[test]
+fn socketpair_checks_its_arguments_and_gives_its_flags() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let buf = rig.area(8);
+    let mut s = rig.sealed();
+    let call = |s: &mut Sentry<'_, SliceMemory<'_>>, d, k, p, o| {
+        ret(s, nr::SOCKETPAIR, [d, k, p, o, 0, 0])
+    };
+    assert_eq!(call(&mut s, 2, SOCK_STREAM, 0, out), -97, "AF_INET");
+    assert_eq!(call(&mut s, AF_UNIX, SOCK_DGRAM, 0, out), -94, "datagrams");
+    assert_eq!(call(&mut s, AF_UNIX, 3, 0, out), -94, "raw");
+    assert_eq!(call(&mut s, AF_UNIX, SOCK_STREAM, 6, out), -93, "protocol");
+    assert_eq!(
+        call(&mut s, AF_UNIX, SOCK_STREAM | 0x1_0000, 0, out),
+        -errno::EINVAL
+    );
+    assert_eq!(
+        call(&mut s, AF_UNIX, SOCK_STREAM, 0, 0x10),
+        -errno::EFAULT,
+        "the pair goes where the program says"
+    );
+    // The network stays out of reach.
+    assert_eq!(
+        ret(&mut s, nr::SOCKET, [AF_UNIX, SOCK_STREAM, 0, 0, 0, 0]),
+        -errno::EACCES
+    );
+    let (a, b) = socketpair(&mut s, out, SOCK_SEQPACKET | O_CLOEXEC | O_NONBLOCK);
+    for fd in [a, b] {
+        assert_eq!(ret(&mut s, nr::FCNTL, [fd as u64, F_GETFD, 0, 0, 0, 0]), 1);
+        let flags = ret(&mut s, nr::FCNTL, [fd as u64, F_GETFL, 0, 0, 0, 0]) as u64;
+        assert_eq!(flags & O_NONBLOCK, O_NONBLOCK);
+        assert_eq!(flags & 3, 2, "read and write");
+    }
+    assert_eq!(
+        ret(&mut s, nr::READ, [a as u64, buf, 8, 0, 0, 0]),
+        -errno::EAGAIN
+    );
+}
+
+#[test]
+fn a_receive_waits_for_the_peer_and_ends_when_the_peer_closes() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"late");
+    let buf = rig.area(16);
+    let mut s = rig.sealed();
+    let (a, b) = socketpair(&mut s, out, SOCK_SEQPACKET);
+    // Nothing to read: the call waits, and the peer's write wakes it.
+    assert!(matches!(recv(&mut s, a, buf, 16, 0), Step::Block(_)));
+    assert_eq!(s.wake_due(), None);
+    s.on_thread(1);
+    assert_eq!(send(&mut s, b, text, 4, 0), Step::Return(4));
+    assert!(s.wake_due().is_some());
+    s.on_thread(0);
+    assert_eq!(recv(&mut s, a, buf, 16, 0), Step::Return(4));
+    // Then it waits again, and the peer's close ends it: the read is 0, as for a pipe.
+    assert!(matches!(recv(&mut s, a, buf, 16, 0), Step::Block(_)));
+    s.on_thread(1);
+    assert_eq!(ret(&mut s, nr::CLOSE, [b as u64, 0, 0, 0, 0, 0]), 0);
+    assert!(s.wake_due().is_some());
+    s.on_thread(0);
+    assert_eq!(recv(&mut s, a, buf, 16, 0), Step::Return(0));
+}
+
+#[test]
+fn a_send_to_a_closed_peer_is_epipe_and_raises_sigpipe_unless_asked_not_to() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let act = rig.put(&[SIG_IGN.to_le_bytes(), [0; 8], [0; 8], [0; 8]].concat());
+    let mut s = rig.sealed();
+    let (a, b) = socketpair(&mut s, out, SOCK_STREAM);
+    assert_eq!(ret(&mut s, nr::CLOSE, [b as u64, 0, 0, 0, 0, 0]), 0);
+    // With the signal not asked for, and the default action, the write is just refused.
+    assert_eq!(send(&mut s, a, text, 1, MSG_NOSIGNAL), Step::Return(-EPIPE));
+    // Without it, the default action of SIGPIPE ends the world's first process (ADR 0039).
+    assert!(matches!(
+        send(&mut s, a, text, 1, 0),
+        Step::Forward {
+            nr: nr::EXIT_GROUP,
+            ..
+        }
+    ));
+    // Ignored, the signal is dropped and the call is EPIPE, with or without the flag.
+    assert_eq!(ret(&mut s, nr::RT_SIGACTION, [SIGPIPE, act, 0, 8, 0, 0]), 0);
+    assert_eq!(send(&mut s, a, text, 1, 0), Step::Return(-EPIPE));
+    assert_eq!(ret(&mut s, nr::WRITE, [a as u64, text, 1, 0, 0, 0]), -EPIPE);
+}
+
+#[test]
+fn a_socket_refuses_what_it_does_not_carry_and_what_is_not_a_socket() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let pipes = rig.area(8);
+    let text = rig.put(b"x");
+    let buf = rig.area(16);
+    let len = rig.put(&7u32.to_le_bytes());
+    let mut s = rig.sealed();
+    let (a, _b) = socketpair(&mut s, out, SOCK_STREAM);
+    assert_eq!(
+        recv(&mut s, a, buf, 8, MSG_PEEK),
+        Step::Return(-errno::ENOTSUP)
+    );
+    assert_eq!(
+        s.syscall(nr::SENDTO, [a as u64, text, 1, 0, buf, 16]),
+        Step::Return(-EISCONN),
+        "a connected socket is given no destination"
+    );
+    assert_eq!(
+        send(&mut s, a, text, 1, 0x1),
+        Step::Return(-errno::ENOTSUP),
+        "MSG_OOB"
+    );
+    // Not a socket: a pipe, and a descriptor that is not open.
+    let (r, w) = pipe(&mut s, pipes, 0);
+    assert_eq!(recv(&mut s, r, buf, 8, 0), Step::Return(-ENOTSOCK));
+    assert_eq!(send(&mut s, w, text, 1, 0), Step::Return(-ENOTSOCK));
+    assert_eq!(recv(&mut s, 40, buf, 8, 0), Step::Return(-errno::EBADF));
+    assert_eq!(
+        ret(&mut s, nr::GETSOCKNAME, [r as u64, buf, len, 0, 0, 0]),
+        -ENOTSOCK
+    );
+}
+
+#[test]
+fn a_socket_has_a_socket_stat_no_name_and_is_not_seekable() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"xyz");
+    let st = rig.area(128);
+    let name = rig.area(16);
+    let len = rig.put(&16u32.to_le_bytes());
+    let small = rig.put(&1u32.to_le_bytes());
+    let mut s = rig.sealed();
+    let (a, b) = socketpair(&mut s, out, SOCK_STREAM);
+    assert_eq!(ret(&mut s, nr::FSTAT, [a as u64, st, 0, 0, 0, 0]), 0);
+    let mode = u32::from_le_bytes(s.memory().bytes(st + 16, 4).unwrap().try_into().unwrap());
+    assert_eq!(mode & 0o170000, S_IFSOCK);
+    assert_eq!(
+        ret(&mut s, nr::LSEEK, [a as u64, 0, SEEK_SET, 0, 0, 0]),
+        -errno::ESPIPE
+    );
+    // FIONREAD: the bytes the peer wrote.
+    assert_eq!(ret(&mut s, nr::WRITE, [b as u64, text, 3, 0, 0, 0]), 3);
+    assert_eq!(ret(&mut s, nr::IOCTL, [a as u64, FIONREAD, st, 0, 0, 0]), 0);
+    assert_eq!(
+        u32::from_le_bytes(s.memory().bytes(st, 4).unwrap().try_into().unwrap()),
+        3
+    );
+    // No name: the family, and a length of 2; a short buffer is cut and the length still 2.
+    for call in [nr::GETSOCKNAME, nr::GETPEERNAME] {
+        assert_eq!(ret(&mut s, call, [a as u64, name, len, 0, 0, 0]), 0);
+        assert_eq!(s.memory().bytes(name, 2).unwrap(), 1u16.to_le_bytes());
+        assert_eq!(s.memory().bytes(len, 4).unwrap(), 2u32.to_le_bytes());
+        s.memory_mut()
+            .bytes_mut(len, 4)
+            .unwrap()
+            .copy_from_slice(&16u32.to_le_bytes());
+    }
+    assert_eq!(
+        ret(&mut s, nr::GETSOCKNAME, [a as u64, name, small, 0, 0, 0]),
+        0
+    );
+    assert_eq!(s.memory().bytes(small, 4).unwrap(), 2u32.to_le_bytes());
+}
+
+#[test]
+fn poll_reports_a_socket_as_it_is() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let buf = rig.area(8);
+    let fds = rig.area(8);
+    let zero = rig.put(&[0u8; 16]);
+    let mut s = rig.sealed();
+    let (a, b) = socketpair(&mut s, out, SOCK_SEQPACKET);
+    let poll = |s: &mut Sentry<'_, SliceMemory<'_>>| {
+        pollfd(s, fds, a, POLLIN | POLLOUT);
+        let _ = ret(s, nr::PPOLL, [fds, 1, zero, 0, 8, 0]);
+        revents(s, fds)
+    };
+    assert_eq!(poll(&mut s), POLLOUT, "empty: only writable");
+    assert_eq!(send(&mut s, b, text, 1, 0), Step::Return(1));
+    assert_eq!(poll(&mut s), POLLIN | POLLOUT);
+    assert_eq!(recv(&mut s, a, buf, 8, 0), Step::Return(1));
+    // The peer closes: readable (a read answers 0) and hung up.
+    assert_eq!(ret(&mut s, nr::CLOSE, [b as u64, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(poll(&mut s), POLLIN | POLLOUT | POLLHUP);
+}
+
+#[test]
+fn a_poll_waits_for_a_socket_and_a_duplicate_keeps_the_pair_open() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let fds = rig.area(8);
+    let mut s = rig.sealed();
+    let (a, b) = socketpair(&mut s, out, SOCK_STREAM);
+    pollfd(&mut s, fds, a, POLLIN);
+    assert!(matches!(
+        s.syscall(nr::PPOLL, [fds, 1, 0, 0, 8, 0]),
+        Step::Block(_)
+    ));
+    s.on_thread(1);
+    assert_eq!(send(&mut s, b, text, 1, 0), Step::Return(1));
+    assert!(s.wake_due().is_some());
+    s.on_thread(0);
+    assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, 0, 0, 8, 0]), 1);
+    // A duplicate names the same description: closing one name of b leaves the pair open.
+    let dup = ret(&mut s, nr::DUP, [b as u64, 0, 0, 0, 0, 0]);
+    assert!(dup > 0);
+    assert_eq!(ret(&mut s, nr::CLOSE, [b as u64, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(send(&mut s, a, text, 1, 0), Step::Return(1));
+    assert_eq!(ret(&mut s, nr::CLOSE, [dup as u64, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(
+        send(&mut s, a, text, 1, MSG_NOSIGNAL),
+        Step::Return(-EPIPE),
+        "the last name closed it"
+    );
+}
+
+#[test]
+fn socket_pairs_use_two_pipes_each_and_give_them_back() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let mut s = rig.sealed();
+    let mut open = Vec::new();
+    // 31 pipes make 15 pairs; the sixteenth has one pipe left.
+    for _ in 0..15 {
+        open.push(socketpair(&mut s, out, SOCK_STREAM));
+    }
+    assert_eq!(
+        ret(&mut s, nr::SOCKETPAIR, [AF_UNIX, SOCK_STREAM, 0, out, 0, 0]),
+        -ENFILE
+    );
+    // Closing both of a pair frees its two pipes.
+    let (a, b) = open.pop().unwrap();
+    for fd in [a, b] {
+        assert_eq!(ret(&mut s, nr::CLOSE, [fd as u64, 0, 0, 0, 0, 0]), 0);
+    }
+    let _ = socketpair(&mut s, out, SOCK_STREAM);
+}

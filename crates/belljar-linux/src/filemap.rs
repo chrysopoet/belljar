@@ -39,7 +39,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Folder { .. }
             | Slot::Device(_)
             | Slot::Stream(_)
-            | Slot::Pipe { .. } => {
+            | Slot::Pipe { .. }
+            | Slot::Socket { .. } => {
                 return Err(errno::ENODEV);
             }
             Slot::Node { read: false, .. } => return Err(errno::EACCES),
