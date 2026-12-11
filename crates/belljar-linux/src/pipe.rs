@@ -1,0 +1,352 @@
+//! Pipes (ADR 0033): 64 KiB each, in memory the program cannot reach, read and written as
+//! `pipe(7)` says. A call that must wait answers [`Step::Block`]: the caller waits on the host on
+//! the pipe's change counter, then asks the same call again.
+
+use crate::fd::{O_CLOEXEC, O_NONBLOCK};
+use crate::{MAX_THREADS, Memory, Sentry, Slot, Step, Wait, Wake, errno, nr};
+
+/// The pipes a world may have at once: 64 descriptors, three of them the streams, name no more
+/// than 30 whole pipes.
+pub const PIPES: usize = 31;
+/// The bytes a pipe holds, Linux's default.
+pub const PIPE_SIZE: usize = 64 << 10;
+/// The most bytes a write puts into a pipe whole, at once (`PIPE_BUF`).
+pub const PIPE_BUF: usize = 4096;
+
+/// `fcntl` commands of a pipe's size.
+pub(crate) const F_SETPIPE_SZ: u64 = 1031;
+pub(crate) const F_GETPIPE_SZ: u64 = 1032;
+/// Permission denied: a pipe larger than it is.
+pub(crate) const EPERM: i64 = 1;
+/// Too many open files in the system: every pipe is in use.
+const ENFILE: i64 = 23;
+/// Broken pipe: no reader is open.
+const EPIPE: i64 = 32;
+/// The most pieces a `writev` takes, Linux's `UIO_MAXIOV`.
+const UIO_MAXIOV: u64 = 1024;
+
+/// What a write takes its bytes from: one buffer, or the `iovec` table of a `writev`.
+#[derive(Clone, Copy)]
+enum Pieces {
+    One(u64, u64),
+    Vector(u64, u64),
+}
+
+impl Pieces {
+    fn count(self) -> u64 {
+        match self {
+            Pieces::One(..) => 1,
+            Pieces::Vector(_, n) => n,
+        }
+    }
+}
+
+/// One pipe's state. Its bytes are the memory's ([`Memory::pipe_copy`]).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Pipe {
+    used: bool,
+    /// Where the next byte to read is in the buffer.
+    head: u32,
+    /// The bytes waiting.
+    len: u32,
+    readers: u8,
+    writers: u8,
+    /// The change counter, also in the word at `word`, which the host reads for a wait.
+    seq: u32,
+    word: u64,
+    /// Whether a thread waits on the counter, so a change must wake it.
+    waiting: bool,
+}
+
+impl Pipe {
+    /// The bytes waiting, for `FIONREAD` and `poll`.
+    pub(crate) fn waiting(&self) -> u32 {
+        self.len
+    }
+}
+
+/// The pipes' state, and each thread's progress through a blocking write that waits partway.
+pub(crate) struct Pipes {
+    pub(crate) pipes: [Pipe; PIPES],
+    written: [u32; MAX_THREADS],
+    /// The pipes whose waiters must be woken, a bit each.
+    wakes: u32,
+}
+
+impl Pipes {
+    pub(crate) const fn new() -> Pipes {
+        Pipes {
+            pipes: [Pipe {
+                used: false,
+                head: 0,
+                len: 0,
+                readers: 0,
+                writers: 0,
+                seq: 0,
+                word: 0,
+                waiting: false,
+            }; PIPES],
+            written: [0; MAX_THREADS],
+            wakes: 0,
+        }
+    }
+}
+
+impl<'a, M: Memory> Sentry<'a, M> {
+    /// `pipe2`: a pipe, its read end and its write end, whose descriptors are written at `out`.
+    pub(crate) fn pipe2(&mut self, out: u64, pipe_flags: u64) -> i64 {
+        if pipe_flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
+            return -errno::EINVAL;
+        }
+        if self.mem.bytes_mut(out, 8).is_none() {
+            return -errno::EFAULT;
+        }
+        let Some(p) = self.pipes.pipes.iter().position(|p| !p.used) else {
+            return -ENFILE;
+        };
+        // Two descriptors and two descriptions, all free before any is taken.
+        let free_fds = self.fds.iter().filter(|f| f.is_none()).count();
+        let free_descs = self.descs.iter().filter(|d| d.is_none()).count();
+        if free_fds < 2 || free_descs < 2 {
+            return -errno::EMFILE;
+        }
+        if !self.mem.back_pipes() {
+            return -errno::ENOMEM;
+        }
+        let mut ends = [0i32; 2];
+        for (i, write) in [false, true].into_iter().enumerate() {
+            let Ok(fd) = self.install(Slot::Pipe {
+                pipe: p as u8,
+                write,
+            }) else {
+                return -errno::EMFILE;
+            };
+            if pipe_flags & O_NONBLOCK != 0 {
+                if let Some(d) = self.desc_index(fd as u64) {
+                    if let Some(desc) = self.descs[d].as_mut() {
+                        desc.nonblock = true;
+                    }
+                }
+            }
+            self.mark_cloexec(fd as i64, pipe_flags & O_CLOEXEC != 0);
+            ends[i] = fd as i32;
+        }
+        let pipe = &mut self.pipes.pipes[p];
+        let seq = pipe.seq.wrapping_add(1);
+        *pipe = Pipe {
+            used: true,
+            readers: 1,
+            writers: 1,
+            seq,
+            ..Pipe::default()
+        };
+        pipe.word = self.mem.set_pipe_word(p, seq);
+        if let Some(bytes) = self.mem.bytes_mut(out, 8) {
+            bytes[..4].copy_from_slice(&ends[0].to_le_bytes());
+            bytes[4..].copy_from_slice(&ends[1].to_le_bytes());
+        }
+        0
+    }
+
+    /// A call on an end of pipe `p`.
+    pub(crate) fn on_pipe(
+        &mut self,
+        p: usize,
+        write: bool,
+        nonblock: bool,
+        nr: u64,
+        a: [u64; 6],
+    ) -> Option<Step> {
+        Some(match nr {
+            nr::READ if !write => self.pipe_read(p, nonblock, a[1], a[2]),
+            nr::WRITE if write => self.pipe_write(p, nonblock, Pieces::One(a[1], a[2])),
+            nr::WRITEV if write && a[2] > UIO_MAXIOV => Step::Return(-errno::EINVAL),
+            nr::WRITEV if write => self.pipe_write(p, nonblock, Pieces::Vector(a[1], a[2])),
+            nr::READ | nr::WRITE | nr::WRITEV => Step::Return(-errno::EBADF),
+            _ => return self.on_fifo(nr, a, self.pipes.pipes[p].waiting()),
+        })
+    }
+
+    /// Piece `i` of a write: its address and length, read from the `iovec` table of a `writev`.
+    fn piece(&self, pieces: Pieces, i: u64) -> Result<(u64, u64), i64> {
+        match pieces {
+            Pieces::One(addr, len) => Ok((addr, len)),
+            Pieces::Vector(iov, _) => {
+                let entry = self.mem.bytes(iov + i * 16, 16).ok_or(errno::EFAULT)?;
+                let word =
+                    |n: usize| u64::from_le_bytes(entry[n..n + 8].try_into().unwrap_or_default());
+                Ok((word(0), word(8)))
+            }
+        }
+    }
+
+    /// Reads up to `count` bytes of pipe `p` into `buf`.
+    fn pipe_read(&mut self, p: usize, nonblock: bool, buf: u64, count: u64) -> Step {
+        if count == 0 {
+            return Step::Return(0);
+        }
+        let pipe = self.pipes.pipes[p];
+        if pipe.len == 0 {
+            return match (pipe.writers, nonblock) {
+                (0, _) => Step::Return(0),
+                (_, true) => Step::Return(-errno::EAGAIN),
+                _ => self.block_on(p),
+            };
+        }
+        let n = (pipe.len as usize).min(usize::try_from(count).unwrap_or(usize::MAX));
+        if self.copy(p, pipe.head as usize, buf, n, false).is_none() {
+            return Step::Return(-errno::EFAULT);
+        }
+        let pipe = &mut self.pipes.pipes[p];
+        pipe.head = ((pipe.head as usize + n) % PIPE_SIZE) as u32;
+        pipe.len -= n as u32;
+        self.changed(p);
+        Step::Return(n as i64)
+    }
+
+    /// Writes `pieces` to pipe `p` as `pipe(7)` says: up to `PIPE_BUF` whole, more in parts until
+    /// every byte is in, waiting between them; with `O_NONBLOCK`, what fits.
+    fn pipe_write(&mut self, p: usize, nonblock: bool, pieces: Pieces) -> Step {
+        let me = self.threads.slot();
+        let finish = |s: &mut Self, value: i64| {
+            s.pipes.written[me] = 0;
+            Step::Return(value)
+        };
+        let mut total = 0u64;
+        for i in 0..pieces.count() {
+            match self.piece(pieces, i) {
+                Ok((_, len)) => total = total.saturating_add(len),
+                Err(e) => return finish(self, -e),
+            }
+        }
+        let mut done = u64::from(self.pipes.written[me]);
+        if total == 0 {
+            return finish(self, 0);
+        }
+        if self.pipes.pipes[p].readers == 0 {
+            // No signal reaches a world yet, so the write is EPIPE without a SIGPIPE.
+            return finish(self, if done > 0 { done as i64 } else { -EPIPE });
+        }
+        let room = (PIPE_SIZE - self.pipes.pipes[p].len as usize) as u64;
+        let need = if total <= PIPE_BUF as u64 { total } else { 1 };
+        if room < need {
+            if nonblock {
+                return finish(self, -errno::EAGAIN);
+            }
+            self.pipes.written[me] = done as u32;
+            return self.block_on(p);
+        }
+        let mut left = room.min(total - done);
+        // Skip what an earlier part of this call wrote, then copy piece by piece.
+        let mut skip = done;
+        for i in 0..pieces.count() {
+            if left == 0 {
+                break;
+            }
+            let (base, len) = match self.piece(pieces, i) {
+                Ok(piece) => piece,
+                Err(e) => return finish(self, -e),
+            };
+            if skip >= len {
+                skip -= len;
+                continue;
+            }
+            let n = (len - skip).min(left);
+            let pipe = self.pipes.pipes[p];
+            let tail = (pipe.head as usize + pipe.len as usize) % PIPE_SIZE;
+            if self.copy(p, tail, base + skip, n as usize, true).is_none() {
+                if done > 0 {
+                    self.changed(p);
+                    return finish(self, done as i64);
+                }
+                return finish(self, -errno::EFAULT);
+            }
+            self.pipes.pipes[p].len += n as u32;
+            done += n;
+            left -= n;
+            skip = 0;
+        }
+        self.changed(p);
+        if done < total && !nonblock {
+            self.pipes.written[me] = done as u32;
+            return self.block_on(p);
+        }
+        finish(self, done as i64)
+    }
+
+    /// Copies `len` bytes between the program's `addr` and pipe `p`'s ring at `at`, in up to two
+    /// pieces where the ring wraps.
+    fn copy(&mut self, p: usize, at: usize, addr: u64, len: usize, into_pipe: bool) -> Option<()> {
+        let first = len.min(PIPE_SIZE - at);
+        self.mem.pipe_copy(p, at, addr, first, into_pipe)?;
+        if first < len {
+            self.mem
+                .pipe_copy(p, 0, addr + first as u64, len - first, into_pipe)?;
+        }
+        Some(())
+    }
+
+    /// The thread waits for a change of pipe `p`.
+    fn block_on(&mut self, p: usize) -> Step {
+        let pipe = &mut self.pipes.pipes[p];
+        pipe.waiting = true;
+        Step::Block(Wait {
+            addr: pipe.word,
+            value: pipe.seq,
+            bitset: u32::MAX,
+            timeout_ns: None,
+        })
+    }
+
+    /// Pipe `p` changed: its counter moves on, and its waiters are woken after the call.
+    fn changed(&mut self, p: usize) {
+        let pipe = &mut self.pipes.pipes[p];
+        pipe.seq = pipe.seq.wrapping_add(1);
+        let seq = pipe.seq;
+        if core::mem::take(&mut pipe.waiting) {
+            self.pipes.wakes |= 1 << p;
+        }
+        self.mem.set_pipe_word(p, seq);
+    }
+
+    /// The last descriptor of an end of pipe `p` closed.
+    pub(crate) fn pipe_end_closed(&mut self, p: usize, write: bool) {
+        let pipe = &mut self.pipes.pipes[p];
+        if write {
+            pipe.writers = pipe.writers.saturating_sub(1);
+        } else {
+            pipe.readers = pipe.readers.saturating_sub(1);
+        }
+        let free = pipe.readers == 0 && pipe.writers == 0;
+        self.changed(p);
+        if free {
+            self.pipes.pipes[p].used = false;
+        }
+    }
+
+    /// The `poll` events of an end of pipe `p` (ADR 0033): readable with bytes, hung up with no
+    /// writer; writable with room, in error with no reader.
+    pub(crate) fn pipe_events(&self, p: usize, write: bool) -> (bool, bool, bool) {
+        let pipe = &self.pipes.pipes[p];
+        if write {
+            (false, (pipe.len as usize) < PIPE_SIZE, pipe.readers == 0)
+        } else {
+            (pipe.len > 0, false, pipe.writers == 0)
+        }
+    }
+
+    /// The next futex wake the caller carries out after a call, for a pipe that changed while a
+    /// thread waited on it (ADR 0033); one each, until `None`.
+    pub fn wake_due(&mut self) -> Option<Wake> {
+        if self.pipes.wakes == 0 {
+            return None;
+        }
+        let p = self.pipes.wakes.trailing_zeros() as usize;
+        self.pipes.wakes &= !(1 << p);
+        Some(Wake {
+            addr: self.pipes.pipes[p].word,
+            count: i32::MAX as u32,
+            bitset: u32::MAX,
+        })
+    }
+}

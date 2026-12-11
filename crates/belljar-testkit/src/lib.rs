@@ -91,6 +91,10 @@ pub const EXEC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exec.elf"));
 /// line each (ADR 0032).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const ARGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/args.elf"));
+/// Pipes and duplicates (ADR 0033): its first argument is the case, `self`, `threads N` or
+/// `bench M` (listed in `programs/pipes.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PIPES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pipes.elf"));
 
 /// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
 /// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
@@ -125,6 +129,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("threads", THREADS),
     ("exec", EXEC),
     ("args", ARGS),
+    ("pipes", PIPES),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),

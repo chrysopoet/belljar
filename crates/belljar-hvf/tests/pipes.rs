@@ -1,0 +1,66 @@
+//! Pipes and duplicates on the hypervisor (ADR 0033): a pipe in one thread, standard output
+//! pointed at it and back, and bytes carried between two threads, each waiting for the other on
+//! the host. Runs on macOS on Apple silicon. One VM per process, so the tests take turns.
+
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+use belljar::{Platform, World};
+use belljar_hvf::HvfPlatform;
+
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn image() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("belljar-pipes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("tree.img");
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.file(b"README.md", b"hello\n");
+    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    path
+}
+
+fn run(args: &[&str]) -> (i32, String) {
+    let mut argv = vec![b"pipes".to_vec()];
+    argv.extend(args.iter().map(|a| a.as_bytes().to_vec()));
+    let world = World::new(belljar_testkit::PIPES.to_vec())
+        .image(image())
+        .args(argv);
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform.run(&world).expect("the world runs");
+    (
+        out.status,
+        String::from_utf8_lossy(&out.output).into_owned(),
+    )
+}
+
+#[test]
+fn a_pipe_in_one_thread_and_standard_output_pointed_at_it() {
+    let _turn = turn();
+    assert_eq!(run(&["self"]), (0, "got: through the pipe\n".to_string()));
+}
+
+#[test]
+fn bytes_cross_a_pipe_between_two_threads_that_wait_for_each_other() {
+    let _turn = turn();
+    // 1 MiB through a pipe of 64 KiB: the writer waits for room and the reader for bytes, many
+    // times over, and every byte arrives in order.
+    assert_eq!(
+        run(&["threads", "1048576"]),
+        (0, "pipe ok 1048576\n".to_string())
+    );
+}
+
+#[test]
+fn round_trips_between_two_threads_complete() {
+    let _turn = turn();
+    let (status, text) = run(&["bench", "1000"]);
+    assert_eq!(status, 0, "{text}");
+    assert!(text.contains("\"rounds\":1000"), "{text}");
+}

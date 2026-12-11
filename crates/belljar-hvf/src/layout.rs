@@ -26,6 +26,11 @@ pub const RESULT: u64 = 0x4010_0100;
 /// The dirty set: one bit for each pool block the world used, set by the host for the blocks it
 /// loads and by the sentry for each it hands out (ADR 0029). The host zeroes those after a world.
 pub const DIRTY: u64 = 0x4010_1000;
+/// The pipes' change counters, a 32-bit word each, which the sentry alone writes and the host
+/// reads for a pipe's wait (ADR 0033).
+pub const PIPE_WORDS: u64 = 0x4010_6000;
+/// The end of the pipes' counters.
+pub const PIPE_WORDS_END: u64 = PIPE_WORDS + 4 * belljar_linux::PIPES as u64;
 /// The page tables: the level 1 table first, then level 2 tables, each 4 KiB, to `TABLES_END`.
 pub const TABLES: u64 = 0x4018_0000;
 /// The end of the tables, where the sentry's stack begins.
@@ -303,6 +308,14 @@ mod tests {
             in_block(l1 & ADDRESS) + (((va >> 21) & 511) as usize) * 8,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_pipes_counters_lie_in_free_words_of_the_sentrys_block() {
+        // After the clone frames (64 slots of 256 bytes from 0x4010_2000), before the tables,
+        // and outside the program's memory, so no futex of the program reaches them (ADR 0033).
+        const { assert!(PIPE_WORDS >= 0x4010_2000 + 64 * 256 && PIPE_WORDS_END <= TABLES) };
+        assert!(!in_program(PIPE_WORDS) && !in_program(PIPE_WORDS_END - 4));
     }
 
     #[test]

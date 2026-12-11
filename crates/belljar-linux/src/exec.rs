@@ -12,7 +12,7 @@ use carboy::{Access, Kind, Last, layer::LayerView};
 
 use crate::elf;
 use crate::layer::{LayerZone, PathBuf, layer_errno};
-use crate::{FDS, FIRST_FD, Memory, Sentry, Step, errno, flags};
+use crate::{FDS, Memory, Sentry, Step, errno, flags};
 
 /// The most times a `#!` script's interpreter may be a script in turn, as Linux allows.
 const MAX_REWRITES: usize = 4;
@@ -507,16 +507,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             done += n;
         }
         Some(())
-    }
-
-    /// Closes every descriptor marked close-on-exec.
-    fn close_on_exec(&mut self) {
-        for fd in FIRST_FD..FDS {
-            if self.cloexec & (1 << fd) != 0 {
-                self.fds[fd] = None;
-            }
-        }
-        self.cloexec = 0;
     }
 
     /// Marks `fd` close-on-exec, or not.

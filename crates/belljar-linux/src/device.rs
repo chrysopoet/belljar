@@ -2,7 +2,7 @@
 //! `/dev/urandom`, the ones a program opens by name whatever the image holds. Each is answered by
 //! the sentry, except a read of random bytes, which the host gives.
 
-use crate::{FIRST_FD, Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64};
+use crate::{Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64};
 
 /// A device a descriptor names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,9 +69,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Some(Step::Return(if a[2] & 1 != 0 { -errno::EACCES } else { 0 }))
             }
             _ => {
-                let device = match self.fds.get(a[0] as usize).copied().flatten() {
-                    Some(Slot::Device(d)) => d,
-                    _ => return None,
+                // The slot's kind is looked at in place, so a call on any other descriptor goes on
+                // with nothing copied.
+                let d = self.desc_index(a[0])?;
+                let Some(crate::fd::Desc {
+                    slot: Slot::Device(device),
+                    ..
+                }) = self.descs[d]
+                else {
+                    return None;
                 };
                 Some(self.on_device(device, nr, a))
             }
@@ -82,12 +88,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if oflags & flags::DIRECTORY != 0 {
             return -errno::ENOTDIR;
         }
-        match self.fds[FIRST_FD..].iter().position(Option::is_none) {
-            Some(i) => {
-                self.fds[FIRST_FD + i] = Some(Slot::Device(device));
-                (FIRST_FD + i) as i64
-            }
-            None => -errno::EMFILE,
+        match self.install(Slot::Device(device)) {
+            Ok(fd) => fd as i64,
+            Err(e) => -e,
         }
     }
 

@@ -677,7 +677,8 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                     spills += 1;
                 }
                 // A thread call the host carries out (ADR 0030).
-                Step::Start(_)
+                Step::Block(_)
+                | Step::Start(_)
                 | Step::Wait(_)
                 | Step::Wake(_)
                 | Step::Sleep(_)

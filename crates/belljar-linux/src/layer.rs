@@ -10,9 +10,7 @@
 use carboy::layer::{Layer, LayerError, LayerView, Stat};
 use carboy::{Access, Kind};
 
-use crate::{
-    FDS, FIRST_FD, Memory, PATH_MAX, STAT_SIZE, Sentry, Slot, errno, flags, put_u32, put_u64,
-};
+use crate::{FDS, Memory, PATH_MAX, STAT_SIZE, Sentry, Slot, errno, flags, put_u32, put_u64};
 
 /// The most bytes one `write` or `pwrite64` takes. A larger request writes this much and says so,
 /// as a short write; the program writes the rest with its next call. It keeps every write well
@@ -258,15 +256,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The path an open descriptor names, from the pool, or from the image for one opened while
     /// the layer had no change, into `out`.
-    fn slot_path(&self, fd: usize, len: u16, out: &mut PathBuf) -> Result<(), i64> {
+    fn slot_path(&self, fd: u64, len: u16, out: &mut PathBuf) -> Result<(), i64> {
         if len == PATH_UNKNOWN {
-            let Some(Some(Slot::Node { number, .. })) = self.fds.get(fd) else {
+            let Ok(Slot::Node { number, .. }) = self.slot(fd) else {
                 return Err(errno::EBADF);
             };
-            return image_path(&self.image, *number, out);
+            return image_path(&self.image, number, out);
         }
+        // The path is kept at its description's place, so every duplicate finds it (ADR 0033).
+        let desc = self.desc_index(fd).ok_or(errno::EBADF)?;
         let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
-        let at = fd * PATH_MAX;
+        let at = desc * PATH_MAX;
         out.set(&zone.paths[at..at + len as usize])
     }
 
@@ -279,7 +279,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         match self.slot(dirfd)? {
             Slot::Node {
                 path, folder: true, ..
-            } => self.slot_path(dirfd as usize, path, out),
+            } => self.slot_path(dirfd, path, out),
             Slot::Node { .. } => Err(errno::ENOTDIR),
             _ => Err(errno::EBADF),
         }
@@ -354,13 +354,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             } else {
                 Some(self.image.content(&entry).map_err(|_| errno::EIO)?)
             };
-            let fd = self.fds[FIRST_FD..]
-                .iter()
-                .position(|s| s.is_none())
-                .ok_or(errno::EMFILE)?
-                + FIRST_FD;
             Ok((
-                fd,
+                0,
                 Slot::Node {
                     path: PATH_UNKNOWN,
                     number: entry.number(),
@@ -373,11 +368,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 },
             ))
         })();
-        match result {
-            Ok((fd, slot)) => {
-                self.fds[fd] = Some(slot);
-                fd as i64
-            }
+        match result.and_then(|(_, slot)| self.install(slot)) {
+            Ok(fd) => fd as i64,
             Err(e) => -e,
         }
     }
@@ -395,7 +387,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Err(e) => return -e,
         };
         let (answer, position) = self.list_image(number, position, buf, count);
-        if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+        if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
             *offset = position;
         }
         answer
@@ -416,11 +408,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         let mut path = PathBuf::root();
         let found = self.lookup_in_layer(dirfd, addr, oflags & open::NOFOLLOW == 0, &mut path)?;
-        let fd = self.fds[FIRST_FD..]
-            .iter()
-            .position(|s| s.is_none())
-            .ok_or(errno::EMFILE)?
-            + FIRST_FD;
+        let (fd, desc) = self.reserve(0)?;
         let now = self.clock_ns();
         let stat = match found.stat {
             Some(st) => {
@@ -468,17 +456,21 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         let p = path.as_bytes();
         let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
-        zone.paths[fd * PATH_MAX..fd * PATH_MAX + p.len()].copy_from_slice(p);
-        self.fds[fd] = Some(Slot::Node {
-            path: p.len() as u16,
-            number: stat.number,
-            folder: stat.kind == Kind::Folder,
-            read,
-            write,
-            append: oflags & flags::APPEND != 0,
-            offset: 0,
-            image_data,
-        });
+        zone.paths[desc * PATH_MAX..desc * PATH_MAX + p.len()].copy_from_slice(p);
+        self.place(
+            fd,
+            desc,
+            Slot::Node {
+                path: p.len() as u16,
+                number: stat.number,
+                folder: stat.kind == Kind::Folder,
+                read,
+                write,
+                append: oflags & flags::APPEND != 0,
+                offset: 0,
+                image_data,
+            },
+        );
         Ok(fd as i64)
     }
 
@@ -487,7 +479,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let slot = self.slot(fd)?;
         match slot {
             Slot::Node { path, .. } => {
-                self.slot_path(fd as usize, path, out)?;
+                self.slot_path(fd, path, out)?;
                 Ok(slot)
             }
             _ => Err(errno::EBADF),
@@ -542,7 +534,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 let n = view
                     .read_at(path.as_bytes(), from, out)
                     .map_err(layer_errno)?;
-                if let Some(Slot::Node { number, .. }) = self.fds[fd as usize] {
+                if let Ok(Slot::Node { number, .. }) = self.slot(fd) {
                     if number < self.image.number_space() {
                         self.reads.record(Access::Read, number);
                     }
@@ -551,13 +543,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         };
         if at.is_none() {
-            if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+            if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
                 *offset = from + n as u64;
             }
         }
-        if let (true, Some(Slot::Node { number, .. })) =
-            (image_data.is_some(), self.fds[fd as usize])
-        {
+        if let (true, Ok(Slot::Node { number, .. })) = (image_data.is_some(), self.slot(fd)) {
             self.reads.record(Access::Read, number);
         }
         Ok(n as i64)
@@ -623,7 +613,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         layer.write(path.as_bytes(), from, data, now)?;
         self.changes += 1;
         if at.is_none() {
-            if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+            if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
                 *offset = from + n as u64;
             }
         }
@@ -656,7 +646,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         match base.checked_add(off) {
             Some(next) if next >= 0 => {
-                if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+                if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
                     *offset = next as u64;
                 }
                 next
@@ -740,7 +730,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if full && written == 0 {
             return -errno::EINVAL;
         }
-        if let Some(Some(Slot::Node { offset, .. })) = self.fds.get_mut(fd as usize) {
+        if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
             *offset = pos;
         }
         written as i64

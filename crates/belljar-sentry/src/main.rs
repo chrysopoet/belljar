@@ -19,7 +19,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step};
+use belljar_linux::{errno, nr, Clock, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step, PIPES, PIPE_SIZE};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -52,6 +52,10 @@ const LAYER_MAX: u64 = 1 << 30;
 const CLONE_FRAMES: u64 = 0x4010_2000;
 /// The frame: x0 to x30, 8 bytes each, and a word of padding.
 const FRAME_WORDS: usize = 32;
+/// The pipes' change counters, a word each, which the host reads for a wait (ADR 0033).
+const PIPE_WORDS: u64 = 0x4010_6000;
+/// The pipes' buffers: one pool block only EL1 reaches, below the sentry's block (ADR 0033).
+const PIPES_VA: u64 = 0x3FE0_0000;
 /// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
 const CONTROL_CPUS: u64 = CONTROL + 120;
 /// The control block the host writes: a magic, the image's address and its length.
@@ -365,6 +369,37 @@ impl Memory for GuestMemory {
         let total = pool.blocks() as u64 * BLOCK;
         Some(Ram { total, free: total - pool.count_used() as u64 * BLOCK })
     }
+
+    /// The pipes' block, backed for EL1 only when the first pipe is made (ADR 0033).
+    fn back_pipes(&mut self) -> bool {
+        back_as(PIPES_VA, STACK_ATTRS).is_some()
+    }
+
+    fn pipe_copy(&mut self, pipe: usize, at: usize, addr: u64, len: usize, into_pipe: bool) -> Option<()> {
+        if pipe >= PIPES || at + len > PIPE_SIZE || !in_program(addr, len as u64) {
+            return None;
+        }
+        back_range(addr, len as u64)?;
+        let buffer = (PIPES_VA + (pipe * PIPE_SIZE + at) as u64) as *mut u8;
+        // SAFETY: the program's range is backed above, and the pipe's bytes lie in the pipes'
+        // block, backed by `back_pipes` before any pipe exists; the two never overlap.
+        unsafe {
+            if into_pipe {
+                core::ptr::copy_nonoverlapping(addr as *const u8, buffer, len);
+            } else {
+                core::ptr::copy_nonoverlapping(buffer, addr as *mut u8, len);
+            }
+        }
+        Some(())
+    }
+
+    fn set_pipe_word(&mut self, pipe: usize, value: u32) -> u64 {
+        let at = PIPE_WORDS + 4 * pipe as u64;
+        // SAFETY: the word lies in the sentry's block, below the tables; the host reads it as an
+        // atomic under its crew's lock.
+        unsafe { core::ptr::write_volatile(at as *mut u32, value) };
+        at
+    }
 }
 
 struct State {
@@ -532,6 +567,8 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
     let f = unsafe { core::slice::from_raw_parts_mut(frame, FRAME_WORDS) };
     let args = [f[0], f[1], f[2], f[3], f[4], f[5]];
     let slot = slot();
+    // A call that waits for a pipe is made again after the host's wait (ADR 0033).
+    loop {
     // What the host carries out after the lock is let go: a thread to start, a wait, a sleep.
     let later = {
         let _guard = lock();
@@ -550,6 +587,10 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         while let Step::Spill { first, count } = step {
             spill(first, count);
             step = sentry.syscall(f[8], args);
+        }
+        // A pipe the call changed wakes its waiters (ADR 0033).
+        while let Some(w) = sentry.wake_due() {
+            host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]);
         }
         match step {
             Step::Start(t) if back_as(stack_base(t.slot), STACK_ATTRS).is_none() => {
@@ -607,6 +648,10 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             other => other,
         }
     };
+    if let Step::Block(w) = later {
+        host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), u64::MAX]);
+        continue;
+    }
     f[0] = match later {
         Step::Start(t) => match start_thread(t) {
             0 => t.tid as u64,
@@ -630,7 +675,8 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         }
         _ => fault(),
     };
-    0
+    return 0;
+    }
 }
 
 /// Starts the program `execve` loaded (ADR 0032): its 16 random bytes from the host, then

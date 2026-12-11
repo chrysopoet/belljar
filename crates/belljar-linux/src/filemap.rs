@@ -35,7 +35,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let fixed = flags & (map::FIXED | map::FIXED_NOREPLACE) != 0;
         let (number, source) = match self.slot(fd)? {
             Slot::File { number, data, .. } => (number, Source::Image(data)),
-            Slot::Node { folder: true, .. } | Slot::Folder { .. } | Slot::Device(_) => {
+            Slot::Node { folder: true, .. }
+            | Slot::Folder { .. }
+            | Slot::Device(_)
+            | Slot::Stream(_)
+            | Slot::Pipe { .. } => {
                 return Err(errno::ENODEV);
             }
             Slot::Node { read: false, .. } => return Err(errno::EACCES),

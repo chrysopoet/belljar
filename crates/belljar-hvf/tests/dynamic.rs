@@ -206,4 +206,14 @@ fn coreutils_and_bash_from_a_userland_pack_run() {
     let got = String::from_utf8_lossy(&out.output).into_owned();
     assert_eq!(out.status, 0, "{got}");
     assert!(got.starts_with("ID=wolfi\n"), "{got}");
+
+    // bash points its standard streams elsewhere with dup2 and back (ADR 0033).
+    let script = "echo out; echo err >&2; exec 3>&1 >/dev/null; echo hidden; echo shown >&3; exec 1>&3 3>&-; echo back";
+    let argv = ["/usr/bin/bash", "-c", script];
+    let world = World::new(image.content(&bash).expect("its bytes").to_vec())
+        .image(USERLAND)
+        .args(argv.iter().map(|a| a.as_bytes().to_vec()).collect());
+    let out = platform.run(&world).expect("the world runs");
+    let got = String::from_utf8_lossy(&out.output).into_owned();
+    assert_eq!((out.status, got.as_str()), (0, "out\nerr\nshown\nback\n"));
 }

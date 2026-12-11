@@ -3,7 +3,7 @@
 //! block, or start a vCPU, is a [`Step`] the caller carries out on the host, after it has let go
 //! of the sentry, so a thread that waits never holds up another.
 
-use crate::{Memory, Sentry, Step, errno, nr, process::PID};
+use crate::{Memory, Sentry, Slot, Step, errno, nr, process::PID};
 
 /// The most threads a world runs at once: the vCPUs a VM may have.
 pub const MAX_THREADS: usize = 64;
@@ -116,6 +116,11 @@ impl Threads {
             current: 0,
             next_tid: PID + 1,
         }
+    }
+
+    /// The slot of the thread whose call is being answered.
+    pub(crate) fn slot(&self) -> usize {
+        self.current
     }
 
     fn live(&self) -> usize {
@@ -322,13 +327,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `ppoll`: every descriptor of a world is ready, as a world has no pipe or socket yet: a
-    /// file or a device reads and writes at once, standard input is a closed pipe (`POLLHUP`) and
-    /// the output streams take writes. So the answer never waits, unless nothing is asked: then it
-    /// is a sleep for the timeout. The signal mask is not used, as no signal reaches a world.
+    /// `ppoll`: a file or a device reads and writes at once, standard input is a closed pipe
+    /// (`POLLHUP`), the output streams take writes, and a pipe is reported as it is (ADR 0033).
+    /// The answer does not wait for a pipe: when nothing is ready it is a sleep for the timeout,
+    /// as waking on a pipe's change is the `poll` ADR's. The signal mask is not used, as no signal
+    /// reaches a world.
     fn ppoll(&mut self, fds: u64, nfds: u64, timeout: u64) -> Step {
         const POLLIN: u16 = 0x1;
         const POLLOUT: u16 = 0x4;
+        const POLLERR: u16 = 0x8;
         const POLLHUP: u16 = 0x10;
         const POLLNVAL: u16 = 0x20;
         const POLLRDNORM: u16 = 0x40;
@@ -344,14 +351,31 @@ impl<'a, M: Memory> Sentry<'a, M> {
             };
             let fd = i32::from_le_bytes(entry[..4].try_into().unwrap_or_default());
             let events = u16::from_le_bytes(entry[4..6].try_into().unwrap_or_default());
-            let revents = match fd {
-                f if f < 0 => 0,
-                0 => POLLHUP,
-                1 | 2 => events & (POLLOUT | POLLWRNORM),
-                f if self.slot(f as u64).is_ok() => {
-                    events & (POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM)
+            let revents = if fd < 0 {
+                0
+            } else {
+                match self.slot(fd as u64) {
+                    Err(_) => POLLNVAL,
+                    Ok(Slot::Stream(0)) => POLLHUP,
+                    Ok(Slot::Stream(_)) => events & (POLLOUT | POLLWRNORM),
+                    Ok(Slot::Pipe { pipe, write }) => {
+                        let (readable, writable, broken) =
+                            self.pipe_events(usize::from(pipe), write);
+                        let mut r = 0;
+                        if readable {
+                            r |= events & (POLLIN | POLLRDNORM);
+                        }
+                        if writable {
+                            r |= events & (POLLOUT | POLLWRNORM);
+                        }
+                        match (broken, write) {
+                            (true, true) => r | POLLERR,
+                            (true, false) => r | POLLHUP,
+                            _ => r,
+                        }
+                    }
+                    _ => events & (POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM),
                 }
-                _ => POLLNVAL,
             };
             ready += i64::from(revents != 0);
             match self.mem.bytes_mut(at + 6, 2) {

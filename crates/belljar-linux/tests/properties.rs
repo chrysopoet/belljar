@@ -5,7 +5,7 @@
 
 use std::sync::atomic::AtomicU64;
 
-use belljar_linux::{Memory, Sentry, SliceMemory, Step, nr};
+use belljar_linux::{Memory, PIPE_SIZE, PIPES, Sentry, SliceMemory, Step, nr};
 use carboy::{DEFAULT_MISSES, Image, ReadSet};
 use carboy_testkit::{Cases, FakeTree};
 
@@ -43,14 +43,19 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
         for b in program.iter_mut() {
             *b = cases.below(256) as u8;
         }
+        let mut pipes = vec![0u8; PIPES * PIPE_SIZE];
         let mut s = Sentry::new(
             Image::open(&image).expect("image"),
-            SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image),
+            SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image).with_pipes(&mut pipes),
             ReadSet::new(&bits, &misses),
         );
         let calls = [
             nr::OPENAT,
             nr::CLOSE,
+            // Descriptions, duplicates and pipes (ADR 0033).
+            nr::DUP,
+            nr::DUP3,
+            nr::PIPE2,
             nr::READ,
             nr::LSEEK,
             nr::GETDENTS64,
@@ -102,8 +107,9 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                     );
                 }
                 Step::Spill { .. } => panic!("seed {seed}: a sealed world asked for a spill"),
-                // A thread call the host carries out (ADR 0030).
+                // A thread call the host carries out (ADR 0030), or a pipe's wait (ADR 0033).
                 Step::Start(_)
+                | Step::Block(_)
                 | Step::Wait(_)
                 | Step::Wake(_)
                 | Step::Sleep(_)
