@@ -2,12 +2,14 @@
 number: 0059
 title: "An image of up to 16 GiB, mapped at 4 GiB, with the program's mappings above it"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: [0029, 0034]
 needs: [0026, 0029, 0034, 0045]
 ---
 # ADR 0059: An image of up to 16 GiB, mapped at 4 GiB, with the program's mappings above it
+
+Approved by the owner on 2026-12-11.
 
 ## Context
 
