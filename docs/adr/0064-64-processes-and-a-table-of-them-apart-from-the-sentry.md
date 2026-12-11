@@ -2,12 +2,14 @@
 number: 0064
 title: "64 processes, and a table of them apart from the sentry"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: [0034, 0063]
 needs: [0030, 0034, 0038, 0047, 0063]
 ---
 # ADR 0064: 64 processes, and a table of them apart from the sentry
+
+Approved by the owner on 2026-12-11.
 
 ## Context
 
