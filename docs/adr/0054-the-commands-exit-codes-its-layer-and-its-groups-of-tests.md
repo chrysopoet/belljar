@@ -2,12 +2,14 @@
 number: 0054
 title: "The command's help, version, exit codes and output, a layer that is never replaced, and the groups of the tests"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: [0023]
 needs: [0023, 0050]
 ---
 # ADR 0054: The command's help, version, exit codes and output, a layer that is never replaced, and the groups of the tests
+
+Approved by the owner on 2026-12-11, after it was built and verified.
 
 ## Context
 
