@@ -2,12 +2,14 @@
 number: 0056
 title: "A run can be cancelled: Ctrl-C is exit 130 and leaves no layer"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: []
 needs: [0023, 0054]
 ---
 # ADR 0056: A run can be cancelled: Ctrl-C is exit 130 and leaves no layer
+
+Approved by the owner on 2026-12-11, after it was built and verified.
 
 ## Context
 
