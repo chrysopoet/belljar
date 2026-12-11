@@ -14,7 +14,7 @@ void c_main(i64 argc, char **argv) {
     if (argc < 2) xexit(10);
     u64 size = parse(argv[1]) << 20;
     if (argc > 2 && argv[2][0] == 'u') {
-        volatile unsigned char *nothing = (volatile unsigned char *)0x100000000UL;
+        volatile unsigned char *nothing = (volatile unsigned char *)0x500000000UL;
         xexit(*nothing + 11);
     }
     unsigned char *p = (unsigned char *)xmmap(size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);

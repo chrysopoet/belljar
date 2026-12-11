@@ -36,8 +36,8 @@ const SENTRY_AREA: u64 = 0x72_0000_0000;
 const STACK_END: u64 = 0x70_0000_0000;
 /// The bottom of the stack: 8 MiB, as `prlimit64` reports.
 const STACK_START: u64 = STACK_END - (8 << 20);
-/// The window of the program's mappings.
-const WINDOW: (u64, u64) = (0x1_0000_0000, STACK_START - BLOCK);
+/// The window of the program's mappings, above the image's range (ADR 0059).
+const WINDOW: (u64, u64) = (IMAGE_BASE + IMAGE_MAX, STACK_START - BLOCK);
 /// A block of the program's address space and of the pool.
 const BLOCK: u64 = 2 << 20;
 /// Where the pool starts, in the guest's physical addresses.
@@ -47,8 +47,10 @@ const TABLES: u64 = 0x4018_0000;
 const TABLES_END: u64 = 0x401F_0000;
 /// The dirty set the host reads after the world: one bit for each pool block handed out.
 const DIRTY: u64 = 0x4010_1000;
-/// Where the host maps the image, read-only.
-const IMAGE_BASE: u64 = 0x8000_0000;
+/// Where the host maps the image, read-only (ADR 0059).
+const IMAGE_BASE: u64 = 0x1_0000_0000;
+/// The most the image takes: 16 level 1 entries (ADR 0059).
+const IMAGE_MAX: u64 = 16 << 30;
 /// Where the host maps a world's layer and the descriptors' paths, for EL1 only (ADR 0023).
 const LAYER_BASE: u64 = 0xC000_0000;
 /// The most the layer and the paths take: one level 1 entry.
@@ -196,10 +198,13 @@ fn note_space() -> u64 {
 }
 
 /// Whether the level 1 entry `i` is one every address space shares: the threads' stacks and the
-/// pipes, the image (2), the layer (3) and the physmap. Those are found from the first
-/// space's table, so a table made for one is made for all.
+/// pipes, the layer (3), the image (4 to 19, ADR 0059) and the physmap. Those are found from the
+/// first space's table, so a table made for one is made for all.
 fn shared_l1(i: u64) -> bool {
-    i == SENTRY_AREA >> 30 || matches!(i, 2 | 3) || i >= PHYSMAP_L1
+    i == SENTRY_AREA >> 30
+        || i == LAYER_BASE >> 30
+        || (IMAGE_BASE >> 30..(IMAGE_BASE + IMAGE_MAX) >> 30).contains(&i)
+        || i >= PHYSMAP_L1
 }
 
 /// A zeroed table from the tables' range: one given back, or the next unused.
@@ -828,7 +833,7 @@ extern "C" fn sentry_start() {
     }
     let base = read_u64(CONTROL + 8);
     let len = read_u64(CONTROL + 16);
-    if base != IMAGE_BASE || len == 0 || len > (1 << 40) {
+    if base != IMAGE_BASE || len == 0 || len > IMAGE_MAX {
         fault();
     }
     // SAFETY: the host maps `len` bytes of the image at IMAGE_BASE, read-only, for the whole run.

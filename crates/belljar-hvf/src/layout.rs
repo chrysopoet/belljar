@@ -63,12 +63,15 @@ pub const SENTRY_AREA: u64 = 0x72_0000_0000;
 pub const STACK_END: u64 = 0x70_0000_0000;
 /// The bottom of the stack: Linux's 8 MiB, which `prlimit64` reports.
 pub const STACK_START: u64 = STACK_END - (8 << 20);
-/// The window of the program's mappings, below the stack and a free block under it.
-pub const WINDOW: (u64, u64) = (0x1_0000_0000, STACK_START - BLOCK);
-/// Where the image is mapped, read-only.
-pub const IMAGE_BASE: u64 = 0x8000_0000;
-/// The largest image a world maps: one level 1 entry of 2 MiB blocks.
-pub const IMAGE_MAX: u64 = 1 << 30;
+/// The window of the program's mappings, from the end of the image's range to below the stack and
+/// a free block under it (ADR 0059).
+pub const WINDOW: (u64, u64) = (IMAGE_BASE + IMAGE_MAX, STACK_START - BLOCK);
+/// Where the image is mapped, read-only, in the guest's physical and virtual addresses alike: from
+/// 4 GiB, below the pool (ADR 0059).
+pub const IMAGE_BASE: u64 = 0x1_0000_0000;
+/// The largest image a world maps: 16 level 1 entries, each a level 2 table of 2 MiB blocks, which
+/// every address space shares (ADR 0059).
+pub const IMAGE_MAX: u64 = 16 << 30;
 /// Where a world's layer and its descriptors' paths are mapped, for EL1 only (ADR 0023).
 pub const LAYER_BASE: u64 = 0xC000_0000;
 /// The most a layer and its paths take: one level 1 entry of 2 MiB blocks.
@@ -170,8 +173,8 @@ impl<'a> Tables<'a> {
     /// Writes the tables of a world into `region` (the sentry's block): the sentry's block for EL1,
     /// an image of `image_len` bytes read-only, and a layer of `layer_len` bytes (0 for none, ADR
     /// 0023) for EL1. The program's blocks are added by `back`, from a pool of `pool_blocks`.
-    /// Refuses an image of more than 1 GiB; a layer of more is the platform's error, as its size is
-    /// the platform's own.
+    /// Refuses an image of more than [`IMAGE_MAX`]; a layer of more than [`LAYER_MAX`] is the
+    /// platform's error, as its size is the platform's own.
     pub fn write(
         region: &'a mut [u8],
         image_len: u64,
@@ -647,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_over_one_gib_is_refused() {
+    fn an_image_over_sixteen_gib_is_refused() {
         let mut region = region();
         assert!(matches!(
             Tables::write(&mut region, IMAGE_MAX + 1, 0, 1),
@@ -655,10 +658,48 @@ mod tests {
         ));
     }
 
+    /// ADR 0059: an image of 16 GiB is mapped whole, block by block, with a level 2 table for each
+    /// GiB, and nothing past it; one over 1 GiB by a byte takes a second table.
+    #[test]
+    fn an_image_of_sixteen_gib_is_mapped_whole() {
+        let mut whole = region();
+        let used = Tables::write(&mut whole, IMAGE_MAX, 0, 1)
+            .expect("tables")
+            .used();
+        // The level 1 table, the sentry's block's table, and 16 for the image.
+        assert_eq!(used, 2 + 16);
+        for at in [0, BLOCK, (1 << 30) - BLOCK, 1 << 30, IMAGE_MAX - BLOCK] {
+            let e = entry(&whole, IMAGE_BASE + at);
+            assert_eq!(e & ADDRESS, IMAGE_BASE + at, "the block at {at:#x}");
+            assert_eq!(
+                e & (AP_EL0 | AP_RO),
+                AP_EL0 | AP_RO,
+                "read-only, the program's to read"
+            );
+        }
+        let l1 = read(
+            &whole,
+            in_block(TABLES) + (((IMAGE_BASE + IMAGE_MAX) >> 30) as usize) * 8,
+        );
+        assert_eq!(l1, Some(0), "nothing past the image");
+        let mut over = region();
+        let used = Tables::write(&mut over, (1 << 30) + 1, 0, 1)
+            .expect("tables")
+            .used();
+        assert_eq!(used, 2 + 2);
+        assert_eq!(
+            entry(&over, IMAGE_BASE + (1 << 30)) & ADDRESS,
+            IMAGE_BASE + (1 << 30)
+        );
+        assert_eq!(entry(&over, IMAGE_BASE + (1 << 30) + BLOCK), 0);
+    }
+
     #[test]
     fn the_windows_do_not_overlap() {
         const {
-            assert!(PROGRAM.1 <= IMAGE_BASE && LAYER_BASE + LAYER_MAX <= WINDOW.0);
+            assert!(PROGRAM.1 <= LAYER_BASE && LAYER_BASE + LAYER_MAX <= IMAGE_BASE);
+            assert!(IMAGE_BASE % (1 << 30) == 0 && IMAGE_BASE + IMAGE_MAX == WINDOW.0);
+            assert!(IMAGE_BASE + IMAGE_MAX <= POOL_BASE);
             assert!(PROGRAM_LOW.0 < PROGRAM_LOW.1 && PROGRAM_LOW.1 <= REGION_BASE);
             assert!(STACK_END <= SENTRY_AREA && SENTRY_AREA + 65 * BLOCK <= PHYSMAP);
             assert!(SENTRY_AREA >> 30 != PHYSMAP >> 30 && SENTRY_AREA >> 30 != WINDOW.0 >> 30);

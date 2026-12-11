@@ -127,7 +127,7 @@ fn a_thread_that_faults_ends_the_world_with_the_fault() {
         .expect_err("the fault ends the run");
     // The program's own syndrome: a data abort from EL0, at the address it wrote.
     assert!(
-        matches!(err, Error::GuestFault { syndrome, far: 0x1_0000_0000 } if syndrome >> 26 == 0x24),
+        matches!(err, Error::GuestFault { syndrome, far: 0x5_0000_0000 } if syndrome >> 26 == 0x24),
         "{err:?}"
     );
     // The platform runs the next world.
