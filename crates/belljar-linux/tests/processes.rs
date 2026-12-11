@@ -369,7 +369,26 @@ fn the_last_thread_of_a_child_ends_the_child_and_pid_1s_ends_the_world() {
 }
 
 #[test]
-fn a_world_has_sixteen_processes() {
+fn a_world_asks_for_the_spaces_records_only_when_a_process_needs_a_space() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    // One process, then a child sharing its space: no record is needed (ADR 0064).
+    let (slot, _) = vfork(&mut s);
+    s.on_thread(slot);
+    assert!(matches!(
+        s.syscall(nr::EXIT_GROUP, [0; 6]),
+        Step::ExitProcess(_)
+    ));
+    assert!(matches!(parent_again(&mut s), Step::Return(_)));
+    assert!(matches!(wait4(&mut s, -1, 0, 0), Step::Return(_)));
+    assert_eq!(s.memory().records_asked(), 0);
+    // A fork makes a space of its own, and its record is the memory's.
+    fork(&mut s, FORK, 0, 0);
+    assert!(s.memory().records_asked() > 0);
+}
+
+#[test]
+fn a_world_has_64_processes() {
     let mut rig = Rig::new();
     let mut s = rig.sentry();
     for _ in 1..MAX_PROCS {

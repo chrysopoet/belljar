@@ -52,6 +52,7 @@ struct Rig {
     cursor: usize,
     bits: Vec<AtomicU64>,
     misses: Vec<AtomicU64>,
+    table: Box<belljar_linux::Processes>,
     budget: u32,
 }
 
@@ -78,6 +79,7 @@ impl Rig {
                 .map(|_| AtomicU64::new(0))
                 .collect(),
             misses: (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect(),
+            table: Box::new(belljar_linux::Processes::NEW),
             budget,
         }
     }
@@ -112,6 +114,7 @@ impl Rig {
             Image::open(&self.image).expect("image"),
             mem,
             ReadSet::new(&self.bits, &self.misses),
+            &mut self.table,
         )
         .with_layer(zone)
         .with_clock(Clock {
@@ -136,6 +139,7 @@ impl Rig {
             Image::open(&self.image).expect("image"),
             mem,
             ReadSet::new(&self.bits, &self.misses),
+            &mut self.table,
         )
     }
 }

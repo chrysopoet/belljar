@@ -45,6 +45,7 @@ struct Rig {
     cursor: usize,
     bits: Vec<AtomicU64>,
     misses: Vec<AtomicU64>,
+    table: Box<belljar_linux::Processes>,
 }
 
 fn capacity() -> Capacity {
@@ -76,6 +77,7 @@ impl Rig {
                 .map(|_| AtomicU64::new(0))
                 .collect(),
             misses: (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect(),
+            table: Box::new(belljar_linux::Processes::NEW),
         }
     }
 
@@ -104,6 +106,7 @@ impl Rig {
             Image::open(&self.image).expect("image"),
             mem,
             ReadSet::new(&self.bits, &self.misses),
+            &mut self.table,
         )
     }
 
@@ -115,6 +118,7 @@ impl Rig {
             Image::open(&self.image).expect("image"),
             mem,
             ReadSet::new(&self.bits, &self.misses),
+            &mut self.table,
         )
         .with_layer(LayerZone {
             mem: &mut self.layer,
@@ -448,6 +452,7 @@ fn pipe2_checks_its_flags_and_its_limits() {
         Image::open(&rig.image).unwrap(),
         mem,
         ReadSet::new(&rig.bits, &rig.misses),
+        &mut rig.table,
     );
     assert_eq!(ret(&mut s, nr::PIPE2, [out, 0, 0, 0, 0, 0]), -errno::ENOMEM);
 }

@@ -81,6 +81,7 @@ pub struct Rig {
     pub cursor: usize,
     pub bits: Vec<AtomicU64>,
     pub misses: Vec<AtomicU64>,
+    pub table: Box<belljar_linux::Processes>,
     /// The records of the address spaces not running (ADR 0034).
     pub heaps: Vec<Heap>,
     /// The pipes' bytes (ADR 0033).
@@ -108,6 +109,7 @@ impl Rig {
                 .map(|_| AtomicU64::new(0))
                 .collect(),
             misses: (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect(),
+            table: Box::new(belljar_linux::Processes::NEW),
             heaps: (0..MAX_PROCS).map(|_| Heap::EMPTY).collect(),
             pipes: vec![0u8; PIPES * PIPE_SIZE],
         }
@@ -138,7 +140,8 @@ impl Rig {
 
     pub fn sentry(&mut self) -> Sentry<'_, SliceMemory<'_>> {
         let mem = SliceMemory::new(PROGRAM_BASE, &mut self.program, IMAGE_BASE, &self.image)
-            .with_pipes(&mut self.pipes);
+            .with_pipes(&mut self.pipes)
+            .with_records(&mut self.heaps);
         let zone = LayerZone {
             mem: &mut self.layer,
             budget: 1024,
@@ -152,10 +155,10 @@ impl Rig {
             Image::open(&self.image).expect("image"),
             mem,
             ReadSet::new(&self.bits, &self.misses),
+            &mut self.table,
         )
         .with_layer(zone)
         .with_heap(heap)
-        .with_spaces(&mut self.heaps)
         .with_clock(Clock {
             epoch_ns: 1_700_000_000_000_000_000,
             start: 0,

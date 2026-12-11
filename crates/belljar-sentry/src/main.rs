@@ -16,10 +16,11 @@
 
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
+use core::mem::MaybeUninit;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Regs, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
+use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -42,8 +43,9 @@ const WINDOW: (u64, u64) = (IMAGE_BASE + IMAGE_MAX, STACK_START - BLOCK);
 const BLOCK: u64 = 2 << 20;
 /// Where the pool starts, in the guest's physical addresses.
 const POOL_BASE: u64 = 0x8_0000_0000;
-/// The page tables: level 1 first, then level 2 tables, each 4 KiB.
-const TABLES: u64 = 0x4018_0000;
+/// The page tables: level 1 first, then level 2 tables, each 4 KiB, from after the wait words to
+/// the sentry's stack (ADR 0064).
+const TABLES: u64 = 0x4010_8000;
 const TABLES_END: u64 = 0x401F_0000;
 /// The dirty set the host reads after the world: one bit for each pool block handed out.
 const DIRTY: u64 = 0x4010_1000;
@@ -64,6 +66,11 @@ const WAIT_WORDS_AT: u64 = 0x4010_6000;
 /// The pipes' buffers: pool blocks only EL1 reaches, after the threads' stacks, each backed at
 /// the first pipe of it (ADR 0033, ADR 0063).
 const PIPES_VA: u64 = SENTRY_AREA + 64 * BLOCK;
+/// The records of the address spaces (`Memory::space_records`): a block only EL1 reaches, after
+/// the pipes' blocks, backed when a process first needs a space of its own (ADR 0064).
+const RECORDS_VA: u64 = PIPES_VA + PIPES.div_ceil(PIPES_PER_BLOCK) as u64 * BLOCK;
+const _: () = assert!(MAX_PROCS * core::mem::size_of::<Heap>() <= BLOCK as usize);
+const _: () = assert!(WAIT_WORDS_AT + 4 * WAIT_WORDS as u64 <= TABLES && TABLES < TABLES_END);
 /// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
 const CONTROL_CPUS: u64 = CONTROL + 120;
 /// The control block the host writes: a magic, the image's address and its length.
@@ -168,13 +175,15 @@ static SPACES_MADE: AtomicBool = AtomicBool::new(false);
 /// sentry needs no check (ADR 0038).
 static COW_LIVE: AtomicBool = AtomicBool::new(false);
 /// The tables given back, a bit each from `TABLES`, taken before new ones (ADR 0034).
-static TABLES_FREE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static TABLES_FREE: [AtomicU64; TABLES_WORDS] = [const { AtomicU64::new(0) }; TABLES_WORDS];
+const TABLES_WORDS: usize = ((TABLES_END - TABLES) / 0x1000).div_ceil(64) as usize;
 
-/// The records of the address spaces whose processes do not run the call (ADR 0034).
-struct HeapsCell(UnsafeCell<[Heap; MAX_PROCS]>);
+/// The table of the world's processes (ADR 0064): `Processes::NEW` is zeroes, so it lies in
+/// `.bss`, which the host zeroes for each world, and making the sentry writes PID 1's entry alone.
+struct ProcessesCell(UnsafeCell<Processes>);
 // SAFETY: handed to the sentry once, at the start, before any other thread; touched by it alone.
-unsafe impl Sync for HeapsCell {}
-static HEAPS: HeapsCell = HeapsCell(UnsafeCell::new([const { Heap::EMPTY }; MAX_PROCS]));
+unsafe impl Sync for ProcessesCell {}
+static PROCESSES: ProcessesCell = ProcessesCell(UnsafeCell::new(Processes::NEW));
 
 /// The calling vCPU's `TTBR0_EL1`: its address space's level 1 table, and its ASID.
 fn ttbr0() -> u64 {
@@ -464,6 +473,8 @@ struct GuestMemory {
     stage: u64,
     /// The level 1 table of each address space by ASID; 0 is the first space's, at `TABLES`.
     spaces: [u64; MAX_PROCS + 1],
+    /// Whether the block of the spaces' records is backed (ADR 0064).
+    records: bool,
 }
 
 impl GuestMemory {
@@ -586,6 +597,18 @@ impl Memory for GuestMemory {
     }
 
     /// The pipes' block, backed for EL1 only when the first pipe is made (ADR 0033).
+    fn space_records(&mut self) -> Option<&mut [Heap]> {
+        if !self.records {
+            back_as(RECORDS_VA, STACK_ATTRS)?;
+            self.records = true;
+        }
+        // SAFETY: the block is backed above, for EL1 alone, by the level 1 entry every space
+        // shares, and nothing else lies in it. Its bytes are zeroes or records the sentry wrote,
+        // and every byte pattern is a `Heap`, whose fields are integers. The sentry reads a record
+        // only after it wrote it, and holds the slice for one call, under the lock.
+        Some(unsafe { core::slice::from_raw_parts_mut(RECORDS_VA as *mut Heap, MAX_PROCS) })
+    }
+
     fn back_pipe(&mut self, pipe: usize) -> bool {
         pipe < PIPES && back_as(PIPES_VA + (pipe / PIPES_PER_BLOCK) as u64 * BLOCK, STACK_ATTRS).is_some()
     }
@@ -773,7 +796,10 @@ impl Memory for GuestMemory {
 }
 
 struct State {
-    sentry: Option<Sentry<'static, GuestMemory>>,
+    /// Made once, at the start; `ready` says it is. Not an `Option`, so the state is zeroes and
+    /// lies in `.bss`, not in the binary the host copies into each world (ADR 0064).
+    sentry: MaybeUninit<Sentry<'static, GuestMemory>>,
+    ready: bool,
     start: u64,
     frequency: u64,
     /// Whether the host turned the ring on for this world (ADR 0021).
@@ -782,13 +808,21 @@ struct State {
     ring_seq: u64,
 }
 
+impl State {
+    fn sentry(&mut self) -> Option<&mut Sentry<'static, GuestMemory>> {
+        // SAFETY: `ready` is set only after the sentry is written.
+        self.ready.then(|| unsafe { self.sentry.assume_init_mut() })
+    }
+}
+
 /// The sentry's state, touched only under `LOCK` (and by `start`, before any other thread).
 struct Cell(UnsafeCell<State>);
 // SAFETY: see the type's doc comment; no interrupts are taken.
 unsafe impl Sync for Cell {}
 
 static STATE: Cell = Cell(UnsafeCell::new(State {
-    sentry: None,
+    sentry: MaybeUninit::uninit(),
+    ready: false,
     start: 0,
     frequency: 0,
     ring_on: false,
@@ -854,6 +888,15 @@ extern "C" fn sentry_start() {
     if tables == 0 || TABLES + tables * 0x1000 > TABLES_END {
         fault();
     }
+    // This frame holds the sentry while it is made, the deepest the stack goes: it must stay in
+    // the stack's 64 KiB, above the tables (ADR 0064). The table of processes is a static for
+    // that, not a part of the sentry.
+    let sp: u64;
+    // SAFETY: reading the stack pointer has no effect.
+    unsafe { asm!("mov {}, sp", out(reg) sp, options(nomem, nostack)) };
+    if sp < TABLES_END {
+        fault();
+    }
     TABLES_USED.store(tables, Ordering::Relaxed);
     if pool().reset(pool_blocks as usize, loaded as usize, reserve, hold).is_none() {
         fault();
@@ -873,14 +916,10 @@ extern "C" fn sentry_start() {
         fault();
     };
     let cpus = read_u64(CONTROL_CPUS).min(64) as u32;
-    let mut sentry = Sentry::new(image, GuestMemory { image_len: len, stage: 0, spaces: first_space() }, reads)
-        .with_heap(heap)
-        .with_cpus(cpus);
-    // SAFETY: the records are handed over once, here, before any other thread runs.
-    sentry = sentry.with_spaces(unsafe { &mut *HEAPS.0.get() });
     // The layer, when the world writes one (ADR 0023): the host made it empty with carboy, in
     // memory the program cannot reach, with the descriptors' paths after it.
     let layer_base = read_u64(CONTROL + 64);
+    let mut layer = None;
     if layer_base != 0 {
         let (layer_len, budget, paths) = (
             read_u64(CONTROL + 72),
@@ -904,23 +943,31 @@ extern "C" fn sentry_start() {
                 core::slice::from_raw_parts_mut(paths as *mut u8, LayerZone::PATHS_LEN),
             )
         };
-        sentry = sentry.with_layer(LayerZone {
+        layer = Some(LayerZone {
             mem,
             budget: budget as u32,
             paths: pool,
         });
     }
     // The wall clock, from the host's time at the start of the run (ADR 0027).
-    sentry = sentry.with_clock(Clock {
+    let clock = Clock {
         epoch_ns: read_u64(CONTROL_EPOCH) as i64,
         start: ticks(),
         frequency: frequency(),
-    });
+    };
     let state = STATE.0.get();
     let _guard = lock();
-    // SAFETY: under the lock (see `Cell`).
+    // SAFETY: under the lock (see `Cell`); the table of processes is handed over once, here,
+    // before any other thread runs.
     unsafe {
-        (*state).sentry = Some(sentry);
+        let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false };
+        let table = &mut *PROCESSES.0.get();
+        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_clock(clock);
+        (*state).sentry.write(match layer {
+            Some(zone) => made().with_layer(zone),
+            None => made(),
+        });
+        (*state).ready = true;
         (*state).frequency = frequency();
         (*state).start = ticks();
         (*state).ring_on = read_u64(ring::CONTROL_RING_ON) != 0;
@@ -985,7 +1032,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         // SAFETY: under the lock (see `Cell`).
         let state = unsafe { &mut *state };
         let (start, frequency) = (state.start, state.frequency);
-        let Some(sentry) = state.sentry.as_mut() else {
+        let Some(sentry) = state.sentry() else {
             fault();
         };
         let space = note_space();
@@ -1128,7 +1175,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             refused => {
                 let _guard = lock();
                 // SAFETY: under the lock (see `Cell`).
-                if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
+                if let Some(sentry) = unsafe { (*STATE.0.get()).sentry() } {
                     sentry.thread_failed(t.slot);
                     count_threads(sentry);
                 }
@@ -1155,7 +1202,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         let _guard = lock();
         let state = STATE.0.get();
         // SAFETY: under the lock (see `Cell`).
-        if let Some(sentry) = unsafe { (*state).sentry.as_mut() } {
+        if let Some(sentry) = unsafe { (*state).sentry() } {
             note_space();
             sentry.on_thread(slot);
             if let Some(fatal) = deliver_signal(sentry, f, f[8], args[0]) {
@@ -1175,7 +1222,7 @@ fn thread_started(new: u32) {
     let stop = {
         let _guard = lock();
         // SAFETY: under the lock (see `Cell`).
-        match unsafe { (*STATE.0.get()).sentry.as_mut() } {
+        match unsafe { (*STATE.0.get()).sentry() } {
             Some(sentry) => sentry.thread_started(new),
             None => 0,
         }
@@ -1194,7 +1241,7 @@ fn free_slots(slot: u32, mask: u64) {
         {
             let _guard = lock();
             // SAFETY: under the lock (see `Cell`).
-            let Some(sentry) = (unsafe { (*STATE.0.get()).sentry.as_mut() }) else {
+            let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
                 return;
             };
             // Other threads ran while the lock was let go: this call's space and process are the
@@ -1216,7 +1263,7 @@ fn free_slots(slot: u32, mask: u64) {
 fn signal_due(slot: u32) -> bool {
     let _guard = lock();
     // SAFETY: under the lock (see `Cell`).
-    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry.as_mut() }) else {
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
         return false;
     };
     sentry.on_thread(slot);
@@ -1292,7 +1339,7 @@ fn deliver_signal(sentry: &mut Sentry<'static, GuestMemory>, f: &mut [u64], call
 fn sigreturn(f: &mut [u64], slot: u32) -> u64 {
     let _guard = lock();
     // SAFETY: under the lock (see `Cell`).
-    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry.as_mut() }) else {
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
         fault();
     };
     note_space();
@@ -1533,7 +1580,7 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     let guard = lock();
     let state = STATE.0.get();
     // SAFETY: under the lock (see `Cell`).
-    let Some(sentry) = (unsafe { (*state).sentry.as_mut() }) else {
+    let Some(sentry) = (unsafe { (*state).sentry() }) else {
         return 1;
     };
     // The memory is the faulting thread's process's, in its space (ADR 0034).

@@ -6,8 +6,11 @@
 use crate::thread::NewThread;
 use crate::{FDS, Heap, Memory, PIPES, Sentry, Step, Wait, errno, nr};
 
-/// The most processes a world has at once.
-pub const MAX_PROCS: usize = 16;
+/// The most processes a world has at once: as many as thread slots, as each process holds one at
+/// least (ADR 0064).
+pub const MAX_PROCS: usize = 64;
+// A process is a bit of a `u64` (its waiters to wake, a signal's targets) and an index in a `u8`.
+const _: () = assert!(MAX_PROCS <= 64 && MAX_PROCS <= crate::MAX_THREADS);
 /// The words a wait may be on: one for each pipe, then one for each process, then the word a
 /// `poll` waits on (ADR 0033, 0034, 0040).
 pub const WAIT_WORDS: usize = PIPES + MAX_PROCS + 1;
@@ -31,8 +34,10 @@ const ECHILD: i64 = 10;
 /// `struct rusage` on aarch64.
 const RUSAGE_SIZE: usize = 144;
 
-/// A process's state.
+/// A process's state. `Free` is the tag 0, so a table of zeroes is a table of free entries
+/// ([`Processes::NEW`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 pub(crate) enum State {
     Free,
     Running,
@@ -93,7 +98,7 @@ impl Proc {
         fds: [None; FDS],
         cloexec: [0; FDS / 64],
         cwd: None,
-        umask: crate::cwd::DEFAULT_UMASK,
+        umask: 0,
         exe: crate::selfinfo::ExePath::NONE,
         vforked: false,
         drop_space: None,
@@ -101,6 +106,24 @@ impl Proc {
         seq: 0,
         word: 0,
         waiting: false,
+    };
+}
+
+/// The table of a world's processes, which a sentry is given (ADR 0064): each process's record
+/// and its signals. It lies outside the sentry, so a sentry is small to make, and its first value,
+/// [`Processes::NEW`], is all zeroes, so a static of it takes no room in a binary and lies in
+/// memory that is zero already. A sentry marks every entry free when it is made, so a table may be
+/// given to one sentry after another.
+pub struct Processes {
+    pub(crate) procs: [Proc; MAX_PROCS],
+    pub(crate) sigs: [crate::signal::Signals; MAX_PROCS],
+}
+
+impl Processes {
+    /// A table of free entries.
+    pub const NEW: Processes = Processes {
+        procs: [Proc::FREE; MAX_PROCS],
+        sigs: [crate::signal::Signals::NEW; MAX_PROCS],
     };
 }
 
@@ -113,28 +136,34 @@ pub(crate) struct Space {
 
 /// The process table and the address spaces.
 pub(crate) struct Procs<'a> {
-    pub(crate) procs: [Proc; MAX_PROCS],
+    pub(crate) procs: &'a mut [Proc; MAX_PROCS],
     /// The process whose call is answered.
     pub(crate) cur: usize,
     pub(crate) spaces: [Space; MAX_PROCS],
-    /// The space whose record is the sentry's `heap`; every other's is in `heaps`.
+    /// The space whose record is the sentry's `heap`; every other's is in the memory's
+    /// [`Memory::space_records`].
     pub(crate) loaded: usize,
-    /// The records of the spaces not loaded, given by the caller; `None`: one space only.
-    pub(crate) heaps: Option<&'a mut [Heap]>,
     /// The processes whose waiters must be woken, a bit each.
-    wakes: u32,
+    wakes: u64,
     /// Whether a second process was ever started: until then a call needs no process found.
     pub(crate) many: bool,
 }
 
 impl<'a> Procs<'a> {
-    /// The first process, PID 1, in the first space; its descriptors are the sentry's.
-    pub(crate) const fn new() -> Procs<'a> {
-        let mut procs = [Proc::FREE; MAX_PROCS];
-        procs[0].state = State::Running;
-        procs[0].pid = crate::process::PID;
-        procs[0].pgid = crate::process::PID;
-        procs[0].sid = crate::process::PID;
+    /// The first process, PID 1, in the first space, and every other entry of `procs` free; its
+    /// descriptors are the sentry's.
+    pub(crate) fn new(procs: &'a mut [Proc; MAX_PROCS]) -> Procs<'a> {
+        for p in procs.iter_mut() {
+            p.state = State::Free;
+        }
+        procs[0] = Proc {
+            state: State::Running,
+            pid: crate::process::PID,
+            pgid: crate::process::PID,
+            sid: crate::process::PID,
+            umask: crate::cwd::DEFAULT_UMASK,
+            ..Proc::FREE
+        };
         let mut spaces = [Space { users: 0, id: 0 }; MAX_PROCS];
         spaces[0].users = 1;
         Procs {
@@ -142,7 +171,6 @@ impl<'a> Procs<'a> {
             cur: 0,
             spaces,
             loaded: 0,
-            heaps: None,
             wakes: 0,
             many: false,
         }
@@ -166,12 +194,10 @@ pub(crate) fn is_proc_call(nr: u64) -> bool {
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// Gives the sentry the records of the address spaces it does not run at the moment, at least
-    /// [`MAX_PROCS`] of them: without them a world has one address space, and an `execve` that
-    /// needs a new one is `ENOMEM` (ADR 0034).
-    pub fn with_spaces(mut self, heaps: &'a mut [Heap]) -> Self {
-        self.procs.heaps = (heaps.len() >= MAX_PROCS).then_some(heaps);
-        self
+    /// The records of the address spaces, from the memory (ADR 0064): `None` when it has none,
+    /// or fewer than [`MAX_PROCS`], and a world has one address space.
+    fn records(&mut self) -> Option<&mut [Heap]> {
+        self.mem.space_records().filter(|r| r.len() >= MAX_PROCS)
     }
 
     /// The process whose call is answered: `p`'s descriptors, and its space's record loaded.
@@ -192,8 +218,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.procs.cur = p;
         let space = usize::from(self.procs.procs[p].space);
         if space != self.procs.loaded {
-            if let Some(heaps) = self.procs.heaps.as_deref_mut() {
-                core::mem::swap(&mut self.heap, &mut heaps[self.procs.loaded]);
+            let loaded = self.procs.loaded;
+            if let Some(heaps) = self.mem.space_records().filter(|r| r.len() >= MAX_PROCS) {
+                core::mem::swap(&mut self.heap, &mut heaps[loaded]);
                 core::mem::swap(&mut self.heap, &mut heaps[space]);
                 self.procs.loaded = space;
             }
@@ -324,7 +351,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Step::Return(-errno::ENOMEM);
         };
         // The child's own record of the memory is its parent's, as it is now.
-        if let Some(heaps) = self.procs.heaps.as_deref_mut() {
+        if let Some(heaps) = self.mem.space_records().filter(|r| r.len() >= MAX_PROCS) {
             heaps[space] = self.heap.clone();
         }
         self.procs.spaces[space] = Space { users: 1, id };
@@ -390,8 +417,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// process ended and has not been reaped yet, which keeps its tables until then (ADR 0034),
     /// so a space after one that waits is found as well (ADR 0038). `None` when a world has no
     /// record of spaces, or none is free.
-    fn free_space(&self) -> Option<usize> {
-        self.procs.heaps.as_ref()?;
+    fn free_space(&mut self) -> Option<usize> {
+        self.records()?;
         let held = |space: usize| {
             self.procs
                 .procs
@@ -668,7 +695,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub(crate) fn move_to_space(&mut self, (new, id): (usize, u32), heap: Heap) {
         let old = self.procs.loaded;
         self.procs.spaces[old].users -= 1;
-        if let Some(heaps) = self.procs.heaps.as_deref_mut() {
+        if let Some(heaps) = self.mem.space_records().filter(|r| r.len() >= MAX_PROCS) {
             heaps[old] = core::mem::replace(&mut self.heap, heap);
         }
         self.procs.spaces[new] = Space { users: 1, id };

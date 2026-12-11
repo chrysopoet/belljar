@@ -27,6 +27,7 @@
 #define CLONE_VFORK 0x4000
 #define SIGCHLD 17
 #define FUTEX_WAIT_PRIVATE (FUTEX_WAIT | FUTEX_PRIVATE)
+#define EAGAIN 11
 #define ETIMEDOUT 110
 
 static char child_stack[STACK] __attribute__((aligned(16)));
@@ -182,14 +183,18 @@ void c_main(i64 argc, char **argv) {
         put("shared ok\n");
     } else if (same(what, "concurrent") && argc > 2) {
         u64 n = number(argv[2]);
-        if (n == 0 || n > 15) xexit(30);
-        char nums[15][4];
+        if (n == 0 || n > 63) xexit(30);
+        char nums[63][4];
         for (u64 i = 0; i < n; i++) {
             if (start("sleep", decimal(i + 1, nums[i] + 4)) <= 1) xexit(31);
         }
+        /* 63 children and this process are the 64 a world has (ADR 0064): the next is refused,
+           and an ended child that is not reaped yet keeps its place. */
+        if (n == 63 && start("sleep", "1") != -EAGAIN) xexit(33);
         u64 seen = 0;
         for (u64 i = 0; i < n; i++) seen |= 1ul << reap(-1, 0);
-        if (seen != ((1ul << (n + 1)) - 2)) xexit(32);
+        /* Each child's status is its number, 1 to n: bits 1 to n. */
+        if (seen != (~0ul >> (63 - n)) - 1) xexit(32);
         char buf[24];
         put("concurrent ok ");
         put(decimal(n, buf + sizeof buf));

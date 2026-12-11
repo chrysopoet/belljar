@@ -269,7 +269,12 @@ fn a_duplicate_takes_the_mark_its_call_asks_for() {
     let image = carboy_testkit::image_of(&tree, 1);
     let img = Image::open(&image).unwrap();
     let mem = SliceMemory::new(PROGRAM_BASE, &mut rig.program, IMAGE_BASE, &image);
-    let mut s = Sentry::new(img, mem, ReadSet::new(&rig.bits, &rig.misses));
+    let mut s = Sentry::new(
+        img,
+        mem,
+        ReadSet::new(&rig.bits, &rig.misses),
+        &mut rig.table,
+    );
     let fd = ret(
         &mut s,
         nr::OPENAT,

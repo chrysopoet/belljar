@@ -24,9 +24,10 @@
 //! # Start here
 //!
 //! ```
-//! # use belljar_linux::{Sentry, Step, Memory};
+//! # use belljar_linux::{Processes, Sentry, Step, Memory};
 //! # fn demo(image: carboy::Image<'_>, mem: impl Memory, reads: carboy::ReadSet<'_>) {
-//! let mut sentry = Sentry::new(image, mem, reads);
+//! let mut table = Box::new(Processes::NEW);
+//! let mut sentry = Sentry::new(image, mem, reads, &mut table);
 //! match sentry.syscall(56 /* openat */, [u64::MAX - 99, 0, 0, 0, 0, 0]) {
 //!     Step::Return(value) => { let _ = value; }
 //!     Step::Forward { nr, args } => { let _ = (nr, args); }
@@ -68,7 +69,7 @@ use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
 pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES, PIPES_PER_BLOCK};
 pub use pool::{Pool, Release, Taken};
-pub use proc::{MAX_PROCS, WAIT_WORDS};
+pub use proc::{MAX_PROCS, Processes, WAIT_WORDS};
 pub use process::PID;
 pub use signal::{Delivery, Regs};
 pub use thread::{MAX_THREADS, NewThread, ThreadExit, Wait, Wake};
@@ -531,6 +532,15 @@ pub trait Memory {
     fn new_space(&mut self) -> Option<u32> {
         None
     }
+    /// The records of the program's memory in each address space, [`MAX_PROCS`] of them or more,
+    /// one for each space the sentry does not run at the moment (ADR 0034, ADR 0064). Asked for
+    /// when a process first needs a space of its own, and each time the sentry moves between
+    /// spaces, so an implementation may make room for them at the first ask. `None`: a world has
+    /// one address space, and a `fork`, or an `execve` that needs a new space, is `ENOMEM`. The
+    /// default has none.
+    fn space_records(&mut self) -> Option<&mut [Heap]> {
+        None
+    }
     /// Makes an address space for a `fork` (ADR 0038): a copy of the one the calling processor
     /// runs, as it is now, sharing every block with it until either writes one, and gives the
     /// memory's name for it. `None` when no table or name is left, and nothing changed. The
@@ -719,7 +729,7 @@ pub struct Sentry<'a, M: Memory> {
     waiting: u64,
     /// The signal actions and pending signals of each process, apart from the process table so
     /// the calls that do not use them read what they did before (ADR 0039).
-    sigs: [signal::Signals; proc::MAX_PROCS],
+    sigs: &'a mut [signal::Signals; proc::MAX_PROCS],
     /// Whether any thread may have a signal due, or any wait is to be cut short: false for the
     /// calls of a world that sends no signal, which pay this one test (ADR 0039).
     active: bool,
@@ -850,8 +860,16 @@ pub struct Clock {
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// A sentry over `image`, with the program's memory `mem` and the read set `reads`.
-    pub fn new(image: Image<'a>, mem: M, reads: ReadSet<'a>) -> Sentry<'a, M> {
+    /// A sentry over `image`, with the program's memory `mem`, the read set `reads` and the table
+    /// of its processes, `table` (ADR 0064).
+    pub fn new(
+        image: Image<'a>,
+        mem: M,
+        reads: ReadSet<'a>,
+        table: &'a mut Processes,
+    ) -> Sentry<'a, M> {
+        let Processes { procs, sigs } = table;
+        sigs[0] = signal::Signals::NEW;
         let root = image.root().map(|e| e.number()).unwrap_or(0);
         let (fds, descs) = fd::start_tables();
         Sentry {
@@ -860,7 +878,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             reads,
             fds,
             cloexec: [0; FDS / 64],
-            procs: proc::Procs::new(),
+            procs: proc::Procs::new(procs),
             descs,
             pipes: pipe::Pipes::new(),
             events: event::Events::new(),
@@ -879,7 +897,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             cwd: None,
             umask: cwd::DEFAULT_UMASK,
             exe: selfinfo::ExePath::NONE,
-            sigs: [signal::Signals::NEW; proc::MAX_PROCS],
+            sigs,
         }
     }
 
@@ -1830,7 +1848,7 @@ pub struct SliceMemory<'m> {
     words: [u32; WAIT_WORDS],
     /// The address spaces made, as names: every one is this memory, so a test sees which space a
     /// process runs, not what it holds (ADR 0034). Bit `id` is set while space `id` exists.
-    spaces: u32,
+    spaces: u128,
     /// The space the last `enter_space` named.
     entered: u32,
     /// How many spaces `fork_space` made.
@@ -1839,6 +1857,10 @@ pub struct SliceMemory<'m> {
     entries: u32,
     /// The pipes' 2 MiB blocks backed, a bit each (ADR 0063).
     pipe_blocks: u32,
+    /// The records of the address spaces, when the test gives them (ADR 0064).
+    records: Option<&'m mut [Heap]>,
+    /// How many times the sentry asked for them.
+    records_asked: u32,
 }
 
 /// Where a [`SliceMemory`] says the wait words are: the address the guest keeps them at.
@@ -1864,6 +1886,8 @@ impl<'m> SliceMemory<'m> {
             forked: 0,
             entries: 0,
             pipe_blocks: 0,
+            records: None,
+            records_asked: 0,
         }
     }
 
@@ -1877,8 +1901,13 @@ impl<'m> SliceMemory<'m> {
         self.entries
     }
 
+    /// How many times the sentry asked for the records of the address spaces (ADR 0064).
+    pub fn records_asked(&self) -> u32 {
+        self.records_asked
+    }
+
     /// The address spaces that exist, a bit each by name: space 0 is the first (ADR 0034).
-    pub fn spaces(&self) -> u32 {
+    pub fn spaces(&self) -> u128 {
         self.spaces
     }
 
@@ -1891,6 +1920,13 @@ impl<'m> SliceMemory<'m> {
     /// bytes. Without them `pipe2` is `ENOMEM`.
     pub fn with_pipes(mut self, buffers: &'m mut [u8]) -> SliceMemory<'m> {
         self.pipes = (buffers.len() >= PIPES * PIPE_SIZE).then_some(buffers);
+        self
+    }
+
+    /// With the records of the address spaces, [`MAX_PROCS`] of them or more: without them a
+    /// world has one space (ADR 0064).
+    pub fn with_records(mut self, records: &'m mut [Heap]) -> SliceMemory<'m> {
+        self.records = Some(records);
         self
     }
 
@@ -1986,6 +2022,11 @@ impl Memory for SliceMemory<'_> {
         }
         self.spaces |= 1 << id;
         Some(id)
+    }
+
+    fn space_records(&mut self) -> Option<&mut [Heap]> {
+        self.records_asked += 1;
+        self.records.as_deref_mut()
     }
 
     fn fork_space(&mut self) -> Option<u32> {

@@ -38,6 +38,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             .map(|_| AtomicU64::new(0))
             .collect();
         let misses: Vec<AtomicU64> = (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect();
+        let mut table = Box::new(belljar_linux::Processes::NEW);
         let mut program = vec![0u8; 1 << 16];
         // Random bytes in the program's memory: paths, names and nonsense pointers alike.
         for b in program.iter_mut() {
@@ -48,6 +49,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             Image::open(&image).expect("image"),
             SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image).with_pipes(&mut pipes),
             ReadSet::new(&bits, &misses),
+            &mut table,
         );
         let calls = [
             nr::OPENAT,
@@ -185,6 +187,7 @@ fn a_listing_gives_each_entry_once_whatever_the_buffer_size() {
             .map(|_| AtomicU64::new(0))
             .collect();
         let misses: Vec<AtomicU64> = (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect();
+        let mut table = Box::new(belljar_linux::Processes::NEW);
         let root = PROGRAM_BASE + 0x100;
         let buf = PROGRAM_BASE + 0x1000;
         let mut program = vec![0u8; 1 << 16];
@@ -193,6 +196,7 @@ fn a_listing_gives_each_entry_once_whatever_the_buffer_size() {
             Image::open(&image).expect("image"),
             SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image),
             ReadSet::new(&bits, &misses),
+            &mut table,
         );
         let fd = match s.syscall(nr::OPENAT, [(-100i64) as u64, root, 0o200000, 0, 0, 0]) {
             Step::Return(v) => v as u64,
@@ -241,12 +245,14 @@ fn a_buffer_too_small_for_the_next_record_is_einval_not_the_end() {
             .map(|_| AtomicU64::new(0))
             .collect();
     let misses: Vec<AtomicU64> = (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect();
+    let mut table = Box::new(belljar_linux::Processes::NEW);
     let mut program = vec![0u8; 1 << 16];
     program[0x100..0x102].copy_from_slice(b"/\0");
     let mut s = Sentry::new(
         Image::open(&image).expect("image"),
         SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image),
         ReadSet::new(&bits, &misses),
+        &mut table,
     );
     let call =
         |s: &mut Sentry<'_, SliceMemory<'_>>, n: u64, args: [u64; 6]| match s.syscall(n, args) {
@@ -290,6 +296,7 @@ fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {
             .map(|_| AtomicU64::new(0))
             .collect();
         let misses: Vec<AtomicU64> = (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect();
+        let mut table = Box::new(belljar_linux::Processes::NEW);
         let mut program = vec![0u8; ARENA as usize];
         let heap =
             belljar_linux::Heap::new(PROGRAM_BASE, PROGRAM_BASE + ARENA).expect("an aligned arena");
@@ -297,6 +304,7 @@ fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {
             Image::open(&image).expect("image"),
             SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image),
             ReadSet::new(&bits, &misses),
+            &mut table,
         )
         .with_heap(heap);
         let calls = [nr::BRK, nr::MMAP, nr::MUNMAP, nr::MPROTECT, nr::MADVISE];
