@@ -73,8 +73,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let mut fds = [0i32; 2];
         for (i, (rx, tx)) in ends.into_iter().enumerate() {
             let Ok(fd) = self.install(Slot::Socket {
-                rx: rx as u8,
-                tx: tx as u8,
+                rx: rx as u16,
+                tx: tx as u16,
                 shut: 0,
             }) else {
                 return -errno::EMFILE;
@@ -195,7 +195,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// A socket's description closed for the last time: the ends `shutdown` left open close.
-    pub(crate) fn socket_closed(&mut self, rx: u8, tx: u8, shut: u8) {
+    pub(crate) fn socket_closed(&mut self, rx: u16, tx: u16, shut: u8) {
         if shut & SHUT_READ == 0 {
             self.pipe_end_closed(usize::from(rx), false);
         }

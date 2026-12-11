@@ -122,6 +122,8 @@ pub struct Processes {
     pub(crate) locks: crate::lock::Table,
     /// The world's open-file descriptions, which the processes' descriptors name (ADR 0068).
     pub(crate) descs: [crate::fd::Desc; FDS],
+    /// The world's pipes (ADR 0069).
+    pub(crate) pipes: [crate::pipe::Pipe; crate::PIPES],
 }
 
 impl Processes {
@@ -131,6 +133,7 @@ impl Processes {
         sigs: [crate::signal::Signals::NEW; MAX_PROCS],
         locks: crate::lock::Table::NEW,
         descs: [crate::fd::Desc::FREE; FDS],
+        pipes: [crate::pipe::Pipe::FREE; crate::PIPES],
     };
 }
 
