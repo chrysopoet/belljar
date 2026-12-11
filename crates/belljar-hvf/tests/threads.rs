@@ -148,3 +148,18 @@ fn a_sleep_lasts_its_time() {
     let secs = field(&text, "slept_ticks") as f64 / field(&text, "frequency") as f64;
     assert!((0.020..1.0).contains(&secs), "{secs} s: {text}");
 }
+
+/// ADR 0050: a block the pool hands out again is zeroed before any thread can reach it. A thread
+/// that writes into a block while another thread's touch is backing it keeps what it wrote.
+#[test]
+fn a_write_into_a_block_another_thread_is_backing_is_kept() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform
+        .run(&world(&["race", "2000"]))
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(out.status, 0, "{text}");
+    assert_eq!(field(&text, "rounds"), 2000, "{text}");
+    assert_eq!(field(&text, "lost"), 0, "no write is lost: {text}");
+}

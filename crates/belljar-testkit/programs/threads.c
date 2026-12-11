@@ -16,6 +16,11 @@
      last         the first thread ends with `exit`; the second writes "child" after a sleep and
                   ends with `exit` too, status 4: the last thread's end is the world's
      sleep NS     sleeps NS nanoseconds; prints {"slept_ticks","frequency"}
+     race M       M rounds: the first thread maps 4 MiB and touches the first byte of its 2 MiB
+                  block, backing it, while the second writes a word at the block's end, after a
+                  delay that changes each round; the word is checked once both are done. The
+                  blocks are let go of each round, so the next backs a block used before
+                  (ADR 0050); prints {"rounds","lost"}
 
    The exit status is 0, or the number of the check that failed. */
 #include "clone.h"
@@ -78,6 +83,23 @@ static void late_child(struct thread *t) {
     sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0);
     put("child\n");
     sc(SYS_exit, 4, 0, 0, 0, 0, 0);
+}
+
+#define RACE_WORD 0x5a5a5a5a5a5a5a5aUL
+static volatile u64 *race_word;
+static volatile u64 race_go, race_wrote, race_delay;
+static void racer(struct thread *t) {
+    (void)t;
+    u64 seen = 0;
+    for (;;) {
+        u64 g;
+        while ((g = __atomic_load_n(&race_go, __ATOMIC_ACQUIRE)) == seen) {}
+        if (g == ~0UL) return;
+        seen = g;
+        for (volatile u64 i = 0; i < race_delay; i++) {}
+        *race_word = RACE_WORD;
+        __atomic_store_n(&race_wrote, g, __ATOMIC_RELEASE);
+    }
 }
 
 static int is(const char *a, const char *b) {
@@ -174,6 +196,24 @@ void c_main(i64 argc, char **argv) {
         u64 t0 = guest_ticks();
         if (sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0) != 0) xexit(1);
         field("slept_ticks", (i64)(guest_ticks() - t0)); field("frequency", (i64)f); done();
+    } else if (is(what, "race")) {
+        if (spawn(1, racer) <= 0) xexit(1);
+        u64 lost = 0, block = 2UL << 20;
+        for (u64 r = 1; r <= n; r++) {
+            i64 m = xmmap(2 * block, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+            if (m < 0) xexit(2);
+            u64 b = ((u64)m + block - 1) & ~(block - 1);
+            race_word = (volatile u64 *)(b + block - 64);
+            race_delay = (r * 97) % 20000;
+            __atomic_store_n(&race_go, r, __ATOMIC_RELEASE);
+            *(volatile u64 *)b = 1;
+            while (__atomic_load_n(&race_wrote, __ATOMIC_ACQUIRE) != r) {}
+            if (*race_word != RACE_WORD) lost++;
+            if (xmunmap((void *)m, 2 * block) != 0) xexit(3);
+        }
+        __atomic_store_n(&race_go, ~0UL, __ATOMIC_RELEASE);
+        join(1);
+        field("rounds", (i64)n); field("lost", (i64)lost); done();
     } else {
         xexit(102);
     }

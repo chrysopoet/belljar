@@ -319,14 +319,19 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     let taken = pool().take()?;
     let block = u64::from(taken.block);
     mark_dirty(block);
-    // SAFETY: the entry lies in a table of the sentry's block. The new entry is seen by the
-    // walker after the barrier; an entry that was invalid is never in a TLB.
+    // A block used before is zeroed through the physmap before the entry names it: once it does,
+    // another thread of the space writes the block without a fault, and a zeroing after would
+    // wipe what it wrote (ADR 0050).
+    if taken.zero {
+        zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
+    }
+    // SAFETY: the entry lies in a table of the sentry's block. The first barrier makes the zeroes
+    // visible before the entry; the new entry is seen by the walker after the second. An entry
+    // that was invalid is never in a TLB.
     unsafe {
+        asm!("dsb ishst", options(nostack));
         core::ptr::write_volatile(e, (POOL_BASE + block * BLOCK) | attrs);
         asm!("dsb ishst", "isb", options(nostack));
-    }
-    if taken.zero {
-        zero_blocks(block_va, BLOCK as usize);
     }
     LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
     Some(())
@@ -1469,7 +1474,7 @@ fn block_is_shared(va: u64) -> bool {
 
 /// Zeroes `len` bytes at `addr`, a multiple of the cache block with `dc zva`, which clears a whole
 /// block per instruction. The block size is read from DCZID_EL0 (ADR 0010). Any other range is
-/// written byte by byte. The range lies in the program's memory, checked by the caller.
+/// written byte by byte. The range lies in the program's memory or in the physmap, checked by the caller.
 fn zero_blocks(addr: u64, len: usize) {
     let dczid: u64;
     // SAFETY: reading DCZID_EL0 has no effect.
