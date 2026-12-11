@@ -242,7 +242,7 @@ fn a_world_has_sixteen_processes() {
 fn what_is_not_a_vfork_or_a_wait_linux_answers_is_refused() {
     let mut rig = Rig::new();
     let mut s = rig.sentry();
-    // fork without CLONE_VM waits for the fourth piece.
+    // CLONE_VFORK without CLONE_VM is neither a fork nor a vfork.
     assert_eq!(
         s.syscall(nr::CLONE, [0x4000 | 17, 0, 0, 0, 0, 0]),
         Step::Return(-errno::ENOSYS)
@@ -285,4 +285,209 @@ fn a_child_that_fails_to_start_is_undone() {
         Step::Return(-ECHILD),
         "no child was left"
     );
+}
+
+// fork (ADR 0038). What the hypervisor adds, that the two spaces hold the same bytes until one
+// writes, is tested in `belljar-hvf/tests/fork.rs`.
+
+const FORK: u64 = 17;
+/// What glibc's `fork` passes: `CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID | SIGCHLD`.
+const GLIBC_FORK: u64 = 0x100_0000 | 0x20_0000 | 17;
+
+/// `fork` from the thread in slot 0: the child's thread.
+fn fork(s: &mut S<'_>, flags: u64, ptid: u64, ctid: u64) -> belljar_linux::NewThread {
+    s.on_thread(0);
+    match s.syscall(nr::CLONE, [flags, 0, ptid, 0, ctid, 0]) {
+        Step::Start(t) => t,
+        other => panic!("fork gave {other:?}"),
+    }
+}
+
+#[test]
+fn a_fork_child_has_a_copy_of_its_parents_space_and_the_parent_goes_on() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let t = fork(&mut s, FORK, 0, 0);
+    assert_eq!((t.slot, t.tid), (1, 2));
+    assert!(!t.vfork, "the parent does not wait for a fork");
+    assert_eq!(t.space, Some(1), "a space of its own, made by fork_space");
+    assert_eq!(t.stack, 0, "the parent's stack pointer");
+    assert_eq!(s.memory().forked(), 1);
+    assert_eq!(s.memory().spaces(), 0b11);
+    s.on_thread(t.slot);
+    assert_eq!(ret(&mut s, nr::GETPID, [0; 6]), 2);
+    assert_eq!(ret(&mut s, nr::GETPPID, [0; 6]), 1);
+    assert_eq!(ret(&mut s, nr::GETTID, [0; 6]), 2);
+    // The parent is asked nothing again: its call has its answer, the child's PID, from the caller.
+    s.on_thread(0);
+    assert_eq!(ret(&mut s, nr::GETPID, [0; 6]), 1);
+    assert_eq!(
+        wait4(&mut s, -1, 0, WNOHANG),
+        Step::Return(0),
+        "a running child"
+    );
+}
+
+#[test]
+fn glibcs_fork_writes_the_child_id_word_in_the_child_and_the_parent_one_in_the_parent() {
+    let mut rig = Rig::new();
+    let (ptid, ctid) = (rig.put(&[0; 4]), rig.put(&[0; 4]));
+    let mut s = rig.sentry();
+    let entries = s.memory().entries();
+    let t = fork(&mut s, GLIBC_FORK | 0x10_0000, ptid, ctid);
+    assert_eq!(status_word(&s, ctid), 2, "CLONE_CHILD_SETTID");
+    assert_eq!(status_word(&s, ptid), 2, "CLONE_PARENT_SETTID");
+    assert_eq!(t.space, Some(1));
+    // The child's word was written with the processor in the child's space, and it came back.
+    assert_eq!(s.memory().entries(), entries + 2);
+    assert_eq!(s.memory().entered(), 0, "the parent's space again");
+    // A word the program does not map is not written, and the fork goes on, as on Linux.
+    s.on_thread(0);
+    assert!(matches!(
+        s.syscall(nr::CLONE, [GLIBC_FORK, 0, 0, 0, 8, 0]),
+        Step::Start(_)
+    ));
+}
+
+#[test]
+fn a_fork_child_has_one_thread_and_a_copy_of_the_descriptors() {
+    let mut rig = Rig::new();
+    let byte = rig.put(b"x");
+    let fds = rig.put(&[0; 8]);
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::PIPE2, [fds, 0, 0, 0, 0, 0]), 0);
+    let r = u64::from(status_word(&s, fds));
+    let w = u64::from(status_word(&s, fds + 4));
+    // A second thread of the parent runs on; the child gets only the thread that forked.
+    s.on_thread(0);
+    let Step::Start(second) = s.syscall(
+        nr::CLONE,
+        [
+            belljar_linux::thread::THREAD_FLAGS,
+            STACK.0 + 0x4000,
+            0,
+            0,
+            0,
+            0,
+        ],
+    ) else {
+        panic!("a thread");
+    };
+    s.on_thread(second.slot);
+    let t = fork(&mut s, FORK, 0, 0);
+    assert_eq!(s.threads(), 3, "the parent's two and the child's one");
+    s.on_thread(t.slot);
+    assert_eq!(ret(&mut s, nr::WRITE, [w, byte, 1, 0, 0, 0]), 1);
+    assert!(matches!(
+        s.syscall(nr::EXIT_GROUP, [0; 6]),
+        Step::ExitProcess(_)
+    ));
+    // The parent's descriptors are its own: the child's close of its write end left the parent's.
+    s.on_thread(0);
+    assert_eq!(ret(&mut s, nr::CLOSE, [w, 0, 0, 0, 0, 0]), 0);
+    let into = byte + 1;
+    assert_eq!(ret(&mut s, nr::READ, [r, into, 1, 0, 0, 0]), 1);
+    assert_eq!(s.memory().bytes(into, 1).unwrap(), b"x");
+}
+
+#[test]
+fn a_fork_child_that_ends_is_reaped_and_its_space_goes() {
+    let mut rig = Rig::new();
+    let status = rig.put(&[0xff; 4]);
+    let mut s = rig.sentry();
+    let t = fork(&mut s, FORK, 0, 0);
+    let Step::Block(w) = wait4(&mut s, -1, status, 0) else {
+        panic!("a wait for a running child blocks");
+    };
+    s.on_thread(t.slot);
+    assert_eq!(
+        s.syscall(nr::EXIT_GROUP, [3, 0, 0, 0, 0, 0]),
+        Step::ExitProcess(ProcessExit { status: 3, stop: 0 })
+    );
+    assert_eq!(s.wake_due().expect("the parent is woken").addr, w.addr);
+    s.on_thread(0);
+    assert_eq!(wait4(&mut s, t.tid, status, 0), Step::Return(t.tid));
+    assert_eq!(status_word(&s, status), 3 << 8);
+    assert_eq!(s.memory().spaces(), 0b1, "its copy goes once it is reaped");
+}
+
+#[test]
+fn a_fork_child_keeps_its_space_through_execve() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let mut s = rig.sentry();
+    write_file(&mut s, path, buf, len, 0o755);
+    let t = fork(&mut s, FORK, 0, 0);
+    s.on_thread(t.slot);
+    exec(&mut s, path, argv, 0).expect("execve");
+    assert_eq!(
+        s.memory().spaces(),
+        0b11,
+        "no third space: the copy is its own"
+    );
+    assert_eq!(s.memory().forked(), 1);
+}
+
+#[test]
+fn what_a_fork_is_refused_for() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    for flags in [FORK | 0x200, FORK | 0x400, FORK | 0x2000_0000, 1] {
+        assert_eq!(
+            s.syscall(nr::CLONE, [flags, 0, 0, 0, 0, 0]),
+            Step::Return(-errno::ENOSYS),
+            "{flags:#x}"
+        );
+    }
+    assert_eq!(
+        s.syscall(nr::CLONE, [FORK, 8, 0, 0, 0, 0]),
+        Step::Return(-errno::EINVAL),
+        "a stack not aligned to 16"
+    );
+    assert_eq!(s.memory().forked(), 0, "nothing was made");
+    assert_eq!(wait4(&mut s, -1, 0, 0), Step::Return(-ECHILD));
+}
+
+#[test]
+fn a_fork_with_no_process_or_no_space_left_is_refused_and_leaves_nothing() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    // Spaces are the limit here as well as processes: the memory names 16 and the first is taken.
+    for _ in 1..MAX_PROCS {
+        let t = fork(&mut s, FORK, 0, 0);
+        s.on_thread(t.slot);
+        assert!(matches!(
+            s.syscall(nr::EXIT_GROUP, [0; 6]),
+            Step::ExitProcess(_)
+        ));
+    }
+    s.on_thread(0);
+    assert_eq!(
+        s.syscall(nr::CLONE, [FORK, 0, 0, 0, 0, 0]),
+        Step::Return(-errno::EAGAIN),
+        "sixteen processes"
+    );
+    // Reaping one frees its process and its space.
+    assert!(matches!(wait4(&mut s, -1, 0, 0), Step::Return(_)));
+    assert!(matches!(
+        s.syscall(nr::CLONE, [FORK, 0, 0, 0, 0, 0]),
+        Step::Start(_)
+    ));
+}
+
+#[test]
+fn a_fork_child_that_fails_to_start_is_undone_with_its_space() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let t = fork(&mut s, FORK, 0, 0);
+    assert_eq!(s.memory().spaces(), 0b11);
+    s.thread_failed(t.slot);
+    assert_eq!(s.memory().spaces(), 0b1, "the copy went with the process");
+    assert_eq!(wait4(&mut s, -1, 0, 0), Step::Return(-ECHILD));
+    assert_eq!(s.threads(), 1);
+    // The place is free for the next.
+    assert!(matches!(
+        s.syscall(nr::CLONE, [FORK, 0, 0, 0, 0, 0]),
+        Step::Start(_)
+    ));
 }

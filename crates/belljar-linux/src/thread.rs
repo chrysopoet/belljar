@@ -60,6 +60,11 @@ pub struct NewThread {
     /// again once the thread runs, and answers when the child lets go. A stack of 0 is the
     /// parent's own stack pointer.
     pub vfork: bool,
+    /// The memory's name for the address space the thread runs, when it is the first thread of a
+    /// process that `fork` started (ADR 0038): a copy of its parent's, which the caller's vCPU
+    /// for the thread runs from the start. `None`: the parent's own space. A stack of 0 is the
+    /// parent's own stack pointer, as for `vfork`.
+    pub space: Option<u32>,
 }
 
 /// A futex wait the caller carries out on the host: while the 32-bit word at `addr` holds
@@ -163,6 +168,22 @@ impl Threads {
             clear_tid: 0,
         });
         Some((slot as u32, tid))
+    }
+
+    /// Frees the slot of a thread the host never started.
+    pub(crate) fn remove(&mut self, slot: usize) {
+        if slot != 0
+            && let Some(s) = self.slots.get_mut(slot)
+        {
+            *s = None;
+        }
+    }
+
+    /// Sets where the thread in `slot` has its ID cleared when it ends.
+    pub(crate) fn set_clear_tid(&mut self, slot: usize, at: u64) {
+        if let Some(Some(t)) = self.slots.get_mut(slot) {
+            t.clear_tid = at;
+        }
     }
 
     /// The child the thread in `slot` waits for after `vfork`.
@@ -346,6 +367,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             stack,
             tls: (flags & CLONE_SETTLS != 0).then_some(tls),
             vfork: false,
+            space: None,
         })
     }
 

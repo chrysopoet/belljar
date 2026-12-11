@@ -87,6 +87,9 @@ const SH_INNER: u64 = 0b11 << 8;
 pub const AP_EL0: u64 = 1 << 6;
 /// Read-only for EL0 and EL1 both (AP[2]).
 const AP_RO: u64 = 1 << 7;
+/// A software bit: the block is shared by a `fork` and copied when written (ADR 0038). Read-only
+/// with it is the program's; read-only without it is the image's.
+pub const COW: u64 = 1 << 55;
 /// Not run at EL1.
 pub const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
@@ -270,12 +273,24 @@ impl<'a> Tables<'a> {
     }
 }
 
+/// Whether `ttbr0` names an address space the sentry may have made: a level 1 table in the
+/// tables' range, whose ASID is not zero (the first space's) and is at most the most processes of
+/// a world (ADR 0038).
+pub fn is_space(ttbr0: u64) -> bool {
+    let (table, asid) = (ttbr0 & !ASID_MASK, ttbr0 >> 48);
+    (TABLES..TABLES_END).contains(&table)
+        && table % 0x1000 == 0
+        && (1..=belljar_linux::MAX_PROCS as u64).contains(&asid)
+}
+
 /// The pool offset of the program's address `va`, if the tables in `region` (the sentry's block)
 /// map it to a block of a pool of `pool_len` bytes, from the level 1 table at `l1`: the address
 /// space of the vCPU that asked, its `TTBR0_EL1` (ADR 0034). A table outside the tables' range,
 /// an entry that is not the program's, or a block outside the pool gives `None`: the host trusts
-/// the tables only as far as they point into the pool.
-pub fn translate(region: &[u8], pool_len: u64, l1: u64, va: u64) -> Option<u64> {
+/// the tables only as far as they point into the pool. A block a `fork` shares is the program's
+/// for a read, and not for a write: `write` is for the host's own writes into the program's
+/// memory, which the sentry made writable first (ADR 0038).
+pub fn translate(region: &[u8], pool_len: u64, l1: u64, va: u64, write: bool) -> Option<u64> {
     let l1 = l1 & !ASID_MASK;
     if !in_program(va) || !(TABLES..TABLES_END).contains(&l1) || l1 % 0x1000 != 0 {
         return None;
@@ -287,7 +302,8 @@ pub fn translate(region: &[u8], pool_len: u64, l1: u64, va: u64) -> Option<u64> 
     }
     let desc = read(region, in_block(l2) + (((va >> 21) & 511) as usize) * 8)?;
     let ipa = desc & ADDRESS & !(BLOCK - 1);
-    let program = desc & 0b11 == BLOCK_DESC && desc & (AP_EL0 | AP_RO) == AP_EL0;
+    let shared = !write && desc & (AP_EL0 | AP_RO | COW) == AP_EL0 | AP_RO | COW;
+    let program = desc & 0b11 == BLOCK_DESC && (desc & (AP_EL0 | AP_RO) == AP_EL0 || shared);
     if !program || ipa < POOL_BASE || ipa - POOL_BASE >= pool_len {
         return None;
     }
@@ -302,6 +318,7 @@ pub fn pieces(
     l1: u64,
     va: u64,
     len: u64,
+    write: bool,
 ) -> Option<Vec<(usize, usize)>> {
     let end = va.checked_add(len)?;
     let mut out = Vec::new();
@@ -309,7 +326,7 @@ pub fn pieces(
     while at < end {
         let next = ((at / BLOCK) + 1) * BLOCK;
         let n = next.min(end) - at;
-        let off = translate(region, pool_len, l1, at)?;
+        let off = translate(region, pool_len, l1, at, write)?;
         out.push((off as usize, n as usize));
         at += n;
     }
@@ -319,6 +336,21 @@ pub fn pieces(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reads, as most of the host's calls do; `write` is tested on its own.
+    fn translate(region: &[u8], pool_len: u64, l1: u64, va: u64) -> Option<u64> {
+        super::translate(region, pool_len, l1, va, false)
+    }
+
+    fn pieces(
+        region: &[u8],
+        pool_len: u64,
+        l1: u64,
+        va: u64,
+        len: u64,
+    ) -> Option<Vec<(usize, usize)>> {
+        super::pieces(region, pool_len, l1, va, len, false)
+    }
 
     fn region() -> Vec<u8> {
         vec![0u8; REGION_SIZE as usize]
@@ -497,6 +529,72 @@ mod tests {
             None
         );
         assert_eq!(pieces(&region, pool, TABLES, u64::MAX - 1, 5), None);
+    }
+
+    #[test]
+    fn a_block_a_fork_shares_is_read_but_never_written_by_the_host() {
+        let mut region = region();
+        Tables::write(&mut region, BLOCK, 0, 8).unwrap();
+        let (l1, l2) = (TABLES + 10 * 0x1000, TABLES + 11 * 0x1000);
+        let at = in_block(l2);
+        write(
+            &mut region,
+            in_block(l1) + (WINDOW.0 >> 30) as usize * 8,
+            table(l2),
+        );
+        let pool = 8 * BLOCK;
+        // Read-only with the software bit: shared by a fork. Read-only without it: not the
+        // program's, as the image is not.
+        write(
+            &mut region,
+            at,
+            block(POOL_BASE + BLOCK, AP_EL0 | AP_RO | COW | PXN | NG),
+        );
+        write(
+            &mut region,
+            at + 8,
+            block(POOL_BASE + 2 * BLOCK, AP_EL0 | AP_RO | PXN | NG),
+        );
+        write(
+            &mut region,
+            at + 16,
+            block(POOL_BASE + 3 * BLOCK, AP_EL0 | PXN | NG),
+        );
+        assert_eq!(translate(&region, pool, l1, WINDOW.0 + 5), Some(BLOCK + 5));
+        assert_eq!(
+            super::translate(&region, pool, l1, WINDOW.0 + 5, true),
+            None,
+            "a write"
+        );
+        assert_eq!(
+            translate(&region, pool, l1, WINDOW.0 + BLOCK),
+            None,
+            "the image's kind"
+        );
+        assert_eq!(
+            super::translate(&region, pool, l1, WINDOW.0 + 2 * BLOCK, true),
+            Some(3 * BLOCK),
+            "a block of one space is written"
+        );
+        assert_eq!(
+            super::pieces(&region, pool, l1, WINDOW.0, 4, true),
+            None,
+            "a write across a shared block"
+        );
+    }
+
+    #[test]
+    fn only_a_table_in_range_with_an_asid_of_a_forked_space_is_one() {
+        assert!(is_space((TABLES + 0x1000) | (1 << 48)));
+        assert!(is_space((TABLES_END - 0x1000) | (16 << 48)));
+        assert!(
+            !is_space(TABLES + 0x1000),
+            "the first space's ASID is for the first space"
+        );
+        assert!(!is_space((TABLES + 0x1000) | (17 << 48)), "no such ASID");
+        assert!(!is_space(TABLES_END | (1 << 48)), "outside the tables");
+        assert!(!is_space(CONTROL | (1 << 48)));
+        assert!(!is_space((TABLES + 8) | (1 << 48)), "not aligned");
     }
 
     #[test]

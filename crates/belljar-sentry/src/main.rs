@@ -91,6 +91,10 @@ const PHYSMAP_L1: u64 = PHYSMAP >> 30;
 /// The ASID's place in `TTBR0_EL1`.
 const ASID_SHIFT: u64 = 48;
 const STACK_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | PXN | UXN;
+/// Read-only for EL0 and EL1 both (AP[2]).
+const AP_RO: u64 = 1 << 7;
+/// A software bit: the block is shared by a `fork` and copied when written (ADR 0038).
+const COW: u64 = 1 << 55;
 const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
 
 /// The pool, made in place (it is about 140 KiB, more than the sentry's stack).
@@ -152,6 +156,9 @@ static LAST_SPACE: AtomicU64 = AtomicU64::new(TABLES);
 /// Whether a second address space was ever made: until then every call runs the first, and the
 /// block remembered as backed needs no check of the space (ADR 0034).
 static SPACES_MADE: AtomicBool = AtomicBool::new(false);
+/// Whether a `fork` ever shared a block: until then no block is read-only, and a write by the
+/// sentry needs no check (ADR 0038).
+static COW_LIVE: AtomicBool = AtomicBool::new(false);
 /// The tables given back, a bit each from `TABLES`, taken before new ones (ADR 0034).
 static TABLES_FREE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
@@ -304,11 +311,10 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     }
     let taken = pool().take()?;
     let block = u64::from(taken.block);
-    let dirty = (DIRTY + block / 64 * 8) as *mut u64;
-    // SAFETY: the dirty set and the entry lie in the sentry's block. The new entry is seen by the
+    mark_dirty(block);
+    // SAFETY: the entry lies in a table of the sentry's block. The new entry is seen by the
     // walker after the barrier; an entry that was invalid is never in a TLB.
     unsafe {
-        core::ptr::write_volatile(dirty, core::ptr::read_volatile(dirty) | 1 << (block % 64));
         core::ptr::write_volatile(e, (POOL_BASE + block * BLOCK) | attrs);
         asm!("dsb ishst", "isb", options(nostack));
     }
@@ -345,6 +351,84 @@ fn unback(va: u64) {
     pool().free(((desc & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32, ticks());
 }
 
+/// Records that the world has used pool block `block`, for the host's clear.
+fn mark_dirty(block: u64) {
+    let dirty = (DIRTY + block / 64 * 8) as *mut u64;
+    // SAFETY: the dirty set lies in the sentry's block.
+    unsafe { core::ptr::write_volatile(dirty, core::ptr::read_volatile(dirty) | 1 << (block % 64)) };
+}
+
+/// Makes the block of `va`, which is backed, one the calling space may write (ADR 0038). A block
+/// no `fork` shares is as it was. A shared block is read-only in each space that maps it: the
+/// last space to write it takes it over, and any other gets a copy in a block of its own.
+/// `None` when the block is not backed, or the pool has none left for the copy.
+fn make_writable(va: u64) -> Option<()> {
+    let e = entry(va, false)?;
+    // SAFETY: the entry lies in a table of the sentry's block.
+    let desc = unsafe { core::ptr::read_volatile(e) };
+    if desc & 0b11 != BLOCK_DESC {
+        return None;
+    }
+    if desc & COW == 0 {
+        return Some(());
+    }
+    let block = ((desc & ADDRESS) - POOL_BASE) / BLOCK;
+    if !pool().is_shared(block as u32) {
+        // The other spaces have copied or let go of it: this one holds it alone.
+        write_entry(e as u64, desc & !(AP_RO | COW));
+        // SAFETY: barriers and a TLB invalidation change no data. A stale read-only entry only
+        // makes a later write fault once more, and that fault finds the entry writable.
+        unsafe { asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) va >> 12, options(nostack)) };
+        return Some(());
+    }
+    let taken = pool().take()?;
+    let copy = u64::from(taken.block);
+    mark_dirty(copy);
+    // SAFETY: both blocks are in the pool, reached through the physmap, which every space maps for
+    // EL1; the copy is a block no space maps, and the original is read-only in every space.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            (PHYSMAP + block * BLOCK) as *const u8,
+            (PHYSMAP + copy * BLOCK) as *mut u8,
+            BLOCK as usize,
+        );
+    }
+    // The block may hold code, which the program fetches from a block it never fetched from.
+    sync_code_range(PHYSMAP + copy * BLOCK, BLOCK as usize);
+    // The address changes, so the entry is made invalid and its TLB entries are removed before the
+    // new one is written: no walker sees both (break before make).
+    let attrs = desc & !(ADDRESS | AP_RO | COW);
+    // SAFETY: the entry lies in a table of the sentry's block; the other vCPUs of the space that
+    // fault meanwhile wait for the lock, which the caller holds.
+    unsafe {
+        core::ptr::write_volatile(e, 0);
+        asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) va >> 12, options(nostack));
+        core::ptr::write_volatile(e, (POOL_BASE + copy * BLOCK) | attrs);
+        asm!("dsb ishst", "isb", options(nostack));
+    }
+    pool().free(block as u32, ticks());
+    Some(())
+}
+
+/// Makes every block of `[addr, addr + len)`, which is backed, writable (ADR 0038).
+fn writable_range(addr: u64, len: u64) -> Option<()> {
+    let mut at = addr / BLOCK * BLOCK;
+    while at < addr + len {
+        make_writable(at)?;
+        at += BLOCK;
+    }
+    Some(())
+}
+
+/// Backs every block of `[addr, addr + len)` and makes each one the calling space may write.
+fn back_range_mut(addr: u64, len: u64) -> Option<()> {
+    back_range(addr, len)?;
+    if COW_LIVE.load(Ordering::Relaxed) {
+        writable_range(addr, len)?;
+    }
+    Some(())
+}
+
 /// Backs every block of `[addr, addr + len)`, which lies in the program's memory.
 fn back_range(addr: u64, len: u64) -> Option<()> {
     let mut at = addr / BLOCK * BLOCK;
@@ -369,8 +453,24 @@ impl GuestMemory {
         addr >= lo && addr.checked_add(len as u64).is_some_and(|end| end <= hi)
     }
 
+    /// The `TTBR0_EL1` of space `id`: its level 1 table and its ASID (ADR 0034).
+    fn ttbr_of(&self, id: u32) -> u64 {
+        self.spaces.get(id as usize).map_or(0, |&l1| l1 | u64::from(id) << ASID_SHIFT)
+    }
+
     fn in_stage(&self, addr: u64, len: usize) -> bool {
         self.stage != 0 && Self::inside(addr, len, (self.stage, self.stage + BLOCK))
+    }
+
+    /// Gives back the tables of a space whose `fork` ran out of tables.
+    fn undo_fork(&mut self, l1: u64) {
+        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+            let desc = read_entry(l1 + i * 8);
+            if desc & 0b11 == TABLE_DESC {
+                free_table(desc & ADDRESS);
+            }
+        }
+        free_table(l1);
     }
 }
 
@@ -396,9 +496,9 @@ impl Memory for GuestMemory {
             }
             return None;
         }
-        back_range(addr, len as u64)?;
-        // SAFETY: the range lies in the program's memory, backed above, which only the sentry's
-        // callers write while the program waits.
+        back_range_mut(addr, len as u64)?;
+        // SAFETY: the range lies in the program's memory, backed and writable above, which only
+        // the sentry's callers write while the program waits.
         Some(unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, len) })
     }
 
@@ -423,7 +523,14 @@ impl Memory for GuestMemory {
             let next = (at / BLOCK + 1) * BLOCK;
             let n = next.min(end) - at;
             if backed(at) {
-                zero_blocks(at, n as usize);
+                // A shared block zeroed whole is let go of: it reads as zero when touched again,
+                // with no copy first (ADR 0038).
+                if n == BLOCK && block_is_shared(at) {
+                    unback(at);
+                } else {
+                    make_writable(at)?;
+                    zero_blocks(at, n as usize);
+                }
             }
             at += n;
         }
@@ -449,28 +556,8 @@ impl Memory for GuestMemory {
     /// instruction cache, as `CTR_EL0` says each is needed (IDC, bit 28; DIC, bit 29). A block of
     /// the pool used again may hold another program's code in the instruction cache (ADR 0032).
     fn sync_code(&mut self, addr: u64, len: usize) {
-        if !in_program(addr, len as u64) {
-            return;
-        }
-        let ctr: u64;
-        // SAFETY: reading CTR_EL0 has no effect.
-        unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack)) };
-        if ctr & (1 << 28) == 0 {
-            let line = 4u64 << ((ctr >> 16) & 0xf);
-            let mut at = addr / line * line;
-            while at < addr + len as u64 {
-                // SAFETY: a cache clean of the program's memory, which the caller just wrote.
-                unsafe { asm!("dc cvau, {}", in(reg) at, options(nostack)) };
-                at += line;
-            }
-        }
-        // SAFETY: barriers and an invalidation of the instruction caches change no data.
-        unsafe {
-            asm!("dsb ish", options(nostack));
-            if ctr & (1 << 29) == 0 {
-                asm!("ic ialluis", "dsb ish", options(nostack));
-            }
-            asm!("isb", options(nostack));
+        if in_program(addr, len as u64) {
+            sync_code_range(addr, len);
         }
     }
 
@@ -489,7 +576,11 @@ impl Memory for GuestMemory {
         if pipe >= PIPES || at + len > PIPE_SIZE || !in_program(addr, len as u64) {
             return None;
         }
-        back_range(addr, len as u64)?;
+        if into_pipe {
+            back_range(addr, len as u64)?;
+        } else {
+            back_range_mut(addr, len as u64)?;
+        }
         let buffer = (PIPES_VA + (pipe * PIPE_SIZE + at) as u64) as *mut u8;
         // SAFETY: the program's range is backed above, and the pipe's bytes lie in the pipes'
         // block, backed by `back_pipes` before any pipe exists; the two never overlap.
@@ -521,9 +612,7 @@ impl Memory for GuestMemory {
         }
         let taken = pool().take()?;
         let block = u64::from(taken.block);
-        let dirty = (DIRTY + block / 64 * 8) as *mut u64;
-        // SAFETY: the dirty set lies in the sentry's block.
-        unsafe { core::ptr::write_volatile(dirty, core::ptr::read_volatile(dirty) | 1 << (block % 64)) };
+        mark_dirty(block);
         let at = PHYSMAP + block * BLOCK;
         if taken.zero {
             zero_blocks(at, BLOCK as usize);
@@ -560,6 +649,64 @@ impl Memory for GuestMemory {
         forget_asid(asid as u64);
         self.spaces[asid] = l1;
         SPACES_MADE.store(true, Ordering::Relaxed);
+        Some(asid as u32)
+    }
+
+    /// A level 1 table of its own for a `fork` (ADR 0038): the shared entries as every space has
+    /// them, and for each of the calling space's level 2 tables a copy, in which every backed
+    /// block of the program is shared with the calling space, read-only in both until one of them
+    /// writes it. The calling space's stale translations are removed.
+    fn fork_space(&mut self) -> Option<u32> {
+        let asid = (1..self.spaces.len()).find(|&a| self.spaces[a] == 0)?;
+        entry(0, true)?;
+        let parent = ttbr0();
+        let parent_l1 = parent & ADDRESS;
+        let l1 = take_table()?;
+        for i in (0..512).filter(|&i| shared_l1(i)) {
+            write_entry(l1 + i * 8, read_entry(TABLES + i * 8));
+        }
+        // The copies of the level 2 tables, before anything is shared, so a table that runs out
+        // leaves the calling space as it was.
+        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+            let desc = read_entry(parent_l1 + i * 8);
+            if desc & 0b11 != TABLE_DESC {
+                continue;
+            }
+            let Some(l2) = take_table() else {
+                self.undo_fork(l1);
+                return None;
+            };
+            let from = desc & ADDRESS;
+            for j in 0..512 {
+                write_entry(l2 + j * 8, read_entry(from + j * 8));
+            }
+            write_entry(l1 + i * 8, l2 | TABLE_DESC);
+        }
+        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+            let (mine, copy) = (read_entry(parent_l1 + i * 8), read_entry(l1 + i * 8));
+            if mine & 0b11 != TABLE_DESC {
+                continue;
+            }
+            let (mine, copy) = (mine & ADDRESS, copy & ADDRESS);
+            // Entry 0 of the table at level 1 entry 1 is the sentry's block, not the pool's.
+            for j in u64::from(i == 1)..512 {
+                let e = read_entry(mine + j * 8);
+                if e & 0b11 != BLOCK_DESC {
+                    continue;
+                }
+                if !pool().share((((e & ADDRESS) - POOL_BASE) / BLOCK) as u32) {
+                    fault();
+                }
+                write_entry(mine + j * 8, e | AP_RO | COW);
+                write_entry(copy + j * 8, e | AP_RO | COW);
+            }
+        }
+        forget_asid(parent >> ASID_SHIFT);
+        forget_asid(asid as u64);
+        self.spaces[asid] = l1;
+        SPACES_MADE.store(true, Ordering::Relaxed);
+        COW_LIVE.store(true, Ordering::Relaxed);
+        LAST_BACKED.store(0, Ordering::Relaxed);
         Some(asid as u32)
     }
 
@@ -785,6 +932,8 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
     let slot = slot();
     // A call that waits for a pipe is made again after the host's wait (ADR 0033).
     loop {
+    // The `TTBR0_EL1` a forked child starts with, found under the lock (ADR 0038).
+    let mut child_space = 0u64;
     // What the host carries out after the lock is let go: a thread to start, a wait, a sleep.
     let later = {
         let _guard = lock();
@@ -815,9 +964,10 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         while let Some(w) = sentry.wake_due() {
             host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]);
         }
-        // A process's first thread runs on its parent's stack when it is given none (ADR 0034).
+        // A process's first thread runs on its parent's stack when it is given none (ADR 0034,
+        // ADR 0038).
         if let Step::Start(t) = &mut step {
-            if t.vfork && t.stack == 0 {
+            if (t.vfork || t.space.is_some()) && t.stack == 0 {
                 let sp: u64;
                 // SAFETY: reading SP_EL0, the program's stack pointer, has no effect.
                 unsafe { asm!("mrs {}, sp_el0", out(reg) sp, options(nomem, nostack)) };
@@ -847,6 +997,9 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             // The thread's own sentry stack was backed above, a pool block only EL1 reaches, kept
             // for the slot; the parent's registers are copied for the host.
             Step::Start(t) => {
+                if let Some(id) = t.space {
+                    child_space = sentry.memory().ttbr_of(id);
+                }
                 let copy = (CLONE_FRAMES + u64::from(t.slot) * (FRAME_WORDS as u64 * 8)) as *mut u64;
                 // SAFETY: the slot's frame lies in the sentry's block, below the tables.
                 unsafe { core::ptr::copy_nonoverlapping(f.as_ptr(), copy, FRAME_WORDS) };
@@ -902,7 +1055,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         fault();
     }
     f[0] = match later {
-        Step::Start(t) => match start_thread(t) {
+        Step::Start(t) => match start_thread(t, child_space) {
             // The parent of a new process asks its call again, and waits for the child to let go.
             0 if t.vfork => continue,
             0 => t.tid as u64,
@@ -987,8 +1140,8 @@ fn stack_base(slot: u32) -> u64 {
 }
 
 /// Asks the host to start the thread `t` on a vCPU of its own: `hvc #5`, with its slot, stack
-/// and thread pointer. The frame to copy is at the slot's place. The host answers 0, or a negative errno.
-fn start_thread(t: NewThread) -> u64 {
+/// and thread pointer, and `space`, the `TTBR0_EL1` of a forked child (0: the caller's, ADR 0038). The frame to copy is at the slot's place. The host answers 0, or a negative errno.
+fn start_thread(t: NewThread, space: u64) -> u64 {
     let answer: u64;
     // SAFETY: `hvc #5` is the host's thread start; it answers in x0.
     unsafe {
@@ -998,6 +1151,7 @@ fn start_thread(t: NewThread) -> u64 {
             in("x1") t.stack,
             in("x2") t.tls.unwrap_or(0),
             in("x3") u64::from(t.tls.is_some()),
+            in("x4") space,
             options(nostack),
         );
     }
@@ -1067,6 +1221,41 @@ fn ring_write(seq: &mut u64, fwd: [u64; 6]) -> Option<u64> {
     Some(words.load(ring::RESULT))
 }
 
+/// Cleans the data cache to the point of unification over the range, then invalidates every
+/// instruction cache, as `CTR_EL0` says each is needed (IDC, bit 28; DIC, bit 29). A block of the
+/// pool used again may hold another program's code in the instruction cache (ADR 0032).
+fn sync_code_range(addr: u64, len: usize) {
+    let ctr: u64;
+    // SAFETY: reading CTR_EL0 has no effect.
+    unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack)) };
+    if ctr & (1 << 28) == 0 {
+        let line = 4u64 << ((ctr >> 16) & 0xf);
+        let mut at = addr / line * line;
+        while at < addr + len as u64 {
+            // SAFETY: a cache clean of memory the caller just wrote.
+            unsafe { asm!("dc cvau, {}", in(reg) at, options(nostack)) };
+            at += line;
+        }
+    }
+    // SAFETY: barriers and an invalidation of the instruction caches change no data.
+    unsafe {
+        asm!("dsb ish", options(nostack));
+        if ctr & (1 << 29) == 0 {
+            asm!("ic ialluis", "dsb ish", options(nostack));
+        }
+        asm!("isb", options(nostack));
+    }
+}
+
+/// Whether the block of `va` is backed by a pool block that a `fork` shares (ADR 0038).
+fn block_is_shared(va: u64) -> bool {
+    entry(va, false).is_some_and(|e| {
+        // SAFETY: the entry lies in a table of the sentry's block.
+        let desc = unsafe { core::ptr::read_volatile(e) };
+        desc & 0b11 == BLOCK_DESC && desc & COW != 0 && pool().is_shared((((desc & ADDRESS) - POOL_BASE) / BLOCK) as u32)
+    })
+}
+
 /// Zeroes `len` bytes at `addr`, a multiple of the cache block with `dc zva`, which clears a whole
 /// block per instruction. The block size is read from DCZID_EL0 (ADR 0010). Any other range is
 /// written byte by byte. The range lies in the program's memory, checked by the caller.
@@ -1107,13 +1296,16 @@ fn give_back(release: Release) {
 }
 
 /// Called by the vectors for an abort from the program (ADR 0029): a translation fault on an
-/// address the program has mapped is backed, and the program goes on (0). Anything else is the
+/// address the program has mapped is backed, and a write to a block a `fork` shares is given a
+/// block of its own or the block alone (ADR 0038); the program goes on (0). Anything else is the
 /// program's fault, which ends the run (1).
 #[unsafe(no_mangle)]
 extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     let ec = esr >> 26;
     let translation = (esr & 0x3f) >> 2 == 1;
-    if !(ec == 0x24 || ec == 0x20) || !translation {
+    // A permission fault of any level, from a data access that writes (WnR).
+    let shared_write = ec == 0x24 && (esr & 0x3f) >> 2 == 3 && esr & (1 << 6) != 0;
+    if !(ec == 0x24 || ec == 0x20) || !(translation || shared_write) {
         return 1;
     }
     let guard = lock();
@@ -1131,7 +1323,11 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
         fault();
     }
     sentry.on_thread(slot);
-    if !sentry.covers(far, 1) || back(far).is_none() {
+    if !sentry.covers(far, 1) {
+        return 1;
+    }
+    let done = if translation { back(far) } else { make_writable(far) };
+    if done.is_none() {
         return 1;
     }
     0
