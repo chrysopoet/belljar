@@ -1059,7 +1059,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         }
     };
     if let Step::Block(w) = later {
-        host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), u64::MAX]);
+        host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), w.timeout_ns.unwrap_or(u64::MAX)]);
         continue;
     }
     if let Step::ExitProcess(e) = later {

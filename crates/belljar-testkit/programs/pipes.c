@@ -4,6 +4,11 @@
                   the pipe with dup2 and back; prints "got: through the pipe"
      threads N    a second thread writes N bytes of a pattern into a pipe in pieces of 10,000 and
                   closes it; the first reads to the end and checks every byte; prints "pipe ok N"
+     poll         a `ppoll` of a pipe waits for a write from a thread that sleeps first, then for
+                  the writer's close, and a `ppoll` with a limit gives up on time with no events;
+                  prints "poll ok"
+     pollbench M  M round trips of one byte between two threads over two pipes, each waiting
+                  in `ppoll` before it reads; prints {"round_trip","rounds","frequency"}
      bench M      M rounds of a 4 KiB write and read in one thread, then M round trips of one
                   byte between two threads over two pipes; prints
                   {"write_read","round_trip","rounds","frequency"}, ticks for all the rounds
@@ -14,10 +19,31 @@
 #define SYS_dup3 24
 #define SYS_pipe2 59
 #define SYS_dup 23
+#define SYS_ppoll 73
+#define SYS_nanosleep 101
+#define POLLIN 1
+#define POLLHUP 0x10
 
 static i64 xpipe(int fds[2]) { return sc(SYS_pipe2, (i64)fds, 0, 0, 0, 0, 0); }
 static i64 xdup(int fd) { return sc(SYS_dup, fd, 0, 0, 0, 0, 0); }
 static i64 xdup2(int old, int new) { return sc(SYS_dup3, old, new, 0, 0, 0, 0); }
+
+struct pollfd { int fd; short events; short revents; };
+struct timespec { i64 sec; i64 nsec; };
+
+/* ppoll of one descriptor for input, with a limit in nanoseconds, or none when 0. */
+static i64 poll_in(int fd, u64 limit_ns, short *revents) {
+    struct pollfd p = { fd, POLLIN, 0 };
+    struct timespec ts = { (i64)(limit_ns / 1000000000), (i64)(limit_ns % 1000000000) };
+    i64 r = sc(SYS_ppoll, (i64)&p, 1, limit_ns ? (i64)&ts : 0, 0, 8, 0);
+    *revents = p.revents;
+    return r;
+}
+
+static void sleep_ns(u64 ns) {
+    struct timespec ts = { (i64)(ns / 1000000000), (i64)(ns % 1000000000) };
+    sc(SYS_nanosleep, (i64)&ts, 0, 0, 0, 0, 0);
+}
 
 static u64 number(const char *s) {
     u64 n = 0;
@@ -130,10 +156,80 @@ static void bench_case(u64 m) {
     put("}\n");
 }
 
+static int late[2];
+
+static void late_writer(struct thread *t) {
+    (void)t;
+    sleep_ns(20000000);
+    if (xwrite(late[1], "z", 1) != 1) xexit(40);
+    sleep_ns(20000000);
+    xclose(late[1]);
+}
+
+static void poll_case(void) {
+    short rev;
+    if (xpipe(late) != 0) xexit(41);
+    if (spawn(1, late_writer) <= 0) xexit(42);
+    u64 freq = guest_ticks_per_second();
+    u64 t0 = guest_ticks();
+    /* Nothing is ready: the poll waits for the writer's byte, about 20 ms. */
+    if (poll_in(late[0], 0, &rev) != 1 || rev != POLLIN) xexit(43);
+    if ((guest_ticks() - t0) * 1000 < freq * 15) xexit(44);
+    char c;
+    if (xread(late[0], &c, 1) != 1 || c != 'z') xexit(45);
+    /* Then for the close, about 20 ms more. */
+    if (poll_in(late[0], 0, &rev) != 1 || rev != POLLHUP) xexit(46);
+    join(1);
+    /* A limit with nothing to wait for: 0 events, after about 30 ms. */
+    int idle[2];
+    if (xpipe(idle) != 0) xexit(47);
+    t0 = guest_ticks();
+    if (poll_in(idle[0], 30000000, &rev) != 0 || rev != 0) xexit(48);
+    u64 waited = guest_ticks() - t0;
+    if (waited * 1000 < freq * 25 || waited * 1000 > freq * 2000) xexit(49);
+    put("poll ok\n");
+}
+
+static void poll_echo(struct thread *t) {
+    (void)t;
+    char c;
+    short rev;
+    for (u64 i = 0; i < rounds; i++) {
+        if (poll_in(ping[0], 0, &rev) != 1) xexit(50);
+        if (xread(ping[0], &c, 1) != 1) xexit(51);
+        if (xwrite(pong[1], &c, 1) != 1) xexit(52);
+    }
+}
+
+static void poll_bench_case(u64 m) {
+    rounds = m;
+    if (xpipe(ping) != 0 || xpipe(pong) != 0) xexit(53);
+    if (spawn(1, poll_echo) <= 0) xexit(54);
+    char c = 'x';
+    short rev;
+    u64 t0 = guest_ticks();
+    for (u64 i = 0; i < m; i++) {
+        if (xwrite(ping[1], &c, 1) != 1) xexit(55);
+        if (poll_in(pong[0], 0, &rev) != 1) xexit(56);
+        if (xread(pong[0], &c, 1) != 1) xexit(57);
+    }
+    u64 ticks = guest_ticks() - t0;
+    join(1);
+    put("{\"round_trip\":");
+    put_u64(ticks);
+    put(",\"rounds\":");
+    put_u64(m);
+    put(",\"frequency\":");
+    put_u64(guest_ticks_per_second());
+    put("}\n");
+}
+
 void c_main(i64 argc, char **argv) {
     if (argc < 2) xexit(2);
     if (same(argv[1], "self")) self_case();
     else if (same(argv[1], "threads") && argc > 2) threads_case(number(argv[2]));
+    else if (same(argv[1], "poll")) poll_case();
+    else if (same(argv[1], "pollbench") && argc > 2) poll_bench_case(number(argv[2]));
     else if (same(argv[1], "bench") && argc > 2) bench_case(number(argv[2]));
     else xexit(3);
 }

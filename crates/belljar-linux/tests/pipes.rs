@@ -4,7 +4,8 @@
 use std::sync::atomic::AtomicU64;
 
 use belljar_linux::{
-    LayerZone, PIPE_SIZE, PIPES, SLICE_WAIT_WORDS, Sentry, SliceMemory, Step, Wait, Wake, errno, nr,
+    Clock, LayerZone, PIPE_SIZE, PIPES, SLICE_WAIT_WORDS, Sentry, SliceMemory, Step, Wait, Wake,
+    errno, nr,
 };
 use carboy::layer::{Capacity, Layer, LayerLayout};
 use carboy::{DEFAULT_MISSES, Image, ReadSet};
@@ -631,5 +632,178 @@ fn poll_reports_a_pipe_as_it_is() {
         u16::from_le_bytes(b[6..8].try_into().unwrap()),
         POLLOUT | POLLERR,
         "no reader"
+    );
+}
+
+/// The wait word of a waiting `poll` and its address (ADR 0040): the last of the wait words.
+fn poll_word(s: &Sentry<'_, SliceMemory<'_>>) -> (u64, u32) {
+    let last = belljar_linux::WAIT_WORDS - 1;
+    (
+        SLICE_WAIT_WORDS + 4 * last as u64,
+        s.memory().wait_word(last),
+    )
+}
+
+/// One `pollfd` for `fd` asking for `events`, at `at`.
+fn pollfd(s: &mut Sentry<'_, SliceMemory<'_>>, at: u64, fd: i64, events: u16) {
+    let mut entry = (fd as i32).to_le_bytes().to_vec();
+    entry.extend_from_slice(&events.to_le_bytes());
+    entry.extend_from_slice(&0u16.to_le_bytes());
+    s.memory_mut()
+        .bytes_mut(at, 8)
+        .unwrap()
+        .copy_from_slice(&entry);
+}
+
+fn revents(s: &Sentry<'_, SliceMemory<'_>>, at: u64) -> u16 {
+    u16::from_le_bytes(s.memory().bytes(at + 6, 2).unwrap().try_into().unwrap())
+}
+
+#[test]
+fn a_poll_with_nothing_ready_waits_for_a_change_of_a_pipe() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let fds = rig.area(8);
+    let mut s = rig.sealed();
+    let (r, w) = pipe(&mut s, out, 0);
+    pollfd(&mut s, fds, r, POLLIN);
+    let (addr, seq) = poll_word(&s);
+    let wait = Wait {
+        addr,
+        value: seq,
+        bitset: u32::MAX,
+        timeout_ns: None,
+    };
+    // No limit and nothing ready: the thread waits on the poll word.
+    assert_eq!(
+        s.syscall(nr::PPOLL, [fds, 1, 0, 0, 8, 0]),
+        Step::Block(wait)
+    );
+    assert_eq!(s.wake_due(), None, "nothing changed yet");
+    // Another thread writes: the poll word moves on and its waiters are woken after the call.
+    s.on_thread(1);
+    assert_eq!(ret(&mut s, nr::WRITE, [w as u64, text, 1, 0, 0, 0]), 1);
+    assert_ne!(poll_word(&s).1, seq);
+    assert_eq!(
+        s.wake_due(),
+        Some(Wake {
+            addr,
+            count: i32::MAX as u32,
+            bitset: u32::MAX
+        })
+    );
+    assert_eq!(s.wake_due(), None);
+    // The same call, asked again, finds the byte.
+    s.on_thread(0);
+    assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, 0, 0, 8, 0]), 1);
+    assert_eq!(revents(&s, fds), POLLIN);
+    // No poll waits, so a change wakes nobody.
+    assert_eq!(ret(&mut s, nr::READ, [r as u64, text, 1, 0, 0, 0]), 1);
+    assert_eq!(ret(&mut s, nr::WRITE, [w as u64, text, 1, 0, 0, 0]), 1);
+    assert_eq!(s.wake_due(), None);
+}
+
+#[test]
+fn a_poll_is_woken_by_the_close_of_the_writer() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let fds = rig.area(8);
+    let mut s = rig.sealed();
+    let (r, w) = pipe(&mut s, out, 0);
+    pollfd(&mut s, fds, r, POLLIN);
+    assert!(matches!(
+        s.syscall(nr::PPOLL, [fds, 1, 0, 0, 8, 0]),
+        Step::Block(_)
+    ));
+    s.on_thread(1);
+    assert_eq!(ret(&mut s, nr::CLOSE, [w as u64, 0, 0, 0, 0, 0]), 0);
+    assert!(s.wake_due().is_some());
+    s.on_thread(0);
+    assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, 0, 0, 8, 0]), 1);
+    assert_eq!(revents(&s, fds), POLLHUP);
+}
+
+#[test]
+fn a_poll_gives_up_at_its_time_and_keeps_it_across_wakes() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let fds = rig.area(8);
+    let mut limit = [0u8; 16];
+    limit[8..].copy_from_slice(&5_000_000u64.to_le_bytes());
+    let limit = rig.put(&limit);
+    let mut s = rig.sealed().with_clock(Clock {
+        epoch_ns: 0,
+        start: 0,
+        frequency: 1_000_000_000,
+    });
+    let (r, _w) = pipe(&mut s, out, 0);
+    pollfd(&mut s, fds, r, POLLIN);
+    let (addr, seq) = poll_word(&s);
+    let wait = |ns| Wait {
+        addr,
+        value: seq,
+        bitset: u32::MAX,
+        timeout_ns: Some(ns),
+    };
+    s.at(1_000);
+    assert_eq!(
+        s.syscall(nr::PPOLL, [fds, 1, limit, 0, 8, 0]),
+        Step::Block(wait(5_000_000))
+    );
+    // Asked again after 3 ms, it waits for what is left, not for 5 ms more.
+    s.at(1_000 + 3_000_000);
+    assert_eq!(
+        s.syscall(nr::PPOLL, [fds, 1, limit, 0, 8, 0]),
+        Step::Block(wait(2_000_000))
+    );
+    // At its time it answers 0 events.
+    s.at(1_000 + 5_000_000);
+    assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, limit, 0, 8, 0]), 0);
+    assert_eq!(revents(&s, fds), 0);
+    // The next poll has its own time.
+    s.at(9_000_000);
+    assert_eq!(
+        s.syscall(nr::PPOLL, [fds, 1, limit, 0, 8, 0]),
+        Step::Block(wait(5_000_000))
+    );
+}
+
+#[test]
+fn a_poll_that_finds_something_ready_forgets_its_time() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let fds = rig.area(8);
+    let mut limit = [0u8; 16];
+    limit[8..].copy_from_slice(&5_000_000u64.to_le_bytes());
+    let limit = rig.put(&limit);
+    let mut s = rig.sealed().with_clock(Clock {
+        epoch_ns: 0,
+        start: 0,
+        frequency: 1_000_000_000,
+    });
+    let (r, w) = pipe(&mut s, out, 0);
+    pollfd(&mut s, fds, r, POLLIN);
+    s.at(1_000);
+    assert!(matches!(
+        s.syscall(nr::PPOLL, [fds, 1, limit, 0, 8, 0]),
+        Step::Block(_)
+    ));
+    assert_eq!(ret(&mut s, nr::WRITE, [w as u64, text, 1, 0, 0, 0]), 1);
+    assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, limit, 0, 8, 0]), 1);
+    // A later poll with no limit does not inherit the old one, even long after it.
+    assert_eq!(ret(&mut s, nr::READ, [r as u64, text, 1, 0, 0, 0]), 1);
+    s.at(1_000 + 60_000_000_000);
+    let step = s.syscall(nr::PPOLL, [fds, 1, 0, 0, 8, 0]);
+    assert!(
+        matches!(
+            step,
+            Step::Block(Wait {
+                timeout_ns: None,
+                ..
+            })
+        ),
+        "{step:?}"
     );
 }

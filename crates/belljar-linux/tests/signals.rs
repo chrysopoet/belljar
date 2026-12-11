@@ -543,6 +543,45 @@ fn a_wait_is_cut_short_by_a_signal_and_a_call_that_would_wait_finds_it_first() {
 }
 
 #[test]
+fn a_poll_cut_short_by_a_signal_is_eintr_and_forgets_its_time() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let at = rig.put(&[0; 32]);
+    let mut limit = [0u8; 16];
+    limit[8..].copy_from_slice(&5_000_000u64.to_le_bytes());
+    let limit = rig.put(&limit);
+    let mut s = rig.sentry();
+    let (slot, _pid) = child(path, buf, argv, len, &mut s);
+    s.on_thread(0);
+    assert_eq!(handle(&mut s, at, SIGUSR1, HANDLER, 0, 0), 0);
+    // Nothing to poll, and a limit: the thread waits, and is recorded as waiting.
+    let Step::Block(wait) = s.syscall(nr::PPOLL, [0, 0, limit, 0, 8, 0]) else {
+        panic!("a poll with nothing ready waits");
+    };
+    assert!(wait.timeout_ns.is_some());
+    s.on_thread(slot);
+    assert_eq!(
+        s.syscall(nr::TGKILL, [1, 1, SIGUSR1, 0, 0, 0]),
+        Step::Return(0)
+    );
+    assert_eq!(s.interrupt_due(), Some(0));
+    // Asked again, it finds the signal first.
+    s.on_thread(0);
+    assert_eq!(
+        s.syscall(nr::PPOLL, [0, 0, limit, 0, 8, 0]),
+        Step::Return(-errno::EINTR)
+    );
+    let mut r = regs();
+    r.x[0] = (-errno::EINTR) as u64;
+    assert_eq!(s.deliver(&mut r, nr::PPOLL, 0), Delivery::Handled);
+    // The next poll, with no limit, does not keep the old one.
+    let Step::Block(wait) = s.syscall(nr::PPOLL, [0, 0, 0, 0, 8, 0]) else {
+        panic!("a poll with nothing ready waits");
+    };
+    assert_eq!(wait.timeout_ns, None);
+}
+
+#[test]
 fn execve_makes_caught_signals_default_again_and_keeps_ignored_ones() {
     let mut rig = Rig::new();
     let (buf, path, argv, len) = with_program(&mut rig);
