@@ -48,7 +48,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 number, image_data, ..
             } => match image_data.filter(|_| self.changes == 0) {
                 Some(data) => (number, Source::Image(data)),
-                None => (number, Source::Layer),
+                // The layer has changes, but maybe none to this file (ADR 0052).
+                None => {
+                    let mut path = crate::layer::PathBuf::root();
+                    self.node(fd, &mut path)?;
+                    match self.find_image_bytes_at(path.as_bytes())? {
+                        Some(data) => (number, Source::Image(data)),
+                        None => (number, Source::Layer),
+                    }
+                }
             },
         };
         if number < self.image.number_space() {
