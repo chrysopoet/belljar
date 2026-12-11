@@ -25,6 +25,10 @@ pub(crate) const O_NONBLOCK: u64 = 0o4000;
 pub(crate) const O_CLOEXEC: u64 = 0o2000000;
 /// `ioctl` request for the bytes waiting in a pipe.
 const FIONREAD: u64 = 0x541B;
+/// `ioctl` requests that set non-blocking mode, and set and clear close-on-exec (ADR 0044).
+const FIONBIO: u64 = 0x5421;
+const FIOCLEX: u64 = 0x5451;
+const FIONCLEX: u64 = 0x5450;
 /// A pipe's `st_mode`: a FIFO only its owner reads and writes.
 pub(crate) const FIFO_MODE: u32 = 0o010000 | 0o600;
 /// `ioctl` on a descriptor that is not a terminal.
@@ -280,6 +284,23 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 None => -errno::EFAULT,
             },
+            nr::IOCTL if a[1] == FIONBIO => match self.mem.bytes(a[2], 4) {
+                Some(b) => {
+                    let on = b.iter().any(|&x| x != 0);
+                    match self.desc_index(a[0]).and_then(|d| self.descs[d].as_mut()) {
+                        Some(desc) => {
+                            desc.nonblock = on;
+                            0
+                        }
+                        None => -errno::EBADF,
+                    }
+                }
+                None => -errno::EFAULT,
+            },
+            nr::IOCTL if a[1] == FIOCLEX || a[1] == FIONCLEX => {
+                self.mark_cloexec(a[0] as i64, a[1] == FIOCLEX);
+                0
+            }
             nr::IOCTL => -ENOTTY,
             _ => return None,
         }))

@@ -106,6 +106,12 @@ pub mod nr {
     pub const FCHOWNAT: u64 = 54;
     /// `fchown(fd, uid, gid)`.
     pub const FCHOWN: u64 = 55;
+    /// `copy_file_range`, `sendfile` and `splice`: not carried (ADR 0044).
+    pub const COPY_FILE_RANGE: u64 = 285;
+    /// `sendfile`.
+    pub const SENDFILE: u64 = 71;
+    /// `splice`.
+    pub const SPLICE: u64 = 76;
     /// `getrusage(who, usage)`.
     pub const GETRUSAGE: u64 = 165;
     /// `mkdirat`.
@@ -688,6 +694,101 @@ pub struct Sentry<'a, M: Memory> {
     exe: selfinfo::ExePath,
 }
 
+/// The calls whose first argument is a C `int`: a descriptor, `AT_FDCWD` or a process ID, which the
+/// kernel truncates to 32 bits and sign-extends. One bit for each call number, so a call pays a
+/// shift and a test (ADR 0044).
+const INT_FIRST: [u64; 7] = bits(&[
+    nr::CLOSE,
+    nr::READ,
+    nr::WRITE,
+    nr::WRITEV,
+    nr::PREAD64,
+    nr::PWRITE64,
+    nr::LSEEK,
+    nr::FSTAT,
+    nr::GETDENTS64,
+    nr::FCNTL,
+    nr::IOCTL,
+    nr::FTRUNCATE,
+    nr::FCHMOD,
+    nr::FCHOWN,
+    nr::FLOCK,
+    nr::FSYNC,
+    nr::FDATASYNC,
+    nr::FSTATFS,
+    nr::FADVISE64,
+    nr::FCHDIR,
+    nr::RECVFROM,
+    nr::SENDTO,
+    nr::GETSOCKNAME,
+    nr::GETPEERNAME,
+    nr::DUP,
+    nr::DUP3,
+    nr::OPENAT,
+    nr::MKDIRAT,
+    nr::UNLINKAT,
+    nr::FACCESSAT,
+    nr::FACCESSAT2,
+    nr::NEWFSTATAT,
+    nr::READLINKAT,
+    nr::STATX,
+    nr::FCHMODAT,
+    nr::FCHOWNAT,
+    nr::UTIMENSAT,
+    nr::EXECVEAT,
+    nr::WAIT4,
+    nr::KILL,
+    nr::TKILL,
+    nr::TGKILL,
+    nr::LINKAT,
+    nr::RENAMEAT,
+    nr::RENAMEAT2,
+]);
+
+/// The calls with another argument that is an `int`, besides the first: `dup3` and `tgkill` the
+/// second, `linkat` and the renames the third, `symlinkat` its second only.
+const INT_OTHER: [u64; 7] = bits(&[
+    nr::DUP3,
+    nr::TGKILL,
+    nr::LINKAT,
+    nr::RENAMEAT,
+    nr::RENAMEAT2,
+    nr::SYMLINKAT,
+]);
+
+/// A set of call numbers, one bit each.
+const fn bits(list: &[u64]) -> [u64; 7] {
+    let mut set = [0u64; 7];
+    let mut i = 0;
+    while i < list.len() {
+        set[(list[i] >> 6) as usize] |= 1 << (list[i] & 63);
+        i += 1;
+    }
+    set
+}
+
+/// Whether `nr` is in `set`.
+#[inline(always)]
+fn has(set: &[u64; 7], nr: u64) -> bool {
+    nr < 448 && set[(nr >> 6) as usize] >> (nr & 63) & 1 != 0
+}
+
+/// Sign-extends the low 32 bits of each argument of `nr` that is an `int`.
+#[inline(always)]
+fn truncate_int_args(nr: u64, args: &mut [u64; 6]) {
+    let int = |a: u64| a as i32 as i64 as u64;
+    if has(&INT_FIRST, nr) {
+        args[0] = int(args[0]);
+    }
+    if has(&INT_OTHER, nr) {
+        match nr {
+            nr::DUP3 | nr::TGKILL => args[1] = int(args[1]),
+            nr::SYMLINKAT => args[1] = int(args[1]),
+            _ => args[2] = int(args[2]),
+        }
+    }
+}
+
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
 /// clock a program reads is answered from it, with no host call (ADR 0027).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -787,7 +888,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Answers one system call from the program. A call that would wait while a signal is due
     /// for the thread is `EINTR` instead (ADR 0039).
-    pub fn syscall(&mut self, nr: u64, args: [u64; 6]) -> Step {
+    pub fn syscall(&mut self, nr: u64, mut args: [u64; 6]) -> Step {
+        // A descriptor is an `int`: Linux reads the low 32 bits, and a C library may leave the
+        // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c (ADR 0044).
+        truncate_int_args(nr, &mut args);
         // The calls about the process, its standard streams and its devices are the same in every
         // world.
         if proc::is_proc_call(nr) {

@@ -105,6 +105,10 @@ pub const SPAWN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spawn.elf"));
 /// `tables`, `threads`, `bench M MIB` or `touch MIB` (listed in `programs/fork.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const FORK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fork.elf"));
+/// The devices under `/dev` on the hypervisor (ADR 0044): it prints `devices ok`, or exits with
+/// the number of the check that failed (`programs/devices.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const DEVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devices.elf"));
 /// Signals (ADR 0039): a handler's frame, `rt_sigreturn`, a wait cut short and the default actions;
 /// its first argument is `handler`, `eintr`, `restart`, `sleep`, `mask`, `kill`, `pipe`, `chld`,
 /// `chldsleep`, `altstack` or `bench M` (listed in `programs/signals.c`).
@@ -153,6 +157,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("spawn", SPAWN),
     ("fork", FORK),
     ("signals", SIGNALS),
+    ("devices", DEVICES),
     ("regs_at_start", REGS_AT_START),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),

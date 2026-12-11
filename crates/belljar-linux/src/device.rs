@@ -40,6 +40,8 @@ impl Device {
     }
 }
 
+/// Inappropriate ioctl for device.
+const ENOTTY: i64 = 25;
 /// The most bytes one read of random bytes asks the host for, as Linux's own limit for one call.
 const RANDOM_MAX: u64 = 32 << 20;
 
@@ -68,7 +70,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 by_path(self, a[1])?;
                 Some(Step::Return(if a[2] & 1 != 0 { -errno::EACCES } else { 0 }))
             }
-            _ => {
+            // Only a call whose first argument is a descriptor is a call on a device: `mmap` and
+            // `brk` start with an address, which is 0 as often as not (ADR 0044).
+            nr::READ
+            | nr::PREAD64
+            | nr::WRITE
+            | nr::PWRITE64
+            | nr::WRITEV
+            | nr::LSEEK
+            | nr::FSTAT
+            | nr::NEWFSTATAT
+            | nr::GETDENTS64
+            | nr::IOCTL => {
                 // The slot's kind is looked at in place, so a call on any other descriptor goes on
                 // with nothing copied.
                 let d = self.desc_index(a[0])?;
@@ -81,6 +94,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 };
                 Some(self.on_device(device, nr, a))
             }
+            _ => None,
         }
     }
 
@@ -121,7 +135,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::NEWFSTATAT if self.is_empty_path(a[1]) => self.write_device_stat(device, a[2]),
             nr::LSEEK => 0,
             nr::GETDENTS64 => -errno::ENOTDIR,
-            nr::MMAP => -errno::ENODEV,
+            // None of the devices is a terminal.
+            nr::IOCTL => -ENOTTY,
             // Anything else on a device descriptor is the ordinary call: `close`, `fcntl`, ...
             _ => return self.syscall_on_slot(nr, a),
         })

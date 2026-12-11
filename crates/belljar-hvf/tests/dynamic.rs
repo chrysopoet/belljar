@@ -144,6 +144,18 @@ fn real_dynamically_linked_programs_run() {
         &["/usr/bin/dash", "-c", "exec /usr/bin/cat /work/README.md"],
     );
     assert_eq!((status, text.as_str()), (0, "hello\n"));
+    // dash forks for a subshell, a command substitution and a command, and waits for each: glibc
+    // gives `sa_restorer` 0, and the handler's return is the sentry's code (ADR 0044).
+    let (status, text) = run_in_debian(
+        &mut platform,
+        &image,
+        &[
+            "/usr/bin/dash",
+            "-c",
+            "(exit 0); echo $(echo x); /usr/bin/true; echo done",
+        ],
+    );
+    assert_eq!((status, text.as_str()), (0, "x\ndone\n"));
     let (status, text) = run_in_debian(&mut platform, &image, &["/usr/bin/git", "--version"]);
     assert_eq!(status, 0);
     assert!(text.starts_with("git version "), "{text}");

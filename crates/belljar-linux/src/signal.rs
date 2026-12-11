@@ -39,6 +39,8 @@ const CLD_KILLED: i32 = 2;
 /// The bytes a handler's frame takes below the frame record: `siginfo` (128), the context up to its
 /// reserved area (464) and the end record (8), rounded to 16.
 const FRAME_SIZE: u64 = 608;
+/// `mov x8, #139` and `svc #0`: `rt_sigreturn`, the kernel's own return from a handler.
+const SIGRETURN_CODE: [u32; 2] = [0xd280_1168, 0xd400_0001];
 const UC: usize = 128;
 const MCONTEXT: usize = UC + 176;
 /// Where a pending signal's mask bits are never kept: `SIGKILL` and `SIGSTOP` cannot be blocked.
@@ -669,9 +671,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
         call: u64,
         orig_x0: u64,
     ) -> bool {
-        if action.restorer == 0 {
-            return false;
-        }
         // A call cut short restarts after the handler when it asked to (`SA_RESTART`).
         if regs.x[0] as i64 == -errno::EINTR && action.flags & SA_RESTART != 0 && restartable(call)
         {
@@ -689,9 +688,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         } else {
             regs.sp
         };
-        let record = top.wrapping_sub(16) & !15;
+        // Above the frame record is the code that returns from the handler: arm64 has the kernel's
+        // own, never the program's `sa_restorer` (ADR 0044).
+        let tramp = top.wrapping_sub(16) & !15;
+        let record = tramp.wrapping_sub(16);
         let frame = record.wrapping_sub(FRAME_SIZE) & !15;
-        let total = (record + 16 - frame) as usize;
+        let total = (tramp + 16 - frame) as usize;
         let Some(out) = self.mem.bytes_mut(frame, total) else {
             return false;
         };
@@ -723,8 +725,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let at = (record - frame) as usize;
         put_u64(out, at, regs.x[29]);
         put_u64(out, at + 8, regs.pc);
+        let code = at + 16;
+        put_u32(out, code, SIGRETURN_CODE[0]);
+        put_u32(out, code + 4, SIGRETURN_CODE[1]);
+        // The program runs what was written as data (ADR 0032).
+        self.mem.sync_code(tramp, 8);
         regs.x[29] = record;
-        regs.x[30] = action.restorer;
+        regs.x[30] = tramp;
         regs.x[0] = sig;
         regs.x[1] = frame;
         regs.x[2] = frame + UC as u64;
