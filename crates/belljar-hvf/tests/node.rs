@@ -53,6 +53,11 @@ fn node_runs_what_a_harness_needs() {
             "require('fs').promises.readFile('/etc/os-release', 'utf8').then(s => console.log(s.split('\\n')[0]))",
             "ID=wolfi\n",
         ),
+        // The processors, from `/proc/stat`, as many as the host's (ADR 0067).
+        (
+            "const c = require('os').cpus(); console.log(c.length === require('os').availableParallelism(), c.length > 0, c[0].model)",
+            "true true unknown\n",
+        ),
         // A file written to the layer and read back.
         (
             "const fs = require('fs'); fs.writeFileSync('/tmp/a', 'kept'); console.log(fs.readFileSync('/tmp/a', 'utf8'))",

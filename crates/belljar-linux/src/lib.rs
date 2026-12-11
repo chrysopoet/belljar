@@ -14,7 +14,8 @@
 //! are answered too (ADR 0027): the process calls (`process` module: ids, limits, `uname`, the
 //! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
 //! `faccessat`, `statx`, `statfs`, `fcntl`, `fadvise64` and the xattr calls; `flock` and
-//! `fcntl`'s locks keep processes apart (ADR 0066, the `lock` module). Descriptors
+//! `fcntl`'s locks keep processes apart (ADR 0066, the `lock` module); `/proc/stat` and
+//! `/proc/cpuinfo` are made from the world's machine (ADR 0067, the `procfs` module). Descriptors
 //! name open-file descriptions, which `dup`, `dup3` and `fcntl` share, and `pipe2` makes pipes
 //! (ADR 0033, the `fd` and `pipe` modules). A `write` or `writev` to a standard output stream,
 //! `getrandom` and `exit_group` (and the last thread's `exit`) are forwarded to the host. The threads (ADR 0030, the `thread` module) are decided here, and
@@ -59,6 +60,7 @@ mod pipe;
 pub mod pool;
 mod proc;
 mod process;
+mod procfs;
 mod selfinfo;
 pub mod signal;
 mod socket;
@@ -668,6 +670,13 @@ enum Slot<'a> {
     },
     /// A device the program opened by name (ADR 0027).
     Device(Device),
+    /// A file of `/proc` the sentry makes, and the offset of the next read (ADR 0067).
+    Proc {
+        /// Which file.
+        file: procfs::ProcFile,
+        /// Where the next read starts.
+        offset: u64,
+    },
     /// A standard stream: 0 the input, 1 the output, 2 the error output (ADR 0033).
     Stream(u8),
     /// An end of a pipe (ADR 0033).
@@ -1331,6 +1340,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Slot::File { .. }
             | Slot::Node { .. }
             | Slot::Device(_)
+            | Slot::Proc { .. }
             | Slot::Stream(_)
             | Slot::Pipe { .. }
             | Slot::Socket { .. }
@@ -1620,6 +1630,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // A device's, a stream's and a pipe's stat are their own calls'; this is not reached.
             Ok(
                 Slot::Device(_)
+                | Slot::Proc { .. }
                 | Slot::Stream(_)
                 | Slot::Pipe { .. }
                 | Slot::Socket { .. }
@@ -1748,7 +1759,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 /// `O_RDONLY` (0), `O_WRONLY` (1) or `O_RDWR` (2) in the low bits.
 pub(crate) fn access_mode(slot: &Slot<'_>) -> u64 {
     match *slot {
-        Slot::File { .. } => 0,
+        Slot::File { .. } | Slot::Proc { .. } => 0,
         Slot::Device(_) => 2,
         Slot::Folder { .. } => flags::DIRECTORY,
         Slot::Stream(n) => u64::from(n != 0),
