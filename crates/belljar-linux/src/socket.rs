@@ -63,7 +63,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if free_fds < 2 || free_descs < 2 {
             return -errno::EMFILE;
         }
-        if !self.mem.back_pipes() {
+        if !self.mem.back_pipe(a_to_b) || !self.mem.back_pipe(b_to_a) {
             return -errno::ENOMEM;
         }
         self.start_pipe(a_to_b);

@@ -647,11 +647,11 @@ fn shutdown_ends_a_side_of_a_pair_and_its_close_frees_the_rest() {
         ret(&mut s, nr::SHUTDOWN, [byte, 0, 0, 0, 0, 0]),
         -errno::EBADF
     );
-    // Both close: every pipe is free again, so 15 pairs fit.
+    // Both close: every pipe is free again, so every pair fits.
     for fd in [a, b] {
         assert_eq!(ret(&mut s, nr::CLOSE, [fd, 0, 0, 0, 0, 0]), 0);
     }
-    for _ in 0..15 {
+    for _ in 0..belljar_linux::PIPES / 2 {
         socketpair(&mut s, out);
     }
 }

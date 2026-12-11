@@ -5,9 +5,13 @@
 use crate::fd::{O_CLOEXEC, O_NONBLOCK};
 use crate::{MAX_THREADS, Memory, Sentry, Slot, Step, Wait, Wake, errno, nr};
 
-/// The pipes a world may have at once: 64 descriptors, three of them the streams, name no more
-/// than 30 whole pipes.
-pub const PIPES: usize = 31;
+/// The pipes a world may have at once: 256 descriptors, three of them the streams, name no more
+/// than 126 whole pipes, and one more keeps the bits of the pipes and the poll word at 128
+/// (ADR 0063).
+pub const PIPES: usize = 127;
+/// The pipes whose buffers share one 2 MiB block, which the memory backs at the first of them
+/// (ADR 0063).
+pub const PIPES_PER_BLOCK: usize = (2 << 20) / PIPE_SIZE;
 /// The bytes a pipe holds, Linux's default.
 pub const PIPE_SIZE: usize = 64 << 10;
 /// The most bytes a write puts into a pipe whole, at once (`PIPE_BUF`).
@@ -71,7 +75,7 @@ pub(crate) struct Pipes {
     written: [u32; MAX_THREADS],
     /// The pipes whose waiters must be woken, a bit each; bit [`PIPES`] is the word a `poll`
     /// waits on.
-    wakes: u32,
+    wakes: u128,
     /// What a `poll` that waits waits on (ADR 0040).
     poll: PollWord,
 }
@@ -128,7 +132,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if free_fds < 2 || free_descs < 2 {
             return -errno::EMFILE;
         }
-        if !self.mem.back_pipes() {
+        if !self.mem.back_pipe(p) {
             return -errno::ENOMEM;
         }
         let mut ends = [0i32; 2];
