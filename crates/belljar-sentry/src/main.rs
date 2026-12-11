@@ -923,6 +923,19 @@ const fn first_space() -> [u64; MAX_PROCS + 1] {
     spaces
 }
 
+/// Wakes what the call changed: a pipe's or a process's waiters (ADR 0033, ADR 0034), and a
+/// thread that waits and was sent a signal (ADR 0039).
+fn wake_waiters(sentry: &mut Sentry<'static, GuestMemory>) {
+    while let Some(w) = sentry.wake_due() {
+        host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]);
+    }
+    if sentry.signals_active() {
+        while let Some(waiting) = sentry.interrupt_due() {
+            host_thread_call(5, [u64::from(waiting), 0, 0, 0]);
+        }
+    }
+}
+
 /// Writes the result block for the host: the ticks and the read set's counts.
 fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u64) {
     let reads = sentry.reads();
@@ -982,16 +995,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             spill(first, count);
             step = sentry.syscall(f[8], args);
         }
-        // A pipe the call changed wakes its waiters (ADR 0033).
-        while let Some(w) = sentry.wake_due() {
-            host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]);
-        }
-        // A signal sent to a thread that waits cuts its wait short (ADR 0039).
-        if sentry.signals_active() {
-            while let Some(waiting) = sentry.interrupt_due() {
-                host_thread_call(5, [u64::from(waiting), 0, 0, 0]);
-            }
-        }
+        wake_waiters(sentry);
         // A signal due to this thread is delivered as the call returns: a handler's frame, or the
         // end of the process (ADR 0039).
         if let Step::Return(value) = step {
@@ -1090,6 +1094,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             // SAFETY: under the lock (see `Cell`).
             if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
                 sentry.free_slots(e.stop);
+                wake_waiters(sentry);
                 count_threads(sentry);
             }
         }
@@ -1103,6 +1108,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         // SAFETY: under the lock (see `Cell`).
         if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
             sentry.free_slots(mask);
+            wake_waiters(sentry);
             count_threads(sentry);
         }
         f[0] = 0;

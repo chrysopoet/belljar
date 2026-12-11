@@ -295,13 +295,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.procs.many && self.threads.process_of(slot as usize) == Some(ENDING)
     }
 
-    /// The threads in `slots`, a bit each, which were ending, have stopped: their slots are free.
+    /// The threads in `slots`, a bit each, which were ending, have stopped: their slots are free,
+    /// and a process that waited for them ends (ADR 0047).
     pub fn free_slots(&mut self, slots: u64) {
         for (i, s) in self.threads.slots.iter_mut().enumerate() {
             if slots & (1 << i) != 0 && s.is_some_and(|t| t.proc == ENDING) {
                 *s = None;
             }
         }
+        self.stopped_slots(slots);
     }
 
     /// The host could not start the thread in `slot`: the slot is free again.
