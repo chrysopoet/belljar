@@ -84,7 +84,7 @@ fn a_touch_of_an_address_nothing_maps_is_the_programs_fault() {
         .image(image())
         .args(vec![b"touch_big".to_vec(), b"1".to_vec(), b"u".to_vec()]);
     match platform.run(&world) {
-        Err(belljar::Error::GuestFault { far, .. }) => assert_eq!(far, 0x1_0000_0000),
+        Err(belljar::Error::GuestFault { far, .. }) => assert_eq!(far, 0x5_0000_0000),
         other => panic!("not a fault: {other:?}"),
     }
 }

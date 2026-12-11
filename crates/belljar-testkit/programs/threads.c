@@ -74,7 +74,7 @@ static void end_world(struct thread *t) { xexit((int)t->arg); }
 
 static void bad(struct thread *t) {
     (void)t;
-    *(volatile int *)0x100000000UL = 1;
+    *(volatile int *)0x500000000UL = 1;
 }
 
 static void late_child(struct thread *t) {

@@ -224,7 +224,7 @@ pub enum Error {
         /// What failed, as carboy names it.
         reason: String,
     },
-    /// The image is larger than the guest's address space for an image, 1 GiB.
+    /// The image is larger than the guest's address space for an image, 16 GiB (ADR 0059).
     ImageTooLarge {
         /// Its length in bytes.
         len: u64,
@@ -303,7 +303,7 @@ impl fmt::Display for Error {
             }
             Error::ImageTooLarge { len } => write!(
                 f,
-                "the image is {len} bytes, more than the 1 GiB a world maps"
+                "the image is {len} bytes, more than the 16 GiB a world maps"
             ),
             Error::ImageUnreadable { path } => {
                 write!(f, "cannot read the image {}", path.display())

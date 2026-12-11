@@ -428,7 +428,7 @@ static void memory_case(void) {
    for each, which the process keeps until it ends. */
 static void spread(u64 from, u64 to) {
     for (u64 i = from; i < to; i++) {
-        u64 at = 0x100000000UL + (i + 1) * (1UL << 30);
+        u64 at = 0x500000000UL + (i + 1) * (1UL << 30);
         i64 p = sc(SYS_mmap, (i64)at, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
         if (p != (i64)at) xexit(121);
         *(volatile char *)at = 1;
@@ -451,7 +451,7 @@ static void tables_case(void) {
         if (r != -ENOMEM) xexit(124);
         /* The parent is as it was: it still writes what it has, and sees nothing shared. */
         value = 10 + again;
-        *(volatile char *)(0x100000000UL + (1UL << 30)) = 2;
+        *(volatile char *)(0x500000000UL + (1UL << 30)) = 2;
     }
     if (value != 11) xexit(126);
     put("tables ok\n");
