@@ -120,8 +120,10 @@ fn table(addr: u64) -> u64 {
 const SCTLR_RES1: u64 = 0x30d0_0800;
 /// EIS and EOS: whether taking an exception to EL1, and returning from one, synchronize context.
 const SCTLR_EIS_EOS: u64 = (1 << 22) | (1 << 11);
-/// M (the MMU), C, I, nTWI and nTWE. A (alignment checks) stays 0: the sentry loads unaligned.
-const SCTLR_ON: u64 = 1 | (1 << 2) | (1 << 12) | (1 << 16) | (1 << 18);
+/// M (the MMU), C, I, nTWI and nTWE; UCT (15) and UCI (26), so a program reads `CTR_EL0` and
+/// cleans and invalidates caches by address, as on Linux, which a JIT does after it writes code
+/// (ADR 0061). A (alignment checks) stays 0: the sentry loads unaligned.
+const SCTLR_ON: u64 = 1 | (1 << 2) | (1 << 12) | (1 << 15) | (1 << 16) | (1 << 18) | (1 << 26);
 
 /// The guest's SCTLR_EL1, for a vCPU whose ID_AA64MMFR1_EL1 is `mmfr1`.
 ///

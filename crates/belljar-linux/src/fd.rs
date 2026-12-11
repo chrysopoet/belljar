@@ -140,11 +140,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.descs[d] = None;
             match slot {
                 Slot::Pipe { pipe, write } => self.pipe_end_closed(usize::from(pipe), write),
-                Slot::Socket { rx, tx } => {
-                    self.pipe_end_closed(usize::from(rx), false);
-                    self.pipe_end_closed(usize::from(tx), true);
-                }
+                Slot::Socket { rx, tx, shut } => self.socket_closed(rx, tx, shut),
                 _ => {}
+            }
+            // Its entries leave every epoll set; a counter or a set is free again (ADR 0061). A
+            // world with no entry and no counter or set pays this one test.
+            if self.has_events() || matches!(slot, Slot::Event(_) | Slot::Epoll(_)) {
+                self.event_desc_closed(d, slot);
             }
         }
     }
@@ -211,6 +213,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::SENDTO
             | nr::GETSOCKNAME
             | nr::GETPEERNAME
+            | nr::GETSOCKOPT
+            | nr::SHUTDOWN
             | nr::PREAD64
             | nr::PWRITE64
             | nr::LSEEK
@@ -232,10 +236,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         let nonblock = desc.nonblock;
                         self.on_pipe(usize::from(pipe), write, nonblock, nr, a)
                     }
-                    Slot::Socket { rx, tx } => {
+                    Slot::Socket { rx, tx, shut } => {
                         let nonblock = desc.nonblock;
-                        self.on_socket(usize::from(rx), usize::from(tx), nonblock, nr, a)
+                        self.on_socket(d, (usize::from(rx), usize::from(tx), shut), nonblock, nr, a)
                     }
+                    Slot::Event(c) => {
+                        let nonblock = desc.nonblock;
+                        self.on_counter(usize::from(c), nonblock, nr, a)
+                    }
+                    Slot::Epoll(_) => self.on_epoll(nr, a),
                     _ => None,
                 };
             }
