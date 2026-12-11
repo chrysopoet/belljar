@@ -428,7 +428,7 @@ fn pipe2_checks_its_flags_and_its_limits() {
         ret(&mut s, nr::READ, [r as u64, buf, 1, 0, 0, 0]),
         -errno::EAGAIN
     );
-    // A pipe lives while either end is open: 127 of them, each with only its read end, then none.
+    // A pipe lives while either end is open: 511 of them, each with only its read end, then none.
     // Their buffers are backed a 2 MiB block of 32 at a time, the first block for the first 32
     // (ADR 0063).
     assert_eq!(ret(&mut s, nr::CLOSE, [w as u64, 0, 0, 0, 0, 0]), 0);
@@ -503,6 +503,61 @@ fn a_read_of_an_empty_pipe_waits_for_a_write() {
     assert_eq!(
         s.syscall(nr::FUTEX, [word, FUTEX_WAIT, seq, 0, 0, 0]),
         Step::Return(-errno::EFAULT)
+    );
+}
+
+#[test]
+fn waiters_on_the_last_pipes_and_on_the_poll_word_are_woken_in_order() {
+    // The wake bits span eight words: pipes past the 128 a `u128` held, and the poll word at
+    // bit 511 (ADR 0069).
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let buf = rig.area(8);
+    let fds = rig.area(8);
+    let mut s = rig.sealed();
+    let mut ends = Vec::new();
+    for _ in 0..PIPES {
+        let (r, w) = pipe(&mut s, out, 0);
+        // Only the last 300 keep their write ends, so the descriptions last.
+        if ends.len() < PIPES - 300 {
+            assert_eq!(ret(&mut s, nr::CLOSE, [w as u64, 0, 0, 0, 0, 0]), 0);
+        }
+        ends.push((r, w));
+    }
+    let wait_on = |s: &mut Sentry<'_, SliceMemory<'_>>, thread: u32, p: usize| {
+        s.on_thread(thread);
+        let word = SLICE_WAIT_WORDS + 4 * p as u64;
+        match s.syscall(nr::READ, [ends[p].0 as u64, buf, 1, 0, 0, 0]) {
+            Step::Block(wait) => assert_eq!(wait.addr, word, "pipe {p}"),
+            other => panic!("a read of pipe {p} gave {other:?}"),
+        }
+        word
+    };
+    let high = wait_on(&mut s, 0, PIPES - 1);
+    let middle = wait_on(&mut s, 1, 300);
+    // A poll waits on the last pipe too.
+    pollfd(&mut s, fds, ends[PIPES - 1].0, POLLIN);
+    s.on_thread(2);
+    let (poll, _) = poll_word(&s);
+    assert!(matches!(
+        s.syscall(nr::PPOLL, [fds, 1, 0, 0, 8, 0]),
+        Step::Block(_)
+    ));
+    s.on_thread(3);
+    for p in [PIPES - 1, 300] {
+        assert_eq!(
+            ret(&mut s, nr::WRITE, [ends[p].1 as u64, text, 1, 0, 0, 0]),
+            1
+        );
+    }
+    let woken: Vec<u64> = core::iter::from_fn(|| s.wake_due())
+        .map(|w| w.addr)
+        .collect();
+    assert_eq!(
+        woken,
+        [middle, high, poll],
+        "lowest bit first, the poll word last"
     );
 }
 
@@ -1113,7 +1168,7 @@ fn socket_pairs_use_two_pipes_each_and_give_them_back() {
     let out = rig.area(8);
     let mut s = rig.sealed();
     let mut open = Vec::new();
-    // 127 pipes make 63 pairs; the sixty-fourth has one pipe left.
+    // 511 pipes make 255 pairs; the 256th has one pipe left.
     for _ in 0..PIPES / 2 {
         open.push(socketpair(&mut s, out, SOCK_STREAM));
     }

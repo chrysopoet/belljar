@@ -684,7 +684,7 @@ enum Slot {
     /// An end of a pipe (ADR 0033).
     Pipe {
         /// The pipe's index.
-        pipe: u8,
+        pipe: u16,
         /// The write end, or the read end.
         write: bool,
     },
@@ -692,9 +692,9 @@ enum Slot {
     /// (ADR 0041).
     Socket {
         /// The pipe this end reads.
-        rx: u8,
+        rx: u16,
         /// The pipe this end writes.
-        tx: u8,
+        tx: u16,
         /// What `shutdown` closed of it: its reading side, its writing side, a bit each (ADR 0061).
         shut: u8,
     },
@@ -718,7 +718,7 @@ pub struct Sentry<'a, M: Memory> {
     /// a read of the same file looks nothing up (ADR 0068).
     file: (Number, &'a [u8]),
     /// The pipes (ADR 0033).
-    pipes: pipe::Pipes,
+    pipes: pipe::Pipes<'a>,
     /// The locks between processes (ADR 0066).
     locks: lock::Locks<'a>,
     /// The event counters and epoll sets (ADR 0061).
@@ -890,7 +890,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             sigs,
             locks,
             descs,
+            pipes,
         } = table;
+        let pipes = pipe::Pipes::new(pipes);
         sigs[0] = signal::Signals::NEW;
         let root = image.root().map(|e| e.number()).unwrap_or(0);
         let procs = proc::Procs::new(procs);
@@ -902,7 +904,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             procs,
             descs,
             file: (Number::MAX, &[]),
-            pipes: pipe::Pipes::new(),
+            pipes,
             locks: lock::Locks::new(locks),
             events: event::Events::new(),
             root,

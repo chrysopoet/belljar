@@ -5,10 +5,12 @@
 use crate::fd::{O_CLOEXEC, O_NONBLOCK};
 use crate::{MAX_THREADS, Memory, Sentry, Slot, Step, Wait, Wake, errno, nr};
 
-/// The pipes a world may have at once: 256 descriptors, three of them the streams, name no more
-/// than 126 whole pipes, and one more keeps the bits of the pipes and the poll word at 128
-/// (ADR 0063).
-pub const PIPES: usize = 127;
+/// The pipes a world may have at once: 1,024 descriptions, three of them the streams, hold no
+/// more than 510 whole pipes, and one more keeps the bits of the pipes and the poll word at 512
+/// (ADR 0069).
+pub const PIPES: usize = 511;
+/// The words of the bit set of the pipes and the poll word to wake.
+const WAKE_WORDS: usize = (PIPES + 1).div_ceil(64);
 /// The pipes whose buffers share one 2 MiB block, which the memory backs at the first of them
 /// (ADR 0063).
 pub const PIPES_PER_BLOCK: usize = (2 << 20) / PIPE_SIZE;
@@ -45,7 +47,8 @@ impl Pieces {
     }
 }
 
-/// One pipe's state. Its bytes are the memory's ([`Memory::pipe_copy`]).
+/// One pipe's state. Its bytes are the memory's ([`Memory::pipe_copy`]). A pipe of zeroes is
+/// free.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Pipe {
     used: bool,
@@ -69,13 +72,15 @@ impl Pipe {
     }
 }
 
-/// The pipes' state, and each thread's progress through a blocking write that waits partway.
-pub(crate) struct Pipes {
-    pub(crate) pipes: [Pipe; PIPES],
+/// The pipes' state, and each thread's progress through a blocking write that waits partway. The
+/// pipes themselves are in the table apart from the sentry, where a pipe of zeroes is free; what
+/// every call may look at, the bits to wake and the poll word, is the sentry's own (ADR 0069).
+pub(crate) struct Pipes<'a> {
+    pub(crate) pipes: &'a mut [Pipe; PIPES],
     written: [u32; MAX_THREADS],
     /// The pipes whose waiters must be woken, a bit each; bit [`PIPES`] is the word a `poll`
     /// waits on.
-    wakes: u128,
+    wakes: Wakes,
     /// What a `poll` that waits waits on (ADR 0040).
     poll: PollWord,
 }
@@ -90,26 +95,51 @@ struct PollWord {
     waiting: bool,
 }
 
-impl Pipes {
-    pub(crate) const fn new() -> Pipes {
+/// A bit for each pipe and one for the poll word.
+#[derive(Clone, Copy)]
+struct Wakes([u64; WAKE_WORDS]);
+
+impl Wakes {
+    fn set(&mut self, bit: usize) {
+        self.0[bit / 64] |= 1 << (bit % 64);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.iter().all(|&w| w == 0)
+    }
+
+    /// Takes the lowest bit set, if any.
+    fn take(&mut self) -> Option<usize> {
+        let (i, w) = self.0.iter_mut().enumerate().find(|(_, w)| **w != 0)?;
+        let bit = w.trailing_zeros() as usize;
+        *w &= *w - 1;
+        Some(i * 64 + bit)
+    }
+}
+
+impl Pipe {
+    /// A free pipe, all zeroes.
+    pub(crate) const FREE: Pipe = Pipe {
+        used: false,
+        head: 0,
+        len: 0,
+        readers: 0,
+        writers: 0,
+        seq: 0,
+        word: 0,
+        waiting: false,
+    };
+}
+
+impl<'a> Pipes<'a> {
+    /// The pipes of `table`, every one made free, and nothing to wake.
+    pub(crate) fn new(table: &'a mut [Pipe; PIPES]) -> Pipes<'a> {
+        table.fill(Pipe::FREE);
         Pipes {
-            pipes: [Pipe {
-                used: false,
-                head: 0,
-                len: 0,
-                readers: 0,
-                writers: 0,
-                seq: 0,
-                word: 0,
-                waiting: false,
-            }; PIPES],
+            pipes: table,
             written: [0; MAX_THREADS],
-            wakes: 0,
-            poll: PollWord {
-                seq: 0,
-                word: 0,
-                waiting: false,
-            },
+            wakes: Wakes([0; WAKE_WORDS]),
+            poll: PollWord::default(),
         }
     }
 }
@@ -138,7 +168,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let mut ends = [0i32; 2];
         for (i, write) in [false, true].into_iter().enumerate() {
             let Ok(fd) = self.install(Slot::Pipe {
-                pipe: p as u8,
+                pipe: p as u16,
                 write,
             }) else {
                 return -errno::EMFILE;
@@ -351,7 +381,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         pipe.seq = pipe.seq.wrapping_add(1);
         let seq = pipe.seq;
         if core::mem::take(&mut pipe.waiting) {
-            self.pipes.wakes |= 1 << p;
+            self.pipes.wakes.set(p);
         }
         self.mem.set_wait_word(p, seq);
         self.any_changed();
@@ -375,7 +405,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         poll.seq = poll.seq.wrapping_add(1);
         poll.waiting = false;
         let seq = poll.seq;
-        self.pipes.wakes |= 1 << PIPES;
+        self.pipes.wakes.set(PIPES);
         self.mem.set_wait_word(crate::WAIT_WORDS - 1, seq);
     }
 
@@ -432,10 +462,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// thread waited on it (ADR 0033); one each, until `None`.
     #[inline]
     pub fn wake_due(&mut self) -> Option<Wake> {
-        if self.pipes.wakes == 0 && !self.procs.waking() && !self.locks.waking() {
+        if self.pipes.wakes.is_empty() && !self.procs.waking() && !self.locks.waking() {
             return None;
         }
-        if self.pipes.wakes == 0 {
+        let Some(p) = self.pipes.wakes.take() else {
             // Then a process whose children changed (ADR 0034), then the locks (ADR 0066).
             return match self.process_wake_due() {
                 Some(addr) => Some(Wake {
@@ -445,9 +475,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }),
                 None => self.lock_wake_due(),
             };
-        }
-        let p = self.pipes.wakes.trailing_zeros() as usize;
-        self.pipes.wakes &= !(1 << p);
+        };
         Some(Wake {
             addr: if p == PIPES {
                 self.pipes.poll.word
