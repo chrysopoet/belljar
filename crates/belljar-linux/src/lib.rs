@@ -528,9 +528,10 @@ pub enum Step {
     /// `execve` gave up the old program and could not load the new one: the caller ends the world,
     /// as Linux kills the process (ADR 0032).
     ExecFailed,
-    /// The call must wait for a change of a pipe (ADR 0033) or of a process's children
-    /// (ADR 0034): the caller lets go of the sentry, waits on the host as for a futex, then makes
-    /// the same call again.
+    /// The call must wait for a change of a pipe (ADR 0033), of a process's children (ADR 0034)
+    /// or of any pipe, for a `poll` (ADR 0040): the caller lets go of the sentry, waits on the
+    /// host as for a futex, for the time the wait gives if it does, then makes the same call
+    /// again.
     Block(Wait),
     /// The calling process, which is not PID 1, ended (ADR 0034): the caller stops the threads in
     /// `stop`, then ends its own vCPU.

@@ -114,6 +114,8 @@ struct Thread {
     clear_tid: u64,
     /// The thread's signal mask, its pending signals and its alternate stack (ADR 0039).
     pub(crate) sig: crate::signal::ThreadSignals,
+    /// The monotonic time a `poll` that waits gives up at, or 0 (ADR 0040).
+    pub(crate) poll_until: u64,
 }
 
 /// The world's threads by slot. Slot 0 is the first thread, whose ID is the process's.
@@ -132,6 +134,7 @@ impl Threads {
             vfork_child: None,
             clear_tid: 0,
             sig: crate::signal::ThreadSignals::NEW,
+            poll_until: 0,
         });
         Threads {
             slots,
@@ -171,6 +174,7 @@ impl Threads {
             vfork_child: None,
             clear_tid: 0,
             sig: crate::signal::ThreadSignals::inheriting(mask),
+            poll_until: 0,
         });
         Some((slot as u32, tid))
     }
@@ -401,6 +405,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             sig: crate::signal::ThreadSignals::inheriting(
                 self.threads.slots[self.threads.current].map_or(0, |t| t.sig.mask),
             ),
+            poll_until: 0,
         });
         Step::Start(NewThread {
             slot: slot as u32,
@@ -560,16 +565,40 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         if ready > 0 {
+            self.set_poll_until(0);
             return Step::Return(ready);
         }
-        if timeout == 0 {
-            // No limit, and nothing will become ready: the thread sleeps until the world ends.
-            return self.waits(Step::Sleep(u64::MAX));
+        // Nothing is ready: wait for a change of a pipe, until the time given (ADR 0040). The
+        // call is made again after each wake, and the time it gives up at is kept meanwhile.
+        let now = self.clock_of(1).unwrap_or(0) as u64;
+        let mut until = self.poll_until();
+        if until == 0 && timeout != 0 {
+            match self.timeout(timeout, false, 1) {
+                Ok(0) => return Step::Return(0),
+                Ok(ns) => until = now.saturating_add(ns).max(1),
+                Err(e) => return Step::Return(-e),
+            }
         }
-        match self.timeout(timeout, false, 1) {
-            Ok(0) => Step::Return(0),
-            Ok(ns) => self.waits(Step::Sleep(ns)),
-            Err(e) => Step::Return(-e),
+        if until != 0 && now >= until {
+            self.set_poll_until(0);
+            return Step::Return(0);
+        }
+        self.set_poll_until(until);
+        let step = self.poll_wait((until != 0).then(|| until - now));
+        if matches!(step, Step::Return(_)) {
+            self.set_poll_until(0);
+        }
+        step
+    }
+
+    /// The time the current thread's waiting `poll` gives up at, or 0.
+    fn poll_until(&self) -> u64 {
+        self.threads.slots[self.threads.current].map_or(0, |t| t.poll_until)
+    }
+
+    fn set_poll_until(&mut self, until: u64) {
+        if let Some(t) = self.threads.slots[self.threads.current].as_mut() {
+            t.poll_until = until;
         }
     }
 

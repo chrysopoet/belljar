@@ -69,8 +69,21 @@ impl Pipe {
 pub(crate) struct Pipes {
     pub(crate) pipes: [Pipe; PIPES],
     written: [u32; MAX_THREADS],
-    /// The pipes whose waiters must be woken, a bit each.
+    /// The pipes whose waiters must be woken, a bit each; bit [`PIPES`] is the word a `poll`
+    /// waits on.
     wakes: u32,
+    /// What a `poll` that waits waits on (ADR 0040).
+    poll: PollWord,
+}
+
+/// The word every waiting `poll` waits on: any change of a pipe moves it, as a change of one of
+/// the descriptors polled may be what the poll waits for.
+#[derive(Clone, Copy, Default)]
+struct PollWord {
+    seq: u32,
+    word: u64,
+    /// Whether a `poll` waits, so a change must wake it.
+    waiting: bool,
 }
 
 impl Pipes {
@@ -88,6 +101,11 @@ impl Pipes {
             }; PIPES],
             written: [0; MAX_THREADS],
             wakes: 0,
+            poll: PollWord {
+                seq: 0,
+                word: 0,
+                waiting: false,
+            },
         }
     }
 }
@@ -309,6 +327,37 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.pipes.wakes |= 1 << p;
         }
         self.mem.set_wait_word(p, seq);
+        if self.pipes.poll.waiting {
+            self.poll_changed();
+        }
+    }
+
+    /// A pipe changed while a `poll` waits: the poll word moves on and its waiters are woken.
+    fn poll_changed(&mut self) {
+        let poll = &mut self.pipes.poll;
+        poll.seq = poll.seq.wrapping_add(1);
+        poll.waiting = false;
+        let seq = poll.seq;
+        self.pipes.wakes |= 1 << PIPES;
+        self.mem.set_wait_word(crate::WAIT_WORDS - 1, seq);
+    }
+
+    /// A `poll` finds nothing ready: the thread waits for a change of any pipe, for `timeout_ns`
+    /// at most when given, then asks the same call again (ADR 0040).
+    pub(crate) fn poll_wait(&mut self, timeout_ns: Option<u64>) -> Step {
+        let poll = &mut self.pipes.poll;
+        if poll.word == 0 {
+            poll.word = self.mem.set_wait_word(crate::WAIT_WORDS - 1, poll.seq);
+        }
+        let poll = &mut self.pipes.poll;
+        poll.waiting = true;
+        let wait = Wait {
+            addr: poll.word,
+            value: poll.seq,
+            bitset: u32::MAX,
+            timeout_ns,
+        };
+        self.waits(Step::Block(wait))
     }
 
     /// The last descriptor of an end of pipe `p` closed.
@@ -355,7 +404,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let p = self.pipes.wakes.trailing_zeros() as usize;
         self.pipes.wakes &= !(1 << p);
         Some(Wake {
-            addr: self.pipes.pipes[p].word,
+            addr: if p == PIPES {
+                self.pipes.poll.word
+            } else {
+                self.pipes.pipes[p].word
+            },
             count: i32::MAX as u32,
             bitset: u32::MAX,
         })

@@ -8,8 +8,9 @@ use crate::{FDS, Heap, Memory, PIPES, Sentry, Step, Wait, errno, nr};
 
 /// The most processes a world has at once.
 pub const MAX_PROCS: usize = 16;
-/// The words a wait may be on: one for each pipe, then one for each process (ADR 0033, 0034).
-pub const WAIT_WORDS: usize = PIPES + MAX_PROCS;
+/// The words a wait may be on: one for each pipe, then one for each process, then the word a
+/// `poll` waits on (ADR 0033, 0034, 0040).
+pub const WAIT_WORDS: usize = PIPES + MAX_PROCS + 1;
 
 const CLONE_VM: u64 = 0x100;
 const CLONE_VFORK: u64 = 0x4000;

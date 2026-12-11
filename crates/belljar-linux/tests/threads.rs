@@ -390,7 +390,7 @@ fn the_program_is_told_the_hosts_cpus() {
 }
 
 #[test]
-fn ppoll_finds_every_descriptor_ready_and_sleeps_only_when_asked_for_nothing() {
+fn ppoll_finds_every_descriptor_ready_and_waits_only_when_asked_for_nothing() {
     let mut r = Rig::new();
     let mut s = r.sentry();
     let path = BASE + 0x800;
@@ -418,15 +418,18 @@ fn ppoll_finds_every_descriptor_ready_and_sleeps_only_when_asked_for_nothing() {
     );
     let ts = BASE + 0xa00;
     timespec(&mut s, ts, 0, 5_000);
-    assert_eq!(
-        call(&mut s, nr::PPOLL, [0, 0, ts, 0, 8, 0]),
-        Step::Sleep(5_000)
-    );
-    assert_eq!(
-        call(&mut s, nr::PPOLL, [0, 0, 0, 0, 8, 0]),
-        Step::Sleep(u64::MAX),
-        "until the end"
-    );
+    // With nothing to poll, the thread waits on the poll word (ADR 0040), for the time given.
+    let Step::Block(wait) = call(&mut s, nr::PPOLL, [0, 0, ts, 0, 8, 0]) else {
+        panic!("a poll of nothing waits");
+    };
+    assert_eq!(wait.timeout_ns, Some(5_000));
+    // A call with no limit waits until the world ends or a change wakes it: no time.
+    let mut again = Rig::new();
+    let mut s = again.sentry();
+    let Step::Block(wait) = call(&mut s, nr::PPOLL, [0, 0, 0, 0, 8, 0]) else {
+        panic!("a poll of nothing waits");
+    };
+    assert_eq!(wait.timeout_ns, None, "until the end");
     assert_eq!(
         call(&mut s, nr::PPOLL, [0x10, 1, 0, 0, 8, 0]),
         Step::Return(-errno::EFAULT)

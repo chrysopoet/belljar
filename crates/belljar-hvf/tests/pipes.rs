@@ -64,3 +64,19 @@ fn round_trips_between_two_threads_complete() {
     assert_eq!(status, 0, "{text}");
     assert!(text.contains("\"rounds\":1000"), "{text}");
 }
+
+#[test]
+fn a_poll_waits_for_a_write_and_for_a_close_and_gives_up_on_time() {
+    let _turn = turn();
+    // A ppoll on a pipe with no limit waits for a thread that writes after 20 ms, then for its
+    // close; one with a limit and nothing to wait for answers 0 events after it (ADR 0040).
+    assert_eq!(run(&["poll"]), (0, "poll ok\n".to_string()));
+}
+
+#[test]
+fn round_trips_that_wait_in_poll_complete() {
+    let _turn = turn();
+    let (status, text) = run(&["pollbench", "1000"]);
+    assert_eq!(status, 0, "{text}");
+    assert!(text.contains("\"rounds\":1000"), "{text}");
+}
