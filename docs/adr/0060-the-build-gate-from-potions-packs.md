@@ -2,12 +2,14 @@
 number: 0060
 title: "The build gate from potion's packs: met"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: []
 needs: [0046, 0050, 0052, 0059]
 ---
 # ADR 0060: The build gate from potion's packs: met
+
+Approved by the owner on 2026-12-11.
 
 ## Context
 
