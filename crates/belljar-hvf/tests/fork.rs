@@ -107,3 +107,11 @@ fn a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent() {
     // `recvfrom`, and reads 0 when the child's `execve` closes its ends.
     assert_eq!(run(&["socket"]), (0, "socket ok\n".to_string()));
 }
+
+#[test]
+fn a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative_execve() {
+    let _turn = turn();
+    // `chdir` and `getcwd`, a relative `open`, and a child that has its parent's folder and mask
+    // (ADR 0042).
+    assert_eq!(run(&["cwd"]), (0, "cwd ok\n".to_string()));
+}

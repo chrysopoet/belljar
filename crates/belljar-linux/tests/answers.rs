@@ -262,6 +262,43 @@ fn relative_paths_start_at_the_descriptor_folder() {
 }
 
 #[test]
+fn a_sealed_world_has_a_working_folder_in_the_image_and_a_umask() {
+    let mut r = Rig::new();
+    let src = r.path("src");
+    let deep = r.path("deep");
+    let leaf = r.path("deep/leaf.txt");
+    let main = r.path("main.rs");
+    let readme = r.path("README.md");
+    let up = r.path("../..");
+    let missing = r.path("/nothing");
+    let file = r.path("/README.md");
+    let buf = r.area(32);
+    let mut s = r.sentry();
+    assert_eq!(ret(&mut s, nr::GETCWD, [buf, 32, 0, 0, 0, 0]), 2);
+    assert_eq!(ret(&mut s, nr::CHDIR, [src, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::GETCWD, [buf, 32, 0, 0, 0, 0]), 5);
+    assert_eq!(at(&s, buf, 5), b"/src\0");
+    // Relative paths start in it, and `..` goes up.
+    assert!(open(&mut s, AT_FDCWD, main, O_RDONLY) >= 3);
+    assert_eq!(open(&mut s, AT_FDCWD, readme, O_RDONLY), -(errno::ENOENT));
+    assert_eq!(ret(&mut s, nr::CHDIR, [deep, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(at(&s, buf, 5), b"/src\0");
+    assert_eq!(ret(&mut s, nr::GETCWD, [buf, 32, 0, 0, 0, 0]), 10);
+    assert_eq!(at(&s, buf, 10), b"/src/deep\0");
+    assert!(open(&mut s, AT_FDCWD, leaf, O_RDONLY) == -(errno::ENOENT));
+    assert_eq!(ret(&mut s, nr::CHDIR, [up, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::GETCWD, [buf, 32, 0, 0, 0, 0]), 2);
+    // A file and a missing name are refused.
+    assert_eq!(
+        ret(&mut s, nr::CHDIR, [missing, 0, 0, 0, 0, 0]),
+        -(errno::ENOENT)
+    );
+    assert_eq!(ret(&mut s, nr::CHDIR, [file, 0, 0, 0, 0, 0]), -20);
+    assert_eq!(ret(&mut s, nr::UMASK, [0o077, 0, 0, 0, 0, 0]), 0o022);
+    assert_eq!(ret(&mut s, nr::UMASK, [0o022, 0, 0, 0, 0, 0]), 0o077);
+}
+
+#[test]
 fn getdents_lists_dot_dotdot_then_the_children_in_image_order() {
     let mut r = Rig::new();
     let root = r.path("/");

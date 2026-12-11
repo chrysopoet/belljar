@@ -16,8 +16,6 @@ use crate::{FDS, Memory, PATH_MAX, STAT_SIZE, Sentry, Slot, errno, flags, put_u3
 /// as a short write; the program writes the rest with its next call. It keeps every write well
 /// inside the layer's budget of pages, so a spill always makes room for it.
 pub const MAX_WRITE: usize = 1 << 20;
-/// The permission bits a new file or folder does not get: the world's fixed umask.
-const UMASK: u32 = 0o022;
 /// Symlinks followed in one resolution before it gives `ELOOP`, as on Linux.
 const MAX_LINKS: u32 = 40;
 /// The longest name in a path, as on Linux.
@@ -106,7 +104,7 @@ impl PathBuf {
     }
 
     /// Makes the path the root.
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.n = 0;
     }
 
@@ -263,18 +261,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
             };
             return image_path(&self.image, number, out);
         }
-        // The path is kept at its description's place, so every duplicate finds it (ADR 0033).
         let desc = self.desc_index(fd).ok_or(errno::EBADF)?;
+        self.desc_path(desc, len, out)
+    }
+
+    /// The path of the description `desc`, `len` bytes, from the pool. The path is kept at its
+    /// description's place, so every duplicate finds it (ADR 0033).
+    pub(crate) fn desc_path(&self, desc: usize, len: u16, out: &mut PathBuf) -> Result<(), i64> {
         let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
         let at = desc * PATH_MAX;
         out.set(&zone.paths[at..at + len as usize])
     }
 
-    /// The folder `dirfd` names, as a path into `out`: the root for `AT_FDCWD`.
+    /// The folder `dirfd` names, as a path into `out`: the working folder for `AT_FDCWD`.
     fn base_path(&self, dirfd: u64, out: &mut PathBuf) -> Result<(), i64> {
         if dirfd == flags::AT_FDCWD {
-            out.clear();
-            return Ok(());
+            return self.cwd_path(out);
         }
         match self.slot(dirfd)? {
             Slot::Node {
@@ -439,7 +441,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     return Err(Flow::Err(errno::EISDIR));
                 }
                 let p = path.as_bytes();
-                let perm = (mode as u32) & 0o7777 & !UMASK;
+                let perm = (mode as u32) & 0o7777 & !self.umask;
                 self.change(|l| l.create_file(p, perm, now))?;
                 self.view()?.stat(p).map_err(layer_errno)?
             }
@@ -814,7 +816,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.mkdir(p, (mode as u32) & 0o7777 & !UMASK, now))?;
+        let perm = (mode as u32) & 0o7777 & !self.umask;
+        self.change(|l| l.mkdir(p, perm, now))?;
         Ok(0)
     }
 
