@@ -583,6 +583,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     fn signal_due_slow(&mut self) -> bool {
         let slot = self.threads.slot();
+        // A thread of a process that ended takes no signal: it stops, and the process it belonged
+        // to is not the one loaded (ADR 0048).
+        if self.thread_ending(slot as u32) {
+            return false;
+        }
         let (pending, mask) = self
             .threads
             .sig_now()

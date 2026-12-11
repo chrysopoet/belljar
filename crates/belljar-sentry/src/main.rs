@@ -1038,6 +1038,8 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             // The thread's own sentry stack was backed above, a pool block only EL1 reaches, kept
             // for the slot; the parent's registers are copied for the host.
             Step::Start(t) => {
+                // Until the host runs it, a stop of its process leaves its slot taken (ADR 0048).
+                sentry.thread_starting(t.slot);
                 if let Some(id) = t.space {
                     child_space = sentry.memory().ttbr_of(id);
                 }
@@ -1090,13 +1092,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         // thread ends last (ADR 0034).
         if e.stop != 0 {
             host_thread_call(4, [e.stop, 0, 0, 0]);
-            let _guard = lock();
-            // SAFETY: under the lock (see `Cell`).
-            if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
-                sentry.free_slots(e.stop);
-                wake_waiters(sentry);
-                count_threads(sentry);
-            }
+            free_slots(slot, e.stop);
         }
         host_thread_call(3, [0, 0, 0, 0]);
         fault();
@@ -1104,21 +1100,20 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
     // Other processes ended by a signal: their threads stop, then their slots are free (ADR 0039).
     if let Step::Stop(mask) = later {
         host_thread_call(4, [mask, 0, 0, 0]);
-        let _guard = lock();
-        // SAFETY: under the lock (see `Cell`).
-        if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
-            sentry.free_slots(mask);
-            wake_waiters(sentry);
-            count_threads(sentry);
-        }
+        free_slots(slot, mask);
         f[0] = 0;
         return 0;
     }
     f[0] = match later {
         Step::Start(t) => match start_thread(t, child_space) {
-            // The parent of a new process asks its call again, and waits for the child to let go.
-            0 if t.vfork => continue,
-            0 => t.tid as u64,
+            0 => {
+                thread_started(t.slot);
+                // The parent of a new process asks its call again, and waits for the child to let go.
+                if t.vfork {
+                    continue;
+                }
+                t.tid as u64
+            }
             refused => {
                 let _guard = lock();
                 // SAFETY: under the lock (see `Cell`).
@@ -1159,6 +1154,49 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         }
     }
     return 0;
+    }
+}
+
+/// The host runs the new thread in `new`. When its process ended while it started, the host
+/// stops it now; whoever ended the process frees its slot (ADR 0048).
+#[inline(never)]
+fn thread_started(new: u32) {
+    let stop = {
+        let _guard = lock();
+        // SAFETY: under the lock (see `Cell`).
+        match unsafe { (*STATE.0.get()).sentry.as_mut() } {
+            Some(sentry) => sentry.thread_started(new),
+            None => 0,
+        }
+    };
+    if stop != 0 {
+        host_thread_call(4, [stop, 0, 0, 0]);
+    }
+}
+
+/// The threads in `mask`, which the host has stopped, have their slots freed. A thread the host
+/// is still starting is waited for, and stopped by whoever started it (ADR 0048).
+#[inline(never)]
+fn free_slots(slot: u32, mask: u64) {
+    let mut left = mask;
+    while left != 0 {
+        {
+            let _guard = lock();
+            // SAFETY: under the lock (see `Cell`).
+            let Some(sentry) = (unsafe { (*STATE.0.get()).sentry.as_mut() }) else {
+                return;
+            };
+            // Other threads ran while the lock was let go: this call's space and process are the
+            // ones to end the others in (ADR 0047).
+            note_space();
+            sentry.on_thread(slot);
+            left = sentry.free_slots(left);
+            wake_waiters(sentry);
+            count_threads(sentry);
+        }
+        if left != 0 {
+            host_thread_call(2, [50_000, 0, 0, 0]);
+        }
     }
 }
 

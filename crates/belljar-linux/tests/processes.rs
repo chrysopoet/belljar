@@ -224,6 +224,131 @@ fn a_process_with_threads_running_is_not_reaped_until_they_have_stopped() {
 }
 
 #[test]
+fn a_signal_ends_a_forked_process_with_a_thread_again_and_again() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    for round in 0..6u64 {
+        let c = fork(&mut s, GLIBC_FORK, 0, 0);
+        s.on_thread(c.slot);
+        let flags = belljar_linux::thread::THREAD_FLAGS;
+        let Step::Start(t) = s.syscall(
+            nr::CLONE,
+            [flags, STACK.0 + 0x4000 + round * 0x100, 0, 0, 0, 0],
+        ) else {
+            panic!("a thread of the child");
+        };
+        s.on_thread(0);
+        let Step::Stop(mask) = s.syscall(nr::KILL, [c.tid as u64, 9, 0, 0, 0, 0]) else {
+            panic!("round {round}: the kill should stop the child's threads");
+        };
+        assert_eq!(mask, (1 << c.slot) | (1 << t.slot), "round {round}");
+        s.free_slots(mask);
+        assert_eq!(
+            wait4(&mut s, c.tid, 0, 0),
+            Step::Return(c.tid),
+            "round {round}"
+        );
+        assert_eq!(s.threads(), 1, "round {round}");
+    }
+}
+
+#[test]
+fn a_process_ended_while_its_thread_is_being_started_ends_when_that_thread_has_stopped() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    // Another process that goes on running through every round.
+    let d = fork(&mut s, GLIBC_FORK, 0, 0);
+    s.thread_starting(d.slot);
+    assert_eq!(s.thread_started(d.slot), 0);
+    for round in 0..6u64 {
+        s.on_thread(0);
+        let c = fork(&mut s, GLIBC_FORK, 0, 0);
+        s.thread_starting(c.slot);
+        assert_eq!(s.thread_started(c.slot), 0);
+        s.on_thread(c.slot);
+        let flags = belljar_linux::thread::THREAD_FLAGS;
+        let Step::Start(t) = s.syscall(
+            nr::CLONE,
+            [flags, STACK.0 + 0x4000 + round * 0x100, 0, 0, 0, 0],
+        ) else {
+            panic!("a thread of the child");
+        };
+        // The host has not run the new thread yet when PID 1 kills the child.
+        s.thread_starting(t.slot);
+        s.on_thread(0);
+        let Step::Stop(mask) = s.syscall(nr::KILL, [c.tid as u64, 9, 0, 0, 0, 0]) else {
+            panic!("round {round}: the kill should stop the child's threads");
+        };
+        assert_eq!(mask, (1 << c.slot) | (1 << t.slot), "round {round}");
+        // The host stops what runs; the thread it is still starting keeps its slot, and the
+        // child does not end yet.
+        assert_eq!(s.free_slots(mask), 1 << t.slot, "round {round}");
+        assert_eq!(s.threads(), 3, "round {round}");
+        assert!(
+            matches!(wait4(&mut s, c.tid, 0, 1), Step::Return(0)),
+            "round {round}: the child must not be reaped before its thread has stopped"
+        );
+        // The host started it, and sees the process ended: it stops the thread, and the slot is
+        // free.
+        assert_eq!(s.thread_started(t.slot), 1 << t.slot, "round {round}");
+        assert_eq!(s.free_slots(1 << t.slot), 0, "round {round}");
+        assert_eq!(
+            wait4(&mut s, c.tid, 0, 0),
+            Step::Return(c.tid),
+            "round {round}"
+        );
+        assert_eq!(s.threads(), 2, "round {round}");
+    }
+}
+
+#[test]
+fn a_thread_of_a_process_a_signal_ended_has_no_signal_due() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let c = fork(&mut s, GLIBC_FORK, 0, 0);
+    s.on_thread(0);
+    let Step::Stop(mask) = s.syscall(nr::KILL, [c.tid as u64, 9, 0, 0, 0, 0]) else {
+        panic!("the kill should stop the child's thread");
+    };
+    // The child's thread is in a call when it is killed; its answer must not deliver the signal
+    // as the end of whichever process is loaded (it would end PID 1, and so the world).
+    s.on_thread(c.slot);
+    assert!(s.thread_ending(c.slot));
+    assert!(!s.signal_due());
+    s.free_slots(mask);
+}
+
+#[test]
+fn a_thread_the_host_cannot_start_in_an_ended_process_lets_the_process_end() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let c = fork(&mut s, GLIBC_FORK, 0, 0);
+    s.on_thread(c.slot);
+    let Step::Start(t) = s.syscall(
+        nr::CLONE,
+        [
+            belljar_linux::thread::THREAD_FLAGS,
+            STACK.0 + 0x4000,
+            0,
+            0,
+            0,
+            0,
+        ],
+    ) else {
+        panic!("a thread of the child");
+    };
+    s.thread_starting(t.slot);
+    s.on_thread(0);
+    let Step::Stop(mask) = s.syscall(nr::KILL, [c.tid as u64, 9, 0, 0, 0, 0]) else {
+        panic!("the kill should stop the child's threads");
+    };
+    assert_eq!(s.free_slots(mask), 1 << t.slot);
+    s.thread_failed(t.slot);
+    assert_eq!(wait4(&mut s, c.tid, 0, 0), Step::Return(c.tid));
+    assert_eq!(s.threads(), 1);
+}
+
+#[test]
 fn the_last_thread_of_a_child_ends_the_child_and_pid_1s_ends_the_world() {
     let mut rig = Rig::new();
     let mut s = rig.sentry();

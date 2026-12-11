@@ -123,6 +123,15 @@ fn a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative
 }
 
 #[test]
+fn a_process_that_ends_with_a_thread_running_ends_in_its_own_space_while_others_make_calls() {
+    let _turn = turn();
+    // The end of the process runs after the host has stopped its threads, when other processes
+    // have made calls meanwhile (ADR 0047): a process that checks its memory all the time must
+    // find it as it was.
+    assert_eq!(run(&["witness"]), (0, "witness ok\n".to_string()));
+}
+
+#[test]
 fn threads_fork_and_exec_at_once_and_each_child_gets_its_own_arguments() {
     let _turn = turn();
     // The pattern of a build tool: many threads of one process start programs at the same time.
