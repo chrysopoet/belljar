@@ -385,7 +385,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::EXIT => return Some(self.exit_thread(a[0] as i32)),
             nr::FUTEX => return Some(self.futex(a)),
             nr::NANOSLEEP => return Some(self.sleep(CLOCK_REALTIME, 0, a[0])),
-            nr::PPOLL => return Some(self.ppoll(a[0], a[1], a[2])),
+            nr::PPOLL => {
+                return Some(self.with_wait_mask(a[3], a[4], |s| s.ppoll(a[0], a[1], a[2])));
+            }
             nr::CLOCK_NANOSLEEP => return Some(self.sleep(a[0], a[1], a[2])),
             // Each thread has a vCPU of its own, so giving way gives nothing to another thread.
             nr::SCHED_YIELD => 0,
@@ -548,7 +550,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// `ppoll`: a file or a device reads and writes at once, standard input is a closed pipe
     /// (`POLLHUP`), the output streams take writes, and a pipe, a socket, an event counter and an
     /// epoll set are reported as they are (ADR 0033, ADR 0061). With nothing ready it waits for a
-    /// change until its limit (ADR 0040). The signal mask is not used.
+    /// change until its limit (ADR 0040), with its signal mask in place of the thread's
+    /// (ADR 0065).
     fn ppoll(&mut self, fds: u64, nfds: u64, timeout: u64) -> Step {
         const POLLNVAL: u16 = 0x20;
         if nfds > crate::FDS as u64 * 4 {

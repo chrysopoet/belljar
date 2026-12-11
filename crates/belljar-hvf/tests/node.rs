@@ -95,6 +95,12 @@ fn node_runs_what_a_harness_needs() {
             "const { exec } = require('child_process'); let d = 0; for (let i = 0; i < 20; i++) exec('echo ' + i, (e, o) => { if (e || o.trim() != String(i)) process.exit(1); if (++d == 20) console.log('all', d) })",
             "all 20\n",
         ),
+        // A shell's `wait` for its background commands, which waits in `rt_sigsuspend`
+        // (ADR 0065).
+        (
+            "console.log(require('child_process').execSync('sleep 0.1 & sleep 0.05 & wait; echo $?').toString())",
+            "0\n\n",
+        ),
         // git's commit, whose automatic maintenance goes to the background through setsid
         // (ADR 0062).
         (

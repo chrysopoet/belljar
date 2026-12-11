@@ -31,6 +31,7 @@
 #define SYS_kill 129
 #define SYS_tgkill 131
 #define SYS_sigaltstack 132
+#define SYS_rt_sigsuspend 133
 #define SYS_rt_sigaction 134
 #define SYS_rt_sigprocmask 135
 #define SYS_rt_sigpending 136
@@ -196,6 +197,40 @@ static void mask_case(void) {
     put("mask ok\n");
 }
 
+static u64 mask_now(void) {
+    u64 old = 0;
+    if (sc(SYS_rt_sigprocmask, 0, 0, (i64)&old, 8, 0, 0) != 0) xexit(99);
+    return old;
+}
+
+/* As a shell's `wait` (ADR 0065): SIGUSR1 and SIGCHLD blocked, then a wait with neither blocked,
+   which a signal from a thread ends, then one that a child's end ends. Each time the handler runs,
+   the call is EINTR, and the mask is the thread's own again. */
+static void suspend_case(void) {
+    if (sigaction(SIGUSR1, (u64)handler, 0) != 0) xexit(110);
+    if (sigaction(SIGCHLD, (u64)handler, 0) != 0) xexit(111);
+    u64 own = (1UL << (SIGUSR1 - 1)) | (1UL << (SIGCHLD - 1));
+    if (sc(SYS_rt_sigprocmask, 2, (i64)&own, 0, 8, 0, 0) != 0) xexit(112);
+    threads[2].arg = (u64)mytid();
+    if (spawn(2, signaller) < 0) xexit(113);
+    u64 none = 0;
+    if (sc(SYS_rt_sigsuspend, (i64)&none, 8, 0, 0, 0, 0) != -EINTR) xexit(114);
+    join(2);
+    if (runs != 1 || got_sig != SIGUSR1) xexit(115);
+    if (mask_now() != own) xexit(116);
+    i64 pid = fork();
+    if (pid < 0) xexit(117);
+    if (pid == 0) {
+        nap(50);
+        xexit(7);
+    }
+    if (sc(SYS_rt_sigsuspend, (i64)&none, 8, 0, 0, 0, 0) != -EINTR) xexit(118);
+    if (runs != 2 || got_sig != SIGCHLD) xexit(119);
+    if (mask_now() != own) xexit(120);
+    if (reap(pid) != 7 << 8) xexit(121);
+    put("suspend ok\n");
+}
+
 static void kill_case(void) {
     int up[2];
     pipe2_(up);
@@ -313,6 +348,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(c, "chld")) chld_case();
     else if (same(c, "altstack")) altstack_case();
     else if (same(c, "chldsleep")) chldsleep_case();
+    else if (same(c, "suspend")) suspend_case();
     else if (same(c, "bench") && argc > 2) bench_case(number(argv[2]));
     else xexit(2);
 }

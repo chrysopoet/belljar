@@ -642,3 +642,118 @@ fn rt_sigreturn_refuses_a_stack_that_is_not_a_frame() {
     r.sp = 0x10;
     assert!(!s.sigreturn(&mut r), "not the program's memory");
 }
+
+fn bit(sig: u64) -> u64 {
+    1 << (sig - 1)
+}
+
+#[test]
+fn sigsuspend_waits_with_its_mask_until_a_signal_and_the_handlers_return_gives_the_old_mask_back() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let at = rig.put(&[0; 32]);
+    let scratch = rig.put(&[0; 8]);
+    // The thread blocks SIGUSR1 and SIGTERM; it waits with SIGTERM alone blocked (ADR 0065).
+    let own = rig.put(&(bit(SIGUSR1) | bit(SIGTERM)).to_le_bytes());
+    let during = rig.put(&bit(SIGTERM).to_le_bytes());
+    let mut s = rig.sentry();
+    let (slot, _pid) = child(path, buf, argv, len, &mut s);
+    s.on_thread(0);
+    assert_eq!(handle(&mut s, at, SIGUSR1, HANDLER, 0, 0), 0);
+    assert_eq!(ret(&mut s, nr::RT_SIGPROCMASK, [2, own, 0, 8, 0, 0]), 0);
+    let Step::Block(wait) = s.syscall(nr::RT_SIGSUSPEND, [during, 8, 0, 0, 0, 0]) else {
+        panic!("sigsuspend with nothing due waits");
+    };
+    assert_eq!(wait.timeout_ns, None, "for ever");
+    // SIGTERM, blocked in the wait, does not end it; SIGUSR1 does.
+    s.on_thread(slot);
+    assert_eq!(
+        s.syscall(nr::KILL, [1, SIGTERM, 0, 0, 0, 0]),
+        Step::Return(0)
+    );
+    assert_eq!(s.interrupt_due(), None, "a blocked signal leaves the wait");
+    assert_eq!(
+        s.syscall(nr::KILL, [1, SIGUSR1, 0, 0, 0, 0]),
+        Step::Return(0)
+    );
+    assert_eq!(s.interrupt_due(), Some(0));
+    s.on_thread(0);
+    assert_eq!(
+        s.syscall(nr::RT_SIGSUSPEND, [during, 8, 0, 0, 0, 0]),
+        Step::Return(-errno::EINTR)
+    );
+    let mut r = regs();
+    r.x[0] = (-errno::EINTR) as u64;
+    assert_eq!(
+        s.deliver(&mut r, nr::RT_SIGSUSPEND, during),
+        Delivery::Handled
+    );
+    // The frame keeps the thread's own mask; the handler runs with the wait's and its signal.
+    assert_eq!(word(&s, r.sp + UC + 40), bit(SIGUSR1) | bit(SIGTERM));
+    assert_eq!(mask_of(&mut s, scratch), bit(SIGTERM) | bit(SIGUSR1));
+    let mut back = r;
+    assert!(s.sigreturn(&mut back));
+    assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1) | bit(SIGTERM));
+    // SIGTERM is still pending and blocked: the world goes on.
+    assert!(!s.signal_due());
+}
+
+#[test]
+fn sigsuspend_with_a_signal_its_mask_lets_through_ends_at_once() {
+    let mut rig = Rig::new();
+    let at = rig.put(&[0; 32]);
+    let scratch = rig.put(&[0; 8]);
+    let own = rig.put(&bit(SIGUSR1).to_le_bytes());
+    let none = rig.put(&0u64.to_le_bytes());
+    let mut s = rig.sentry();
+    s.on_thread(0);
+    assert_eq!(handle(&mut s, at, SIGUSR1, HANDLER, 0, 0), 0);
+    assert_eq!(ret(&mut s, nr::RT_SIGPROCMASK, [2, own, 0, 8, 0, 0]), 0);
+    // Pending while blocked, as a shell's SIGCHLD is before it waits.
+    assert_eq!(tgkill(&mut s, 1, SIGUSR1), Step::Return(0));
+    assert!(!s.signal_due());
+    assert_eq!(
+        s.syscall(nr::RT_SIGSUSPEND, [none, 8, 0, 0, 0, 0]),
+        Step::Return(-errno::EINTR)
+    );
+    let mut r = regs();
+    r.x[0] = (-errno::EINTR) as u64;
+    assert_eq!(
+        s.deliver(&mut r, nr::RT_SIGSUSPEND, none),
+        Delivery::Handled
+    );
+    let mut back = r;
+    assert!(s.sigreturn(&mut back));
+    assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
+}
+
+#[test]
+fn a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal() {
+    let mut rig = Rig::new();
+    let scratch = rig.put(&[0; 8]);
+    let own = rig.put(&bit(SIGUSR1).to_le_bytes());
+    let during = rig.put(&bit(SIGTERM).to_le_bytes());
+    let zero = rig.put(&[0; 16]);
+    let mut s = rig.sentry();
+    s.on_thread(0);
+    assert_eq!(ret(&mut s, nr::RT_SIGPROCMASK, [2, own, 0, 8, 0, 0]), 0);
+    assert_eq!(
+        s.syscall(nr::RT_SIGSUSPEND, [during, 4, 0, 0, 0, 0]),
+        Step::Return(-errno::EINVAL)
+    );
+    assert_eq!(
+        s.syscall(nr::RT_SIGSUSPEND, [8, 8, 0, 0, 0, 0]),
+        Step::Return(-errno::EFAULT)
+    );
+    // A poll with a time of 0 and a mask returns at once, and the thread's own mask comes back.
+    assert_eq!(
+        s.syscall(nr::PPOLL, [0, 0, zero, during, 8, 0]),
+        Step::Return(0)
+    );
+    assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
+    assert_eq!(
+        s.syscall(nr::PPOLL, [0, 0, zero, during, 7, 0]),
+        Step::Return(-errno::EINVAL)
+    );
+    assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
+}

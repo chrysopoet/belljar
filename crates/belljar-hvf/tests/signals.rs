@@ -101,6 +101,12 @@ fn a_handler_runs_on_the_alternate_stack_when_it_asks() {
 }
 
 #[test]
+fn sigsuspend_waits_with_its_mask_until_a_signal_or_a_childs_end_as_a_shells_wait_does() {
+    let _turn = turn();
+    assert_eq!(run(&["suspend"]), (0, "suspend ok\n".to_string()));
+}
+
+#[test]
 fn a_childs_end_cuts_its_parents_sleep_short_and_runs_the_handler() {
     let _turn = turn();
     assert_eq!(run(&["chldsleep"]), (0, "chldsleep ok\n".to_string()));
