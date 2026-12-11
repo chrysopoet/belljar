@@ -192,6 +192,38 @@ fn a_process_whose_threads_run_stops_them_at_its_end() {
 }
 
 #[test]
+fn a_process_with_threads_running_is_not_reaped_until_they_have_stopped() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let (slot, pid) = vfork(&mut s);
+    s.on_thread(slot);
+    let flags = belljar_linux::thread::THREAD_FLAGS;
+    let Step::Start(t) = s.syscall(nr::CLONE, [flags, STACK.0 + 0x4000, 0, 0, 0, 0]) else {
+        panic!("a thread of the child");
+    };
+    assert!(matches!(
+        s.syscall(nr::EXIT_GROUP, [0; 6]),
+        Step::ExitProcess(_)
+    ));
+    // The thread still runs in the child's memory, which another process could be given: the
+    // child has not ended for its parent, and its memory is still its own (ADR 0047).
+    s.on_thread(0);
+    assert_eq!(
+        wait4(&mut s, -1, 0, 1),
+        Step::Return(0),
+        "a child still there, not ended"
+    );
+    assert!(matches!(wait4(&mut s, pid, 0, 0), Step::Block(_)));
+    assert!(s.wake_due().is_none());
+    s.free_slots(1 << t.slot);
+    assert!(
+        s.wake_due().is_some(),
+        "the parent's wait is woken when the child ends"
+    );
+    assert_eq!(wait4(&mut s, -1, 0, 1), Step::Return(pid));
+}
+
+#[test]
 fn the_last_thread_of_a_child_ends_the_child_and_pid_1s_ends_the_world() {
     let mut rig = Rig::new();
     let mut s = rig.sentry();

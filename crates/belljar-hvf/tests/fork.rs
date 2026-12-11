@@ -131,3 +131,12 @@ fn threads_fork_and_exec_at_once_and_each_child_gets_its_own_arguments() {
         (0, "stress ok 8 40\n".to_string())
     );
 }
+
+#[test]
+fn a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get() {
+    let _turn = turn();
+    assert_eq!(
+        run(&["stress", "8", "200", "spin"]),
+        (0, "stress ok 8 200\n".to_string())
+    );
+}

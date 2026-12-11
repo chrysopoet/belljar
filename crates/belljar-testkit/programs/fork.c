@@ -35,7 +35,7 @@
      threads       a thread of the parent writes a counter without stopping while the parent forks
                    20 times; no child sees the counter change after it started; prints
                    "threads ok"
-     stress T R    T threads each fork and `execve` this program R times at once, with 24 arguments
+     stress T R [spin]  T threads each fork and `execve` this program R times at once, with 24 arguments
                    and 3 environment words each that the child checks, the other threads writing
                    memory the while; no child sees a wrong word; prints "stress ok T R"
      bench M MIB   M forks of a process that has touched MIB MiB, each child exiting at once and
@@ -531,9 +531,32 @@ static int stress_verify(i64 argc, char **argv) {
     return 0;
 }
 
+static volatile char zombie_sink[256 << 10];
+
+/* A thread that writes memory for ever, which a process leaves running when it ends. */
+static void zombie(struct thread *t) {
+    (void)t;
+    for (;;)
+        for (u64 i = 0; i < sizeof zombie_sink; i += 64) zombie_sink[i] = (char)0xA5;
+}
+
+static u64 stress_spin;
+
 static void stress_thread(struct thread *t) {
     u64 tid = t->arg;
     for (u64 r = 0; r < stress_rounds && !stress_bad; r++) {
+        if (stress_spin && r % 2 == 1) {
+            /* A child that starts a thread which writes for ever and ends at once: the process
+               ends with a thread of it still running. */
+            i64 dying = fork();
+            if (dying < 0) { stress_bad = 1; return; }
+            if (dying == 0) {
+                if (spawn(MAX - 1, zombie) <= 0) xexit(73);
+                xexit(0);
+            }
+            if (reap(dying) != 0) { stress_bad = 90; return; }
+            continue;
+        }
         for (u64 i = 0; i < sizeof scratch[0]; i += 64) scratch[tid][i] = (char)r;
         char words[STRESS_WORDS][48], tidstr[8], roundstr[12];
         char *argv[5 + STRESS_WORDS + 1] = {self, "child", "verify", 0, 0};
@@ -558,9 +581,10 @@ static void stress_thread(struct thread *t) {
     }
 }
 
-static void stress_case(u64 nthreads, u64 rounds) {
+static void stress_case(u64 nthreads, u64 rounds, u64 spin) {
     if (nthreads == 0 || nthreads > 16) xexit(170);
     stress_rounds = rounds;
+    stress_spin = spin;
     for (u64 i = 1; i < nthreads; i++) {
         threads[i].arg = i;
         if (spawn((int)i, stress_thread) <= 0) xexit(171);
@@ -602,7 +626,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(what, "memory")) memory_case();
     else if (same(what, "tables")) tables_case();
     else if (same(what, "threads")) threads_case();
-    else if (same(what, "stress") && argc > 3) stress_case(number(argv[2]), number(argv[3]));
+    else if (same(what, "stress") && argc > 3) stress_case(number(argv[2]), number(argv[3]), argc > 4 && same(argv[4], "spin"));
     else if (same(what, "bench") && argc > 3) {
         u64 m = number(argv[2]), mib = number(argv[3]);
         if (mib > 0) {

@@ -39,6 +39,9 @@ pub(crate) enum State {
     /// Ended with this wait status (`exit_group`'s argument shifted up a byte, or the number of the
     /// signal that ended it), until its parent reaps it.
     Ended(i32),
+    /// Ended, but threads of it still run until the host stops them (ADR 0047): its memory is
+    /// still in use, and its parent does not see it end yet. It becomes `Ended` with this status.
+    Ending(i32),
 }
 
 /// One process.
@@ -63,6 +66,9 @@ pub(crate) struct Proc {
     vforked: bool,
     /// A space this process ended in and no other runs, whose tables go when it is reaped.
     drop_space: Option<u8>,
+    /// The thread slots of its threads that the host has not stopped yet, a bit each, while it is
+    /// `Ending` (ADR 0047).
+    stopping: u64,
     /// The counter of this process's children's changes, a wait word.
     seq: u32,
     word: u64,
@@ -82,6 +88,7 @@ impl Proc {
         exe: crate::selfinfo::ExePath::NONE,
         vforked: false,
         drop_space: None,
+        stopping: 0,
         seq: 0,
         word: 0,
         waiting: false,
@@ -255,6 +262,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             exe: self.exe,
             vforked: true,
             drop_space: None,
+            stopping: 0,
             seq,
             word: self.mem.set_wait_word(PIPES + child, seq),
             waiting: false,
@@ -326,6 +334,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             exe: self.exe,
             vforked: false,
             drop_space: None,
+            stopping: 0,
             seq,
             word: self.mem.set_wait_word(PIPES + child, seq),
             waiting: false,
@@ -499,15 +508,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Ends process `p`, which is the one loaded, except for the thread in `me` (a slot no
     /// thread of `p` holds ends them all). Gives the slots of its other threads, which the caller
-    /// stops.
+    /// stops. Its memory goes, and its parent sees it end, once they have stopped
+    /// ([`Self::stopped_slots`], ADR 0047): a thread still running would write the memory that
+    /// another process was given.
     fn end_process(&mut self, p: usize, me: usize, wait_status: i32) -> u64 {
         let stop = self.threads.remove_process(p as u8, me);
         self.close_all(p);
         let space = usize::from(self.procs.procs[p].space);
         self.procs.spaces[space].users -= 1;
         if self.procs.spaces[space].users == 0 {
-            self.heap.release_all(&mut self.mem);
-            self.heap = Heap::EMPTY;
             self.procs.procs[p].drop_space = Some(space as u8);
         }
         // Its children are PID 1's from now on.
@@ -517,10 +526,53 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         self.release_vfork(p);
+        self.procs.procs[p].state = State::Ending(wait_status);
+        self.procs.procs[p].stopping = stop;
+        if stop == 0 {
+            self.finish_process(p);
+        }
+        stop
+    }
+
+    /// The host stopped the threads in `slots`, which were ending: their slots are free, and each
+    /// process that waited for them ends now.
+    pub(crate) fn stopped_slots(&mut self, slots: u64) {
+        for p in 0..MAX_PROCS {
+            let proc = &mut self.procs.procs[p];
+            if matches!(proc.state, State::Ending(_)) && proc.stopping & slots != 0 {
+                proc.stopping &= !slots;
+                if proc.stopping == 0 {
+                    self.finish_process(p);
+                }
+            }
+        }
+    }
+
+    /// Process `p`, whose threads have all stopped, ends: its memory goes when no other process
+    /// runs its space, and it waits to be reaped.
+    fn finish_process(&mut self, p: usize) {
+        let State::Ending(wait_status) = self.procs.procs[p].state else {
+            return;
+        };
+        let back = self.procs.cur;
+        // Its memory is given back in its own space, not the caller's.
+        let id = |s: &Self, q: usize| s.procs.spaces[usize::from(s.procs.procs[q].space)].id;
+        let (mine, theirs) = (id(self, back), id(self, p));
+        self.enter_process(p);
+        if mine != theirs {
+            self.mem.enter_space(theirs);
+        }
+        if self.procs.procs[p].drop_space.is_some() {
+            self.heap.release_all(&mut self.mem);
+            self.heap = Heap::EMPTY;
+        }
+        if mine != theirs {
+            self.mem.enter_space(mine);
+        }
+        self.enter_process(back);
         self.procs.procs[p].state = State::Ended(wait_status);
         self.process_changed(usize::from(self.procs.procs[p].parent));
         self.raise_child(p, wait_status);
-        stop
     }
 
     /// `wait4`: reaps an ended child, or waits for one.
