@@ -88,9 +88,50 @@ fn program(bytes: &[u8], name: &str) -> PathBuf {
     path
 }
 
+/// The error on standard error, as JSON, checked against the schema's `errors`.
 fn stderr_json(out: &Output) -> serde_json::Value {
     let text = String::from_utf8_lossy(&out.stderr);
-    serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("stderr is JSON ({e}): {text:?}"))
+    let value = serde_json::from_str(text.trim())
+        .unwrap_or_else(|e| panic!("stderr is JSON ({e}): {text:?}"));
+    check_against("errors", &value);
+    value
+}
+
+/// The `run --json` outcome on standard output, checked against the schema's `outputs.run`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn stdout_json(out: &Output) -> serde_json::Value {
+    let value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    check_against("run", &value);
+    value
+}
+
+/// The part of the schema `belljar schema` prints for `part`: `run` (the `--json` outcome) or
+/// `errors`, as its own JSON Schema document.
+fn schema_part(part: &str) -> serde_json::Value {
+    let out = belljar(&["schema"]);
+    assert_eq!(out.status.code(), Some(0));
+    let mut schema: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("schema is JSON");
+    let mut one = match part {
+        "run" => schema["outputs"]["run"].take(),
+        other => schema[other].take(),
+    };
+    assert!(one.is_object(), "the schema has a part `{part}`");
+    one["$schema"] = schema["$schema"].clone();
+    one
+}
+
+/// Fails unless `value` is valid against the schema's `part`, naming each error.
+fn check_against(part: &str, value: &serde_json::Value) {
+    let validator = jsonschema::validator_for(&schema_part(part)).expect("a valid schema");
+    let errors: Vec<String> = validator
+        .iter_errors(value)
+        .map(|e| format!("{} at {}", e, e.instance_path()))
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "not a valid `{part}`: {errors:?}\n{value}"
+    );
 }
 
 #[test]
@@ -188,7 +229,7 @@ fn json_output_matches_the_schema_it_names() {
         program.to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(0));
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let v = stdout_json(&out);
     assert_eq!(v["status"], 42);
     assert_eq!(v["output"], "exiting\n");
     assert_eq!(v["output_len"], 8);
@@ -271,7 +312,7 @@ fn a_run_with_a_layer_writes_the_layer_file() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let v = stdout_json(&out);
     assert_eq!(v["status"], 0, "{}", v["output"]);
     assert_eq!(v["spills"], 0);
     assert_eq!(v["spilled_bytes"], 0);
@@ -379,6 +420,41 @@ fn a_closed_output_is_exit_141() {
     let status = child.wait().unwrap();
     // The write may land before the reader closes: both a clean exit and 141 are right, a panic is not.
     assert!(matches!(status.code(), Some(0) | Some(141)), "{status:?}");
+}
+
+/// ADR 0057: the validator is a real check: an outcome without its status, one with a key the
+/// schema does not name, and an error with a code the schema does not list are refused.
+#[test]
+fn the_schema_refuses_what_the_command_never_prints() {
+    let run = jsonschema::validator_for(&schema_part("run")).expect("a valid schema");
+    let errors = jsonschema::validator_for(&schema_part("errors")).expect("a valid schema");
+    let outcome = serde_json::json!({
+        "status": 0, "output": "", "output_len": 0, "exits": 1,
+        "reads": {"entries": 0, "misses": 0, "incomplete": false},
+        "elapsed_ticks": 1, "frequency_hz": 24000000, "spills": 0, "spilled_bytes": 0
+    });
+    assert!(
+        run.is_valid(&outcome),
+        "the outcome the command prints is valid"
+    );
+    let mut missing = outcome.clone();
+    missing.as_object_mut().unwrap().remove("status");
+    assert!(!run.is_valid(&missing), "an outcome without its status");
+    let mut extra = outcome.clone();
+    extra["unnamed"] = serde_json::json!(1);
+    assert!(
+        !run.is_valid(&extra),
+        "an outcome with a key the schema does not name"
+    );
+    let mut extra_read = outcome;
+    extra_read["reads"]["unnamed"] = serde_json::json!(1);
+    assert!(
+        !run.is_valid(&extra_read),
+        "a read set with a key the schema does not name"
+    );
+    assert!(errors.is_valid(&serde_json::json!({"code": "usage", "message": "m"})));
+    assert!(!errors.is_valid(&serde_json::json!({"code": "no_such_code", "message": "m"})));
+    assert!(!errors.is_valid(&serde_json::json!({"code": "usage", "message": "m", "more": 1})));
 }
 
 /// ADR 0056: Ctrl-C during a run is exit 130 with the code `cancelled`, and leaves no layer
