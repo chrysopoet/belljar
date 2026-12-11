@@ -54,6 +54,7 @@ mod pipe;
 pub mod pool;
 mod proc;
 mod process;
+mod selfinfo;
 pub mod signal;
 mod socket;
 pub mod thread;
@@ -99,6 +100,14 @@ pub mod nr {
     pub const FCHDIR: u64 = 50;
     /// `umask(mask)`.
     pub const UMASK: u64 = 166;
+    /// `linkat(olddirfd, old, newdirfd, new, flags)`.
+    pub const LINKAT: u64 = 37;
+    /// `fchownat(dirfd, path, uid, gid, flags)`.
+    pub const FCHOWNAT: u64 = 54;
+    /// `fchown(fd, uid, gid)`.
+    pub const FCHOWN: u64 = 55;
+    /// `getrusage(who, usage)`.
+    pub const GETRUSAGE: u64 = 165;
     /// `mkdirat`.
     pub const MKDIRAT: u64 = 34;
     /// `unlinkat`.
@@ -293,6 +302,8 @@ pub mod nr {
 
 /// Linux error numbers, returned negated.
 pub mod errno {
+    /// Operation not permitted.
+    pub const EPERM: i64 = 1;
     /// No such file or directory.
     pub const ENOENT: i64 = 2;
     /// Argument list too long.
@@ -378,6 +389,8 @@ mod flags {
     pub const AT_FDCWD: u64 = (-100i64) as u64;
     /// `AT_SYMLINK_NOFOLLOW` for `newfstatat`.
     pub const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
+    /// `AT_SYMLINK_FOLLOW` for `linkat`.
+    pub const AT_SYMLINK_FOLLOW: u64 = 0x400;
     /// `AT_EMPTY_PATH`: an empty path names the descriptor itself, as glibc's `fstat` passes it.
     pub const AT_EMPTY_PATH: u64 = 0x1000;
     pub const SEEK_SET: u64 = 0;
@@ -671,6 +684,8 @@ pub struct Sentry<'a, M: Memory> {
     cwd: Option<u8>,
     /// The running process's `umask` (ADR 0042).
     umask: u32,
+    /// The path of the program the running process runs, which `/proc/self/exe` reads (ADR 0043).
+    exe: selfinfo::ExePath,
 }
 
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
@@ -713,6 +728,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             active: false,
             cwd: None,
             umask: cwd::DEFAULT_UMASK,
+            exe: selfinfo::ExePath::NONE,
             sigs: [signal::Signals::NEW; proc::MAX_PROCS],
         }
     }
@@ -903,7 +919,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::FTRUNCATE
             | nr::FCHMOD
             | nr::FCHMODAT
+            | nr::LINKAT
+            | nr::FCHOWNAT
             | nr::UTIMENSAT => -errno::EROFS,
+            nr::FCHOWN => match self.slot(args[0]) {
+                Ok(_) => -errno::EROFS,
+                Err(e) => -e,
+            },
             nr::FSYNC | nr::FDATASYNC => match self.slot(args[0]) {
                 Ok(_) => 0,
                 Err(e) => -e,
@@ -964,6 +986,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::FTRUNCATE => self.l_ftruncate(a[0], a[1]),
             nr::FCHMOD => self.l_fchmod(a[0], a[1]),
             nr::FCHMODAT => self.l_fchmodat(a[0], a[1], a[2]),
+            nr::LINKAT => self.l_linkat(a[0], a[1], a[2], a[4]),
+            nr::FCHOWN => self.l_fchown(a[0], a[1], a[2]),
+            nr::FCHOWNAT => self.l_fchownat(a[0], a[1], a[2], a[3], a[4]),
             nr::UTIMENSAT => self.l_utimensat(a[0], a[1], a[2], a[3]),
             nr::FSYNC | nr::FDATASYNC => self.slot(a[0]).map(|_| 0).map_err(Flow::Err),
             _ => return None,

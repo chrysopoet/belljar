@@ -299,6 +299,37 @@ fn a_sealed_world_has_a_working_folder_in_the_image_and_a_umask() {
 }
 
 #[test]
+fn a_sealed_world_refuses_links_and_owners_and_answers_getrusage() {
+    let mut r = Rig::new();
+    let file = r.path("/README.md");
+    let me = r.path("/proc/self/exe");
+    let buf = r.area(160);
+    let mut s = r.sentry();
+    let fd = open(&mut s, AT_FDCWD, file, O_RDONLY) as u64;
+    let erofs = -(errno::EROFS);
+    assert_eq!(
+        ret(&mut s, nr::LINKAT, [AT_FDCWD, file, AT_FDCWD, file, 0, 0]),
+        erofs
+    );
+    assert_eq!(ret(&mut s, nr::FCHOWN, [fd, 0, 0, 0, 0, 0]), erofs);
+    assert_eq!(
+        ret(&mut s, nr::FCHOWN, [99, 0, 0, 0, 0, 0]),
+        -(errno::EBADF)
+    );
+    assert_eq!(
+        ret(&mut s, nr::FCHOWNAT, [AT_FDCWD, file, 0, 0, 0, 0]),
+        erofs
+    );
+    assert_eq!(ret(&mut s, nr::GETRUSAGE, [0, buf, 0, 0, 0, 0]), 0);
+    assert_eq!(at(&s, buf, 144), vec![0; 144]);
+    // The program the host loaded has no path of its own.
+    assert_eq!(
+        ret(&mut s, nr::READLINKAT, [AT_FDCWD, me, buf, 64, 0, 0]),
+        -(errno::ENOENT)
+    );
+}
+
+#[test]
 fn getdents_lists_dot_dotdot_then_the_children_in_image_order() {
     let mut r = Rig::new();
     let root = r.path("/");
