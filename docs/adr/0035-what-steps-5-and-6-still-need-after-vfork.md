@@ -40,7 +40,6 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 - **Linux and Windows platforms:** a KVM host and a Windows host. Windows behaviour is not verified; crosscheck runs the tests under Wine only.
 - **The glossary terms** "pool", "slot", "process" and "address space" in a world, in the organisation's glossary, which has another session's uncommitted edits.
-- **The measured comparison with NVlabs TimeTravelContainer,** deferred on 2026-12-11.
 
 ## Consequences
 
