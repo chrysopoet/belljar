@@ -54,6 +54,7 @@ const SCHEMA: &str = r#"{
   "outputs": {
     "run": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes"],
       "properties": {
         "status": {"type": "integer", "description": "The status the program ended with"},
@@ -62,6 +63,7 @@ const SCHEMA: &str = r#"{
         "exits": {"type": "integer", "minimum": 0, "description": "Calls the sentry forwarded to the host"},
         "reads": {
           "type": "object",
+          "additionalProperties": false,
           "required": ["entries", "misses", "incomplete"],
           "properties": {
             "entries": {"type": "integer", "minimum": 0},
@@ -78,6 +80,7 @@ const SCHEMA: &str = r#"{
   },
   "errors": {
     "type": "object",
+    "additionalProperties": false,
     "required": ["code", "message"],
     "properties": {
       "code": {"enum": [__CODES__]},
