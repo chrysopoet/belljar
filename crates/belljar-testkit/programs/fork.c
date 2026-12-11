@@ -603,6 +603,53 @@ static void stress_case(u64 nthreads, u64 rounds, u64 spin) {
     put("\n");
 }
 
+/* A process ends with a thread running while another process makes calls and checks its own
+   memory: the end must be carried out in the ending process's space, not the one whose call came
+   last (ADR 0047). */
+static void witness_case(void) {
+    map_big();
+    int fds[2];
+    if (sc(SYS_pipe2, (i64)fds, 0x800, 0, 0, 0, 0) != 0) xexit(179);
+    i64 d = fork();
+    if (d < 0) xexit(180);
+    if (d == 0) {
+        char b;
+        for (u64 i = 0; sc(SYS_read, fds[0], (i64)&b, 1, 0, 0, 0) < 0; i++) {
+            if (i % 20 == 0)
+                for (u64 p = 0; p < BIG; p += 4096)
+                    if (big[p] != (char)(p / 4096 % 251)) xexit(181);
+        }
+        xexit(0);
+    }
+    for (int r = 0; r < 400; r++) {
+        i64 c = fork();
+        if (c < 0) xexit(182);
+        if (c == 0) {
+            if (spawn(MAX - 1, zombie) <= 0) xexit(73);
+            if (r % 2 == 0) xexit(0);
+            for (;;) {}
+        }
+        if (r % 2 == 1) {
+            /* Ended by a signal from here, with its thread running: the caller goes on in its own
+               space when the end is done. */
+            if (sc(129, c, 9, 0, 0, 0, 0) != 0) xexit(185);
+            int status = -1;
+            if (sc(SYS_wait4, c, (i64)&status, 0, 0, 0, 0) != c || (status & 0x7f) != 9) xexit(186);
+        } else if (reap(c) != 0) {
+            xexit(183);
+        }
+    }
+    sync_write(fds[1]);
+    int status = reap(d);
+    if (status != 0) {
+        put("witness failed: ");
+        put_u64((u64)status);
+        put("\n");
+        xexit(184);
+    }
+    put("witness ok\n");
+}
+
 static void touch_bytes(char *p, u64 len) {
     for (u64 i = 0; i < len; i += 4096) p[i] = 1;
 }
@@ -626,6 +673,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(what, "memory")) memory_case();
     else if (same(what, "tables")) tables_case();
     else if (same(what, "threads")) threads_case();
+    else if (same(what, "witness")) witness_case();
     else if (same(what, "stress") && argc > 3) stress_case(number(argv[2]), number(argv[3]), argc > 4 && same(argv[4], "spin"));
     else if (same(what, "bench") && argc > 3) {
         u64 m = number(argv[2]), mib = number(argv[3]);

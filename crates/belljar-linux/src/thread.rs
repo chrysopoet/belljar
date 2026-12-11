@@ -123,6 +123,9 @@ pub(crate) struct Threads {
     slots: [Option<Thread>; MAX_THREADS],
     current: usize,
     next_tid: i64,
+    /// The slots of threads the host is starting, a bit each: not running yet, so a stop of their
+    /// process cannot reach them (ADR 0048).
+    starting: u64,
 }
 
 impl Threads {
@@ -140,6 +143,7 @@ impl Threads {
             slots,
             current: 0,
             next_tid: PID + 1,
+            starting: 0,
         }
     }
 
@@ -296,23 +300,53 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The threads in `slots`, a bit each, which were ending, have stopped: their slots are free,
-    /// and a process that waited for them ends (ADR 0047).
-    pub fn free_slots(&mut self, slots: u64) {
+    /// and a process that waited for them ends (ADR 0047). A thread the host is still starting
+    /// keeps its slot: gives those slots, which the caller frees again once the host has
+    /// started the thread (ADR 0048). Gives 0 when every slot was dealt with.
+    pub fn free_slots(&mut self, slots: u64) -> u64 {
+        let starting = slots & self.threads.starting;
+        let mut freed = 0;
         for (i, s) in self.threads.slots.iter_mut().enumerate() {
-            if slots & (1 << i) != 0 && s.is_some_and(|t| t.proc == ENDING) {
+            if (slots & !starting) & (1 << i) != 0 && s.is_some_and(|t| t.proc == ENDING) {
                 *s = None;
+                freed |= 1 << i;
             }
         }
-        self.stopped_slots(slots);
+        self.stopped_slots(freed);
+        starting
+    }
+
+    /// The thread in `slot` is handed to the host to start (ADR 0048): until the host says it
+    /// runs, a stop of its process leaves its slot taken.
+    pub fn thread_starting(&mut self, slot: u32) {
+        self.threads.starting |= 1 << slot;
+    }
+
+    /// The host started the thread in `slot`. Gives the slot as a bit when its process ended
+    /// meanwhile: the caller has the host stop the thread (ADR 0048). The slot is freed by
+    /// [`Sentry::free_slots`], called again by whoever ended the process. Gives 0 otherwise.
+    pub fn thread_started(&mut self, slot: u32) -> u64 {
+        self.threads.starting &= !(1 << slot);
+        if self.threads.process_of(slot as usize) == Some(ENDING) {
+            1 << slot
+        } else {
+            0
+        }
     }
 
     /// The host could not start the thread in `slot`: the slot is free again.
     pub fn thread_failed(&mut self, slot: u32) {
+        self.threads.starting &= !(1 << slot);
         let p = self.threads.process_of(slot as usize);
         if let Some(s) = self.threads.slots.get_mut(slot as usize)
             && slot != 0
         {
             *s = None;
+        }
+        if p == Some(ENDING) {
+            // Its process ended while it started (ADR 0048): the end waited for this slot.
+            self.stopped_slots(1 << slot);
+            return;
         }
         // The first thread of a process `vfork` started: the process is undone (ADR 0034).
         if let Some(p) = p.filter(|&p| usize::from(p) != self.procs.cur) {
