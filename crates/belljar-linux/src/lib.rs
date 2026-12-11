@@ -13,7 +13,8 @@
 //! `fdatasync`; a world without one answers them with `EROFS`. The calls a C library makes at start
 //! are answered too (ADR 0027): the process calls (`process` module: ids, limits, `uname`, the
 //! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
-//! `faccessat`, `statx`, `statfs`, `fcntl`, `flock`, `fadvise64` and the xattr calls. Descriptors
+//! `faccessat`, `statx`, `statfs`, `fcntl`, `fadvise64` and the xattr calls; `flock` and
+//! `fcntl`'s locks keep processes apart (ADR 0066, the `lock` module). Descriptors
 //! name open-file descriptions, which `dup`, `dup3` and `fcntl` share, and `pipe2` makes pipes
 //! (ADR 0033, the `fd` and `pipe` modules). A `write` or `writev` to a standard output stream,
 //! `getrandom` and `exit_group` (and the last thread's `exit`) are forwarded to the host. The threads (ADR 0030, the `thread` module) are decided here, and
@@ -53,6 +54,7 @@ mod filemap;
 mod group;
 pub mod heap;
 pub mod layer;
+mod lock;
 mod pipe;
 pub mod pool;
 mod proc;
@@ -67,6 +69,7 @@ pub use exec::ExecStart;
 pub use heap::Heap;
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
+pub use lock::LOCKS;
 pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES, PIPES_PER_BLOCK};
 pub use pool::{Pool, Release, Taken};
 pub use proc::{MAX_PROCS, Processes, WAIT_WORDS};
@@ -706,6 +709,8 @@ pub struct Sentry<'a, M: Memory> {
     descs: [Option<fd::Desc<'a>>; FDS],
     /// The pipes (ADR 0033).
     pipes: pipe::Pipes,
+    /// The locks between processes (ADR 0066).
+    locks: lock::Locks<'a>,
     /// The event counters and epoll sets (ADR 0061).
     events: event::Events,
     root: Number,
@@ -870,7 +875,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         reads: ReadSet<'a>,
         table: &'a mut Processes,
     ) -> Sentry<'a, M> {
-        let Processes { procs, sigs } = table;
+        let Processes { procs, sigs, locks } = table;
         sigs[0] = signal::Signals::NEW;
         let root = image.root().map(|e| e.number()).unwrap_or(0);
         let (fds, descs) = fd::start_tables();
@@ -883,6 +888,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             procs: proc::Procs::new(procs),
             descs,
             pipes: pipe::Pipes::new(),
+            locks: lock::Locks::new(locks),
             events: event::Events::new(),
             root,
             heap: Heap::EMPTY,
@@ -1052,8 +1058,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         let value = match nr {
+            nr::FCNTL if lock::is_lock_command(args[1]) => {
+                return self.record_lock(args[0], args[1], args[2]);
+            }
             nr::FCNTL => self.fcntl(args[0], args[1], args[2]),
-            nr::FLOCK => self.slot(args[0]).map_or_else(|e| -e, |_| 0),
+            nr::FLOCK => return self.flock(args[0], args[1]),
             nr::STATFS => self.statfs(args[0], args[1]),
             nr::FADVISE64 => self.slot(args[0]).map_or_else(|e| -e, |_| 0),
             nr::FSTATFS => match self.slot(args[0]) {
@@ -1367,9 +1376,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `fcntl` (ADR 0027, ADR 0033). A lock always succeeds: a lock does not keep a world's
-    /// processes apart (not carried). A
-    /// duplicate names the same description, so it shares the offset and the status flags; the
+    /// `fcntl` (ADR 0027, ADR 0033), but its lock commands, which the `lock` module answers
+    /// (ADR 0066). A duplicate names the same description, so it shares the offset and the status flags; the
     /// close-on-exec mark is the descriptor's (ADR 0032).
     fn fcntl(&mut self, fd: u64, cmd: u64, arg: u64) -> i64 {
         let Some(desc) = self.desc(fd) else {
@@ -1394,30 +1402,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 0
             }
             F_GETFL => {
-                let status = match desc.slot {
-                    Slot::File { .. } => 0,
-                    Slot::Device(_) => 2,
-                    Slot::Folder { .. } => flags::DIRECTORY,
-                    Slot::Stream(n) => u64::from(n != 0),
-                    Slot::Pipe { write, .. } => u64::from(write),
-                    Slot::Socket { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
-                    Slot::Node {
-                        read,
-                        write,
-                        append,
-                        folder,
-                        ..
-                    } => {
-                        let mode = match (read, write) {
-                            (_, false) => 0,
-                            (false, true) => 1,
-                            (true, true) => 2,
-                        };
-                        let append = if append { flags::APPEND } else { 0 };
-                        let folder = if folder { flags::DIRECTORY } else { 0 };
-                        mode | append | folder
-                    }
-                };
+                let status = access_mode(&desc.slot);
                 (status | nonblock) as i64
             }
             F_DUPFD | F_DUPFD_CLOEXEC => self.dupfd(fd, arg, cmd == F_DUPFD_CLOEXEC),
@@ -1431,15 +1416,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Slot::Stream(_) | Slot::Pipe { .. } => PIPE_SIZE as i64,
                 _ => -errno::EBADF,
             },
-            F_GETLK => match self.mem.bytes_mut(arg, 2) {
-                // `struct flock` starts with `l_type`: F_UNLCK, as no other process holds a lock.
-                Some(out) => {
-                    out.copy_from_slice(&F_UNLCK.to_le_bytes());
-                    0
-                }
-                None => -errno::EFAULT,
-            },
-            F_SETLK | F_SETLKW | F_OFD_SETLK | F_OFD_SETLKW => 0,
             _ => -errno::EINVAL,
         }
     }
@@ -1768,6 +1744,35 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 }
 
+/// The access mode and status flags `F_GETFL` gives for an open `slot`, but `O_NONBLOCK`:
+/// `O_RDONLY` (0), `O_WRONLY` (1) or `O_RDWR` (2) in the low bits.
+pub(crate) fn access_mode(slot: &Slot<'_>) -> u64 {
+    match *slot {
+        Slot::File { .. } => 0,
+        Slot::Device(_) => 2,
+        Slot::Folder { .. } => flags::DIRECTORY,
+        Slot::Stream(n) => u64::from(n != 0),
+        Slot::Pipe { write, .. } => u64::from(write),
+        Slot::Socket { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
+        Slot::Node {
+            read,
+            write,
+            append,
+            folder,
+            ..
+        } => {
+            let mode = match (read, write) {
+                (_, false) => 0,
+                (false, true) => 1,
+                (true, true) => 2,
+            };
+            let append = if append { flags::APPEND } else { 0 };
+            let folder = if folder { flags::DIRECTORY } else { 0 };
+            mode | append | folder
+        }
+    }
+}
+
 /// `faccessat`'s answer for a path of `kind` with permission bits `perm`, to `mode` (`R_OK` 4,
 /// `W_OK` 2, `X_OK` 1), for uid 0. A write to a sealed world is `EROFS`.
 pub(crate) fn access_answer(kind: Kind, perm: u32, mode: u64, sealed: bool) -> i64 {
@@ -1785,15 +1790,9 @@ const F_GETFD: u64 = 1;
 const F_SETFD: u64 = 2;
 const F_GETFL: u64 = 3;
 const F_SETFL: u64 = 4;
-const F_GETLK: u64 = 5;
-const F_SETLK: u64 = 6;
-const F_SETLKW: u64 = 7;
-const F_OFD_SETLK: u64 = 37;
-const F_OFD_SETLKW: u64 = 38;
 const F_DUPFD_CLOEXEC: u64 = 1030;
 /// The close-on-exec bit of `F_GETFD` and `F_SETFD`.
 const FD_CLOEXEC: u64 = 1;
-const F_UNLCK: i16 = 2;
 
 /// `struct statfs` on aarch64: eleven 8-byte fields, then four spare.
 const STATFS_SIZE: usize = 120;

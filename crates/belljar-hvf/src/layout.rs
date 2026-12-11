@@ -27,7 +27,8 @@ pub const RESULT: u64 = 0x4010_0100;
 /// loads and by the sentry for each it hands out (ADR 0029). The host zeroes those after a world.
 pub const DIRTY: u64 = 0x4010_1000;
 /// The wait words, a 32-bit word each, which the sentry alone writes and the host reads for a
-/// wait: each pipe's change counter (ADR 0033), then each process's (ADR 0034).
+/// wait: each pipe's change counter (ADR 0033), then each process's (ADR 0034), then the lock
+/// word (ADR 0066) and the poll word (ADR 0040).
 pub const WAIT_WORDS: u64 = 0x4010_6000;
 /// The end of the wait words.
 pub const WAIT_WORDS_END: u64 = WAIT_WORDS + 4 * belljar_linux::WAIT_WORDS as u64;

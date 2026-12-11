@@ -128,6 +128,10 @@ pub const REGS_AT_START: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/regs_
 /// `nanosleep`, `threads` spins on two threads while the first sleeps. Prints `started`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const FOREVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/forever.elf"));
+/// Locks between processes (ADR 0066): its first argument is the case, `flock`, `record`,
+/// `deadlock`, `exit` or `bench N`, then the file to lock (listed in `programs/locks.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const LOCKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locks.elf"));
 
 /// The programs `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked at 0x400000, as
 /// a program built without `-pie` is, below the sentry's block (ADR 0045): the name is the
@@ -211,6 +215,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("devices", DEVICES),
     ("regs_at_start", REGS_AT_START),
     ("forever", FOREVER),
+    ("locks", LOCKS),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),

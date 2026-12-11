@@ -628,6 +628,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(n as i64)
     }
 
+    /// The size of the file `fd` names now, through the layer.
+    pub(crate) fn node_size(&self, fd: u64) -> Result<u64, i64> {
+        let mut path = PathBuf::root();
+        self.node(fd, &mut path)?;
+        self.view()?
+            .stat(path.as_bytes())
+            .map(|st| st.size)
+            .map_err(layer_errno)
+    }
+
     pub(crate) fn l_lseek(&mut self, fd: u64, off: i64, whence: u64) -> i64 {
         let mut path = PathBuf::root();
         let slot = match self.node(fd, &mut path) {

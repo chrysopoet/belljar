@@ -120,9 +120,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// `close`: the descriptor goes, and the description with its last name.
     pub(crate) fn close(&mut self, fd: u64) -> i64 {
+        self.close_as(fd, self.procs.cur)
+    }
+
+    /// `close` of a descriptor of process `p`, whose table is the sentry's now: `p`'s record
+    /// locks on the file go with it (ADR 0066).
+    pub(crate) fn close_as(&mut self, fd: u64, p: usize) -> i64 {
         let Some(d) = self.desc_index(fd) else {
             return -errno::EBADF;
         };
+        if self.locks.used != 0 {
+            self.record_locks_closed(d, p);
+        }
         self.fds[fd as usize] = None;
         self.mark_cloexec(fd as i64, false);
         self.release_desc(d);
@@ -137,6 +146,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         desc.refs -= 1;
         if desc.refs == 0 {
             let slot = desc.slot;
+            if self.locks.used != 0 {
+                self.desc_locks_closed(d);
+            }
             self.descs[d] = None;
             match slot {
                 Slot::Pipe { pipe, write } => self.pipe_end_closed(usize::from(pipe), write),
@@ -157,6 +169,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             desc.refs += 1;
         }
         if let Some(previous) = self.fds[new].take() {
+            if self.locks.used != 0 {
+                self.record_locks_closed(usize::from(previous), self.procs.cur);
+            }
             self.release_desc(usize::from(previous));
         }
         self.fds[new] = Some(d as u8);
