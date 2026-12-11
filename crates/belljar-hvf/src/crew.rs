@@ -187,6 +187,11 @@ impl<E> Crew<E> {
         running
     }
 
+    /// The threads that run now: each slot and its vCPU.
+    pub fn running(&self) -> Vec<(u32, u64)> {
+        self.lock().running.clone()
+    }
+
     /// Whether the world is ending.
     pub fn ending(&self) -> bool {
         self.ended.load(Ordering::Acquire)

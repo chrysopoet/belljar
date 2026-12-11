@@ -484,6 +484,10 @@ pub struct HvfPlatform {
     /// Called with the process's footprint at each step of a boundary write: `before-read`,
     /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
     probe: Option<fn(&'static str, u64)>,
+    /// The interval of the sampler, when a profile is asked for (ADR 0070).
+    sample_every: Option<std::time::Duration>,
+    /// What the last world's sampler saw.
+    last_profile: Option<crate::sample::Profile>,
     /// The thread that is zeroing the last world's region. The next world waits for it.
     clearing: Option<JoinHandle<Result<Region, Error>>>,
     /// The kept vCPUs that run the threads a program starts, across worlds (ADR 0036). Dropped
@@ -582,6 +586,8 @@ impl HvfPlatform {
                 ring: false,
                 last_ring: None,
                 probe: None,
+                sample_every: None,
+                last_profile: None,
                 clearing: None,
                 spares: Some(Spares::new(SPARES, Vcpu::make, Vcpu::unmake)),
             })
@@ -1350,6 +1356,19 @@ impl HvfPlatform {
         self.last_ring
     }
 
+    /// The same platform with a sampler (ADR 0070): every `every`, each vCPU of a world that is in
+    /// a run is stopped for a moment and its program counter recorded. For profiles only: each
+    /// sample costs the world an exit.
+    pub fn with_samples(mut self, every: std::time::Duration) -> HvfPlatform {
+        self.sample_every = Some(every);
+        self
+    }
+
+    /// What the last world's sampler saw, or `None` without [`HvfPlatform::with_samples`].
+    pub fn last_profile(&self) -> Option<&crate::sample::Profile> {
+        self.last_profile.as_ref()
+    }
+
     /// The same platform with a footprint probe, called at `before-read`, `read` and `remapped`
     /// around each boundary write (ADR 0019), at `before-spill` and `spilled` around each spill of
     /// a layer, and at `before-layer` and `layer-made` around making one (ADR 0023). For
@@ -1413,6 +1432,7 @@ impl HvfPlatform {
             crew: Arc::default(),
             remap: self.remap,
             probe: self.probe,
+            samples: self.sample_every.map(|_| Arc::default()),
             sctlr: self.sctlr,
             exits: AtomicU64::new(0),
             spills: AtomicU64::new(0),
@@ -1426,12 +1446,35 @@ impl HvfPlatform {
             let crew = shared.crew.clone();
             c.watch(move || stop(&crew.finish(Err(Error::Cancelled))))
         });
+        // The sampler, on a thread of its own until the world ends (ADR 0070).
+        let sampler = self
+            .sample_every
+            .zip(shared.samples.clone())
+            .map(|(every, samples)| {
+                let crew = shared.crew.clone();
+                std::thread::spawn(move || {
+                    samples.run(every, || crew.ending(), || crew.running(), stop);
+                    samples
+                })
+            });
         // SAFETY: this platform's vCPU, on its own thread.
         let left = unsafe { serve(vcpu, 0, exit, &shared) };
         shared.crew.leave(0);
         finish(&shared, left);
         let end = shared.crew.wait_end(0, STOP_EVERY, stop);
         drop(watch);
+        self.last_profile = match (sampler, self.sample_every) {
+            (Some(thread), Some(every)) => {
+                if let Some(samples) = &shared.samples {
+                    samples.end();
+                }
+                let samples = thread.join().map_err(|_| Error::Host {
+                    call: "the sampler",
+                })?;
+                Some(samples.profile(every))
+            }
+            _ => None,
+        };
         // Every thread has left the world; the kept vCPUs that ran them finish their jobs before
         // `shared`, which the jobs borrow, goes (ADR 0036).
         shared.jobs.wait_none();
@@ -1501,6 +1544,8 @@ struct Shared<'w, 'l, 'a, 'b> {
     crew: Arc<Crew<Error>>,
     remap: bool,
     probe: Option<fn(&'static str, u64)>,
+    /// The world's samples, when a profile is asked for (ADR 0070).
+    samples: Option<Arc<crate::sample::Samples>>,
     sctlr: u64,
     exits: AtomicU64,
     spills: AtomicU64,
@@ -1739,12 +1784,25 @@ unsafe fn serve(
         if shared.crew.stopped(slot) && unsafe { get(vcpu, CPSR) } & 0xf == 0 {
             break Ok(Leave::Thread);
         }
+        if let Some(samples) = &shared.samples {
+            samples.enter(slot);
+        }
         // SAFETY: the caller's vCPU, on this thread; the exit information is read after the run.
-        hv("hv_vcpu_run", unsafe { hv_vcpu_run(vcpu) })?;
+        let ran = hv("hv_vcpu_run", unsafe { hv_vcpu_run(vcpu) });
+        if let Some(samples) = &shared.samples {
+            samples.leave(slot);
+        }
+        ran?;
         shared.exits.fetch_add(1, Ordering::Relaxed);
         // SAFETY: Hypervisor.framework keeps the exit information valid for the vCPU's life.
         let info = unsafe { &*exit };
         if info.reason == EXIT_CANCELED {
+            // A stop the sampler asked for is a sample: where the vCPU was (ADR 0070).
+            if let Some(samples) = shared.samples.as_ref().filter(|s| s.take_asked(slot)) {
+                // SAFETY: the caller's vCPU, stopped on this thread.
+                let (pc, cpsr) = unsafe { (get(vcpu, PC), get(vcpu, CPSR)) };
+                samples.record(pc, ((cpsr >> 2) & 3) as u8);
+            }
             continue;
         }
         let ec = info.syndrome >> EC_SHIFT;

@@ -14,6 +14,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let dest = out.join("sentry.bin");
+    let map = out.join("sentry.map");
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let sentry = manifest.join("../belljar-sentry");
     // The sentry is built from its own sources and from every crate it links: a change to any of
@@ -36,9 +37,10 @@ fn main() {
     let target = env::var("TARGET").unwrap_or_default();
     if target != "aarch64-apple-darwin" {
         fs::write(&dest, []).expect("write empty sentry");
+        fs::write(&map, []).expect("write empty map");
         return;
     }
-    let binary = build_sentry(&sentry, &out);
+    let binary = build_sentry(&sentry, &out, &map);
     let bytes = fs::read(&binary).expect("read the sentry");
     assert!(
         bytes.len() > START_OFFSET + 4 && bytes[START_OFFSET..START_OFFSET + 4] == ISB,
@@ -47,9 +49,10 @@ fn main() {
     fs::write(&dest, &bytes).expect("write the sentry");
 }
 
-/// Runs cargo for the sentry with rustup's toolchain, which carries the guest target. Gives the
-/// path of the flat binary.
-fn build_sentry(sentry: &Path, out: &Path) -> PathBuf {
+/// Runs cargo for the sentry with rustup's toolchain, which carries the guest target, and has the
+/// linker write its map to `map`, which leaves the binary as it is (ADR 0070). Gives the path of
+/// the flat binary.
+fn build_sentry(sentry: &Path, out: &Path, map: &Path) -> PathBuf {
     let target_dir = out.join("sentry-target");
     // rustup's toolchain has `aarch64-unknown-none-softfloat`; a cargo from another install may not.
     // The outer build's flags and target would override the sentry's own linker script, so they
@@ -59,13 +62,15 @@ fn build_sentry(sentry: &Path, out: &Path) -> PathBuf {
             "run",
             "stable",
             "cargo",
-            "build",
+            "rustc",
             "--release",
             "--target",
             "aarch64-unknown-none-softfloat",
             "--target-dir",
         ])
         .arg(&target_dir)
+        .arg("--")
+        .arg(format!("-Clink-arg=-Map={}", map.display()))
         .current_dir(sentry)
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTFLAGS")
