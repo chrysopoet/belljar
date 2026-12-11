@@ -25,6 +25,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// A world: the program to run and the zones it may read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +41,9 @@ pub struct World {
     /// The layer the run writes, over the image: a carboy layer file made new at this path
     /// (ADR 0023). Without one, the world is read-only and every write is `EROFS`.
     pub layer: Option<PathBuf>,
+    /// What ends the run from outside it (ADR 0056): once cancelled, the run ends with
+    /// [`Error::Cancelled`] and leaves no layer file.
+    pub cancel: Option<Cancel>,
 }
 
 impl World {
@@ -49,7 +54,15 @@ impl World {
             args: Vec::new(),
             image: None,
             layer: None,
+            cancel: None,
         }
+    }
+
+    /// Lets `cancel` end the run: once it is cancelled, before or during the run, the run ends
+    /// with [`Error::Cancelled`] and leaves no layer file (ADR 0056).
+    pub fn cancelled_by(mut self, cancel: &Cancel) -> World {
+        self.cancel = Some(cancel.clone());
+        self
     }
 
     /// Has the run write its changes to a new carboy layer file at `path`, over the image.
@@ -68,6 +81,98 @@ impl World {
     pub fn args(mut self, args: Vec<Vec<u8>>) -> World {
         self.args = args;
         self
+    }
+}
+
+/// A handle that ends a run from outside it, such as on Ctrl-C or at a time limit (ADR 0056).
+///
+/// Clones share one state. It is cancelled once and stays cancelled. A platform watches it while a
+/// world runs: a cancel ends the world as a fault would, and the run gives
+/// [`Error::Cancelled`]. `cancel` takes a lock, so it is not for a signal handler: the handler
+/// wakes a thread, and that thread cancels. A watcher must not call the handle it watches.
+#[derive(Clone, Default)]
+pub struct Cancel {
+    inner: Arc<CancelState>,
+}
+
+/// The watchers of a [`Cancel`], each with the number its [`Watch`] removes it by.
+type Watchers = Vec<(u64, Box<dyn Fn() + Send>)>;
+
+#[derive(Default)]
+struct CancelState {
+    cancelled: AtomicBool,
+    next: AtomicU64,
+    watchers: Mutex<Watchers>,
+}
+
+impl Cancel {
+    /// A handle that is not cancelled.
+    pub fn new() -> Cancel {
+        Cancel::default()
+    }
+
+    /// Cancels: every watcher is called once, now. A second cancel does nothing.
+    pub fn cancel(&self) {
+        let watchers = self.watchers();
+        if !self.inner.cancelled.swap(true, Ordering::AcqRel) {
+            for (_, watcher) in watchers.iter() {
+                watcher();
+            }
+        }
+    }
+
+    /// Whether it was cancelled.
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Calls `on_cancel` when it is cancelled, or now if it already was, until the returned
+    /// [`Watch`] is dropped. For a platform, around the part of a run that a cancel must end.
+    pub fn watch(&self, on_cancel: impl Fn() + Send + 'static) -> Watch<'_> {
+        let id = self.inner.next.fetch_add(1, Ordering::Relaxed);
+        let mut watchers = self.watchers();
+        // Under the lock: a cancel either sees this watcher, or has already set the flag.
+        if self.is_cancelled() {
+            on_cancel();
+        }
+        watchers.push((id, Box::new(on_cancel)));
+        Watch { cancel: self, id }
+    }
+
+    fn watchers(&self) -> std::sync::MutexGuard<'_, Watchers> {
+        self.inner
+            .watchers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl fmt::Debug for Cancel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cancel")
+            .field("cancelled", &self.is_cancelled())
+            .finish()
+    }
+}
+
+/// Two handles are equal when they are clones of one.
+impl PartialEq for Cancel {
+    fn eq(&self, other: &Cancel) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+impl Eq for Cancel {}
+
+/// A watcher of a [`Cancel`]: it is no longer called once this is dropped.
+pub struct Watch<'c> {
+    cancel: &'c Cancel,
+    id: u64,
+}
+
+impl Drop for Watch<'_> {
+    fn drop(&mut self) {
+        self.cancel.watchers().retain(|(id, _)| *id != self.id);
     }
 }
 
@@ -178,6 +283,9 @@ pub enum Error {
         /// Its return code.
         code: i32,
     },
+    /// The world's [`Cancel`] was cancelled, and the run ended before its program did. It leaves
+    /// no layer file (ADR 0056).
+    Cancelled,
     /// No platform on this system runs worlds.
     NoPlatform,
     /// The host failed in a way the caller did not cause (memory, a file).
@@ -232,6 +340,7 @@ impl fmt::Display for Error {
                 )
             }
             Error::Hypervisor { call, code } => write!(f, "{call} failed with {code}"),
+            Error::Cancelled => write!(f, "the run was cancelled"),
             Error::NoPlatform => write!(f, "no platform on this system runs worlds"),
             Error::Host { call } => write!(f, "the host failed in {call}"),
         }
@@ -239,3 +348,60 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn a_cancel_calls_each_watcher_once_and_a_watcher_after_it_at_once() {
+        let cancel = Cancel::new();
+        let calls = Arc::new(AtomicU32::new(0));
+        let c = calls.clone();
+        let watch = cancel.watch(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(!cancel.is_cancelled());
+        cancel.clone().cancel();
+        cancel.cancel();
+        assert!(cancel.is_cancelled());
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "a second cancel does nothing"
+        );
+        drop(watch);
+        let c = calls.clone();
+        let _late = cancel.watch(move || {
+            c.fetch_add(10, Ordering::SeqCst);
+        });
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            11,
+            "a watcher of a cancelled handle is called now"
+        );
+    }
+
+    #[test]
+    fn a_dropped_watch_is_not_called() {
+        let cancel = Cancel::new();
+        let calls = Arc::new(AtomicU32::new(0));
+        let c = calls.clone();
+        drop(cancel.watch(move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        }));
+        cancel.cancel();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_world_keeps_its_cancel_and_clones_are_equal() {
+        let cancel = Cancel::new();
+        let world = World::new(Vec::new()).cancelled_by(&cancel);
+        assert_eq!(world.cancel.as_ref(), Some(&cancel));
+        assert_ne!(world.cancel.as_ref(), Some(&Cancel::new()));
+        cancel.cancel();
+        assert!(world.cancel.as_ref().is_some_and(Cancel::is_cancelled));
+    }
+}

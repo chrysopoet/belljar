@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use belljar::{Error, Outcome, Platform, World};
+use belljar::{Cancel, Error, Outcome, Platform, World};
 use belljar_hvf::HvfPlatform;
 
 const USAGE: &str = "\
@@ -30,7 +30,8 @@ Usage:
 Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
 or the platform failed); 2 the request was wrong or refused (a damaged or missing image, a
 program that is missing or is not an aarch64 Linux executable, an interpreter the image lacks, a
-layer file that already exists); 141 the output was closed. `belljar schema` lists every error code.
+layer file that already exists); 130 interrupted by Ctrl-C, which leaves no layer file (a second
+Ctrl-C ends belljar at once); 141 the output was closed. `belljar schema` lists every error code.
 ";
 
 /// The start-here text after the root help: what belljar is for and the commands that begin its
@@ -88,9 +89,9 @@ const SCHEMA: &str = r#"{
 "#;
 
 /// One row for each error the command reports: its stable code and its exit code (2 when the
-/// request was wrong or refused, 1 when the run failed for a reason outside it). The match is
-/// exhaustive, so an error without a row does not compile; `CODES` and the schema's list come from
-/// the same rows ([general 0005](../../../../docs/principles/general/0005-coding-style.md)).
+/// request was wrong or refused, 1 when the run failed for a reason outside it, 130 when Ctrl-C
+/// cancelled it). The match is exhaustive, so an error without a row does not compile; `CODES`
+/// and the schema's list come from the same rows ([general 0005](../../../../docs/principles/general/0005-coding-style.md)).
 fn row(e: &Error) -> (&'static str, u8) {
     match e {
         Error::ImageDamaged { .. } => ("image_damaged", 2),
@@ -105,13 +106,14 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::UnknownCall { .. } => ("unknown_call", 1),
         Error::GuestFault { .. } => ("guest_fault", 1),
         Error::Hypervisor { .. } => ("hypervisor", 1),
+        Error::Cancelled => ("cancelled", 130),
         Error::NoPlatform => ("no_platform", 1),
         Error::Host { .. } => ("host", 1),
     }
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 15] = [
+const CODES: [&str; 16] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -125,6 +127,7 @@ const CODES: [&str; 15] = [
     "unknown_call",
     "guest_fault",
     "hypervisor",
+    "cancelled",
     "no_platform",
     "host",
 ];
@@ -351,7 +354,17 @@ fn run(
     };
     let mut argv = vec![program_path.as_bytes().to_vec()];
     argv.extend(args.into_iter().map(String::into_bytes));
-    let mut world = World::new(program).image(image).args(argv);
+    // Ctrl-C cancels the run, which then leaves no layer file (ADR 0056).
+    let cancel = Cancel::new();
+    if ctrl_c::cancel_on(&cancel).is_err() {
+        return fail(Error::Host {
+            call: "the Ctrl-C handler",
+        });
+    }
+    let mut world = World::new(program)
+        .image(image)
+        .args(argv)
+        .cancelled_by(&cancel);
     if let Some(layer) = layer {
         world = world.layer(layer);
     }
@@ -382,6 +395,70 @@ fn run(
     ExitCode::SUCCESS
 }
 
+/// Ctrl-C, as a cancel of the run (ADR 0056). The signal handler writes a byte to a
+/// pipe, which is all a handler may safely do; a thread reads it and cancels. The handler is reset
+/// after the first signal, so a second Ctrl-C ends the command at once, as by default.
+#[cfg(unix)]
+mod ctrl_c {
+    use std::fs::File;
+    use std::io::{self, Read};
+    use std::os::fd::FromRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    use belljar::Cancel;
+
+    /// The pipe's end the handler writes to; -1 until it is made.
+    static WAKE: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" fn on_signal(_: libc::c_int) {
+        let fd = WAKE.load(Ordering::Relaxed);
+        if fd >= 0 {
+            // SAFETY: `write` is async-signal-safe; the byte is a static.
+            unsafe { libc::write(fd, b"i".as_ptr().cast(), 1) };
+        }
+    }
+
+    /// Cancels `cancel` on the first `SIGINT`.
+    pub fn cancel_on(cancel: &Cancel) -> io::Result<()> {
+        let mut fds = [0 as libc::c_int; 2];
+        // SAFETY: `fds` has room for the two descriptors `pipe` writes.
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `pipe` gave this descriptor, and nothing else owns it.
+        let mut wake = unsafe { File::from_raw_fd(fds[0]) };
+        WAKE.store(fds[1], Ordering::Relaxed);
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            let mut byte = [0u8; 1];
+            if wake.read_exact(&mut byte).is_ok() {
+                cancel.cancel();
+            }
+        });
+        // SAFETY: a zeroed `sigaction` is valid; the fields set are the handler, its flags and an
+        // empty mask, and the handler only writes to a pipe.
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESETHAND | libc::SA_RESTART;
+            libc::sigemptyset(&mut action.sa_mask);
+            if libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// No run is made on a system without a Unix signal, so Ctrl-C ends the command by default there.
+#[cfg(not(unix))]
+mod ctrl_c {
+    /// Does nothing: see the module.
+    pub fn cancel_on(_: &belljar::Cancel) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,7 +466,7 @@ mod tests {
     /// Every command in the start-here text parses as written, so a renamed command or flag
     /// fails here and not for a reader.
     /// One example of each error: the codes the command reports are the schema's list, and each
-    /// error's exit code is 1 or 2.
+    /// error's exit code is 1 or 2, or 130 for a cancel.
     #[test]
     fn the_codes_of_the_table_are_the_schemas_list() {
         let path = std::path::PathBuf::new;
@@ -414,6 +491,7 @@ mod tests {
                 far: 0,
             },
             Error::Hypervisor { call: "", code: 0 },
+            Error::Cancelled,
             Error::NoPlatform,
             Error::Host { call: "" },
         ];
@@ -423,7 +501,10 @@ mod tests {
             seen, CODES,
             "a code is missing from CODES or out of its order"
         );
-        assert!(examples.iter().all(|e| matches!(exit_of(e), 1 | 2)));
+        assert!(examples.iter().all(|e| match e {
+            Error::Cancelled => exit_of(e) == 130,
+            _ => matches!(exit_of(e), 1 | 2),
+        }));
         let schema: serde_json::Value = serde_json::from_str(&schema()).unwrap();
         let listed: Vec<&str> = schema["errors"]["properties"]["code"]["enum"]
             .as_array()

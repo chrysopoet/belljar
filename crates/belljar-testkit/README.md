@@ -21,10 +21,11 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `spawn` | Processes (ADR 0034): `vfork` and `execve` of itself by its `argv[0]`, then `wait4`; `status N`, `shared`, `concurrent N`, `threads`, `futex`, `bench M` (listed in `programs/spawn.c`) |
   | `regs_at_start` | The registers a program starts with (ADR 0036): which general, SIMD and system registers are not zero, as JSON; `fill` leaves a marker in them, `thread` reports a thread's SIMD registers (listed in `programs/regs_at_start.c`) |
   | `pipes` | Pipes and duplicates (ADR 0033): `self` (a pipe, and standard output pointed at it with `dup2` and back), `threads N` (N bytes across a pipe between two threads, every byte checked), `poll` (a `ppoll` that waits for a write and for a close from a thread that sleeps first, and one that gives up on time), `pollbench M` (M round trips between two threads that wait in `ppoll`; one JSON line of ticks), `sockbench M` (M round trips over a socket pair with `sendto` and `recvfrom`; one JSON line of ticks), `bench M` (M rounds of a 4 KiB write and read, then M round trips between two threads; one JSON line of ticks) |
+  | `forever` | Never ends on its own, for a cancel (ADR 0056): `spin` loops with no call, `sleep` sleeps in `nanosleep`, `threads` spins on two threads while the first sleeps; prints `started` |
   | `simd_kept` | Fills `v0` to `v31`, makes calls, and checks each register is kept |
   | `heap`, `heap_release`, `heap_loop` | The memory calls (ADR 0010): 20 checks of `brk`, `mmap`, `munmap`, `mprotect` and `madvise` with the zeroing rule, a block given back and mapped again reads as zero, and a loop of allocating and freeing 56 MiB, for the gates of [ADR 0011](../../docs/adr/0011-runtime-guest-memory-as-built.md) |
 
 - **`LOW_PROGRAMS`** are `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked again at 0x400000 with `programs/low.ld`, as a program built without `-pie` is (`low(name)`, ADR 0045).
 - **`examples/programs.rs`** writes every program to a folder, `<name>.elf`, so a measurement names a program by a path that does not change: `cargo run -p belljar-testkit --example programs -- DIR`.
 - **`ScriptedPlatform`** answers runs from a script and fails on demand, on every system.
-- **`check_platform_contract`** checks any `Platform` against the same cases, on macOS on Apple silicon.
+- **`check_platform_contract`** checks any `Platform` against the same cases, on macOS on Apple silicon: the cancel of a run among them (ADR 0056).
