@@ -34,6 +34,7 @@ const PROGRAMS: &[&str] = &[
     "threads",
     "exec",
     "args",
+    "pipes",
 ];
 
 /// The position-independent programs (ADR 0027): an interpreter, and a program that names it by
@@ -56,6 +57,7 @@ fn main() {
         println!("cargo:rerun-if-changed=programs/{name}.c");
     }
     println!("cargo:rerun-if-changed=programs/sys.h");
+    println!("cargo:rerun-if-changed=programs/clone.h");
     println!("cargo:rerun-if-changed=programs/program.ld");
     println!("cargo:rerun-if-env-changed=BELLJAR_TEST_CLANG");
     println!("cargo:rerun-if-env-changed=BELLJAR_TEST_LLD");

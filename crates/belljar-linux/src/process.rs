@@ -3,7 +3,7 @@
 //! each is answered from fixed facts, with no host call. Signals are not delivered yet: a handler
 //! is accepted and kept by nobody, as no signal reaches the world.
 
-use crate::{FIRST_FD, Memory, STAT_SIZE, Sentry, errno, flags, nr, put_u32, put_u64};
+use crate::{Memory, STAT_SIZE, Sentry, errno, flags, nr, put_u32, put_u64};
 
 /// The process and thread ID a world's one process has.
 pub const PID: i64 = 1;
@@ -58,17 +58,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Answers a call about the process, or `None` when `nr` is not one.
     pub(crate) fn process_call(&mut self, nr: u64, a: [u64; 6]) -> Option<i64> {
         Some(match nr {
-            // The standard streams are the host's: the output is a pipe it reads, and the input a
-            // pipe that is empty and closed.
-            nr::FSTAT if a[0] < FIRST_FD as u64 => self.write_stream_stat(a[1]),
-            nr::NEWFSTATAT
-                if a[0] < FIRST_FD as u64
-                    && a[3] & flags::AT_EMPTY_PATH != 0
-                    && self.is_empty_path(a[1]) =>
-            {
-                self.write_stream_stat(a[2])
-            }
-            nr::READ if a[0] == 0 => 0,
             nr::STATX => self.statx(a[0], a[1], a[2], a[4]),
             nr::GETXATTR | nr::LGETXATTR | nr::FGETXATTR => self.xattr(nr, a[0], -errno::ENODATA),
             nr::LISTXATTR | nr::LLISTXATTR | nr::FLISTXATTR => self.xattr(nr, a[0], 0),
@@ -88,10 +77,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // A world reaches no socket: no network, no other process (deny by default).
             nr::SOCKET | nr::SOCKETPAIR => -errno::EACCES,
             // No descriptor is a socket, as none can be made: bash asks of its input at start.
-            nr::GETSOCKNAME | nr::GETPEERNAME => match a[0] {
-                0..=2 => -errno::ENOTSOCK,
-                fd if self.is_open(fd) => -errno::ENOTSOCK,
-                _ => -errno::EBADF,
+            nr::GETSOCKNAME | nr::GETPEERNAME => match self.is_open(a[0]) {
+                true => -errno::ENOTSOCK,
+                false => -errno::EBADF,
             },
             nr::GETPID => PID,
             nr::GETPPID => 0,
@@ -190,9 +178,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::LGETXATTR | nr::LLISTXATTR | nr::LSETXATTR | nr::LREMOVEXATTR
         );
         let exists = if by_fd {
-            if target < FIRST_FD as u64
-                || self.fds.get(target as usize).copied().flatten().is_some()
-            {
+            if self.is_open(target) {
                 0
             } else {
                 -errno::EBADF
@@ -209,19 +195,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         };
         if exists != 0 { exists } else { found }
-    }
-
-    /// Writes `struct stat` of a standard stream at `buf`: a pipe of the world's user.
-    fn write_stream_stat(&mut self, buf: u64) -> i64 {
-        let Some(out) = self.mem.bytes_mut(buf, STAT_SIZE) else {
-            return -errno::EFAULT;
-        };
-        out.fill(0);
-        put_u64(out, 0, 2); // st_dev: not the image's
-        put_u32(out, 16, 0o010000 | 0o600); // st_mode: a FIFO
-        put_u32(out, 20, 1); // st_nlink
-        put_u32(out, 56, 4096); // st_blksize
-        0
     }
 
     /// `prlimit64` of the world's process: the stack and the descriptors have their limits, the

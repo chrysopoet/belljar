@@ -13,9 +13,10 @@
 //! `fdatasync`; a world without one answers them with `EROFS`. The calls a C library makes at start
 //! are answered too (ADR 0027): the process calls (`process` module: ids, limits, `uname`, the
 //! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
-//! `faccessat`, `statx`, `statfs`, `fcntl`, `flock`, `fadvise64` and the xattr calls. A `write`
-//! or `writev` to descriptor 1 or 2, `getrandom` and `exit_group` (and the last thread's `exit`)
-//! are forwarded to the host. The threads (ADR 0030, the `thread` module) are decided here, and
+//! `faccessat`, `statx`, `statfs`, `fcntl`, `flock`, `fadvise64` and the xattr calls. Descriptors
+//! name open-file descriptions, which `dup`, `dup3` and `fcntl` share, and `pipe2` makes pipes
+//! (ADR 0033, the `fd` and `pipe` modules). A `write` or `writev` to a standard output stream,
+//! `getrandom` and `exit_group` (and the last thread's `exit`) are forwarded to the host. The threads (ADR 0030, the `thread` module) are decided here, and
 //! what blocks or starts a vCPU is a step the host carries out: `clone` of a thread, `exit` of
 //! one, the futex, `nanosleep` and `clock_nanosleep`. Any other call is forwarded too, and the host refuses
 //! the run with its number: nothing answers it with a guess.
@@ -44,9 +45,11 @@ use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 mod device;
 pub mod elf;
 mod exec;
+mod fd;
 mod filemap;
 pub mod heap;
 pub mod layer;
+mod pipe;
 pub mod pool;
 mod process;
 pub mod thread;
@@ -55,6 +58,7 @@ pub use exec::ExecStart;
 pub use heap::Heap;
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
+pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES};
 pub use pool::{Pool, Release, Taken};
 pub use process::PID;
 pub use thread::{MAX_THREADS, NewThread, ThreadExit, Wait, Wake};
@@ -195,7 +199,7 @@ pub mod nr {
     pub const GETRANDOM: u64 = 278;
     /// `rseq(rseq, len, flags, sig)`.
     pub const RSEQ: u64 = 293;
-    /// `writev(fd, iov, iovcnt)`: to descriptors 1 and 2, answered by the host.
+    /// `writev(fd, iov, iovcnt)`: to a standard output stream, answered by the host.
     pub const WRITEV: u64 = 66;
     /// `exit(status)`: the one thread's end, which is the process's.
     pub const EXIT: u64 = 93;
@@ -249,6 +253,12 @@ pub mod nr {
     pub const STATX: u64 = 291;
     /// `fcntl(fd, cmd, arg)`.
     pub const FCNTL: u64 = 25;
+    /// `dup(fd)`.
+    pub const DUP: u64 = 23;
+    /// `dup3(old, new, flags)`, which the C library's `dup2` calls.
+    pub const DUP3: u64 = 24;
+    /// `pipe2(fds, flags)`.
+    pub const PIPE2: u64 = 59;
     /// `flock(fd, operation)`.
     pub const FLOCK: u64 = 32;
 }
@@ -343,8 +353,6 @@ pub const PATH_MAX: usize = 4096;
 pub const FDS: usize = 64;
 /// The size of `struct stat` on aarch64.
 pub const STAT_SIZE: usize = 128;
-/// The first descriptor a program's `openat` returns: 0, 1 and 2 are the standard streams.
-const FIRST_FD: usize = 3;
 
 /// The guest's memory as the sentry sees it. An implementation gives `None` for a range that is
 /// not mapped, and refuses a write into the image.
@@ -391,6 +399,32 @@ pub trait Memory {
     fn release_due(&mut self, now: u64) -> Option<Release> {
         let _ = now;
         None
+    }
+    /// Backs the pipes' buffers, [`PIPES`] of [`PIPE_SIZE`] bytes in memory the program cannot
+    /// reach (ADR 0033). `false` when the memory has none to give, and `pipe2` is `ENOMEM`. The
+    /// default has none.
+    fn back_pipes(&mut self) -> bool {
+        false
+    }
+    /// Copies `len` bytes between the program's memory at `addr` and the buffer of pipe `pipe`
+    /// at `at`, into the pipe when `into_pipe`, out of it otherwise; `at + len` is at most
+    /// [`PIPE_SIZE`]. `None` when the program's range is not its memory.
+    fn pipe_copy(
+        &mut self,
+        pipe: usize,
+        at: usize,
+        addr: u64,
+        len: usize,
+        into_pipe: bool,
+    ) -> Option<()> {
+        let _ = (pipe, at, addr, len, into_pipe);
+        None
+    }
+    /// Sets the change counter of pipe `pipe` to `value`, in a word the host reads for a wait the
+    /// program cannot write, and gives the word's address (ADR 0033).
+    fn set_pipe_word(&mut self, pipe: usize, value: u32) -> u64 {
+        let _ = (pipe, value);
+        0
     }
 }
 
@@ -442,6 +476,9 @@ pub enum Step {
     /// `execve` gave up the old program and could not load the new one: the caller ends the world,
     /// as Linux kills the process (ADR 0032).
     ExecFailed,
+    /// The call must wait for a change of a pipe (ADR 0033): the caller lets go of the sentry,
+    /// waits on the host as for a futex, then makes the same call again.
+    Block(Wait),
 }
 
 /// An open descriptor. Small and `Copy`, so opening and closing one moves a few words: a file
@@ -478,6 +515,15 @@ enum Slot<'a> {
     },
     /// A device the program opened by name (ADR 0027).
     Device(Device),
+    /// A standard stream: 0 the input, 1 the output, 2 the error output (ADR 0033).
+    Stream(u8),
+    /// An end of a pipe (ADR 0033).
+    Pipe {
+        /// The pipe's index.
+        pipe: u8,
+        /// The write end, or the read end.
+        write: bool,
+    },
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -485,7 +531,12 @@ pub struct Sentry<'a, M: Memory> {
     image: Image<'a>,
     mem: M,
     reads: ReadSet<'a>,
-    fds: [Option<Slot<'a>>; FDS],
+    /// Each descriptor's description (ADR 0033).
+    fds: [Option<u8>; FDS],
+    /// The open-file descriptions.
+    descs: [Option<fd::Desc<'a>>; FDS],
+    /// The pipes (ADR 0033).
+    pipes: pipe::Pipes,
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -520,11 +571,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// A sentry over `image`, with the program's memory `mem` and the read set `reads`.
     pub fn new(image: Image<'a>, mem: M, reads: ReadSet<'a>) -> Sentry<'a, M> {
         let root = image.root().map(|e| e.number()).unwrap_or(0);
+        let (fds, descs) = fd::start_tables();
         Sentry {
             image,
             mem,
             reads,
-            fds: [None; FDS],
+            fds,
+            descs,
+            pipes: pipe::Pipes::new(),
             root,
             heap: Heap::EMPTY,
             now: 0,
@@ -596,6 +650,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if let Some(step) = self.thread_call(nr, args) {
             return step;
         }
+        // A call on a standard stream or a pipe, or one that makes descriptors (ADR 0033).
+        if let Some(step) = self.descriptor_call(nr, args) {
+            return self.check_forward(step);
+        }
         if let Some(value) = self.process_call(nr, args) {
             return Step::Return(value);
         }
@@ -662,15 +720,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let value = match nr {
             nr::FCNTL => self.fcntl(args[0], args[1], args[2]),
-            nr::FLOCK => match args[0] {
-                0..=2 => 0,
-                fd => self.slot(fd).map_or_else(|e| -e, |_| 0),
-            },
+            nr::FLOCK => self.slot(args[0]).map_or_else(|e| -e, |_| 0),
             nr::STATFS => self.statfs(args[0], args[1]),
-            nr::FADVISE64 => match args[0] {
-                0..=2 => -errno::ESPIPE,
-                fd => self.slot(fd).map_or_else(|e| -e, |_| 0),
-            },
+            nr::FADVISE64 => self.slot(args[0]).map_or_else(|e| -e, |_| 0),
             nr::FSTATFS => match self.slot(args[0]) {
                 Ok(_) => self.write_statfs(args[1]),
                 Err(e) => -e,
@@ -697,11 +749,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
             nr::PREAD64 => self.pread(args[0], args[1], args[2], args[3]),
             nr::READLINKAT => self.readlinkat(args[0], args[1], args[2], args[3]),
-            nr::WRITE | nr::PWRITE64 => match args[0] {
-                1 | 2 if nr == nr::WRITE => return Step::Forward { nr, args },
-                fd if self.slot(fd).is_ok() => -errno::EBADF,
-                _ => -errno::EBADF,
-            },
+            nr::WRITE | nr::PWRITE64 => -errno::EBADF,
             // A world without a layer is sealed: every change is refused.
             nr::MKDIRAT
             | nr::UNLINKAT
@@ -750,7 +798,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::CLOSE => Ok(self.close(a[0])),
             nr::READ => Ok(self.l_read(a[0], a[1], a[2])),
             nr::PREAD64 => Ok(self.l_pread(a[0], a[1], a[2], a[3])),
-            nr::WRITE if a[0] == 1 || a[0] == 2 => return None,
             nr::WRITE => self.write_node(a[0], a[1], a[2], None),
             nr::PWRITE64 if (a[3] as i64) < 0 => Err(Flow::Err(errno::EINVAL)),
             nr::PWRITE64 => self.write_node(a[0], a[1], a[2], Some(a[3])),
@@ -919,21 +966,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 number,
                 ..
             } if self.changes == 0 => Ok(number),
-            Slot::File { .. } | Slot::Node { .. } | Slot::Device(_) => Err(errno::ENOTDIR),
+            Slot::File { .. }
+            | Slot::Node { .. }
+            | Slot::Device(_)
+            | Slot::Stream(_)
+            | Slot::Pipe { .. } => Err(errno::ENOTDIR),
         }
-    }
-
-    /// Whether `fd` is an open descriptor of the program's own (3 and up).
-    pub(crate) fn is_open(&self, fd: u64) -> bool {
-        self.slot(fd).is_ok()
-    }
-
-    fn slot(&self, fd: u64) -> Result<Slot<'a>, i64> {
-        self.fds
-            .get(fd as usize)
-            .copied()
-            .flatten()
-            .ok_or(errno::EBADF)
     }
 
     /// The entry a number names, borrowed from the image.
@@ -965,78 +1003,77 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     offset: 0,
                 },
             };
-            let fd = self.fds[FIRST_FD..]
-                .iter()
-                .position(|s| s.is_none())
-                .ok_or(errno::EMFILE)?
-                + FIRST_FD;
-            Ok((fd, slot))
+            self.install(slot)
         })();
         match result {
-            Ok((fd, slot)) => {
-                self.fds[fd] = Some(slot);
-                fd as i64
-            }
+            Ok(fd) => fd as i64,
             Err(e) => -e,
         }
     }
 
-    /// `fcntl` (ADR 0027). The descriptor's flags are kept by nobody: no `exec` exists to close
-    /// one. A lock always succeeds, as a world is one process. A duplicate of an image file or
-    /// folder is a new descriptor with its own offset, where Linux shares one; a duplicate of
-    /// another descriptor is `ENOSYS`.
+    /// `fcntl` (ADR 0027, ADR 0033). A lock always succeeds, as a world is one process. A
+    /// duplicate names the same description, so it shares the offset and the status flags; the
+    /// close-on-exec mark is the descriptor's (ADR 0032).
     fn fcntl(&mut self, fd: u64, cmd: u64, arg: u64) -> i64 {
-        let slot = match fd {
-            0..=2 => None,
-            _ => match self.slot(fd) {
-                Ok(slot) => Some(slot),
-                Err(e) => return -e,
-            },
+        let Some(desc) = self.desc(fd) else {
+            return -errno::EBADF;
         };
-        match (cmd, slot) {
-            // The close-on-exec mark is kept for every descriptor but the standard three (ADR 0032).
-            (F_GETFD, _) => i64::from(self.is_cloexec(fd)),
-            (F_SETFD, _) => {
-                self.mark_cloexec(fd as i64, fd >= FIRST_FD as u64 && arg & FD_CLOEXEC != 0);
+        let nonblock = if desc.nonblock { fd::O_NONBLOCK } else { 0 };
+        match cmd {
+            F_GETFD => i64::from(self.is_cloexec(fd)),
+            F_SETFD => {
+                self.mark_cloexec(fd as i64, arg & FD_CLOEXEC != 0);
                 0
             }
-            (F_SETFL, _) => 0,
-            (F_GETFL, None) => i64::from(fd != 0),
-            (F_GETFL, Some(Slot::File { .. })) => 0,
-            (F_GETFL, Some(Slot::Device(_))) => 2,
-            (F_GETFL, Some(Slot::Folder { .. })) => flags::DIRECTORY as i64,
-            (
-                F_GETFL,
-                Some(Slot::Node {
-                    read,
-                    write,
-                    append,
-                    folder,
-                    ..
-                }),
-            ) => {
-                let mode = match (read, write) {
-                    (_, false) => 0,
-                    (false, true) => 1,
-                    (true, true) => 2,
-                };
-                let append = if append { flags::APPEND } else { 0 };
-                let folder = if folder { flags::DIRECTORY } else { 0 };
-                (mode | append | folder) as i64
-            }
-            (F_DUPFD | F_DUPFD_CLOEXEC, Some(slot @ (Slot::File { .. } | Slot::Folder { .. }))) => {
-                let from = (arg as usize).max(FIRST_FD);
-                match self.fds.iter().skip(from).position(Option::is_none) {
-                    Some(i) => {
-                        self.fds[from + i] = Some(slot);
-                        self.mark_cloexec((from + i) as i64, cmd == F_DUPFD_CLOEXEC);
-                        (from + i) as i64
+            // `O_NONBLOCK`, and a layer file's `O_APPEND`, are the status flags a program may
+            // change; the others are kept as they were opened.
+            F_SETFL => {
+                if let Some(d) = self.desc_index(fd).and_then(|d| self.descs[d].as_mut()) {
+                    d.nonblock = arg & fd::O_NONBLOCK != 0;
+                    if let Slot::Node { append, .. } = &mut d.slot {
+                        *append = arg & flags::APPEND != 0;
                     }
-                    None => -errno::EMFILE,
                 }
+                0
             }
-            (F_DUPFD | F_DUPFD_CLOEXEC, _) => -errno::ENOSYS,
-            (F_GETLK, _) => match self.mem.bytes_mut(arg, 2) {
+            F_GETFL => {
+                let status = match desc.slot {
+                    Slot::File { .. } => 0,
+                    Slot::Device(_) => 2,
+                    Slot::Folder { .. } => flags::DIRECTORY,
+                    Slot::Stream(n) => u64::from(n != 0),
+                    Slot::Pipe { write, .. } => u64::from(write),
+                    Slot::Node {
+                        read,
+                        write,
+                        append,
+                        folder,
+                        ..
+                    } => {
+                        let mode = match (read, write) {
+                            (_, false) => 0,
+                            (false, true) => 1,
+                            (true, true) => 2,
+                        };
+                        let append = if append { flags::APPEND } else { 0 };
+                        let folder = if folder { flags::DIRECTORY } else { 0 };
+                        mode | append | folder
+                    }
+                };
+                (status | nonblock) as i64
+            }
+            F_DUPFD | F_DUPFD_CLOEXEC => self.dupfd(fd, arg, cmd == F_DUPFD_CLOEXEC),
+            // A pipe's size is fixed at Linux's default; a smaller one is answered with it.
+            pipe::F_GETPIPE_SZ | pipe::F_SETPIPE_SZ => match desc.slot {
+                Slot::Stream(_) | Slot::Pipe { .. }
+                    if cmd == pipe::F_SETPIPE_SZ && arg > PIPE_SIZE as u64 =>
+                {
+                    -pipe::EPERM
+                }
+                Slot::Stream(_) | Slot::Pipe { .. } => PIPE_SIZE as i64,
+                _ => -errno::EBADF,
+            },
+            F_GETLK => match self.mem.bytes_mut(arg, 2) {
                 // `struct flock` starts with `l_type`: F_UNLCK, as no other process holds a lock.
                 Some(out) => {
                     out.copy_from_slice(&F_UNLCK.to_le_bytes());
@@ -1044,23 +1081,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 None => -errno::EFAULT,
             },
-            (F_SETLK | F_SETLKW | F_OFD_SETLK | F_OFD_SETLKW, _) => 0,
+            F_SETLK | F_SETLKW | F_OFD_SETLK | F_OFD_SETLKW => 0,
             _ => -errno::EINVAL,
-        }
-    }
-
-    fn close(&mut self, fd: u64) -> i64 {
-        // The standard descriptors are the host's: a program closes them at its end, as `ls`
-        // closes its output to check it was written, and Linux answers 0 (ADR 0027).
-        if fd < FIRST_FD as u64 {
-            return 0;
-        }
-        match self.fds.get_mut(fd as usize) {
-            Some(slot @ Some(_)) if fd as usize >= FIRST_FD => {
-                *slot = None;
-                0
-            }
-            _ => -errno::EBADF,
         }
     }
 
@@ -1078,14 +1100,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// A read of an image file, at `at` or, with `None`, at the descriptor's offset, which then
     /// moves past what was read.
     fn read_file(&mut self, fd: u64, buf: u64, count: u64, at: Option<u64>) -> i64 {
-        let Some(Some(slot)) = self.fds.get_mut(fd as usize) else {
+        // The description's fields are borrowed apart from the memory, which the copy writes.
+        let Some(Some(desc)) = self.desc_index(fd).map(|d| self.descs[d].as_mut()) else {
             return -errno::EBADF;
         };
         let Slot::File {
             number,
             data,
             offset,
-        } = slot
+        } = &mut desc.slot
         else {
             return -errno::EISDIR;
         };
@@ -1132,7 +1155,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     fn lseek(&mut self, fd: u64, offset: i64, whence: u64) -> i64 {
-        let Some(Some(slot)) = self.fds.get_mut(fd as usize) else {
+        let Some(slot) = self.slot_mut(fd) else {
             return -errno::EBADF;
         };
         let Slot::File {
@@ -1160,13 +1183,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     fn getdents(&mut self, fd: u64, buf: u64, count: u64) -> i64 {
-        let (number, position) = match self.fds.get(fd as usize) {
-            Some(Some(Slot::Folder { number, position })) => (*number, *position),
-            Some(Some(Slot::File { .. } | Slot::Node { .. })) => return -errno::ENOTDIR,
-            _ => return -errno::EBADF,
+        let (number, position) = match self.slot(fd) {
+            Ok(Slot::Folder { number, position }) => (number, position),
+            Ok(_) => return -errno::ENOTDIR,
+            Err(e) => return -e,
         };
         let (answer, position) = self.list_image(number, position, buf, count);
-        if let Some(Some(Slot::Folder { position: p, .. })) = self.fds.get_mut(fd as usize) {
+        if let Some(Slot::Folder { position: p, .. }) = self.slot_mut(fd) {
             *p = position;
         }
         answer
@@ -1260,8 +1283,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(Slot::File { number, .. }) | Ok(Slot::Folder { number, .. }) => number,
             Ok(Slot::Node { number, .. }) if self.changes == 0 => number,
             Ok(Slot::Node { .. }) => return -errno::EBADF,
-            // A device's stat is the device call's; this is not reached.
-            Ok(Slot::Device(_)) => return -errno::EBADF,
+            // A device's, a stream's and a pipe's stat are their own calls'; this is not reached.
+            Ok(Slot::Device(_) | Slot::Stream(_) | Slot::Pipe { .. }) => return -errno::EBADF,
             Err(e) => return -e,
         };
         match self.entry(number) {
@@ -1454,7 +1477,14 @@ pub struct SliceMemory<'m> {
     program: &'m mut [u8],
     image_base: u64,
     image: &'m [u8],
+    /// The pipes' buffers, when the test gives them (ADR 0033).
+    pipes: Option<&'m mut [u8]>,
+    /// The pipes' change counters.
+    words: [u32; PIPES],
 }
+
+/// Where a [`SliceMemory`] says the pipes' counters are: the address the guest keeps them at.
+pub const SLICE_PIPE_WORDS: u64 = 0x4010_6000;
 
 impl<'m> SliceMemory<'m> {
     /// `program` at guest address `program_base`, and `image` at `image_base`.
@@ -1469,7 +1499,21 @@ impl<'m> SliceMemory<'m> {
             program,
             image_base,
             image,
+            pipes: None,
+            words: [0; PIPES],
         }
+    }
+
+    /// The same memory with `buffers`, at least [`PIPES`] × [`PIPE_SIZE`] bytes, for the pipes'
+    /// bytes. Without them `pipe2` is `ENOMEM`.
+    pub fn with_pipes(mut self, buffers: &'m mut [u8]) -> SliceMemory<'m> {
+        self.pipes = (buffers.len() >= PIPES * PIPE_SIZE).then_some(buffers);
+        self
+    }
+
+    /// The change counter of pipe `pipe`.
+    pub fn pipe_word(&self, pipe: usize) -> u32 {
+        self.words[pipe]
     }
 
     /// The program's memory, as the run leaves it.
@@ -1508,5 +1552,37 @@ impl Memory for SliceMemory<'_> {
     fn measure_ram(&self) -> Option<Ram> {
         let total = self.program.len() as u64;
         Some(Ram { total, free: total })
+    }
+
+    fn back_pipes(&mut self) -> bool {
+        self.pipes.is_some()
+    }
+
+    fn pipe_copy(
+        &mut self,
+        pipe: usize,
+        at: usize,
+        addr: u64,
+        len: usize,
+        into_pipe: bool,
+    ) -> Option<()> {
+        let start = addr.checked_sub(self.program_base)? as usize;
+        let program = self.program.get_mut(start..start.checked_add(len)?)?;
+        let from = pipe.checked_mul(PIPE_SIZE)?.checked_add(at)?;
+        if at + len > PIPE_SIZE || pipe >= PIPES {
+            return None;
+        }
+        let buffer = self.pipes.as_deref_mut()?.get_mut(from..from + len)?;
+        if into_pipe {
+            buffer.copy_from_slice(program);
+        } else {
+            program.copy_from_slice(buffer);
+        }
+        Some(())
+    }
+
+    fn set_pipe_word(&mut self, pipe: usize, value: u32) -> u64 {
+        self.words[pipe] = value;
+        SLICE_PIPE_WORDS + 4 * pipe as u64
     }
 }

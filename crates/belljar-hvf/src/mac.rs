@@ -1488,6 +1488,22 @@ unsafe fn thread_registers(vcpu: u64, t: &Start, sctlr: u64) -> Result<(), Error
     }
 }
 
+/// The word a wait the sentry asked for compares: a pipe's counter in the sentry's block, which
+/// the program cannot write (ADR 0033), or a word of the program's memory.
+fn wait_word(region: &Region, addr: u64) -> Option<u32> {
+    if !(layout::PIPE_WORDS..layout::PIPE_WORDS_END).contains(&addr) {
+        return program_word(region, addr);
+    }
+    if addr % 4 != 0 {
+        return None;
+    }
+    let at = (addr - layout::REGION_BASE) as usize;
+    // SAFETY: the word lies in the sentry's block, which the host maps for the whole run, and is
+    // aligned; the sentry writes it meanwhile, so it is read as an atomic.
+    let word = unsafe { &*(region.block.ptr.add(at) as *const std::sync::atomic::AtomicU32) };
+    Some(word.load(Ordering::SeqCst))
+}
+
 /// The 32-bit word of the program's memory at `addr`, read through the tables, or `None` when it
 /// is not backed program memory.
 fn program_word(region: &Region, addr: u64) -> Option<u32> {
@@ -1624,7 +1640,7 @@ unsafe fn serve<'scope, 'env>(
                         match shared
                             .crew
                             .wait(addr, reg(2) as u32, reg(3) as u32, timeout, || {
-                                program_word(region, addr)
+                                wait_word(region, addr)
                             }) {
                             WaitEnd::Woken => 0,
                             WaitEnd::Changed => -EAGAIN,
