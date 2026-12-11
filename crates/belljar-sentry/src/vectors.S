@@ -56,6 +56,30 @@ vectors:
 start:
     isb
     bl sentry_start             // the control block, the state, and the start tick
+    // The program starts as `execve` starts one (ADR 0036): no register holds what the sentry or
+    // an earlier world left. The kept vCPU runs every world of a platform, and the host sets only
+    // the general registers. The SIMD registers are cleared through their encodings (`movi vN.2d,
+    // #0`), as in `exec_start`. The instruction caches are invalidated once, so no line of an
+    // earlier world's code at the same address is run; the host cleaned the code it wrote.
+    mrs x0, ctr_el0
+    tbnz x0, #29, 1f            // DIC: instruction fetches see data writes
+    ic ialluis
+1:  dsb ish
+    msr tpidr_el0, xzr
+    msr s3_3_c4_c4_0, xzr       // FPCR
+    msr s3_3_c4_c4_1, xzr       // FPSR
+    .inst 0x6f00e400, 0x6f00e401, 0x6f00e402, 0x6f00e403
+    .inst 0x6f00e404, 0x6f00e405, 0x6f00e406, 0x6f00e407
+    .inst 0x6f00e408, 0x6f00e409, 0x6f00e40a, 0x6f00e40b
+    .inst 0x6f00e40c, 0x6f00e40d, 0x6f00e40e, 0x6f00e40f
+    .inst 0x6f00e410, 0x6f00e411, 0x6f00e412, 0x6f00e413
+    .inst 0x6f00e414, 0x6f00e415, 0x6f00e416, 0x6f00e417
+    .inst 0x6f00e418, 0x6f00e419, 0x6f00e41a, 0x6f00e41b
+    .inst 0x6f00e41c, 0x6f00e41d, 0x6f00e41e, 0x6f00e41f
+    .irp r,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+    mov x\r, #0
+    .endr
+    isb
     eret                        // to the program's entry, at EL0
 
     .balign 0x80

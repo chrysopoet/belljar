@@ -2,6 +2,7 @@
 //! one world per run. A run maps the sentry and the program in a fresh region, maps the image
 //! read-only from its file, and steps the vCPU until the program ends.
 
+use std::arch::asm;
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -22,6 +23,7 @@ use crate::layout::{
     REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START, STACK_END,
     TABLES, Tables,
 };
+use crate::spares::Spares;
 
 /// The sentry, a flat binary built by `build.rs`.
 const SENTRY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sentry.bin"));
@@ -51,6 +53,10 @@ unsafe extern "C" {
     fn hv_vcpu_set_reg(vcpu: u64, reg: u32, value: u64) -> i32;
     fn hv_vcpu_get_sys_reg(vcpu: u64, reg: u16, value: *mut u64) -> i32;
     fn hv_vcpu_set_sys_reg(vcpu: u64, reg: u16, value: u64) -> i32;
+    fn hv_vcpu_get_simd_fp_reg(vcpu: u64, reg: u32, value: *mut [u8; 16]) -> i32;
+    // Takes its value in v0, which Rust cannot pass to a foreign function yet; called by
+    // `set_simd`, and declared without its arguments.
+    fn hv_vcpu_set_simd_fp_reg();
 }
 
 unsafe extern "C" {
@@ -59,6 +65,7 @@ unsafe extern "C" {
     fn munmap(addr: *mut c_void, len: usize) -> i32;
     fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
     fn getentropy(buf: *mut c_void, len: usize) -> i32;
+    fn sys_icache_invalidate(start: *mut c_void, len: usize);
     fn sysctlbyname(
         name: *const u8,
         old: *mut c_void,
@@ -478,7 +485,36 @@ pub struct HvfPlatform {
     probe: Option<fn(&'static str, u64)>,
     /// The thread that is zeroing the last world's region. The next world waits for it.
     clearing: Option<JoinHandle<Result<Region, Error>>>,
+    /// The kept vCPUs that run the threads a program starts, across worlds (ADR 0036). Dropped
+    /// before the VM, which cannot be destroyed while a vCPU exists.
+    spares: Option<Spares<Vcpu>>,
 }
+
+/// A vCPU kept with the host thread that made it (ADR 0036).
+struct Vcpu {
+    id: u64,
+    exit: *const ExitInfo,
+}
+
+impl Vcpu {
+    /// Makes a vCPU on this thread.
+    fn make() -> Option<Vcpu> {
+        let mut id = 0u64;
+        let mut exit: *const ExitInfo = std::ptr::null();
+        // SAFETY: the vCPU is made on this thread, and only this thread runs or destroys it.
+        (unsafe { hv_vcpu_create(&mut id, &mut exit, std::ptr::null_mut()) } == 0)
+            .then_some(Vcpu { id, exit })
+    }
+
+    /// Destroys the vCPU, on the thread that made it.
+    fn unmake(self) {
+        // SAFETY: made by `make` on this thread, and no run is in progress.
+        unsafe { hv_vcpu_destroy(self.id) };
+    }
+}
+
+/// The threads a world's vCPUs run besides the platform's own: at most every thread slot but 0.
+const SPARES: usize = belljar_linux::MAX_THREADS - 1;
 
 /// An image mapped in the VM, with the identity it was checked under.
 struct KeptImage {
@@ -546,6 +582,7 @@ impl HvfPlatform {
                 last_ring: None,
                 probe: None,
                 clearing: None,
+                spares: Some(Spares::new(SPARES, Vcpu::make, Vcpu::unmake)),
             })
         }
     }
@@ -553,6 +590,8 @@ impl HvfPlatform {
 
 impl Drop for HvfPlatform {
     fn drop(&mut self) {
+        // The kept vCPUs are destroyed first, each on its own thread.
+        drop(self.spares.take());
         // A clear that is still running finishes first; its region is then unmapped from the VM
         // and dropped, before the VM is destroyed.
         let _ = self.wait_clear();
@@ -1044,14 +1083,33 @@ fn read_result(region: &[u8]) -> Result<Record, Error> {
     })
 }
 
-/// Copies `bytes` to the program's address `va`, backing each block it covers (ADR 0029).
-fn poke(tables: &mut Tables<'_>, pool: &mut [u8], va: u64, bytes: &[u8]) -> Result<(), Error> {
+/// Makes code the host wrote at `bytes` visible to the guest's instruction fetches (ADR 0036): the
+/// data cache is cleaned to the point of unification and the instruction cache invalidated, by
+/// address, on every core. The guest's own invalidation at the program's start cannot clean a
+/// line that is dirty in the host core's data cache.
+fn host_wrote_code(bytes: &mut [u8]) {
+    // SAFETY: cache maintenance over memory this process owns; no data changes.
+    unsafe { sys_icache_invalidate(bytes.as_mut_ptr().cast(), bytes.len()) };
+}
+
+/// Copies `bytes` to the program's address `va`, backing each block it covers (ADR 0029). With
+/// `code`, the copy is made visible to instruction fetches (ADR 0036).
+fn poke(
+    tables: &mut Tables<'_>,
+    pool: &mut [u8],
+    va: u64,
+    bytes: &[u8],
+    code: bool,
+) -> Result<(), Error> {
     let mut done = 0usize;
     while done < bytes.len() {
         let at = va + done as u64;
         let n = ((BLOCK - at % BLOCK) as usize).min(bytes.len() - done);
         let off = (tables.back(at)? + at % BLOCK) as usize;
         pool[off..off + n].copy_from_slice(&bytes[done..done + n]);
+        if code {
+            host_wrote_code(&mut pool[off..off + n]);
+        }
         done += n;
     }
     Ok(())
@@ -1079,6 +1137,7 @@ fn load_region(
     let block = block.bytes_mut();
     let pool = pool.bytes_mut();
     block[..SENTRY.len()].copy_from_slice(SENTRY);
+    host_wrote_code(&mut block[..SENTRY.len()]);
     let control = (CONTROL - REGION_BASE) as usize;
     block[control..control + 24].copy_from_slice(
         &[
@@ -1122,6 +1181,7 @@ fn load_region(
             pool,
             seg.vaddr,
             &source[from..from + seg.filesz as usize],
+            true,
         )?;
     }
     let default_args = [b"program".to_vec()];
@@ -1235,7 +1295,13 @@ fn write_stack(
     )
     .map_err(|_| Error::SegmentOutside)?;
     let floor = top - len as u64;
-    poke(tables, pool, stack.sp, &out[(stack.sp - floor) as usize..])?;
+    poke(
+        tables,
+        pool,
+        stack.sp,
+        &out[(stack.sp - floor) as usize..],
+        false,
+    )?;
     Ok(stack.sp)
 }
 
@@ -1314,7 +1380,12 @@ impl HvfPlatform {
                 self.remap,
             )
         });
+        let spares = self.spares.as_ref().ok_or(Error::Host {
+            call: "no kept vCPUs",
+        })?;
         let shared = Shared {
+            spares,
+            jobs: std::sync::Arc::default(),
             region,
             layer: Mutex::new(layer),
             out: out.clone(),
@@ -1328,14 +1399,15 @@ impl HvfPlatform {
             spilled_bytes: AtomicU64::new(0),
         };
         let exit = self.exit;
-        let end = std::thread::scope(|scope| {
-            shared.crew.join(0, vcpu);
-            // SAFETY: this platform's vCPU, on its own thread.
-            let left = unsafe { serve(vcpu, 0, exit, &shared, scope) };
-            shared.crew.leave(0);
-            finish(&shared, left);
-            shared.crew.wait_end(0, STOP_EVERY, stop)
-        });
+        shared.crew.join(0, vcpu);
+        // SAFETY: this platform's vCPU, on its own thread.
+        let left = unsafe { serve(vcpu, 0, exit, &shared) };
+        shared.crew.leave(0);
+        finish(&shared, left);
+        let end = shared.crew.wait_end(0, STOP_EVERY, stop);
+        // Every thread has left the world; the kept vCPUs that ran them finish their jobs before
+        // `shared`, which the jobs borrow, goes (ADR 0036).
+        shared.jobs.wait_none();
         // Every thread has ended: stop the ring's thread before the output is taken, as it may
         // still be answering a request whose bytes are in `out`.
         let responder = shared.responder.lock().expect("the responder lock").take();
@@ -1355,8 +1427,46 @@ impl HvfPlatform {
     }
 }
 
+/// The jobs given to kept vCPUs in a world and not yet ended (ADR 0036). Held by each job, so a
+/// job's last use of it outlives the world's `Shared`.
+#[derive(Default)]
+struct Jobs {
+    running: Mutex<usize>,
+    ended: std::sync::Condvar,
+}
+
+impl Jobs {
+    fn begin(&self) {
+        *self.running.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    }
+
+    fn end(&self) {
+        let mut n = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        *n -= 1;
+        self.ended.notify_all();
+    }
+
+    fn wait_none(&self) {
+        let mut n = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        while *n > 0 {
+            n = self.ended.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// Ends a job when dropped, so a job that panics ends too.
+struct JobEnd(std::sync::Arc<Jobs>);
+
+impl Drop for JobEnd {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
 /// What the host threads of one world share (ADR 0030).
 struct Shared<'w, 'l, 'a, 'b> {
+    spares: &'w Spares<Vcpu>,
+    jobs: std::sync::Arc<Jobs>,
     region: &'w Region,
     layer: Mutex<Option<&'l mut LayerHost<'a, 'b>>>,
     out: std::sync::Arc<Mutex<Vec<u8>>>,
@@ -1402,6 +1512,36 @@ fn stop(vcpus: &[u64]) {
     unsafe { hv_vcpus_exit(vcpus.as_ptr(), vcpus.len() as u32) };
 }
 
+/// Reads the SIMD register `q` of `vcpu`.
+unsafe fn get_simd(vcpu: u64, q: u32) -> Result<[u8; 16], Error> {
+    let mut v = [0u8; 16];
+    // SAFETY: the caller owns the vCPU, on this thread; the value is 16 bytes.
+    hv("hv_vcpu_get_simd_fp_reg", unsafe {
+        hv_vcpu_get_simd_fp_reg(vcpu, q, &mut v)
+    })?;
+    Ok(v)
+}
+
+/// Sets the SIMD register `q` of `vcpu`. The framework takes the 16 bytes in `v0`, by the C
+/// calling convention for a vector, so the call is made here.
+unsafe fn set_simd(vcpu: u64, q: u32, value: &[u8; 16]) -> Result<(), Error> {
+    let code: u64;
+    // SAFETY: the C calling convention of `hv_vcpu_set_simd_fp_reg(vcpu, reg, value)`: x0, w1 and
+    // v0; every register a C call may change is declared clobbered. The caller owns the vCPU.
+    unsafe {
+        asm!(
+            "ldr q0, [{value}]",
+            "bl {f}",
+            value = in(reg) value.as_ptr(),
+            f = sym hv_vcpu_set_simd_fp_reg,
+            inlateout("x0") vcpu => code,
+            in("x1") u64::from(q),
+            clobber_abi("C"),
+        );
+    }
+    hv("hv_vcpu_set_simd_fp_reg", code as i32)
+}
+
 /// The system registers every vCPU of a world starts with.
 unsafe fn set_system(vcpu: u64, sctlr: u64) -> Result<(), Error> {
     // SAFETY: the caller owns the vCPU, on this thread.
@@ -1428,40 +1568,38 @@ struct Start {
     spsr: u64,
     fpcr: u64,
     fpsr: u64,
+    /// The parent's SIMD registers, which a thread starts with, as on Linux (ADR 0036).
+    simd: [[u8; 16]; 32],
 }
 
-/// Starts the thread `t` on a new vCPU, on a new host thread of the world's scope. Gives 0 once
-/// it runs, or `-EAGAIN` when no vCPU could be made.
-fn start_thread<'scope, 'env>(
-    t: Start,
-    shared: &'scope Shared<'_, '_, '_, '_>,
-    scope: &'scope std::thread::Scope<'scope, 'env>,
-) -> i64 {
+/// Starts the thread `t` on a kept vCPU, or on a new one when none waits (ADR 0036). Gives 0 once
+/// it runs, or `-EAGAIN` when no vCPU could be had.
+fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
-    let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
-        let mut vcpu = 0u64;
-        let mut exit: *const ExitInfo = std::ptr::null();
-        // SAFETY: the vCPU is made, run and destroyed on this thread only.
+    let jobs = shared.jobs.clone();
+    jobs.begin();
+    let ended = JobEnd(jobs);
+    let shared_at = shared as *const Shared<'_, '_, '_, '_> as usize;
+    let job = move |v: &mut Vcpu| {
+        let _ended = ended;
+        // SAFETY: `step` waits for every job of its world to end (`Jobs::wait_none`) before the
+        // world's `Shared` goes, and `_ended` is dropped after this closure's last use of it.
+        let shared = unsafe { &*(shared_at as *const Shared<'_, '_, '_, '_>) };
+        // SAFETY: the kept vCPU belongs to this host thread, which runs it alone.
         unsafe {
-            if hv_vcpu_create(&mut vcpu, &mut exit, std::ptr::null_mut()) != 0 {
-                let _ = tx.send(false);
-                return;
-            }
-            if thread_registers(vcpu, &t, shared.sctlr).is_err() || !shared.crew.join(t.slot, vcpu)
+            if thread_registers(v.id, &t, shared.sctlr).is_err() || !shared.crew.join(t.slot, v.id)
             {
-                hv_vcpu_destroy(vcpu);
                 let _ = tx.send(false);
                 return;
             }
             let _ = tx.send(true);
-            let left = serve(vcpu, t.slot, exit, shared, scope);
+            let left = serve(v.id, t.slot, v.exit, shared);
             shared.crew.leave(t.slot);
             finish(shared, left);
-            hv_vcpu_destroy(vcpu);
         }
-    });
-    match spawned {
-        Ok(_) if rx.recv() == Ok(true) => 0,
+    };
+    match shared.spares.run(Box::new(job)) {
+        Ok(()) if rx.recv() == Ok(true) => 0,
         _ => -EAGAIN,
     }
 }
@@ -1486,6 +1624,9 @@ unsafe fn thread_registers(vcpu: u64, t: &Start, sctlr: u64) -> Result<(), Error
         }
         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, FPCR, t.fpcr))?;
         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, FPSR, t.fpsr))?;
+        for (q, v) in (0u32..).zip(t.simd.iter()) {
+            set_simd(vcpu, q, v)?;
+        }
         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, t.elr))?;
         hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, t.spsr))
     }
@@ -1541,12 +1682,11 @@ fn program_word(region: &Region, ttbr0: u64, addr: u64) -> Option<u32> {
 }
 
 /// Runs one vCPU of the world until its thread ends, the world ends, or a fault (ADR 0030).
-unsafe fn serve<'scope, 'env>(
+unsafe fn serve(
     vcpu: u64,
     slot: u32,
     exit: *const ExitInfo,
-    shared: &'scope Shared<'_, '_, '_, '_>,
-    scope: &'scope std::thread::Scope<'scope, 'env>,
+    shared: &Shared<'_, '_, '_, '_>,
 ) -> Result<Leave, Error> {
     let region = shared.region;
     let (remap, probe) = (shared.remap, shared.probe);
@@ -1643,7 +1783,13 @@ unsafe fn serve<'scope, 'env>(
                         },
                     )
                 };
+                let mut simd = [[0u8; 16]; 32];
+                for (q, v) in (0u32..).zip(simd.iter_mut()) {
+                    // SAFETY: the caller's vCPU, stopped on this thread.
+                    *v = unsafe { get_simd(vcpu, q) }?;
+                }
                 let t = Start {
+                    simd,
                     slot: new_slot,
                     ttbr0,
                     stack: reg(1),
@@ -1654,7 +1800,7 @@ unsafe fn serve<'scope, 'env>(
                     fpcr: reg(FPCR),
                     fpsr: reg(FPSR),
                 };
-                set_x0(start_thread(t, shared, scope) as u64)?;
+                set_x0(start_thread(t, shared) as u64)?;
                 continue;
             }
             6 => {

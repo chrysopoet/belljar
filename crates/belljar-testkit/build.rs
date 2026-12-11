@@ -36,6 +36,7 @@ const PROGRAMS: &[&str] = &[
     "args",
     "pipes",
     "spawn",
+    "regs_at_start",
 ];
 
 /// The position-independent programs (ADR 0027): an interpreter, and a program that names it by

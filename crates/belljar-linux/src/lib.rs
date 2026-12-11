@@ -488,9 +488,9 @@ pub enum Step {
         /// How many.
         count: u32,
     },
-    /// Start a thread on a new vCPU (ADR 0030). The caller answers the parent with the thread's
-    /// ID, or, when the host cannot start it, calls [`Sentry::thread_failed`] and answers
-    /// `-EAGAIN`.
+    /// Start a thread on a vCPU of its own (ADR 0030). The caller answers the parent with the
+    /// thread's ID, or, when the host cannot start it, calls [`Sentry::thread_failed`] and
+    /// answers `-EAGAIN`.
     Start(NewThread),
     /// Wait on a futex on the host, after letting go of the sentry (ADR 0030). The answer is 0
     /// when woken, `-EAGAIN` when the word had changed, `-ETIMEDOUT` when the time ran out.

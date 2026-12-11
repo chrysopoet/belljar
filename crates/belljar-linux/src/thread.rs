@@ -44,7 +44,7 @@ const CLOCK_REALTIME: u64 = 0;
 const TIMER_ABSTIME: u64 = 1;
 const NS: i64 = 1_000_000_000;
 
-/// A thread the caller starts on a new vCPU: the thread's slot and ID, and the stack and the
+/// A thread the caller starts on a vCPU of its own: the thread's slot and ID, and the stack and the
 /// thread pointer it begins with. Every other register is the parent's, with `x0` zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewThread {
