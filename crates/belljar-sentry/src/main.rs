@@ -986,8 +986,8 @@ fn stack_base(slot: u32) -> u64 {
     u64::from(slot) * BLOCK
 }
 
-/// Asks the host to start the thread `t` on a new vCPU: `hvc #5`, with its slot, stack and thread
-/// pointer. The frame to copy is at the slot's place. The host answers 0, or a negative errno.
+/// Asks the host to start the thread `t` on a vCPU of its own: `hvc #5`, with its slot, stack
+/// and thread pointer. The frame to copy is at the slot's place. The host answers 0, or a negative errno.
 fn start_thread(t: NewThread) -> u64 {
     let answer: u64;
     // SAFETY: `hvc #5` is the host's thread start; it answers in x0.
