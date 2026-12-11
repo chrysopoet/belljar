@@ -63,13 +63,14 @@ pub(crate) struct Proc {
     pub(crate) execed: bool,
     /// The address space it runs.
     pub(crate) space: u8,
-    /// Its descriptors, each naming a description (ADR 0033), while another process runs; the
-    /// running process's are the sentry's own.
-    pub(crate) fds: [Option<u8>; FDS],
+    /// Its descriptors, each naming a description (ADR 0033), whether it runs or not
+    /// (ADR 0068).
+    pub(crate) fds: [crate::fd::Named; FDS],
     /// Its descriptors marked close-on-exec, a bit each (ADR 0032), kept as `fds` is.
     pub(crate) cloexec: [u64; FDS / 64],
-    /// Its working folder (a description) and its `umask`, kept as `fds` is (ADR 0042).
-    pub(crate) cwd: Option<u8>,
+    /// Its working folder (a description) and its `umask`, while another process runs; the
+    /// running process's are the sentry's own (ADR 0042).
+    pub(crate) cwd: Option<u16>,
     pub(crate) umask: u32,
     /// The path of the program it runs, which `/proc/self/exe` reads (ADR 0043).
     pub(crate) exe: crate::selfinfo::ExePath,
@@ -95,7 +96,7 @@ impl Proc {
         sid: 0,
         execed: false,
         space: 0,
-        fds: [None; FDS],
+        fds: [0; FDS],
         cloexec: [0; FDS / 64],
         cwd: None,
         umask: 0,
@@ -119,6 +120,8 @@ pub struct Processes {
     pub(crate) sigs: [crate::signal::Signals; MAX_PROCS],
     /// The locks between them (ADR 0066).
     pub(crate) locks: crate::lock::Table,
+    /// The world's open-file descriptions, which the processes' descriptors name (ADR 0068).
+    pub(crate) descs: [crate::fd::Desc; FDS],
 }
 
 impl Processes {
@@ -127,6 +130,7 @@ impl Processes {
         procs: [Proc::FREE; MAX_PROCS],
         sigs: [crate::signal::Signals::NEW; MAX_PROCS],
         locks: crate::lock::Table::NEW,
+        descs: [crate::fd::Desc::FREE; FDS],
     };
 }
 
@@ -207,13 +211,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub(crate) fn enter_process(&mut self, p: usize) {
         let cur = self.procs.cur;
         if p != cur {
-            self.procs.procs[cur].fds = self.fds;
-            self.procs.procs[cur].cloexec = self.cloexec;
             self.procs.procs[cur].cwd = self.cwd;
             self.procs.procs[cur].umask = self.umask;
             self.procs.procs[cur].exe = self.exe;
-            self.fds = self.procs.procs[p].fds;
-            self.cloexec = self.procs.procs[p].cloexec;
             self.cwd = self.procs.procs[p].cwd;
             self.umask = self.procs.procs[p].umask;
             self.exe = self.procs.procs[p].exe;
@@ -282,12 +282,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Step::Return(-errno::EAGAIN);
         };
         // The child's descriptors name the parent's descriptions, and so does its working folder.
-        let fds = self.fds;
-        for d in fds.iter().flatten().chain(self.cwd.iter()) {
-            if let Some(desc) = self.descs[usize::from(*d)].as_mut() {
-                desc.refs += 1;
-            }
-        }
+        let fds = *self.fds();
+        let cloexec = self.procs.procs[parent].cloexec;
+        self.name_again_all(&fds);
         let space = self.procs.procs[parent].space;
         self.procs.spaces[usize::from(space)].users += 1;
         let seq = self.procs.procs[child].seq.wrapping_add(1);
@@ -300,7 +297,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             execed: false,
             space,
             fds,
-            cloexec: self.cloexec,
+            cloexec,
             cwd: self.cwd,
             umask: self.umask,
             exe: self.exe,
@@ -359,12 +356,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         self.procs.spaces[space] = Space { users: 1, id };
         // The child's descriptors name the parent's descriptions, and so does its working folder.
-        let fds = self.fds;
-        for d in fds.iter().flatten().chain(self.cwd.iter()) {
-            if let Some(desc) = self.descs[usize::from(*d)].as_mut() {
-                desc.refs += 1;
-            }
-        }
+        let fds = *self.fds();
+        let cloexec = self.procs.procs[parent].cloexec;
+        self.name_again_all(&fds);
         let seq = self.procs.procs[child].seq.wrapping_add(1);
         self.procs.procs[child] = Proc {
             state: State::Running,
@@ -375,7 +369,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             execed: false,
             space: space as u8,
             fds,
-            cloexec: self.cloexec,
+            cloexec,
             cwd: self.cwd,
             umask: self.umask,
             exe: self.exe,
@@ -452,7 +446,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.swap_tables(p);
         }
         for fd in 0..FDS {
-            if self.fds[fd].is_some() {
+            if self.procs.procs[p].fds[fd] != 0 {
                 self.close_as(fd as u64, p);
             }
         }
@@ -467,10 +461,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// Swaps the sentry's descriptor table and marks with process `p`'s.
+    /// One more name of each description `fds` names, and of the working folder: a child's copy
+    /// of its parent's.
+    fn name_again_all(&mut self, fds: &[crate::fd::Named; FDS]) {
+        let cwd = self.cwd.map(usize::from);
+        for d in fds.iter().filter_map(|&f| crate::fd::named(f)).chain(cwd) {
+            if let Some(desc) = self.desc_at_mut(d) {
+                desc.refs += 1;
+            }
+        }
+    }
+
+    /// Swaps the sentry's working folder, `umask` and program path with process `p`'s.
     fn swap_tables(&mut self, p: usize) {
-        core::mem::swap(&mut self.fds, &mut self.procs.procs[p].fds);
-        core::mem::swap(&mut self.cloexec, &mut self.procs.procs[p].cloexec);
         core::mem::swap(&mut self.cwd, &mut self.procs.procs[p].cwd);
         core::mem::swap(&mut self.umask, &mut self.procs.procs[p].umask);
         core::mem::swap(&mut self.exe, &mut self.procs.procs[p].exe);

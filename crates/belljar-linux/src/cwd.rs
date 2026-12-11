@@ -20,7 +20,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some(d) = self.cwd else {
             return Ok(self.root);
         };
-        match self.descs[usize::from(d)].map(|d| d.slot) {
+        match self.desc_at(usize::from(d)).map(|d| d.slot) {
             Some(Slot::Folder { number, .. }) => Ok(number),
             // While the layer has no change, its folders are the image's.
             Some(Slot::Node {
@@ -38,7 +38,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             out.clear();
             return Ok(());
         };
-        match self.descs[usize::from(d)].map(|d| d.slot) {
+        match self.desc_at(usize::from(d)).map(|d| d.slot) {
             Some(Slot::Folder { number, .. }) => image_path(&self.image, number, out),
             Some(Slot::Node {
                 path,
@@ -92,11 +92,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if fd < 0 {
             return fd;
         }
-        let Some(d) = self.fds[fd as usize].take() else {
+        let Some(d) = crate::fd::named(core::mem::take(&mut self.fds_mut()[fd as usize])) else {
             return -errno::EBADF;
         };
         self.mark_cloexec(fd, false);
-        self.set_cwd(d);
+        self.set_cwd(d as u16);
         0
     }
 
@@ -106,22 +106,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return -errno::EBADF;
         };
         let is_folder = matches!(
-            self.descs[d].map(|d| d.slot),
+            self.desc_at(d).map(|d| d.slot),
             Some(Slot::Folder { .. } | Slot::Node { folder: true, .. })
         );
         if !is_folder {
             return -errno::ENOTDIR;
         }
-        if let Some(desc) = self.descs[d].as_mut() {
+        if let Some(desc) = self.desc_at_mut(d) {
             desc.refs += 1;
         }
-        self.set_cwd(d as u8);
+        self.set_cwd(d as u16);
         0
     }
 
     /// Makes description `d`, which the working folder now owns one name of, the working folder;
     /// the one before it loses its name.
-    fn set_cwd(&mut self, d: u8) {
+    fn set_cwd(&mut self, d: u16) {
         if let Some(old) = self.cwd.replace(d) {
             self.release_desc(usize::from(old));
         }

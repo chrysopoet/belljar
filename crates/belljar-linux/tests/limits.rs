@@ -1,9 +1,9 @@
-//! How many files a world holds open (ADR 0046): `FDS` descriptors for a process and as many
-//! open-file descriptions for the world, and the close-on-exec mark of each descriptor.
+//! How many files a world holds open (ADR 0046, ADR 0068): `FDS` descriptors for a process and as
+//! many open-file descriptions for the world, and the close-on-exec mark of each descriptor.
 
 mod rig;
 
-use belljar_linux::{FDS, Sentry, SliceMemory, errno, nr};
+use belljar_linux::{FDS, Processes, Sentry, SliceMemory, Step, errno, nr};
 use rig::*;
 
 const O_CLOEXEC: u64 = 0o2000000;
@@ -11,8 +11,9 @@ const F_GETFD: u64 = 1;
 const F_SETFD: u64 = 2;
 const FD_CLOEXEC: u64 = 1;
 
-/// More than a build's tools need at once: `ld` alone opens dozens.
-const _: () = assert!(FDS > 64);
+/// Linux's default soft limit (ADR 0068).
+const _: () = assert!(FDS == 1024);
+const VFORK: u64 = 0x100 | 0x4000 | 17;
 
 type S<'a> = Sentry<'a, SliceMemory<'a>>;
 
@@ -84,4 +85,70 @@ fn the_close_on_exec_mark_is_kept_for_every_descriptor() {
 /// Whether `fd` is open: `fcntl(F_GETFD)` answers it, `EBADF` when it is not.
 fn fd_open(s: &mut S<'_>, fd: i64) -> bool {
     ret(s, nr::FCNTL, [fd as u64, F_GETFD, 0, 0, 0, 0]) != -errno::EBADF
+}
+
+/// Opens `/README.md` until the open fails; gives the descriptors and the failure.
+fn open_all(s: &mut S<'_>, path: u64) -> (Vec<i64>, i64) {
+    let mut fds = Vec::new();
+    loop {
+        let fd = open(s, path, 0);
+        if fd < 0 {
+            return (fds, fd);
+        }
+        fds.push(fd);
+    }
+}
+
+#[test]
+fn the_worlds_descriptions_are_shared_by_its_processes_past_256() {
+    let mut rig = Rig::new();
+    let readme = rig.cstr(b"/README.md");
+    let mut s = rig.sentry();
+    s.on_thread(0);
+    for i in 0..300 {
+        assert_eq!(open(&mut s, readme, 0), 3 + i);
+    }
+    let child = match s.syscall(nr::CLONE, [VFORK, STACK.0 + 0x8000, 0, 0, 0, 0]) {
+        Step::Start(t) => t.slot,
+        other => panic!("vfork gave {other:?}"),
+    };
+    // The child closes its copies of the parent's descriptors, whose descriptions the parent
+    // still names, and opens until the world's descriptions end: 1,021 less the parent's 300.
+    s.on_thread(child);
+    for fd in 3..303 {
+        assert_eq!(ret(&mut s, nr::CLOSE, [fd, 0, 0, 0, 0, 0]), 0);
+    }
+    let (fds, end) = open_all(&mut s, readme);
+    assert_eq!(end, -errno::EMFILE);
+    assert_eq!(fds.len(), FDS - 3 - 300);
+    assert_eq!((fds[0], fds[fds.len() - 1]), (3, 3 + 720));
+    // Its end frees its descriptions, and the parent's 300 stay open.
+    assert!(!matches!(
+        s.syscall(nr::EXIT_GROUP, [0; 6]),
+        Step::Return(_)
+    ));
+    s.on_thread(0);
+    assert!(fd_open(&mut s, 302));
+    let (more, end) = open_all(&mut s, readme);
+    assert_eq!(end, -errno::EMFILE);
+    assert_eq!(more.len(), FDS - 3 - 300);
+    assert_eq!(more[0], 303);
+}
+
+#[test]
+fn a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another() {
+    // The guest keeps the table in `.bss`, zeroes (ADR 0064, ADR 0068).
+    // SAFETY: every entry of a `Processes` is valid as zeroes: a free process, free signals, a
+    // free lock and a free description, each tag 0.
+    let mut table: Box<Processes> = unsafe { Box::new_zeroed().assume_init() };
+    let mut rig = Rig::new();
+    let readme = rig.cstr(b"/README.md");
+    core::mem::swap(&mut rig.table, &mut table);
+    for _ in 0..2 {
+        let mut s = rig.sentry();
+        let (fds, end) = open_all(&mut s, readme);
+        assert_eq!(end, -errno::EMFILE);
+        assert_eq!(fds.len(), FDS - 3, "the streams are open, and nothing else");
+        assert_eq!(fds[0], 3);
+    }
 }

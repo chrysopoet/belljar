@@ -8,15 +8,46 @@
 
 use crate::{FDS, Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64};
 
-/// An open-file description.
+/// An open-file description. One whose `refs` is 0 is free, and a description of zeroes is free
+/// (ADR 0068).
 #[derive(Clone, Copy)]
-pub(crate) struct Desc<'a> {
+pub(crate) struct Desc {
     /// The open file.
-    pub(crate) slot: Slot<'a>,
-    /// The descriptors that name it.
-    pub(crate) refs: u8,
+    pub(crate) slot: Slot,
+    /// The descriptors and working folders that name it: 64 processes may each name it 1,024
+    /// times.
+    pub(crate) refs: u32,
     /// `O_NONBLOCK`, a status flag of the description.
     pub(crate) nonblock: bool,
+}
+
+impl Desc {
+    /// A free description, all zeroes.
+    pub(crate) const FREE: Desc = Desc {
+        slot: Slot::File {
+            number: 0,
+            offset: 0,
+        },
+        refs: 0,
+        nonblock: false,
+    };
+}
+
+/// A descriptor in a process's table: 0 when it is closed, and otherwise the index of the
+/// description it names plus one, so a table of zeroes has none open (ADR 0068).
+pub(crate) type Named = u16;
+
+/// The description a descriptor's entry names.
+pub(crate) const fn named(entry: Named) -> Option<usize> {
+    match entry {
+        0 => None,
+        n => Some(n as usize - 1),
+    }
+}
+
+/// The entry of a descriptor that names description `d`.
+pub(crate) const fn naming(d: usize) -> Named {
+    (d + 1) as Named
 }
 
 /// `O_NONBLOCK`.
@@ -34,47 +65,78 @@ pub(crate) const FIFO_MODE: u32 = 0o010000 | 0o600;
 /// `ioctl` on a descriptor that is not a terminal.
 const ENOTTY: i64 = 25;
 
-/// The descriptor table at a world's start: 0 to 2 name the three standard streams.
-pub(crate) const fn start_tables<'a>() -> ([Option<u8>; FDS], [Option<Desc<'a>>; FDS]) {
-    let mut fds = [None; FDS];
-    let mut descs = [None; FDS];
-    let mut i = 0;
-    while i < 3 {
-        fds[i] = Some(i as u8);
-        descs[i] = Some(Desc {
+/// Makes the tables of a world's start: every description free but the three standard streams,
+/// which PID 1's descriptors 0 to 2 name.
+pub(crate) fn start_tables(fds: &mut [Named; FDS], descs: &mut [Desc; FDS]) {
+    descs.fill(Desc::FREE);
+    fds.fill(0);
+    for i in 0..3 {
+        fds[i] = naming(i);
+        descs[i] = Desc {
             slot: Slot::Stream(i as u8),
             refs: 1,
             nonblock: false,
-        });
-        i += 1;
+        };
     }
-    (fds, descs)
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
+    /// The running process's descriptors (ADR 0068).
+    pub(crate) fn fds(&self) -> &[Named; FDS] {
+        &self.procs.procs[self.procs.cur].fds
+    }
+
+    /// The running process's descriptors, to change.
+    pub(crate) fn fds_mut(&mut self) -> &mut [Named; FDS] {
+        &mut self.procs.procs[self.procs.cur].fds
+    }
+
+    /// Description `d`, if it is open.
+    pub(crate) fn desc_at(&self, d: usize) -> Option<Desc> {
+        self.descs.get(d).copied().filter(|desc| desc.refs != 0)
+    }
+
+    /// Description `d`, if it is open, to change.
+    pub(crate) fn desc_at_mut(&mut self, d: usize) -> Option<&mut Desc> {
+        self.descs.get_mut(d).filter(|desc| desc.refs != 0)
+    }
+
+    /// The descriptions that are free.
+    pub(crate) fn free_descs(&self) -> usize {
+        self.descs.iter().filter(|d| d.refs == 0).count()
+    }
+
+    /// The running process's descriptors that are closed.
+    pub(crate) fn free_fds(&self) -> usize {
+        self.fds().iter().filter(|&&f| f == 0).count()
+    }
+
     /// The description `fd` names.
     pub(crate) fn desc_index(&self, fd: u64) -> Option<usize> {
         let fd = usize::try_from(fd).ok()?;
-        self.fds.get(fd).copied().flatten().map(usize::from)
+        named(*self.fds().get(fd)?)
+    }
+
+    /// The description process `p`'s `fd` names.
+    pub(crate) fn desc_index_of(&self, p: usize, fd: u64) -> Option<usize> {
+        let fd = usize::try_from(fd).ok()?;
+        named(*self.procs.procs[p].fds.get(fd)?)
     }
 
     /// The open file `fd` names, or `EBADF`.
-    pub(crate) fn slot(&self, fd: u64) -> Result<Slot<'a>, i64> {
-        self.desc_index(fd)
-            .and_then(|d| self.descs[d])
-            .map(|d| d.slot)
-            .ok_or(errno::EBADF)
+    pub(crate) fn slot(&self, fd: u64) -> Result<Slot, i64> {
+        self.desc(fd).map(|d| d.slot).ok_or(errno::EBADF)
     }
 
     /// The open file `fd` names, to change: its offset is shared by every duplicate.
-    pub(crate) fn slot_mut(&mut self, fd: u64) -> Option<&mut Slot<'a>> {
+    pub(crate) fn slot_mut(&mut self, fd: u64) -> Option<&mut Slot> {
         let d = self.desc_index(fd)?;
-        self.descs[d].as_mut().map(|d| &mut d.slot)
+        self.desc_at_mut(d).map(|d| &mut d.slot)
     }
 
     /// The description `fd` names.
-    pub(crate) fn desc(&self, fd: u64) -> Option<Desc<'a>> {
-        self.desc_index(fd).and_then(|d| self.descs[d])
+    pub(crate) fn desc(&self, fd: u64) -> Option<Desc> {
+        self.desc_index(fd).and_then(|d| self.desc_at(d))
     }
 
     /// Whether `fd` is an open descriptor.
@@ -86,33 +148,33 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// taken until [`Sentry::place`].
     pub(crate) fn reserve(&self, from: usize) -> Result<(usize, usize), i64> {
         let fd = self
-            .fds
+            .fds()
             .iter()
             .skip(from)
-            .position(Option::is_none)
+            .position(|&f| f == 0)
             .ok_or(errno::EMFILE)?
             + from;
         let desc = self
             .descs
             .iter()
-            .position(Option::is_none)
+            .position(|d| d.refs == 0)
             .ok_or(errno::EMFILE)?;
         Ok((fd, desc))
     }
 
     /// Opens `slot` as description `desc`, named by `fd`, both from [`Sentry::reserve`].
-    pub(crate) fn place(&mut self, fd: usize, desc: usize, slot: Slot<'a>) {
-        self.descs[desc] = Some(Desc {
+    pub(crate) fn place(&mut self, fd: usize, desc: usize, slot: Slot) {
+        self.descs[desc] = Desc {
             slot,
             refs: 1,
             nonblock: false,
-        });
-        self.fds[fd] = Some(desc as u8);
+        };
+        self.fds_mut()[fd] = naming(desc);
         self.mark_cloexec(fd as i64, false);
     }
 
     /// Opens `slot` under the lowest free descriptor, which it gives, or `EMFILE`.
-    pub(crate) fn install(&mut self, slot: Slot<'a>) -> Result<usize, i64> {
+    pub(crate) fn install(&mut self, slot: Slot) -> Result<usize, i64> {
         let (fd, desc) = self.reserve(0)?;
         self.place(fd, desc, slot);
         Ok(fd)
@@ -123,24 +185,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.close_as(fd, self.procs.cur)
     }
 
-    /// `close` of a descriptor of process `p`, whose table is the sentry's now: `p`'s record
-    /// locks on the file go with it (ADR 0066).
+    /// `close` of a descriptor of process `p`: `p`'s record locks on the file go with it
+    /// (ADR 0066).
     pub(crate) fn close_as(&mut self, fd: u64, p: usize) -> i64 {
-        let Some(d) = self.desc_index(fd) else {
+        let Some(d) = self.desc_index_of(p, fd) else {
             return -errno::EBADF;
         };
         if self.locks.used != 0 {
             self.record_locks_closed(d, p);
         }
-        self.fds[fd as usize] = None;
-        self.mark_cloexec(fd as i64, false);
+        self.procs.procs[p].fds[fd as usize] = 0;
+        self.mark_cloexec_of(p, fd as i64, false);
         self.release_desc(d);
         0
     }
 
     /// One name of description `d` is gone; the last closes it.
     pub(crate) fn release_desc(&mut self, d: usize) {
-        let Some(desc) = self.descs[d].as_mut() else {
+        let Some(desc) = self.desc_at_mut(d) else {
             return;
         };
         desc.refs -= 1;
@@ -149,7 +211,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if self.locks.used != 0 {
                 self.desc_locks_closed(d);
             }
-            self.descs[d] = None;
+            self.descs[d] = Desc::FREE;
             match slot {
                 Slot::Pipe { pipe, write } => self.pipe_end_closed(usize::from(pipe), write),
                 Slot::Socket { rx, tx, shut } => self.socket_closed(rx, tx, shut),
@@ -165,16 +227,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Makes `new` a name of description `d`, closing what `new` named before.
     fn name_again(&mut self, d: usize, new: usize, cloexec: bool) {
-        if let Some(desc) = self.descs[d].as_mut() {
+        if let Some(desc) = self.desc_at_mut(d) {
             desc.refs += 1;
         }
-        if let Some(previous) = self.fds[new].take() {
+        if let Some(previous) = named(core::mem::take(&mut self.fds_mut()[new])) {
             if self.locks.used != 0 {
-                self.record_locks_closed(usize::from(previous), self.procs.cur);
+                self.record_locks_closed(previous, self.procs.cur);
             }
-            self.release_desc(usize::from(previous));
+            self.release_desc(previous);
         }
-        self.fds[new] = Some(d as u8);
+        self.fds_mut()[new] = naming(d);
         self.mark_cloexec(new as i64, cloexec);
     }
 
@@ -188,7 +250,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return -errno::EINVAL;
         }
         let from = from as usize;
-        match self.fds.iter().skip(from).position(Option::is_none) {
+        match self.fds().iter().skip(from).position(|&f| f == 0) {
             Some(i) => {
                 self.name_again(d, from + i, cloexec);
                 (from + i) as i64
@@ -244,7 +306,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 // Only the slot's kind is looked at, in place: a file's call goes on to the
                 // ordinary paths with nothing copied (ADR 0033).
                 let d = self.desc_index(a[0])?;
-                let desc = self.descs[d].as_ref()?;
+                let desc = self.desc_at(d)?;
                 return match desc.slot {
                     Slot::Stream(n) => self.on_stream(n, nr, a),
                     Slot::Pipe { pipe, write } => {
@@ -311,7 +373,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::IOCTL if a[1] == FIONBIO => match self.mem.bytes(a[2], 4) {
                 Some(b) => {
                     let on = b.iter().any(|&x| x != 0);
-                    match self.desc_index(a[0]).and_then(|d| self.descs[d].as_mut()) {
+                    match self.desc_index(a[0]).and_then(|d| self.desc_at_mut(d)) {
                         Some(desc) => {
                             desc.nonblock = on;
                             0
@@ -346,11 +408,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Closes every descriptor marked close-on-exec (ADR 0032), each as `close` does.
     pub(crate) fn close_on_exec(&mut self) {
-        for fd in 0..FDS {
-            if self.cloexec[fd / 64] & (1 << (fd % 64)) != 0 {
+        let marks = self.procs.procs[self.procs.cur].cloexec;
+        for (word, &bits) in marks.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                let fd = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
                 self.close(fd as u64);
             }
         }
-        self.cloexec = [0; FDS / 64];
+        self.procs.procs[self.procs.cur].cloexec = [0; FDS / 64];
     }
 }

@@ -294,7 +294,7 @@ impl<'a> Locks<'a> {
 
 /// The name a lock gives the file description `d` holds open (ADR 0066, decision 2): an entry's
 /// number for a file or folder, a tagged index above 32 bits for anything else.
-fn file_of(d: usize, slot: &Slot<'_>) -> u64 {
+fn file_of(d: usize, slot: &Slot) -> u64 {
     match *slot {
         Slot::File { number, .. } | Slot::Folder { number, .. } | Slot::Node { number, .. } => {
             u64::from(number)
@@ -338,7 +338,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some(d) = self.desc_index(fd) else {
             return Step::Return(-errno::EBADF);
         };
-        let Some(desc) = self.descs[d] else {
+        let Some(desc) = self.desc_at(d) else {
             return Step::Return(-errno::EBADF);
         };
         let write = match op & !LOCK_NB {
@@ -401,7 +401,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some(d) = self.desc_index(fd) else {
             return Step::Return(-errno::EBADF);
         };
-        let Some(desc) = self.descs[d] else {
+        let Some(desc) = self.desc_at(d) else {
             return Step::Return(-errno::EBADF);
         };
         let Some(b) = self.mem.bytes(arg, FLOCK_SIZE) else {
@@ -484,9 +484,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The size of the file `fd` names, for a range counted from its end.
-    fn lock_file_size(&self, fd: u64, slot: &Slot<'a>) -> Result<u64, i64> {
+    fn lock_file_size(&self, fd: u64, slot: &Slot) -> Result<u64, i64> {
         match *slot {
-            Slot::File { data, .. } => Ok(data.len() as u64),
+            Slot::File { number, .. } => Ok(self.image_bytes(number)?.len() as u64),
             Slot::Node { folder: false, .. } => self.node_size(fd),
             _ => Ok(0),
         }
@@ -605,7 +605,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Process `p` closed a descriptor of description `d`: its record locks on that file go
     /// (decision 7).
     pub(crate) fn record_locks_closed(&mut self, d: usize, p: usize) {
-        let Some(desc) = self.descs[d] else {
+        let Some(desc) = self.desc_at(d) else {
             return;
         };
         let file = file_of(d, &desc.slot);

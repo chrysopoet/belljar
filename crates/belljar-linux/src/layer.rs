@@ -341,7 +341,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// read-only start costs what a sealed one does. The path is worked out only if a change
     /// comes later and the descriptor needs it.
     pub(crate) fn l_open_image(&mut self, dirfd: u64, addr: u64, oflags: u64) -> i64 {
-        let result = (|| -> Result<(usize, Slot<'a>), i64> {
+        let result = (|| -> Result<(usize, Slot), i64> {
             let path = self.path(addr)?;
             let from = self.base(dirfd)?;
             let last = if oflags & open::NOFOLLOW != 0 {
@@ -357,11 +357,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Kind::File if oflags & flags::DIRECTORY != 0 => return Err(errno::ENOTDIR),
                 Kind::File => false,
             };
-            let image_data = if folder {
-                None
-            } else {
-                Some(self.image.content(&entry).map_err(|_| errno::EIO)?)
-            };
+            if !folder {
+                // The lookup has the entry: its bytes are kept for the reads that follow.
+                self.file = (
+                    entry.number(),
+                    self.image.content(&entry).map_err(|_| errno::EIO)?,
+                );
+            }
             Ok((
                 0,
                 Slot::Node {
@@ -371,8 +373,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     read: true,
                     write: false,
                     append: false,
+                    image: !folder,
                     offset: 0,
-                    image_data,
                 },
             ))
         })();
@@ -454,14 +456,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         self.record(Access::Open, &stat);
         // The image's bytes, for reads while the layer is still empty.
-        let image_data = if self.changes == 0 && stat.kind == Kind::File {
-            self.image
-                .entry(stat.number)
-                .ok()
-                .and_then(|e| self.image.content(&e).ok())
-        } else {
-            None
-        };
+        let image =
+            self.changes == 0 && stat.kind == Kind::File && self.image_bytes(stat.number).is_ok();
         let p = path.as_bytes();
         let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
         zone.paths[desc * PATH_MAX..desc * PATH_MAX + p.len()].copy_from_slice(p);
@@ -475,15 +471,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 read,
                 write,
                 append: oflags & flags::APPEND != 0,
+                image,
                 offset: 0,
-                image_data,
             },
         );
         Ok(fd as i64)
     }
 
     /// The slot of `fd`, with the path it names into `out`.
-    pub(crate) fn node(&self, fd: u64, out: &mut PathBuf) -> Result<Slot<'a>, i64> {
+    pub(crate) fn node(&self, fd: u64, out: &mut PathBuf) -> Result<Slot, i64> {
         let slot = self.slot(fd)?;
         match slot {
             Slot::Node { path, .. } => {
@@ -498,10 +494,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
     fn read_node(&mut self, fd: u64, buf: u64, count: u64, at: Option<u64>) -> Result<i64, i64> {
         let slot = self.slot(fd)?;
         let Slot::Node {
+            number,
             folder,
             read,
             offset,
-            image_data,
+            image,
             ..
         } = slot
         else {
@@ -514,15 +511,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(errno::EBADF);
         }
         let from = at.unwrap_or(offset);
-        let n = match image_data.filter(|_| self.changes == 0) {
-            Some(data) => {
+        let n = match image && self.changes == 0 {
+            true => {
+                let data = self.file_bytes(number)?;
                 let start = usize::try_from(from).unwrap_or(usize::MAX).min(data.len());
                 let n = (data.len() - start).min(usize::try_from(count).unwrap_or(usize::MAX));
                 let out = self.mem.bytes_mut(buf, n).ok_or(errno::EFAULT)?;
                 out.copy_from_slice(&data[start..start + n]);
                 n
             }
-            None => {
+            false => {
                 let mut path = PathBuf::root();
                 self.node(fd, &mut path)?;
                 let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
@@ -555,7 +553,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 *offset = from + n as u64;
             }
         }
-        if let (true, Ok(Slot::Node { number, .. })) = (image_data.is_some(), self.slot(fd)) {
+        if let (true, Ok(Slot::Node { number, .. })) = (image, self.slot(fd)) {
             self.reads.record(Access::Read, number);
         }
         Ok(n as i64)

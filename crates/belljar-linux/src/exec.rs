@@ -526,21 +526,28 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Some(())
     }
 
-    /// Marks `fd` close-on-exec, or not.
+    /// Marks `fd` of the running process close-on-exec, or not.
     pub(crate) fn mark_cloexec(&mut self, fd: i64, on: bool) {
+        self.mark_cloexec_of(self.procs.cur, fd, on);
+    }
+
+    /// Marks `fd` of process `p` close-on-exec, or not; the marks are in its record (ADR 0068).
+    pub(crate) fn mark_cloexec_of(&mut self, p: usize, fd: i64, on: bool) {
         if let Ok(fd) = usize::try_from(fd)
             && fd < FDS
         {
+            let marks = &mut self.procs.procs[p].cloexec;
             if on {
-                self.cloexec[fd / 64] |= 1 << (fd % 64);
+                marks[fd / 64] |= 1 << (fd % 64);
             } else {
-                self.cloexec[fd / 64] &= !(1 << (fd % 64));
+                marks[fd / 64] &= !(1 << (fd % 64));
             }
         }
     }
 
     /// Whether `fd` is marked close-on-exec.
     pub(crate) fn is_cloexec(&self, fd: u64) -> bool {
-        fd < FDS as u64 && self.cloexec[fd as usize / 64] & (1 << (fd % 64)) != 0
+        fd < FDS as u64
+            && self.procs.procs[self.procs.cur].cloexec[fd as usize / 64] & (1 << (fd % 64)) != 0
     }
 }

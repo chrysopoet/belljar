@@ -127,8 +127,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return -ENFILE;
         };
         // Two descriptors and two descriptions, all free before any is taken.
-        let free_fds = self.fds.iter().filter(|f| f.is_none()).count();
-        let free_descs = self.descs.iter().filter(|d| d.is_none()).count();
+        let free_fds = self.free_fds();
+        let free_descs = self.free_descs();
         if free_fds < 2 || free_descs < 2 {
             return -errno::EMFILE;
         }
@@ -145,7 +145,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             };
             if pipe_flags & O_NONBLOCK != 0 {
                 if let Some(d) = self.desc_index(fd as u64) {
-                    if let Some(desc) = self.descs[d].as_mut() {
+                    if let Some(desc) = self.desc_at_mut(d) {
                         desc.nonblock = true;
                     }
                 }
