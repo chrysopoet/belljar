@@ -333,6 +333,20 @@ pub struct Placed {
     pub aux: Aux,
 }
 
+/// Which of `ranges` `main` goes in (ADR 0045): a movable program in the first, a fixed one in
+/// the one that holds its lowest segment. An empty range, `(0, 0)`, holds nothing.
+pub fn range_for(main: &Elf, ranges: &[(u64, u64)]) -> Result<(u64, u64), ElfError> {
+    if main.movable {
+        return ranges.first().copied().ok_or(ElfError::SegmentOutside);
+    }
+    let (low, _) = main.span()?;
+    ranges
+        .iter()
+        .copied()
+        .find(|r| (r.0..r.1).contains(&low))
+        .ok_or(ElfError::SegmentOutside)
+}
+
 /// Places `main`, and `interp` when `main` names one, in `memory`: a movable program at its start,
 /// a fixed one where it says, the interpreter at the next 2 MiB boundary after the program.
 pub fn place(main: &Elf, interp: Option<&Elf>, memory: (u64, u64)) -> Result<Placed, ElfError> {
@@ -598,6 +612,32 @@ mod tests {
             p.end,
             p.aux.base + 0x10 + 0x80,
             "the break starts above the interpreter"
+        );
+    }
+
+    #[test]
+    fn a_fixed_program_goes_in_the_range_of_its_lowest_segment_and_a_movable_one_in_the_first() {
+        const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+        let ranges = [MEM, LOW];
+        let at = |kind, vaddr| whole(&elf(kind, vaddr, None)).unwrap();
+        assert_eq!(range_for(&at(ET_EXEC, 0x40_0000), &ranges), Ok(LOW));
+        assert_eq!(range_for(&at(ET_EXEC, MEM.0), &ranges), Ok(MEM));
+        assert_eq!(range_for(&at(ET_DYN, 0), &ranges), Ok(MEM));
+        for outside in [0x1000, 0x1F_F000, 0x4000_0000] {
+            assert_eq!(
+                range_for(&at(ET_EXEC, outside), &ranges),
+                Err(ElfError::SegmentOutside),
+                "{outside:#x}"
+            );
+        }
+        // An empty range holds nothing, and a list with none holds no program.
+        assert_eq!(
+            range_for(&at(ET_EXEC, 0), &[(0, 0)]),
+            Err(ElfError::SegmentOutside)
+        );
+        assert_eq!(
+            range_for(&at(ET_DYN, 0), &[]),
+            Err(ElfError::SegmentOutside)
         );
     }
 

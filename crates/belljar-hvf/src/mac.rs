@@ -20,8 +20,8 @@ use crate::crew::{Crew, SleepEnd, WaitEnd};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
-    REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START, STACK_END,
-    TABLES, Tables,
+    PROGRAM_LOW, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START,
+    STACK_END, TABLES, Tables,
 };
 use crate::spares::Spares;
 
@@ -662,8 +662,9 @@ impl Platform for HvfPlatform {
                 path: image_path.to_path_buf(),
                 reason: e.to_string(),
             })?;
-            let (program, interp) =
-                elf::load(&world.program, PROGRAM, |path| interpreter_in(&image, path))?;
+            let (program, interp) = elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
+                interpreter_in(&image, path)
+            })?;
             (program, interp.map(<[u8]>::to_vec))
         };
         // The image as carboy reads it, for the layer made over it (ADR 0023). It was checked.
@@ -801,10 +802,10 @@ impl HvfPlatform {
             .iter()
             .map(|s| s.vaddr + s.memsz)
             .max()
-            .unwrap_or(PROGRAM.0);
+            .unwrap_or(program.range.0);
         // The break starts on a 2 MiB boundary, so it never shares a block with the segments.
         let heap_base = round_up(loaded, BLOCK);
-        if heap_base >= PROGRAM.1 {
+        if heap_base >= program.range.1 {
             return Err(Error::SegmentOutside);
         }
         let pool_blocks = region.pool_blocks();
@@ -1168,7 +1169,7 @@ fn load_region(
             .vaddr
             .checked_add(seg.memsz)
             .ok_or(Error::SegmentOutside)?;
-        if seg.vaddr < PROGRAM.0 || end > PROGRAM.1 {
+        if seg.vaddr < program.range.0 || end > program.range.1 {
             return Err(Error::SegmentOutside);
         }
         // Every block of the segment is backed, its zero-filled tail too.

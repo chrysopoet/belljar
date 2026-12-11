@@ -82,6 +82,10 @@ pub struct Heap {
     /// The mappings, sorted and apart.
     spans: [Span; MAX_SPANS],
     count: usize,
+    /// The other place a program's segments and break may be, `[start, end)`, such as the low one
+    /// for a program linked below the sentry's block (ADR 0045): the current one is `[floor,
+    /// brk_limit)`. Both are below 4 GiB, so it takes 8 bytes. `(0, 0)` is none.
+    other: (u32, u32),
 }
 
 impl Heap {
@@ -96,6 +100,7 @@ impl Heap {
         stack: Span { start: 0, end: 0 },
         spans: [Span { start: 0, end: 0 }; MAX_SPANS],
         count: 0,
+        other: (0, 0),
     };
 
     /// An address space whose break and mappings share `[base, limit)`: the break grows up from
@@ -147,6 +152,50 @@ impl Heap {
         (self.floor, self.brk_limit)
     }
 
+    /// The same address space that also allows a program in `other`, a range below the window
+    /// that does not meet the current one (ADR 0045). `None` when it is not aligned, empty, above
+    /// the window's start or 4 GiB, or meets the current range.
+    pub fn with_other_range(mut self, other: (u64, u64)) -> Option<Heap> {
+        let current = (self.floor, self.brk_limit);
+        let apart = other.1 <= current.0 || current.1 <= other.0;
+        let aligned = other.0 % PAGE == 0 && other.1 % PAGE == 0;
+        let small = other.1 <= u64::from(u32::MAX) && current.1 <= u64::from(u32::MAX);
+        if other.0 >= other.1 || !aligned || !small || other.1 > self.lo || !apart {
+            return None;
+        }
+        self.other = (other.0 as u32, other.1 as u32);
+        Some(self)
+    }
+
+    /// Every place a program may be loaded, the higher, usual one first: the current range and
+    /// the one of [`Heap::with_other_range`], when there is one.
+    pub fn program_ranges(&self) -> [(u64, u64); 2] {
+        let current = self.program_range();
+        let other = (u64::from(self.other.0), u64::from(self.other.1));
+        if other == (0, 0) {
+            [current, (0, 0)]
+        } else if current.0 > other.0 {
+            [current, other]
+        } else {
+            [other, current]
+        }
+    }
+
+    /// [`Heap::restart`] in `range`, one of [`Heap::program_ranges`]: the floor and the break's
+    /// limit become its ends. `None` when it is not one of them.
+    pub fn restart_in(&self, base: u64, range: (u64, u64)) -> Option<Heap> {
+        let mut moved = self.clone();
+        if range != self.program_range() {
+            if range != (u64::from(self.other.0), u64::from(self.other.1)) || range == (0, 0) {
+                return None;
+            }
+            // The range left is the other one now.
+            moved.other = (self.floor as u32, self.brk_limit as u32);
+            (moved.floor, moved.brk_limit) = range;
+        }
+        moved.restart(base)
+    }
+
     /// The top of the stack.
     pub fn stack_end(&self) -> u64 {
         self.stack.end
@@ -188,7 +237,8 @@ impl Heap {
         } else {
             (self.lo, self.hi)
         };
-        let heap = Heap::split(base, self.brk_limit, lo, hi)?.with_floor(self.floor)?;
+        let mut heap = Heap::split(base, self.brk_limit, lo, hi)?.with_floor(self.floor)?;
+        heap.other = self.other;
         if self.stack.end > self.stack.start {
             heap.with_stack(self.stack.start, self.stack.end)
         } else {
@@ -494,6 +544,59 @@ impl Heap {
 mod tests {
     use super::*;
     use std::vec::Vec;
+
+    const HIGH: (u64, u64) = (0x4020_0000, 0x8000_0000);
+    const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+    const WIN: (u64, u64) = (0x1_0000_0000, 0x6F_0000_0000);
+
+    fn two_ranges() -> Heap {
+        Heap::split(0x4040_0000, HIGH.1, WIN.0, WIN.1)
+            .and_then(|h| h.with_floor(HIGH.0))
+            .and_then(|h| h.with_other_range(LOW))
+            .expect("two ranges")
+    }
+
+    #[test]
+    fn a_heap_has_its_two_ranges_higher_first_whichever_it_was_made_in() {
+        assert_eq!(two_ranges().program_ranges(), [HIGH, LOW]);
+        let low = Heap::split(0x60_0000, LOW.1, WIN.0, WIN.1)
+            .and_then(|h| h.with_floor(LOW.0))
+            .and_then(|h| h.with_other_range(HIGH))
+            .expect("made low");
+        assert_eq!(low.program_ranges(), [HIGH, LOW]);
+        let one = Heap::split(0x4040_0000, HIGH.1, WIN.0, WIN.1).unwrap();
+        assert_eq!(one.program_ranges(), [(0x4040_0000, HIGH.1), (0, 0)]);
+    }
+
+    #[test]
+    fn a_second_range_that_meets_the_first_or_the_window_is_refused() {
+        let base = Heap::split(0x4040_0000, HIGH.1, WIN.0, WIN.1)
+            .and_then(|h| h.with_floor(HIGH.0))
+            .unwrap();
+        for bad in [
+            (0x4000_0000, 0x4040_0000),
+            (0x20_0000, 0x20_0000),
+            (0x20_0001, 0x4000_0000),
+            (0x20_0000, WIN.0 + 0x1000),
+        ] {
+            assert!(base.clone().with_other_range(bad).is_none(), "{bad:x?}");
+        }
+    }
+
+    #[test]
+    fn a_restart_moves_to_the_other_range_and_keeps_both() {
+        let heap = two_ranges();
+        let low = heap.restart_in(0x60_0000, LOW).expect("low");
+        assert_eq!(low.program_range(), LOW);
+        assert_eq!(low.program_ranges(), [HIGH, LOW]);
+        let back = low.restart_in(0x4040_0000, HIGH).expect("high again");
+        assert_eq!(back.program_range(), HIGH);
+        // The break must start inside the range, and the range must be one the space has.
+        assert!(heap.restart_in(LOW.1, LOW).is_none());
+        assert!(heap.restart_in(0x60_0000, (0x1000, 0x10_0000)).is_none());
+        // A plain restart stays where it was.
+        assert_eq!(low.restart(0x80_0000).unwrap().program_range(), LOW);
+    }
 
     /// A memory over a vector, which records what is released.
     struct Mem {

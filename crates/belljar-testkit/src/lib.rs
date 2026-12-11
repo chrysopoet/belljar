@@ -120,6 +120,47 @@ pub const SIGNALS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signals.elf
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const REGS_AT_START: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/regs_at_start.elf"));
 
+/// The programs `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked at 0x400000, as
+/// a program built without `-pie` is, below the sentry's block (ADR 0045): the name is the
+/// source's. The same code as the programs above, at another address.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const LOW_PROGRAMS: &[(&str, &[u8])] = &[
+    (
+        "exit_status",
+        include_bytes!(concat!(env!("OUT_DIR"), "/exit_status_low.elf")),
+    ),
+    (
+        "heap",
+        include_bytes!(concat!(env!("OUT_DIR"), "/heap_low.elf")),
+    ),
+    (
+        "threads",
+        include_bytes!(concat!(env!("OUT_DIR"), "/threads_low.elf")),
+    ),
+    (
+        "fork",
+        include_bytes!(concat!(env!("OUT_DIR"), "/fork_low.elf")),
+    ),
+    (
+        "exec",
+        include_bytes!(concat!(env!("OUT_DIR"), "/exec_low.elf")),
+    ),
+    (
+        "args",
+        include_bytes!(concat!(env!("OUT_DIR"), "/args_low.elf")),
+    ),
+];
+
+/// The program `name` of [`LOW_PROGRAMS`].
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn low(name: &str) -> &'static [u8] {
+    LOW_PROGRAMS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .unwrap_or_else(|| panic!("no low program {name}"))
+        .1
+}
+
 /// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
 /// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
