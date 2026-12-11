@@ -28,9 +28,23 @@ Recommended, in this order.
 3. **ADR 0053, the speed of the build gate,** as it describes: image pages named in 4 KiB tables, copied on write, for a cold carboy build faster than the host's with at least 40 % less footprint, the disk unchanged, and 100 clean builds in a row. Then its options 2 to 5. Its figures need a quiet machine too.
 4. **The rest of phase 3 (ADR 0051, items 3 to 5):** the toolchain and userland from potion's packs in place of the copied root in `/tmp/belljar-gate`; Linux's own system-call tests with the `conformance` tool; then Node.
 
+### The whole product against the principles, when the loop closed
+
+Checked on main (0ed4cb9) on 2026-12-11. The code on main is the same as at ADR 0055's whole-product pass, so that pass stands. It was run again: fmt, clippy with warnings as errors, 367 tests, the two opt-in tests of the local 30-minute group, readmecheck, linkcheck and adrindex pass, and the cr8 grep finds nothing.
+
+| Principle | On main | Why, and what meets it |
+|---|---|---|
+| Command line: exit 130 and a clean Ctrl-C (general 0005) | not met | ADR 0056, pull request #55, waits for approval |
+| Coding style: every `--json` output validated against its schema (general 0005) | not met | ADR 0057, pull request #56, waits for approval |
+| Ambition: a row of "Our advantages" in `positioning.md` with its evidence (chrysopoet 0008) | not met | No measured comparison with the closest alternative is recorded yet. It was put off on 2026-12-11, to be proposed before step 7 of organisation ADR 0003 |
+| Compatibility: Windows behaviour (general 0006) | not verified | Needs a Windows host |
+| Quality: the walk's gate measured on main | not verified | Item 2 above |
+| Every other principle file | met, or not applicable | As ADR 0055's pass found; nothing on main changed since |
+
 ### Needs the owner or another machine
 
 - **Approval of ADRs 0056 and 0057.**
+- **The measured comparison with the closest alternative,** for belljar's row in `positioning.md`: its scope and timing are the owner's.
 - **A KVM host and a Windows host** for Linux and Windows behaviour. crosscheck builds, lints and runs the tests on Linux and under Wine; Windows behaviour is not verified.
 - **Housekeeping:** ten worktrees of earlier measurements under `/tmp/belljar-00NN/b/src` (ADRs 0036 to 0046) and the local branches `work/zero-before-map`, `spike/ring-4b4`, `adr-0016-kept-region-clear` and `belljar/step-4b2-kept-image`, which the loop did not make and left as they were.
 - **The `conformance` tool** is untracked in the organisation's repository, from another session. Item 4 waits until it is committed.
