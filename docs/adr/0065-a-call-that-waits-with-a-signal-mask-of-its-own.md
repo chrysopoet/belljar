@@ -2,12 +2,14 @@
 number: 0065
 title: "A call that waits with a signal mask of its own"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: [0039, 0040, 0061]
 needs: [0039, 0040, 0061, 0064]
 ---
 # ADR 0065: A call that waits with a signal mask of its own
+
+Approved by the owner on 2026-12-11.
 
 ## Context
 
