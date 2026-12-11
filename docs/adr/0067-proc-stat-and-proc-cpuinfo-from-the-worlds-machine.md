@@ -2,12 +2,14 @@
 number: 0067
 title: "/proc/stat and /proc/cpuinfo, made from the world's machine"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: []
 needs: [0027, 0030, 0061]
 ---
 # ADR 0067: /proc/stat and /proc/cpuinfo, made from the world's machine
+
+Approved by the owner on 2026-12-11.
 
 ## Context
 

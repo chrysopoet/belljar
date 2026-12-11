@@ -2,12 +2,14 @@
 number: 0066
 title: "Locks that keep a world's processes apart: flock, record locks and open-file-description locks"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: [0027, 0039]
 needs: [0027, 0033, 0034, 0039, 0040, 0064]
 ---
 # ADR 0066: Locks that keep a world's processes apart: flock, record locks and open-file-description locks
+
+Approved by the owner on 2026-12-11.
 
 ## Context
 
