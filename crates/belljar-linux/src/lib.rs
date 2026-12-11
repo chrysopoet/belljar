@@ -1347,7 +1347,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `fcntl` (ADR 0027, ADR 0033). A lock always succeeds, as a world is one process. A
+    /// `fcntl` (ADR 0027, ADR 0033). A lock always succeeds: a lock does not keep a world's
+    /// processes apart (not carried). A
     /// duplicate names the same description, so it shares the offset and the status flags; the
     /// close-on-exec mark is the descriptor's (ADR 0032).
     fn fcntl(&mut self, fd: u64, cmd: u64, arg: u64) -> i64 {

@@ -1,10 +1,11 @@
 //! The calls about the process itself (ADR 0027): who it is, its limits, its signals' set-up and
-//! the system's name. A world is one process (its threads are in `thread.rs`), run by the world's user, uid 0, so
-//! each is answered from fixed facts, with no host call. Signals are in `signal.rs`.
+//! the system's name. A world's processes (in `proc.rs`, ADR 0034; their threads in `thread.rs`)
+//! are run by the world's user, uid 0, so each is answered from fixed facts, with no host call.
+//! Signals are in `signal.rs`, groups and sessions in `group.rs`.
 
 use crate::{Memory, STAT_SIZE, Sentry, errno, flags, nr, put_u32, put_u64};
 
-/// The process and thread ID a world's one process has.
+/// The process and thread ID of a world's first process, which leads its group and session.
 pub const PID: i64 = 1;
 /// The stack a world's program is told it may grow to, as Linux's default: 8 MiB.
 pub const STACK_LIMIT: u64 = 8 << 20;
