@@ -107,7 +107,7 @@ fn run_in_debian(
 
 /// Real glibc programs run through the real dynamic loader. Opt-in: needs the pinned root image.
 #[test]
-#[ignore]
+#[ignore = "local 30 min: needs the pinned Debian root of step-5b's make-root.sh"]
 fn real_dynamically_linked_programs_run() {
     let _turn = turn();
     let image = PathBuf::from(DEBIAN_ROOT);
@@ -172,7 +172,7 @@ const USERLAND_DIGEST: &str = "5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce7
 /// written as a whole `struct sigaction`. bash runs one command by replacing itself with it.
 /// Opt-in: needs potion's pinned userland image.
 #[test]
-#[ignore]
+#[ignore = "local 30 min: needs potion's pinned userland image 2026.12.10"]
 fn coreutils_and_bash_from_a_userland_pack_run() {
     let _turn = turn();
     let Ok(bytes) = std::fs::read(USERLAND) else {

@@ -28,8 +28,9 @@ Usage:
   schema  prints the JSON Schema of the --json output and of the errors.
 
 Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
-or the platform failed); 2 the request was wrong (a damaged or missing image, a program that is
-not an aarch64 Linux executable, or an interpreter the image lacks).
+or the platform failed); 2 the request was wrong or refused (a damaged or missing image, a
+program that is missing or is not an aarch64 Linux executable, an interpreter the image lacks, a
+layer file that already exists); 141 the output was closed. `belljar schema` lists every error code.
 ";
 
 /// The start-here text after the root help: what belljar is for and the commands that begin its
@@ -79,41 +80,81 @@ const SCHEMA: &str = r#"{
     "type": "object",
     "required": ["code", "message"],
     "properties": {
-      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "not_aarch64_program", "interpreter_not_found", "segment_outside", "unknown_call", "guest_fault", "hypervisor", "no_platform", "host"]},
+      "code": {"enum": [__CODES__]},
       "message": {"type": "string"}
     }
   }
 }
 "#;
 
-/// The stable code of an error: what a script matches, never the message.
-fn code(e: &Error) -> &'static str {
+/// One row for each error the command reports: its stable code and its exit code (2 when the
+/// request was wrong or refused, 1 when the run failed for a reason outside it). The match is
+/// exhaustive, so an error without a row does not compile; `CODES` and the schema's list come from
+/// the same rows ([general 0005](../../../../docs/principles/general/0005-coding-style.md)).
+fn row(e: &Error) -> (&'static str, u8) {
     match e {
-        Error::ImageDamaged { .. } => "image_damaged",
-        Error::ImageUnreadable { .. } => "image_unreadable",
-        Error::ImageTooLarge { .. } => "image_too_large",
-        Error::LayerUnwritable { .. } => "layer_unwritable",
-        Error::NotAarch64Program { .. } => "not_aarch64_program",
-        Error::InterpreterNotFound { .. } => "interpreter_not_found",
-        Error::SegmentOutside => "segment_outside",
-        Error::UnknownCall { .. } => "unknown_call",
-        Error::GuestFault { .. } => "guest_fault",
-        Error::Hypervisor { .. } => "hypervisor",
-        Error::NoPlatform => "no_platform",
-        Error::Host { .. } => "host",
+        Error::ImageDamaged { .. } => ("image_damaged", 2),
+        Error::ImageUnreadable { .. } => ("image_unreadable", 2),
+        Error::ImageTooLarge { .. } => ("image_too_large", 2),
+        Error::LayerUnwritable { .. } => ("layer_unwritable", 1),
+        Error::LayerExists { .. } => ("layer_exists", 2),
+        Error::ProgramUnreadable { .. } => ("program_unreadable", 2),
+        Error::NotAarch64Program { .. } => ("not_aarch64_program", 2),
+        Error::InterpreterNotFound { .. } => ("interpreter_not_found", 2),
+        Error::SegmentOutside => ("segment_outside", 2),
+        Error::UnknownCall { .. } => ("unknown_call", 1),
+        Error::GuestFault { .. } => ("guest_fault", 1),
+        Error::Hypervisor { .. } => ("hypervisor", 1),
+        Error::NoPlatform => ("no_platform", 1),
+        Error::Host { .. } => ("host", 1),
     }
 }
 
-/// The exit code of an error: 2 when the request was wrong, 1 when the run failed.
+/// Every code an error can carry, the usage error's first: the list `schema` prints.
+const CODES: [&str; 15] = [
+    "usage",
+    "image_damaged",
+    "image_unreadable",
+    "image_too_large",
+    "layer_unwritable",
+    "layer_exists",
+    "program_unreadable",
+    "not_aarch64_program",
+    "interpreter_not_found",
+    "segment_outside",
+    "unknown_call",
+    "guest_fault",
+    "hypervisor",
+    "no_platform",
+    "host",
+];
+
+/// The JSON Schema document `belljar schema` prints.
+fn schema() -> String {
+    let codes: Vec<String> = CODES.iter().map(|c| format!("\"{c}\"")).collect();
+    SCHEMA.replace("__CODES__", &codes.join(", "))
+}
+
+/// The stable code of an error: what a script matches, never the message.
+fn code(e: &Error) -> &'static str {
+    row(e).0
+}
+
+/// The exit code of an error.
 fn exit_of(e: &Error) -> u8 {
-    match e {
-        Error::ImageDamaged { .. }
-        | Error::ImageUnreadable { .. }
-        | Error::ImageTooLarge { .. }
-        | Error::NotAarch64Program { .. }
-        | Error::InterpreterNotFound { .. }
-        | Error::SegmentOutside => 2,
-        _ => 1,
+    row(e).1
+}
+
+/// Prints `text` and a newline on standard output; a closed output is exit 141 (not a panic).
+fn emit(text: &str) -> ExitCode {
+    let mut out = io::stdout().lock();
+    match out
+        .write_all(text.as_bytes())
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(141),
     }
 }
 
@@ -171,20 +212,25 @@ enum Request {
 struct Usage(String);
 
 fn parse(args: &[String]) -> Result<Request, Usage> {
-    // `--help` and `-h` before a command's own `--` give the help, for every command (the root
-    // help covers each one; a command's help is not kept apart).
-    let before_separator = args.iter().take_while(|a| *a != "--");
-    if before_separator
-        .clone()
-        .skip(1)
-        .any(|a| a == "--help" || a == "-h")
-    {
-        return Ok(Request::Help);
+    // `--help`/`-h` and `--version`/`-V` before a command's own `--` answer for every command (the
+    // root help covers each one); after `--` they are the program's.
+    for a in args.iter().take_while(|a| *a != "--").skip(1) {
+        match a.as_str() {
+            "--help" | "-h" => return Ok(Request::Help),
+            "--version" | "-V" => return Ok(Request::Version),
+            _ => {}
+        }
     }
     match args.first().map(String::as_str) {
         None | Some("--help") | Some("-h") => Ok(Request::Help),
         Some("--version") | Some("-V") => Ok(Request::Version),
-        Some("schema") => Ok(Request::Schema),
+        // The schema is always JSON, so `--json` is accepted and changes nothing.
+        Some("schema") => match args[1..].iter().find(|a| *a != "--json") {
+            None => Ok(Request::Schema),
+            Some(other) => Err(Usage(format!(
+                "schema takes no argument, not `{other}`; try `belljar --help`"
+            ))),
+        },
         Some("run") => parse_run(&args[1..]),
         Some(other) => Err(Usage(format!(
             "unknown command `{other}`; try `belljar --help`"
@@ -252,18 +298,9 @@ fn main() -> ExitCode {
         .take_while(|a| *a != "--")
         .any(|a| a == "--json");
     match parse(&args) {
-        Ok(Request::Help) => {
-            println!("{USAGE}\n{START_HERE}");
-            ExitCode::SUCCESS
-        }
-        Ok(Request::Version) => {
-            println!("belljar {VERSION}");
-            ExitCode::SUCCESS
-        }
-        Ok(Request::Schema) => {
-            print!("{SCHEMA}");
-            ExitCode::SUCCESS
-        }
+        Ok(Request::Help) => emit(&format!("{USAGE}\n{START_HERE}")),
+        Ok(Request::Version) => emit(&format!("belljar {VERSION}")),
+        Ok(Request::Schema) => emit(schema().trim_end()),
         Ok(Request::Run {
             image,
             layer,
@@ -307,10 +344,9 @@ fn run(
     let program = match fs::read(program_path) {
         Ok(bytes) => bytes,
         Err(_) => {
-            let e = Error::NotAarch64Program {
-                reason: "the program file cannot be read",
-            };
-            return fail(e);
+            return fail(Error::ProgramUnreadable {
+                path: program_path.into(),
+            });
         }
     };
     let mut argv = vec![program_path.as_bytes().to_vec()];
@@ -328,7 +364,10 @@ fn run(
         Err(e) => return fail(e),
     };
     if json {
-        println!("{}", run_json(&outcome));
+        let printed = emit(&run_json(&outcome));
+        if printed != ExitCode::SUCCESS {
+            return printed;
+        }
     } else {
         let mut stdout = io::stdout().lock();
         if stdout
@@ -349,6 +388,52 @@ mod tests {
 
     /// Every command in the start-here text parses as written, so a renamed command or flag
     /// fails here and not for a reader.
+    /// One example of each error: the codes the command reports are the schema's list, and each
+    /// error's exit code is 1 or 2.
+    #[test]
+    fn the_codes_of_the_table_are_the_schemas_list() {
+        let path = std::path::PathBuf::new;
+        let examples = [
+            Error::ImageDamaged {
+                path: path(),
+                reason: String::new(),
+            },
+            Error::ImageUnreadable { path: path() },
+            Error::ImageTooLarge { len: 0 },
+            Error::LayerUnwritable { path: path() },
+            Error::LayerExists { path: path() },
+            Error::ProgramUnreadable { path: path() },
+            Error::NotAarch64Program { reason: "" },
+            Error::InterpreterNotFound {
+                path: String::new(),
+            },
+            Error::SegmentOutside,
+            Error::UnknownCall { nr: 0 },
+            Error::GuestFault {
+                syndrome: 0,
+                far: 0,
+            },
+            Error::Hypervisor { call: "", code: 0 },
+            Error::NoPlatform,
+            Error::Host { call: "" },
+        ];
+        let mut seen: Vec<&str> = examples.iter().map(code).collect();
+        seen.insert(0, "usage");
+        assert_eq!(
+            seen, CODES,
+            "a code is missing from CODES or out of its order"
+        );
+        assert!(examples.iter().all(|e| matches!(exit_of(e), 1 | 2)));
+        let schema: serde_json::Value = serde_json::from_str(&schema()).unwrap();
+        let listed: Vec<&str> = schema["errors"]["properties"]["code"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap())
+            .collect();
+        assert_eq!(listed, CODES);
+    }
+
     #[test]
     fn every_command_of_the_start_here_text_parses() {
         let commands: Vec<Vec<String>> = START_HERE
