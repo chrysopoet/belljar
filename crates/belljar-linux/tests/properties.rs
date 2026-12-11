@@ -44,6 +44,9 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
         for b in program.iter_mut() {
             *b = cases.below(256) as u8;
         }
+        // The files of `/proc` the sentry makes (ADR 0067), for an `openat` to name now and then.
+        program[..11].copy_from_slice(b"/proc/stat\0");
+        program[16..30].copy_from_slice(b"/proc/cpuinfo\0");
         let mut pipes = vec![0u8; PIPES * PIPE_SIZE];
         let mut s = Sentry::new(
             Image::open(&image).expect("image"),
@@ -111,6 +114,8 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::CLONE,
             nr::WAIT4,
             nr::GETPPID,
+            // Locks between processes (ADR 0066), their `struct flock` random bytes.
+            nr::FLOCK,
             999,
         ];
         for _ in 0..2_000 {
@@ -124,6 +129,13 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                     2 => (-100i64) as u64,
                     _ => cases.number(),
                 };
+            }
+            if call == nr::OPENAT && cases.below(4) == 0 {
+                args[1] = PROGRAM_BASE + 16 * cases.below(2);
+            }
+            if call == nr::FCNTL && cases.below(2) == 0 {
+                const LOCK_COMMANDS: [u64; 6] = [5, 6, 7, 36, 37, 38];
+                args[1] = LOCK_COMMANDS[cases.below(6) as usize];
             }
             if call == nr::CLONE {
                 match cases.below(3) {
