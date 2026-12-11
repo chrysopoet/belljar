@@ -47,6 +47,10 @@ pub struct Pool {
     /// When each freed block last became free, in counter ticks. Read only where `freed` is set,
     /// so `reset` does not clear its 128 KiB.
     free_since: [u64; MAX_BLOCKS],
+    /// For each block, how many more address spaces than one map it after a `fork` (ADR 0038):
+    /// zero for a block one space holds. Only the blocks in use are read, and `reset` clears the
+    /// pool's.
+    shares: [u8; MAX_BLOCKS],
     /// Free memory kept warm, in blocks: above it, free blocks go back to the host.
     reserve: u64,
     /// How long a block stays free before it may go back, in counter ticks.
@@ -78,6 +82,7 @@ impl Pool {
         released: [0; WORDS],
         freed: [0; WORDS],
         free_since: [0; MAX_BLOCKS],
+        shares: [0; MAX_BLOCKS],
         reserve: 0,
         hold: 0,
         waiting: false,
@@ -101,6 +106,7 @@ impl Pool {
         ] {
             map[..words].fill(0);
         }
+        self.shares[..blocks].fill(0);
         self.reserve = reserve / BLOCK;
         self.hold = hold;
         self.waiting = false;
@@ -140,6 +146,7 @@ impl Pool {
             put(&mut self.dirty, i, true);
             put(&mut self.released, i, false);
             put(&mut self.freed, i, false);
+            self.shares[i] = 0;
             self.low = i + 1;
             return Some(Taken {
                 block: i as u32,
@@ -150,10 +157,32 @@ impl Pool {
         None
     }
 
-    /// Takes a block back at counter `now`. A block not in use is ignored.
+    /// Records that one more address space maps `block`, which is in use (ADR 0038). Every
+    /// holder gives the block back with [`Pool::free`], and the block is free when the last has.
+    /// `false`, and nothing recorded, for a block not in use or one that 255 spaces already share.
+    pub fn share(&mut self, block: u32) -> bool {
+        let i = block as usize;
+        if i >= self.blocks || !get(&self.used, i) || self.shares[i] == u8::MAX {
+            return false;
+        }
+        self.shares[i] += 1;
+        true
+    }
+
+    /// Whether more than one address space maps `block` (ADR 0038).
+    pub fn is_shared(&self, block: u32) -> bool {
+        (block as usize) < self.blocks && self.shares[block as usize] != 0
+    }
+
+    /// Takes a block back at counter `now`: one holder lets go of it, and it is free when none is
+    /// left. A block not in use is ignored.
     pub fn free(&mut self, block: u32, now: u64) {
         let i = block as usize;
         if i >= self.blocks || !get(&self.used, i) {
+            return;
+        }
+        if self.shares[i] != 0 {
+            self.shares[i] -= 1;
             return;
         }
         put(&mut self.used, i, false);
@@ -295,6 +324,42 @@ mod tests {
         let again = pool.take().unwrap();
         assert_eq!(again.block, a);
         assert!(again.zero, "a block given back may hold old bytes");
+    }
+
+    #[test]
+    fn a_shared_block_is_free_when_its_last_holder_lets_go() {
+        let mut pool = pool(8, 0, 0, 0);
+        let a = pool.take().unwrap().block;
+        assert!(!pool.is_shared(a));
+        assert!(pool.share(a) && pool.share(a), "two more holders");
+        assert!(pool.is_shared(a));
+        pool.free(a, 5);
+        pool.free(a, 6);
+        assert!(pool.in_use(a), "one holder is left");
+        assert!(!pool.is_shared(a), "and it holds the block alone");
+        pool.free(a, 7);
+        assert!(!pool.in_use(a));
+        assert_eq!(pool.take().map(|t| t.block), Some(a));
+        assert!(
+            !pool.is_shared(a),
+            "a block handed out again is held by one"
+        );
+    }
+
+    #[test]
+    fn only_a_block_in_use_is_shared_and_a_reset_forgets_the_shares() {
+        let mut pool = pool(4, 0, 0, 0);
+        assert!(!pool.share(1), "not in use");
+        assert!(!pool.share(99), "not a block");
+        let a = pool.take().unwrap().block;
+        assert!(pool.share(a));
+        pool.reset(4, 0, 0, 0).unwrap();
+        assert!(!pool.is_shared(a));
+        let b = pool.take().unwrap().block;
+        for _ in 0..255 {
+            assert!(pool.share(b));
+        }
+        assert!(!pool.share(b), "the count is a byte");
     }
 
     #[test]

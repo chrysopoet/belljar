@@ -13,6 +13,13 @@ pub const WAIT_WORDS: usize = PIPES + MAX_PROCS;
 
 const CLONE_VM: u64 = 0x100;
 const CLONE_VFORK: u64 = 0x4000;
+const CLONE_SETTLS: u64 = 0x8_0000;
+const CLONE_PARENT_SETTID: u64 = 0x10_0000;
+const CLONE_CHILD_CLEARTID: u64 = 0x20_0000;
+const CLONE_CHILD_SETTID: u64 = 0x100_0000;
+/// What a `fork` may ask besides its exit signal: the options glibc's `fork` gives (ADR 0038).
+const FORK_OPTIONS: u64 =
+    CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID;
 const SIGCHLD: u64 = 17;
 const WNOHANG: u64 = 1;
 /// The options `wait4` accepts: `WNOHANG`, `WUNTRACED`, `WCONTINUED`, `__WNOTHREAD`, `__WALL`
@@ -174,6 +181,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub(crate) fn proc_call(&mut self, nr: u64, a: [u64; 6]) -> Option<Step> {
         Some(match nr {
             nr::CLONE if a[0] & CLONE_VFORK != 0 => self.vfork(a[0], a[1]),
+            nr::CLONE if a[0] & CLONE_VM == 0 => self.fork(a[0], a[1], a[2], a[3], a[4]),
             nr::WAIT4 => self.wait4(a[0] as i64, a[1], a[2], a[3]),
             nr::EXIT_GROUP if self.procs.cur != 0 => self.exit_process(a[0] as i32),
             nr::GETPID => Step::Return(self.pids().0),
@@ -240,7 +248,107 @@ impl<'a, M: Memory> Sentry<'a, M> {
             stack,
             tls: None,
             vfork: true,
+            space: None,
         })
+    }
+
+    /// `clone` without `CLONE_VM`, the C library's `fork` (ADR 0038): a child in a copy of this
+    /// process's address space, which shares every block with it until either writes one, on a
+    /// vCPU of its own, with this thread's registers, its own PID, a copy of the descriptors and
+    /// only this thread. The parent goes on and is answered the child's PID; the child's `x0` is
+    /// 0.
+    fn fork(&mut self, flags: u64, stack: u64, ptid: u64, tls: u64, ctid: u64) -> Step {
+        let exit_signal = flags & 0xff;
+        if flags & !0xff & !FORK_OPTIONS != 0 || (exit_signal != SIGCHLD && exit_signal != 0) {
+            return Step::Return(-errno::ENOSYS);
+        }
+        if stack % 16 != 0 {
+            return Step::Return(-errno::EINVAL);
+        }
+        let Some(child) = self.procs.procs.iter().position(|p| p.state == State::Free) else {
+            return Step::Return(-errno::EAGAIN);
+        };
+        let Some(space) = self.free_space() else {
+            return Step::Return(-errno::ENOMEM);
+        };
+        let Some((slot, tid)) = self.threads.add(child as u8) else {
+            return Step::Return(-errno::EAGAIN);
+        };
+        let parent = self.procs.cur;
+        let parent_space = usize::from(self.procs.procs[parent].space);
+        let parent_id = self.procs.spaces[parent_space].id;
+        let Some(id) = self.mem.fork_space() else {
+            self.threads.remove(slot as usize);
+            return Step::Return(-errno::ENOMEM);
+        };
+        // The child's own record of the memory is its parent's, as it is now.
+        if let Some(heaps) = self.procs.heaps.as_deref_mut() {
+            heaps[space] = self.heap.clone();
+        }
+        self.procs.spaces[space] = Space { users: 1, id };
+        // The child's descriptors name the parent's descriptions.
+        let fds = self.fds;
+        for d in fds.iter().flatten() {
+            if let Some(desc) = self.descs[usize::from(*d)].as_mut() {
+                desc.refs += 1;
+            }
+        }
+        let seq = self.procs.procs[child].seq.wrapping_add(1);
+        self.procs.procs[child] = Proc {
+            state: State::Running,
+            pid: tid,
+            parent: parent as u8,
+            space: space as u8,
+            fds,
+            cloexec: self.cloexec,
+            vforked: false,
+            drop_space: None,
+            seq,
+            word: self.mem.set_wait_word(PIPES + child, seq),
+            waiting: false,
+        };
+        self.procs.many = true;
+        // The child's ID word is written in the child's memory: the copy, while the processor
+        // runs it, and a word the program does not map is not written, as on Linux. The parent's
+        // is written in the parent's, after the copy, so the child does not see it.
+        if flags & CLONE_CHILD_SETTID != 0 {
+            self.mem.enter_space(id);
+            if let Some(out) = self.mem.bytes_mut(ctid, 4) {
+                out.copy_from_slice(&(tid as u32).to_le_bytes());
+            }
+            self.mem.enter_space(parent_id);
+        }
+        if flags & CLONE_PARENT_SETTID != 0
+            && let Some(out) = self.mem.bytes_mut(ptid, 4)
+        {
+            out.copy_from_slice(&(tid as u32).to_le_bytes());
+        }
+        if flags & CLONE_CHILD_CLEARTID != 0 {
+            self.threads.set_clear_tid(slot as usize, ctid);
+        }
+        Step::Start(NewThread {
+            slot,
+            tid,
+            stack,
+            tls: (flags & CLONE_SETTLS != 0).then_some(tls),
+            vfork: false,
+            space: Some(id),
+        })
+    }
+
+    /// A space no process runs, whose record is free for a new process: not one whose last
+    /// process ended and has not been reaped yet, which keeps its tables until then (ADR 0034),
+    /// so a space after one that waits is found as well (ADR 0038). `None` when a world has no
+    /// record of spaces, or none is free.
+    fn free_space(&self) -> Option<usize> {
+        self.procs.heaps.as_ref()?;
+        let held = |space: usize| {
+            self.procs
+                .procs
+                .iter()
+                .any(|p| p.drop_space == Some(space as u8) && p.state != State::Free)
+        };
+        (0..MAX_PROCS).find(|&i| self.procs.spaces[i].users == 0 && !held(i))
     }
 
     /// The host could not start process `p`'s first thread: the process is undone.
@@ -250,6 +358,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.close_all(p);
         let space = usize::from(self.procs.procs[p].space);
         self.procs.spaces[space].users -= 1;
+        // A forked process that never ran: its copy of the memory goes (ADR 0038).
+        if self.procs.spaces[space].users == 0 {
+            self.mem.drop_space(self.procs.spaces[space].id);
+        }
         self.procs.procs[p].state = State::Free;
     }
 
@@ -402,21 +514,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if self.procs.spaces[space].users <= 1 {
             return Ok(None);
         }
-        if self.procs.heaps.is_none() {
-            return Err(errno::ENOMEM);
-        }
-        let Some(free) = self.procs.spaces.iter().position(|s| s.users == 0) else {
+        let Some(free) = self.free_space() else {
             return Err(errno::ENOMEM);
         };
-        // A space whose last process ended keeps its tables until that process is reaped.
-        if self
-            .procs
-            .procs
-            .iter()
-            .any(|p| p.drop_space == Some(free as u8) && p.state != State::Free)
-        {
-            return Err(errno::ENOMEM);
-        }
         let id = self.mem.new_space().ok_or(errno::ENOMEM)?;
         Ok(Some((free, id)))
     }

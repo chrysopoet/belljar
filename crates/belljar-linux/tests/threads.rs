@@ -100,6 +100,7 @@ fn a_thread_clone_asks_the_host_to_start_it_and_writes_its_id() {
             stack: BASE + 0x8000,
             tls: Some(0x77),
             vfork: false,
+            space: None,
         })
     );
     assert_eq!(word(&s, ptid), 2, "CLONE_PARENT_SETTID");
@@ -125,10 +126,11 @@ fn a_thread_clone_asks_the_host_to_start_it_and_writes_its_id() {
 fn a_clone_that_is_not_a_thread_or_has_a_bad_stack_is_refused() {
     let mut r = Rig::new();
     let mut s = r.sentry();
-    // fork: a process, ADR 0028 step 3.
+    // fork is a process (ADR 0038): this rig gives the sentry no record of address spaces for
+    // one, so it has no memory for it.
     assert_eq!(
         call(&mut s, nr::CLONE, [SIGCHLD, 0, 0, 0, 0, 0]),
-        Step::Return(-errno::ENOSYS)
+        Step::Return(-errno::ENOMEM)
     );
     assert_eq!(
         call(

@@ -80,7 +80,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::GETXATTR,
             nr::LLISTXATTR,
             nr::PRCTL,
-            // Processes (ADR 0034): a vfork, a wait, an exit of a child, from random threads.
+            // Processes (ADR 0034, 0038): a vfork, a fork, a wait, an exit of a child, from random threads.
             nr::CLONE,
             nr::WAIT4,
             nr::GETPPID,
@@ -98,9 +98,19 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                     _ => cases.number(),
                 };
             }
-            if call == nr::CLONE && cases.below(2) == 0 {
-                args[0] = 0x4111;
-                args[1] &= !15;
+            if call == nr::CLONE {
+                match cases.below(3) {
+                    0 => {
+                        args[0] = 0x4111;
+                        args[1] &= !15;
+                    }
+                    // A fork, as glibc makes it (ADR 0038), with a random ID word.
+                    1 => {
+                        args[0] = 0x100_0000 | 0x20_0000 | 17;
+                        args[1] = 0;
+                    }
+                    _ => {}
+                }
             }
             match s.syscall(call, args) {
                 Step::Return(v) => {

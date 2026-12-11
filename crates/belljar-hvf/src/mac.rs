@@ -1671,7 +1671,13 @@ fn program_word(region: &Region, ttbr0: u64, addr: u64) -> Option<u32> {
     if addr % 4 != 0 {
         return None;
     }
-    let at = layout::translate(region.block.bytes(), region.pool.len as u64, ttbr0, addr)? as usize;
+    let at = layout::translate(
+        region.block.bytes(),
+        region.pool.len as u64,
+        ttbr0,
+        addr,
+        false,
+    )? as usize;
     if at + 4 > region.pool.len {
         return None;
     }
@@ -1788,6 +1794,19 @@ unsafe fn serve(
                     // SAFETY: the caller's vCPU, stopped on this thread.
                     *v = unsafe { get_simd(vcpu, q) }?;
                 }
+                // A forked process runs the copy of the parent's space that the sentry made
+                // (ADR 0038): its table must be one of the tables' range, with the ASID the
+                // sentry names; the host trusts nothing else.
+                let ttbr0 = match reg(4) {
+                    0 => ttbr0,
+                    forked => {
+                        if !layout::is_space(forked) {
+                            set_x0((-EINVAL) as u64)?;
+                            continue;
+                        }
+                        forked
+                    }
+                };
                 let t = Start {
                     simd,
                     slot: new_slot,
@@ -1899,7 +1918,7 @@ unsafe fn serve(
                 // The sentry forwards only descriptors 1 and 2. The buffer is checked here too: it
                 // must be the program's backed memory (ADR 0029).
                 let (buf, len) = (args[1], args[2]);
-                let pieces = program_pieces(region, ttbr0, buf, len)?;
+                let pieces = program_pieces(region, ttbr0, buf, len, false)?;
                 if let Some(probe) = probe {
                     probe("before-read", crate::footprint::process_footprint());
                 }
@@ -1929,7 +1948,7 @@ unsafe fn serve(
                 let mut bytes = vec![0u8; len as usize];
                 getrandom(&mut bytes)?;
                 let mut done = 0usize;
-                for (at, n) in program_pieces(region, ttbr0, buf, len)? {
+                for (at, n) in program_pieces(region, ttbr0, buf, len, true)? {
                     // SAFETY: `[at, at + n)` lies in the pool, the buffer the stopped vCPU named,
                     // and no reference to it is live.
                     unsafe {
@@ -1960,7 +1979,7 @@ unsafe fn serve(
                         u64::from_le_bytes(table[at..at + 8].try_into().unwrap())
                     };
                     let (base, len) = (word(0), word(8));
-                    pieces.extend(program_pieces(region, ttbr0, base, len)?);
+                    pieces.extend(program_pieces(region, ttbr0, base, len, false)?);
                     total += len;
                 }
                 let mut sink = shared.out.lock().expect("the output lock");
@@ -1989,6 +2008,7 @@ fn program_pieces(
     ttbr0: u64,
     addr: u64,
     len: u64,
+    write: bool,
 ) -> Result<Vec<(usize, usize)>, Error> {
     layout::pieces(
         region.block.bytes(),
@@ -1996,6 +2016,7 @@ fn program_pieces(
         ttbr0,
         addr,
         len,
+        write,
     )
     .ok_or(Error::GuestFault {
         syndrome: 0,
@@ -2006,7 +2027,7 @@ fn program_pieces(
 /// A copy of the program's `len` bytes at `addr`.
 fn program_read(region: &Region, ttbr0: u64, addr: u64, len: u64) -> Result<Vec<u8>, Error> {
     let mut out = Vec::with_capacity(len as usize);
-    for (at, n) in program_pieces(region, ttbr0, addr, len)? {
+    for (at, n) in program_pieces(region, ttbr0, addr, len, false)? {
         out.extend_from_slice(&region.pool.bytes()[at..at + n]);
     }
     Ok(out)

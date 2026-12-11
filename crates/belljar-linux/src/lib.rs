@@ -448,6 +448,13 @@ pub trait Memory {
     fn new_space(&mut self) -> Option<u32> {
         None
     }
+    /// Makes an address space for a `fork` (ADR 0038): a copy of the one the calling processor
+    /// runs, as it is now, sharing every block with it until either writes one, and gives the
+    /// memory's name for it. `None` when no table or name is left, and nothing changed. The
+    /// default has one space only.
+    fn fork_space(&mut self) -> Option<u32> {
+        None
+    }
     /// The calling processor runs space `id` from now on.
     fn enter_space(&mut self, id: u32) {
         let _ = id;
@@ -734,7 +741,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         let ok = match nr {
             nr::WRITE => self.buffer(args[1], args[2]),
-            nr::GETRANDOM => self.buffer(args[0], args[1]),
+            nr::GETRANDOM => self.buffer_mut(args[0], args[1]),
             nr::WRITEV if args[2] <= 1024 => {
                 self.buffer(args[1], args[2] * 16)
                     && (0..args[2]).all(|i| {
@@ -762,6 +769,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Whether `len` bytes at `addr` are readable through the memory, which backs them.
     fn buffer(&self, addr: u64, len: u64) -> bool {
         len == 0 || usize::try_from(len).is_ok_and(|n| self.mem.bytes(addr, n).is_some())
+    }
+
+    /// Whether `len` bytes at `addr` are writable through the memory, which backs them and, for
+    /// memory a `fork` shares, copies them first: a call the host answers by writing them needs
+    /// the blocks to be the process's own (ADR 0038).
+    fn buffer_mut(&mut self, addr: u64, len: u64) -> bool {
+        len == 0 || usize::try_from(len).is_ok_and(|n| self.mem.bytes_mut(addr, n).is_some())
     }
 
     /// Answers a call about the image or the layer: every call but the process's and the devices'.
@@ -1539,6 +1553,10 @@ pub struct SliceMemory<'m> {
     spaces: u32,
     /// The space the last `enter_space` named.
     entered: u32,
+    /// How many spaces `fork_space` made.
+    forked: u32,
+    /// How many times `enter_space` was called.
+    entries: u32,
 }
 
 /// Where a [`SliceMemory`] says the wait words are: the address the guest keeps them at.
@@ -1561,7 +1579,19 @@ impl<'m> SliceMemory<'m> {
             words: [0; WAIT_WORDS],
             spaces: 1,
             entered: 0,
+            forked: 0,
+            entries: 0,
         }
+    }
+
+    /// How many address spaces `fork_space` made (ADR 0038).
+    pub fn forked(&self) -> u32 {
+        self.forked
+    }
+
+    /// How many times a processor was told to run another space.
+    pub fn entries(&self) -> u32 {
+        self.entries
     }
 
     /// The address spaces that exist, a bit each by name: space 0 is the first (ADR 0034).
@@ -1665,8 +1695,15 @@ impl Memory for SliceMemory<'_> {
         Some(id)
     }
 
+    fn fork_space(&mut self) -> Option<u32> {
+        let id = self.new_space()?;
+        self.forked += 1;
+        Some(id)
+    }
+
     fn enter_space(&mut self, id: u32) {
         self.entered = id;
+        self.entries += 1;
     }
 
     fn drop_space(&mut self, id: u32) {

@@ -67,6 +67,7 @@ struct Span {
 }
 
 /// The program's address space: where its break, its mappings and its stack are.
+#[derive(Clone)]
 pub struct Heap {
     /// The program's memory starts here: its loaded segments are in `[floor, base)` (ADR 0027).
     floor: u64,
