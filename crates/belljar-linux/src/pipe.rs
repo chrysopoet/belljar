@@ -432,16 +432,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// thread waited on it (ADR 0033); one each, until `None`.
     #[inline]
     pub fn wake_due(&mut self) -> Option<Wake> {
-        if self.pipes.wakes == 0 && !self.procs.waking() {
+        if self.pipes.wakes == 0 && !self.procs.waking() && !self.locks.waking() {
             return None;
         }
         if self.pipes.wakes == 0 {
-            // Then a process whose children changed (ADR 0034).
-            return self.process_wake_due().map(|addr| Wake {
-                addr,
-                count: i32::MAX as u32,
-                bitset: u32::MAX,
-            });
+            // Then a process whose children changed (ADR 0034), then the locks (ADR 0066).
+            return match self.process_wake_due() {
+                Some(addr) => Some(Wake {
+                    addr,
+                    count: i32::MAX as u32,
+                    bitset: u32::MAX,
+                }),
+                None => self.lock_wake_due(),
+            };
         }
         let p = self.pipes.wakes.trailing_zeros() as usize;
         self.pipes.wakes &= !(1 << p);

@@ -12,8 +12,8 @@ pub const MAX_PROCS: usize = 64;
 // A process is a bit of a `u64` (its waiters to wake, a signal's targets) and an index in a `u8`.
 const _: () = assert!(MAX_PROCS <= 64 && MAX_PROCS <= crate::MAX_THREADS);
 /// The words a wait may be on: one for each pipe, then one for each process, then the word a
-/// `poll` waits on (ADR 0033, 0034, 0040).
-pub const WAIT_WORDS: usize = PIPES + MAX_PROCS + 1;
+/// lock waits on, then the word a `poll` waits on (ADR 0033, 0034, 0066, 0040).
+pub const WAIT_WORDS: usize = PIPES + MAX_PROCS + 2;
 
 const CLONE_VM: u64 = 0x100;
 const CLONE_VFORK: u64 = 0x4000;
@@ -117,6 +117,8 @@ impl Proc {
 pub struct Processes {
     pub(crate) procs: [Proc; MAX_PROCS],
     pub(crate) sigs: [crate::signal::Signals; MAX_PROCS],
+    /// The locks between them (ADR 0066).
+    pub(crate) locks: crate::lock::Table,
 }
 
 impl Processes {
@@ -124,6 +126,7 @@ impl Processes {
     pub const NEW: Processes = Processes {
         procs: [Proc::FREE; MAX_PROCS],
         sigs: [crate::signal::Signals::NEW; MAX_PROCS],
+        locks: crate::lock::Table::NEW,
     };
 }
 
@@ -450,11 +453,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         for fd in 0..FDS {
             if self.fds[fd].is_some() {
-                self.close(fd as u64);
+                self.close_as(fd as u64, p);
             }
         }
         if let Some(d) = self.cwd.take() {
             self.release_desc(usize::from(d));
+        }
+        if self.locks.used != 0 {
+            self.process_locks_closed(p);
         }
         if other {
             self.swap_tables(p);

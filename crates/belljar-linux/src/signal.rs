@@ -184,7 +184,10 @@ const fn bit(sig: u64) -> u64 {
 
 /// The calls that restart after a handler when it has `SA_RESTART`.
 fn restartable(call: u64) -> bool {
-    matches!(call, nr::READ | nr::WRITE | nr::WRITEV | nr::WAIT4)
+    matches!(
+        call,
+        nr::READ | nr::WRITE | nr::WRITEV | nr::WAIT4 | nr::FLOCK | nr::FCNTL
+    )
 }
 
 /// Whether `nr` may be a call about signals: the test every call passes.
@@ -661,6 +664,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// ends the call as `EINTR` before it waits. A thread that waits is recorded, so a signal sent
     /// meanwhile cuts the wait short.
     pub(crate) fn waits(&mut self, step: Step) -> Step {
+        self.not_waiting_for_lock(self.threads.slot());
         if self.signal_due() {
             return Step::Return(-errno::EINTR);
         }

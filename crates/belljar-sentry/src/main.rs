@@ -61,7 +61,8 @@ const LAYER_MAX: u64 = 1 << 30;
 const CLONE_FRAMES: u64 = 0x4010_2000;
 /// The frame: x0 to x30, 8 bytes each, and a word of padding.
 const FRAME_WORDS: usize = 32;
-/// The pipes' change counters, a word each, which the host reads for a wait (ADR 0033).
+/// The wait words, a word each, which the host reads for a wait: the pipes' change counters (ADR
+/// 0033), the processes' (ADR 0034), the lock word (ADR 0066) and the poll word (ADR 0040).
 const WAIT_WORDS_AT: u64 = 0x4010_6000;
 /// The pipes' buffers: pool blocks only EL1 reaches, after the threads' stacks, each backed at
 /// the first pipe of it (ADR 0033, ADR 0063).
