@@ -171,6 +171,16 @@ enum Request {
 struct Usage(String);
 
 fn parse(args: &[String]) -> Result<Request, Usage> {
+    // `--help` and `-h` before a command's own `--` give the help, for every command (the root
+    // help covers each one; a command's help is not kept apart).
+    let before_separator = args.iter().take_while(|a| *a != "--");
+    if before_separator
+        .clone()
+        .skip(1)
+        .any(|a| a == "--help" || a == "-h")
+    {
+        return Ok(Request::Help);
+    }
     match args.first().map(String::as_str) {
         None | Some("--help") | Some("-h") => Ok(Request::Help),
         Some("--version") | Some("-V") => Ok(Request::Version),

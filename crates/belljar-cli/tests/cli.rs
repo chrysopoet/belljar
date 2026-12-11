@@ -267,3 +267,24 @@ fn a_layer_flag_without_a_path_is_a_usage_error() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(stderr_json(&out)["code"], "usage");
 }
+
+/// Every command takes `--help` and `-h`, before or after its own arguments, and the help is the
+/// root help, exit 0; a `--help` after the program's `--` belongs to the program (general 0005).
+#[test]
+fn every_command_takes_help_and_a_help_after_the_separator_is_the_programs() {
+    for args in [
+        vec!["run", "--help"],
+        vec!["run", "-h"],
+        vec!["schema", "--help"],
+        vec!["run", "--image", "x.img", "--help"],
+    ] {
+        let out = belljar(&args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("Usage:"), "{args:?} gave {text}");
+    }
+    // After `--`, the flag is the program's: the run is refused for the missing image, not helped.
+    let out = belljar(&["run", "--", "prog", "--help"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Usage:"));
+}
