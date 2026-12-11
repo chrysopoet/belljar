@@ -38,6 +38,7 @@ const PROGRAMS: &[&str] = &[
     "spawn",
     "fork",
     "signals",
+    "devices",
     "regs_at_start",
 ];
 

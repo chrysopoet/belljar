@@ -43,6 +43,32 @@ fn handle(s: &mut S<'_>, rig_at: u64, sig: u64, handler: u64, flags: u64, mask: 
     ret(s, nr::RT_SIGACTION, [sig, rig_at, 0, 8, 0, 0])
 }
 
+#[test]
+fn a_handler_set_with_no_restorer_still_returns_through_the_frames_code() {
+    // glibc on aarch64 gives `sa_restorer` 0: the action is {handler, flags, 0, mask}.
+    let mut rig = Rig::new();
+    let at = rig.put(&[0; 32]);
+    let mut s = rig.sentry();
+    let mut act = Vec::new();
+    for w in [HANDLER, 0, 0, 0] {
+        act.extend(w.to_le_bytes());
+    }
+    s.memory_mut()
+        .bytes_mut(at, 32)
+        .unwrap()
+        .copy_from_slice(&act);
+    assert_eq!(ret(&mut s, nr::RT_SIGACTION, [SIGUSR1, at, 0, 8, 0, 0]), 0);
+    s.on_thread(0);
+    assert_eq!(tgkill(&mut s, 1, SIGUSR1), Step::Return(0));
+    let mut r = regs();
+    let saved = r;
+    assert_eq!(s.deliver(&mut r, nr::TGKILL, 1), Delivery::Handled);
+    assert_eq!(r.pc, HANDLER);
+    let mut back = r;
+    assert!(s.sigreturn(&mut back));
+    assert_eq!((back.sp, back.pc), (saved.sp, saved.pc));
+}
+
 fn word(s: &S<'_>, at: u64) -> u64 {
     u64::from_le_bytes(s.memory().bytes(at, 8).unwrap().try_into().unwrap())
 }
@@ -162,7 +188,13 @@ fn a_signal_to_oneself_runs_its_handler_on_a_frame_and_sigreturn_undoes_it() {
     let saved = r;
     assert_eq!(s.deliver(&mut r, nr::TGKILL, 1), Delivery::Handled);
     assert_eq!((r.x[0], r.pc), (SIGUSR1, HANDLER));
-    assert_eq!(r.x[30], RESTORER);
+    // The handler returns to the sentry's own code in the frame, whatever `sa_restorer` says.
+    assert_eq!(r.x[30], r.x[29] + 16, "above the frame record");
+    assert_eq!(
+        s.memory().bytes(r.x[30], 8).unwrap(),
+        [0x68, 0x11, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4],
+        "mov x8, #139; svc #0"
+    );
     assert_eq!(r.sp % 16, 0);
     assert!(r.sp < SP - 600, "the frame is below the stack");
     assert_eq!((r.x[1], r.x[2]), (r.sp, r.sp + UC), "siginfo and ucontext");

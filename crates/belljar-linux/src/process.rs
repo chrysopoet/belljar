@@ -89,6 +89,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // Restartable sequences need the kernel to rewrite a thread's state on preemption;
             // the C library goes on without them.
             nr::RSEQ => -errno::ENOSYS,
+            // A program that copies a file falls back to `read` and `write` on `ENOSYS`, as the
+            // standard library of Rust and `cp` do (ADR 0044).
+            nr::COPY_FILE_RANGE | nr::SENDFILE | nr::SPLICE => -errno::ENOSYS,
             nr::PRLIMIT64 => self.prlimit(a[0], a[1], a[2], a[3]),
             nr::UNAME => self.uname(a[0]),
             nr::IOCTL => match a[1] {

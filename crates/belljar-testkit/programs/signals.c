@@ -42,7 +42,6 @@
 #define SIGPIPE 13
 #define SIGTERM 15
 #define SIGCHLD 17
-#define SA_RESTORER 0x04000000UL
 #define SA_ONSTACK 0x08000000UL
 #define SA_RESTART 0x10000000UL
 #define SIG_IGN 1UL
@@ -53,11 +52,10 @@ struct sa {
     u64 handler, flags, restorer, mask;
 };
 
-__asm__(".global restore\nrestore:\n  mov x8, #139\n  svc #0\n");
-extern void restore(void);
-
+/* As glibc on aarch64 does: no `SA_RESTORER`, and 0 for `sa_restorer`. The handler returns into
+   code the sentry writes in its frame (ADR 0044). */
 static i64 sigaction(int sig, u64 handler, u64 flags) {
-    struct sa a = {handler, flags | SA_RESTORER, (u64)restore, 0};
+    struct sa a = {handler, flags, 0, 0};
     return sc(SYS_rt_sigaction, sig, (i64)&a, 0, 8, 0, 0);
 }
 

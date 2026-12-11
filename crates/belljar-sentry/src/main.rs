@@ -1035,6 +1035,11 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
                 return 2;
             }
             Step::Forward { nr: call, args: fwd } => {
+                // The vectors forward the frame as it is, so a call the sentry changed on the way
+                // (`read` of `/dev/urandom` is `getrandom`, a write to a duplicate of descriptor 1
+                // is a write to 1) must be written into it (ADR 0044).
+                f[8] = call;
+                f[..6].copy_from_slice(&fwd);
                 if call == nr::EXIT_GROUP {
                     // The last thread's `exit` ends the world as `exit_group` (ADR 0030): the
                     // vectors forward the frame, so it names the call the host must see.
