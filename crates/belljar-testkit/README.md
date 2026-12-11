@@ -24,6 +24,7 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `simd_kept` | Fills `v0` to `v31`, makes calls, and checks each register is kept |
   | `heap`, `heap_release`, `heap_loop` | The memory calls (ADR 0010): 20 checks of `brk`, `mmap`, `munmap`, `mprotect` and `madvise` with the zeroing rule, a block given back and mapped again reads as zero, and a loop of allocating and freeing 56 MiB, for the gates of [ADR 0011](../../docs/adr/0011-runtime-guest-memory-as-built.md) |
 
+- **`LOW_PROGRAMS`** are `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked again at 0x400000 with `programs/low.ld`, as a program built without `-pie` is (`low(name)`, ADR 0045).
 - **`examples/programs.rs`** writes every program to a folder, `<name>.elf`, so a measurement names a program by a path that does not change: `cargo run -p belljar-testkit --example programs -- DIR`.
 - **`ScriptedPlatform`** answers runs from a script and fails on demand, on every system.
 - **`check_platform_contract`** checks any `Platform` against the same cases, on macOS on Apple silicon.

@@ -39,11 +39,11 @@ pub const TABLES_END: u64 = 0x401F_0000;
 pub const MAX_TABLES: usize = ((TABLES_END - TABLES) / 0x1000) as usize;
 /// The top of the sentry's stack: the 64 KiB below the sentry's block's end.
 pub const SENTRY_STACK_TOP: u64 = 0x4020_0000;
-/// The top of the sentry's stack for the thread in `slot`, 1 and up: a pool block at
-/// `slot * BLOCK`, below the program's memory, which only EL1 reaches (ADR 0030). The first
-/// thread's is [`SENTRY_STACK_TOP`].
+/// The top of the sentry's stack for the thread in `slot`, 1 and up: a pool block at `slot`
+/// blocks into [`SENTRY_AREA`], which only EL1 reaches (ADR 0030, ADR 0045). The first thread's
+/// is [`SENTRY_STACK_TOP`].
 pub const fn thread_stack_top(slot: u32) -> u64 {
-    (slot as u64 + 1) * BLOCK
+    SENTRY_AREA + (slot as u64 + 1) * BLOCK
 }
 /// Where the pool starts, in the guest's physical addresses.
 pub const POOL_BASE: u64 = 0x8_0000_0000;
@@ -52,6 +52,13 @@ pub const POOL_MAX: u64 = 32 << 30;
 /// The program's loaded segments and its break (ADR 0029): a static program is linked here, a
 /// position-independent one is placed at its start.
 pub const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);
+/// Where a program linked low goes, such as a non-position-independent one at 0x400000, below the
+/// sentry's block: its segments and break (ADR 0045). The first 2 MiB stay unbacked, so a null
+/// pointer faults.
+pub const PROGRAM_LOW: (u64, u64) = (0x20_0000, REGION_BASE);
+/// The sentry's own memory in every space's tables, which only EL1 reaches: the stacks of its
+/// threads, a block for each slot, and the pipes' block after them (ADR 0030, ADR 0033, ADR 0045).
+pub const SENTRY_AREA: u64 = 0x72_0000_0000;
 /// The top of the program's stack, and of its address space.
 pub const STACK_END: u64 = 0x70_0000_0000;
 /// The bottom of the stack: Linux's 8 MiB, which `prlimit64` reports.
@@ -131,7 +138,9 @@ pub fn sctlr(mmfr1: u64) -> u64 {
 
 /// Whether `addr` is in the program's memory: its segments and break, its mappings or its stack.
 pub fn in_program(addr: u64) -> bool {
-    (PROGRAM.0..PROGRAM.1).contains(&addr) || (WINDOW.0..STACK_END).contains(&addr)
+    (PROGRAM.0..PROGRAM.1).contains(&addr)
+        || (WINDOW.0..STACK_END).contains(&addr)
+        || (PROGRAM_LOW.0..PROGRAM_LOW.1).contains(&addr)
 }
 
 fn read(bytes: &[u8], at: usize) -> Option<u64> {
@@ -650,6 +659,9 @@ mod tests {
     fn the_windows_do_not_overlap() {
         const {
             assert!(PROGRAM.1 <= IMAGE_BASE && LAYER_BASE + LAYER_MAX <= WINDOW.0);
+            assert!(PROGRAM_LOW.0 < PROGRAM_LOW.1 && PROGRAM_LOW.1 <= REGION_BASE);
+            assert!(STACK_END <= SENTRY_AREA && SENTRY_AREA + 65 * BLOCK <= PHYSMAP);
+            assert!(SENTRY_AREA >> 30 != PHYSMAP >> 30 && SENTRY_AREA >> 30 != WINDOW.0 >> 30);
             assert!(WINDOW.1 < STACK_START && STACK_END <= 1 << 39);
             assert!(POOL_BASE + POOL_MAX <= 1 << 36);
             assert!(DIRTY + (POOL_MAX / BLOCK / 8) <= TABLES);

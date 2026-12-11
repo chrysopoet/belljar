@@ -27,6 +27,11 @@ global_asm!(include_str!("vectors.S"));
 
 /// The program's loaded segments and its break.
 const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);
+/// Where a program linked low goes, below the sentry's block (ADR 0045).
+const PROGRAM_LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+/// The sentry's own memory in the program's tables, which only EL1 reaches and every space shares:
+/// the threads' stacks, a block a slot, and the pipes' block after them (ADR 0045).
+const SENTRY_AREA: u64 = 0x72_0000_0000;
 /// The top of the program's stack, and of its address space.
 const STACK_END: u64 = 0x70_0000_0000;
 /// The bottom of the stack: 8 MiB, as `prlimit64` reports.
@@ -54,8 +59,8 @@ const CLONE_FRAMES: u64 = 0x4010_2000;
 const FRAME_WORDS: usize = 32;
 /// The pipes' change counters, a word each, which the host reads for a wait (ADR 0033).
 const WAIT_WORDS_AT: u64 = 0x4010_6000;
-/// The pipes' buffers: one pool block only EL1 reaches, below the sentry's block (ADR 0033).
-const PIPES_VA: u64 = 0x3FE0_0000;
+/// The pipes' buffers: one pool block only EL1 reaches, after the threads' stacks (ADR 0033).
+const PIPES_VA: u64 = SENTRY_AREA + 64 * BLOCK;
 /// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
 const CONTROL_CPUS: u64 = CONTROL + 120;
 /// The control block the host writes: a magic, the image's address and its length.
@@ -191,10 +196,10 @@ fn note_space() -> u64 {
 }
 
 /// Whether the level 1 entry `i` is one every address space shares: the threads' stacks and the
-/// pipes (0), the image (2), the layer (3) and the physmap. Those are found from the first
+/// pipes, the image (2), the layer (3) and the physmap. Those are found from the first
 /// space's table, so a table made for one is made for all.
 fn shared_l1(i: u64) -> bool {
-    matches!(i, 0 | 2 | 3) || i >= PHYSMAP_L1
+    i == SENTRY_AREA >> 30 || matches!(i, 2 | 3) || i >= PHYSMAP_L1
 }
 
 /// A zeroed table from the tables' range: one given back, or the next unused.
@@ -255,7 +260,9 @@ fn in_program(addr: u64, len: u64) -> bool {
     let Some(end) = addr.checked_add(len) else {
         return false;
     };
-    (addr >= PROGRAM.0 && end <= PROGRAM.1) || (addr >= WINDOW.0 && end <= STACK_END)
+    (addr >= PROGRAM.0 && end <= PROGRAM.1)
+        || (addr >= WINDOW.0 && end <= STACK_END)
+        || (addr >= PROGRAM_LOW.0 && end <= PROGRAM_LOW.1)
 }
 
 /// The level 2 entry of `va`, with its table made when `make` is set and it has none.
@@ -464,7 +471,7 @@ impl GuestMemory {
 
     /// Gives back the tables of a space whose `fork` ran out of tables.
     fn undo_fork(&mut self, l1: u64) {
-        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+        for i in (0..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
             let desc = read_entry(l1 + i * 8);
             if desc & 0b11 == TABLE_DESC {
                 free_table(desc & ADDRESS);
@@ -635,7 +642,7 @@ impl Memory for GuestMemory {
         let asid = (1..self.spaces.len()).find(|&a| self.spaces[a] == 0)?;
         // The threads' stacks and the pipes have their table in the first space before it is
         // shared.
-        entry(0, true)?;
+        entry(SENTRY_AREA, true)?;
         let l1 = take_table()?;
         let Some(l2) = take_table() else {
             free_table(l1);
@@ -658,7 +665,7 @@ impl Memory for GuestMemory {
     /// writes it. The calling space's stale translations are removed.
     fn fork_space(&mut self) -> Option<u32> {
         let asid = (1..self.spaces.len()).find(|&a| self.spaces[a] == 0)?;
-        entry(0, true)?;
+        entry(SENTRY_AREA, true)?;
         let parent = ttbr0();
         let parent_l1 = parent & ADDRESS;
         let l1 = take_table()?;
@@ -667,7 +674,7 @@ impl Memory for GuestMemory {
         }
         // The copies of the level 2 tables, before anything is shared, so a table that runs out
         // leaves the calling space as it was.
-        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+        for i in (0..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
             let desc = read_entry(parent_l1 + i * 8);
             if desc & 0b11 != TABLE_DESC {
                 continue;
@@ -682,7 +689,7 @@ impl Memory for GuestMemory {
             }
             write_entry(l1 + i * 8, l2 | TABLE_DESC);
         }
-        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+        for i in (0..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
             let (mine, copy) = (read_entry(parent_l1 + i * 8), read_entry(l1 + i * 8));
             if mine & 0b11 != TABLE_DESC {
                 continue;
@@ -732,7 +739,7 @@ impl Memory for GuestMemory {
         if id == 0 || l1 == 0 {
             return;
         }
-        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+        for i in (0..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
             let desc = read_entry(l1 + i * 8);
             if desc & 0b11 != TABLE_DESC {
                 continue;
@@ -841,8 +848,15 @@ extern "C" fn sentry_start() {
         fault();
     }
     // The program's segments lie below the break, from the program memory's start (ADR 0027).
-    let Some(heap) = Heap::split(heap_base, PROGRAM.1, WINDOW.0, WINDOW.1)
-        .and_then(|h| h.with_floor(PROGRAM.0))
+    // A program the host loaded below the sentry's block has its break there too (ADR 0045).
+    let (floor, limit, other) = if heap_base < PROGRAM.0 {
+        (PROGRAM_LOW.0, PROGRAM_LOW.1, PROGRAM)
+    } else {
+        (PROGRAM.0, PROGRAM.1, PROGRAM_LOW)
+    };
+    let Some(heap) = Heap::split(heap_base, limit, WINDOW.0, WINDOW.1)
+        .and_then(|h| h.with_floor(floor))
+        .and_then(|h| h.with_other_range(other))
         .and_then(|h| h.with_stack(STACK_START, STACK_END))
     else {
         fault();
@@ -1052,7 +1066,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
                 // (ADR 0021). The host checks the request again; the sentry only chooses the route.
                 // The ring's thread reads the program's memory through the first space's tables, so
                 // a process in a space of its own writes through the host (ADR 0034).
-                if state.ring_on && space & ADDRESS == TABLES && call == ring::WRITE && (fwd[0] == 1 || fwd[0] == 2) && fwd[2] <= ring::MAX_WRITE {
+                if state.ring_on && space & ADDRESS == TABLES && call == ring::WRITE && (fwd[0] == 1 || fwd[0] == 2) && fwd[2] <= ring::MAX_WRITE && fwd[1] >= PROGRAM.0 {
                     if let Some(result) = ring_write(&mut state.ring_seq, fwd) {
                         f[0] = result;
                         return 0;
@@ -1287,9 +1301,9 @@ fn exec_start(f: &mut [u64], start: ExecStart) {
 }
 
 /// The base of the sentry's stack for the thread in `slot`, 1 and up: a 2 MiB block at
-/// `slot * 2 MiB`, below the program's memory (ADR 0030). The first thread's is in the block.
+/// `slot` blocks into the sentry's area (ADR 0030, ADR 0045). The first thread's is in the block.
 fn stack_base(slot: u32) -> u64 {
-    u64::from(slot) * BLOCK
+    SENTRY_AREA + u64::from(slot) * BLOCK
 }
 
 /// Asks the host to start the thread `t` on a vCPU of its own: `hvc #5`, with its slot, stack

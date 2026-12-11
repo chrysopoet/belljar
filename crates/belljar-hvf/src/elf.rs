@@ -38,6 +38,8 @@ pub struct Program {
     pub entry: u64,
     /// What to load.
     pub segments: Vec<Segment>,
+    /// The memory the program was placed in: one of the ranges `load` was given (ADR 0045).
+    pub range: (u64, u64),
     /// The auxiliary vector's words about the program.
     pub aux: Aux,
 }
@@ -61,10 +63,11 @@ pub fn check(file: &[u8]) -> Result<(), Error> {
 
 /// Reads and places the program. A program that names an interpreter is given the bytes of that
 /// file by `interpreter`, which finds it in the image; it is placed after the program on a 2 MiB
-/// boundary. Every segment must lie inside `memory`.
+/// boundary. Every segment must lie inside the one of `memory` that the program's rules pick: a
+/// movable program in the first, a fixed one in the range that holds its lowest segment.
 pub fn load<'a>(
     file: &[u8],
-    memory: (u64, u64),
+    memory: &[(u64, u64)],
     interpreter: impl FnOnce(&[u8]) -> Result<&'a [u8], Error>,
 ) -> Result<(Program, Option<&'a [u8]>), Error> {
     let main = rules::read(file, file.len() as u64).map_err(error)?;
@@ -78,7 +81,8 @@ pub fn load<'a>(
         }
         None => (None, None),
     };
-    let placed = rules::place(&main, interp.as_ref(), memory).map_err(error)?;
+    let range = rules::range_for(&main, memory).map_err(error)?;
+    let placed = rules::place(&main, interp.as_ref(), range).map_err(error)?;
     let moved = |s: &rules::Segment, bias: u64, from| Segment {
         vaddr: s.vaddr + bias,
         offset: s.offset,
@@ -103,6 +107,7 @@ pub fn load<'a>(
         Program {
             entry: placed.entry,
             segments,
+            range,
             aux: placed.aux,
         },
         bytes,
@@ -148,7 +153,7 @@ mod tests {
         let interp = elf(3, 0x10, None);
         let main = elf(3, 0, Some(b"/lib/ld-linux-aarch64.so.1"));
         let mut asked = Vec::new();
-        let (p, bytes) = load(&main, MEM, |path| {
+        let (p, bytes) = load(&main, &[MEM], |path| {
             asked = path.to_vec();
             Ok(&interp[..])
         })
@@ -162,13 +167,42 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_program_goes_where_its_lowest_segment_is_and_a_movable_one_in_the_first_range() {
+        const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+        let ranges = [MEM, LOW];
+        let (fixed, _) = load(&elf(2, 0x40_0000, None), &ranges, |_| unreachable!()).expect("low");
+        assert_eq!((fixed.range, fixed.segments[0].vaddr), (LOW, 0x40_0000));
+        let (fixed, _) = load(&elf(2, MEM.0, None), &ranges, |_| unreachable!()).expect("high");
+        assert_eq!(fixed.range, MEM);
+        let (movable, _) = load(&elf(3, 0, None), &ranges, |_| unreachable!()).expect("movable");
+        assert_eq!((movable.range, movable.segments[0].vaddr), (MEM, MEM.0));
+        // Below both, and in the gap between them, is outside.
+        for at in [0x1000, 0x4000_0000] {
+            assert_eq!(
+                load(&elf(2, at, None), &ranges, |_| unreachable!()).err(),
+                Some(Error::SegmentOutside)
+            );
+        }
+    }
+
+    #[test]
+    fn a_dynamic_program_linked_low_has_its_interpreter_after_it_in_the_same_range() {
+        const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+        let interp = elf(3, 0x10, None);
+        let main = elf(2, 0x40_0000, Some(b"/lib/ld.so"));
+        let (p, _) = load(&main, &[MEM, LOW], |_| Ok(&interp[..])).expect("low dynamic");
+        assert_eq!(p.range, LOW);
+        assert!(p.segments[1].vaddr >= 0x60_0000 && p.segments[1].vaddr < LOW.1);
+    }
+
+    #[test]
     fn an_interpreter_that_is_not_found_is_the_finders_error() {
         let main = elf(3, 0, Some(b"/lib/ld.so"));
         let missing = Error::InterpreterNotFound {
             path: "/lib/ld.so".into(),
         };
         assert_eq!(
-            load(&main, MEM, |_| Err(missing.clone())).err(),
+            load(&main, &[MEM], |_| Err(missing.clone())).err(),
             Some(missing)
         );
     }
@@ -182,7 +216,7 @@ mod tests {
             })
         );
         assert_eq!(
-            load(&elf(2, 0x4000_0000, None), MEM, |_| unreachable!()).err(),
+            load(&elf(2, 0x4000_0000, None), &[MEM], |_| unreachable!()).err(),
             Some(Error::SegmentOutside)
         );
     }

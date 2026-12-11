@@ -263,17 +263,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 None => None,
             };
-            let placed = elf::place(
-                &main_elf,
-                interp.as_ref().map(|(_, e)| e),
-                self.heap.program_range(),
-            )
-            .map_err(|_| errno::ENOEXEC)?;
+            let range = elf::range_for(&main_elf, &self.heap.program_ranges())
+                .map_err(|_| errno::ENOEXEC)?;
+            let placed = elf::place(&main_elf, interp.as_ref().map(|(_, e)| e), range)
+                .map_err(|_| errno::ENOEXEC)?;
             let base = placed
                 .end
                 .checked_next_multiple_of(crate::heap::BLOCK)
                 .ok_or(errno::ENOEXEC)?;
-            let heap = self.heap.restart(base).ok_or(errno::ENOEXEC)?;
+            let heap = self.heap.restart_in(base, range).ok_or(errno::ENOEXEC)?;
             let (args, env) = vectors.ok_or(errno::EFAULT)?;
             // The new stack's image, built where it will not be released.
             let top = self.heap.stack_end() - 64;

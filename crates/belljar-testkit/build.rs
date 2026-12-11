@@ -42,6 +42,10 @@ const PROGRAMS: &[&str] = &[
     "regs_at_start",
 ];
 
+/// The programs built a second time, linked at 0x400000 (`programs/low.ld`) to `<name>_low.elf`:
+/// a program below the sentry's block (ADR 0045).
+const LOW_PROGRAMS: &[&str] = &["exit_status", "heap", "threads", "fork", "exec", "args"];
+
 /// The position-independent programs (ADR 0027): an interpreter, and a program that names it by
 /// the path [`INTERP_PATH`]. Each is built with its entry and its interpreter, if any.
 const PIE_PROGRAMS: &[(&str, &str, Option<&str>)] = &[
@@ -64,6 +68,7 @@ fn main() {
     println!("cargo:rerun-if-changed=programs/sys.h");
     println!("cargo:rerun-if-changed=programs/clone.h");
     println!("cargo:rerun-if-changed=programs/program.ld");
+    println!("cargo:rerun-if-changed=programs/low.ld");
     println!("cargo:rerun-if-env-changed=BELLJAR_TEST_CLANG");
     println!("cargo:rerun-if-env-changed=BELLJAR_TEST_LLD");
     if env::var("TARGET").unwrap_or_default() != "aarch64-apple-darwin" {
@@ -97,6 +102,18 @@ fn main() {
         run(Command::new(&lld)
             .args(["-static", "-T"])
             .arg(&script)
+            .arg("-o")
+            .arg(&elf)
+            .arg(&object));
+    }
+    let low_script = programs.join("low.ld");
+    for name in LOW_PROGRAMS {
+        // The object of the first loop is the same code: only the address differs.
+        let object = out.join(format!("{name}.o"));
+        let elf = out.join(format!("{name}_low.elf"));
+        run(Command::new(&lld)
+            .args(["-static", "-T"])
+            .arg(&low_script)
             .arg("-o")
             .arg(&elf)
             .arg(&object));
