@@ -71,13 +71,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 };
                 self.xattr(nr, a[0], refused)
             }
-            // A world reaches no socket: no network, no other process (deny by default).
-            nr::SOCKET | nr::SOCKETPAIR => -errno::EACCES,
-            // No descriptor is a socket, as none can be made: bash asks of its input at start.
-            nr::GETSOCKNAME | nr::GETPEERNAME => match self.is_open(a[0]) {
-                true => -errno::ENOTSOCK,
-                false => -errno::EBADF,
-            },
+            // A world reaches no socket outside it: no network, no other process (deny by
+            // default). A pair of connected sockets is inside it (ADR 0041).
+            nr::SOCKET => -errno::EACCES,
+            // Only a socket pair is a socket (ADR 0041), and its calls are answered with the
+            // descriptors'; any other descriptor is not: bash asks of its input at start.
+            nr::GETSOCKNAME | nr::GETPEERNAME | nr::RECVFROM | nr::SENDTO => {
+                match self.is_open(a[0]) {
+                    true => -errno::ENOTSOCK,
+                    false => -errno::EBADF,
+                }
+            }
             nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID => 0,
             nr::SET_ROBUST_LIST => 0,
             // Restartable sequences need the kernel to rewrite a thread's state on preemption;

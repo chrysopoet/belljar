@@ -23,11 +23,11 @@ const ENFILE: i64 = 23;
 /// Broken pipe: no reader is open.
 const EPIPE: i64 = 32;
 /// The most pieces a `writev` takes, Linux's `UIO_MAXIOV`.
-const UIO_MAXIOV: u64 = 1024;
+pub(crate) const UIO_MAXIOV: u64 = 1024;
 
 /// What a write takes its bytes from: one buffer, or the `iovec` table of a `writev`.
 #[derive(Clone, Copy)]
-enum Pieces {
+pub(crate) enum Pieces {
     One(u64, u64),
     Vector(u64, u64),
 }
@@ -149,6 +149,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.mark_cloexec(fd as i64, pipe_flags & O_CLOEXEC != 0);
             ends[i] = fd as i32;
         }
+        self.start_pipe(p);
+        if let Some(bytes) = self.mem.bytes_mut(out, 8) {
+            bytes[..4].copy_from_slice(&ends[0].to_le_bytes());
+            bytes[4..].copy_from_slice(&ends[1].to_le_bytes());
+        }
+        0
+    }
+
+    /// Pipe `p`, free, is in use with one reader and one writer and nothing in it.
+    pub(crate) fn start_pipe(&mut self, p: usize) {
         let pipe = &mut self.pipes.pipes[p];
         let seq = pipe.seq.wrapping_add(1);
         *pipe = Pipe {
@@ -159,11 +169,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             ..Pipe::default()
         };
         pipe.word = self.mem.set_wait_word(p, seq);
-        if let Some(bytes) = self.mem.bytes_mut(out, 8) {
-            bytes[..4].copy_from_slice(&ends[0].to_le_bytes());
-            bytes[4..].copy_from_slice(&ends[1].to_le_bytes());
-        }
-        0
+    }
+
+    /// Two pipes that are free, or `None`.
+    pub(crate) fn two_free_pipes(&self) -> Option<(usize, usize)> {
+        let mut free = (0..PIPES).filter(|&p| !self.pipes.pipes[p].used);
+        Some((free.next()?, free.next()?))
     }
 
     /// A call on an end of pipe `p`.
@@ -177,11 +188,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     ) -> Option<Step> {
         Some(match nr {
             nr::READ if !write => self.pipe_read(p, nonblock, a[1], a[2]),
-            nr::WRITE if write => self.pipe_write(p, nonblock, Pieces::One(a[1], a[2])),
+            nr::WRITE if write => self.pipe_write(p, nonblock, Pieces::One(a[1], a[2]), true),
             nr::WRITEV if write && a[2] > UIO_MAXIOV => Step::Return(-errno::EINVAL),
-            nr::WRITEV if write => self.pipe_write(p, nonblock, Pieces::Vector(a[1], a[2])),
+            nr::WRITEV if write => self.pipe_write(p, nonblock, Pieces::Vector(a[1], a[2]), true),
             nr::READ | nr::WRITE | nr::WRITEV => Step::Return(-errno::EBADF),
-            _ => return self.on_fifo(nr, a, self.pipes.pipes[p].waiting()),
+            _ => {
+                return self.on_fifo(nr, a, self.pipes.pipes[p].waiting(), crate::fd::FIFO_MODE);
+            }
         })
     }
 
@@ -199,7 +212,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Reads up to `count` bytes of pipe `p` into `buf`.
-    fn pipe_read(&mut self, p: usize, nonblock: bool, buf: u64, count: u64) -> Step {
+    pub(crate) fn pipe_read(&mut self, p: usize, nonblock: bool, buf: u64, count: u64) -> Step {
         if count == 0 {
             return Step::Return(0);
         }
@@ -223,8 +236,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Writes `pieces` to pipe `p` as `pipe(7)` says: up to `PIPE_BUF` whole, more in parts until
-    /// every byte is in, waiting between them; with `O_NONBLOCK`, what fits.
-    fn pipe_write(&mut self, p: usize, nonblock: bool, pieces: Pieces) -> Step {
+    /// every byte is in, waiting between them; with `O_NONBLOCK`, what fits. A write with no
+    /// reader raises `SIGPIPE` when `signal` is set.
+    pub(crate) fn pipe_write(
+        &mut self,
+        p: usize,
+        nonblock: bool,
+        pieces: Pieces,
+        signal: bool,
+    ) -> Step {
         let me = self.threads.slot();
         let finish = |s: &mut Self, value: i64| {
             s.pipes.written[me] = 0;
@@ -244,6 +264,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if self.pipes.pipes[p].readers == 0 {
             // A write with no reader is EPIPE, after a SIGPIPE (ADR 0039).
             let answer = finish(self, if done > 0 { done as i64 } else { -EPIPE });
+            if !signal {
+                return answer;
+            }
             return self.raise(crate::signal::SIGPIPE).unwrap_or(answer);
         }
         let room = (PIPE_SIZE - self.pipes.pipes[p].len as usize) as u64;
@@ -373,6 +396,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if free {
             self.pipes.pipes[p].used = false;
         }
+    }
+
+    /// The bytes waiting in pipe `p`.
+    pub(crate) fn pipes_waiting(&self, p: usize) -> u32 {
+        self.pipes.pipes[p].waiting()
     }
 
     /// The `poll` events of an end of pipe `p` (ADR 0033): readable with bytes, hung up with no

@@ -555,6 +555,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
                             _ => r,
                         }
                     }
+                    Ok(Slot::Socket { rx, tx }) => {
+                        let (readable, writable, hung_up) =
+                            self.socket_events(usize::from(rx), usize::from(tx));
+                        let mut r = 0;
+                        if readable {
+                            r |= events & (POLLIN | POLLRDNORM);
+                        }
+                        if writable {
+                            r |= events & (POLLOUT | POLLWRNORM);
+                        }
+                        if hung_up { r | POLLHUP } else { r }
+                    }
                     _ => events & (POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM),
                 }
             };
