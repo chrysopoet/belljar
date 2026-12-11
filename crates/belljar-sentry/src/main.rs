@@ -19,7 +19,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Regs, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPE_SIZE, WAIT_WORDS};
+use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Regs, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -61,7 +61,8 @@ const CLONE_FRAMES: u64 = 0x4010_2000;
 const FRAME_WORDS: usize = 32;
 /// The pipes' change counters, a word each, which the host reads for a wait (ADR 0033).
 const WAIT_WORDS_AT: u64 = 0x4010_6000;
-/// The pipes' buffers: one pool block only EL1 reaches, after the threads' stacks (ADR 0033).
+/// The pipes' buffers: pool blocks only EL1 reaches, after the threads' stacks, each backed at
+/// the first pipe of it (ADR 0033, ADR 0063).
 const PIPES_VA: u64 = SENTRY_AREA + 64 * BLOCK;
 /// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
 const CONTROL_CPUS: u64 = CONTROL + 120;
@@ -585,8 +586,8 @@ impl Memory for GuestMemory {
     }
 
     /// The pipes' block, backed for EL1 only when the first pipe is made (ADR 0033).
-    fn back_pipes(&mut self) -> bool {
-        back_as(PIPES_VA, STACK_ATTRS).is_some()
+    fn back_pipe(&mut self, pipe: usize) -> bool {
+        pipe < PIPES && back_as(PIPES_VA + (pipe / PIPES_PER_BLOCK) as u64 * BLOCK, STACK_ATTRS).is_some()
     }
 
     fn pipe_copy(&mut self, pipe: usize, at: usize, addr: u64, len: usize, into_pipe: bool) -> Option<()> {
@@ -600,7 +601,7 @@ impl Memory for GuestMemory {
         }
         let buffer = (PIPES_VA + (pipe * PIPE_SIZE + at) as u64) as *mut u8;
         // SAFETY: the program's range is backed above, and the pipe's bytes lie in the pipes'
-        // block, backed by `back_pipes` before any pipe exists; the two never overlap.
+        // block, backed by `back_pipe` before the pipe exists; the two never overlap.
         unsafe {
             if into_pipe {
                 core::ptr::copy_nonoverlapping(addr as *const u8, buffer, len);

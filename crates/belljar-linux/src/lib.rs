@@ -66,7 +66,7 @@ pub use exec::ExecStart;
 pub use heap::Heap;
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
-pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES};
+pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES, PIPES_PER_BLOCK};
 pub use pool::{Pool, Release, Taken};
 pub use proc::{MAX_PROCS, WAIT_WORDS};
 pub use process::PID;
@@ -485,10 +485,12 @@ pub trait Memory {
         let _ = now;
         None
     }
-    /// Backs the pipes' buffers, [`PIPES`] of [`PIPE_SIZE`] bytes in memory the program cannot
-    /// reach (ADR 0033). `false` when the memory has none to give, and `pipe2` is `ENOMEM`. The
-    /// default has none.
-    fn back_pipes(&mut self) -> bool {
+    /// Backs the buffer of pipe `pipe`, below [`PIPES`], of [`PIPE_SIZE`] bytes in memory the
+    /// program cannot reach (ADR 0033), with the others of its 2 MiB block
+    /// ([`PIPES_PER_BLOCK`], ADR 0063); a buffer backed before stays so. `false` when the memory
+    /// has none to give, and `pipe2` is `ENOMEM`. The default has none.
+    fn back_pipe(&mut self, pipe: usize) -> bool {
+        let _ = pipe;
         false
     }
     /// Copies `len` bytes between the program's memory at `addr` and the buffer of pipe `pipe`
@@ -1834,6 +1836,8 @@ pub struct SliceMemory<'m> {
     forked: u32,
     /// How many times `enter_space` was called.
     entries: u32,
+    /// The pipes' 2 MiB blocks backed, a bit each (ADR 0063).
+    pipe_blocks: u32,
 }
 
 /// Where a [`SliceMemory`] says the wait words are: the address the guest keeps them at.
@@ -1858,6 +1862,7 @@ impl<'m> SliceMemory<'m> {
             entered: 0,
             forked: 0,
             entries: 0,
+            pipe_blocks: 0,
         }
     }
 
@@ -1886,6 +1891,12 @@ impl<'m> SliceMemory<'m> {
     pub fn with_pipes(mut self, buffers: &'m mut [u8]) -> SliceMemory<'m> {
         self.pipes = (buffers.len() >= PIPES * PIPE_SIZE).then_some(buffers);
         self
+    }
+
+    /// The pipes' 2 MiB blocks backed, a bit each, block `n` holding the buffers of pipes
+    /// `n * PIPES_PER_BLOCK` on (ADR 0063).
+    pub fn pipe_blocks(&self) -> u32 {
+        self.pipe_blocks
     }
 
     /// Wait word `word`: pipe `word`'s change counter, or process `word - PIPES`'s.
@@ -1931,8 +1942,12 @@ impl Memory for SliceMemory<'_> {
         Some(Ram { total, free: total })
     }
 
-    fn back_pipes(&mut self) -> bool {
-        self.pipes.is_some()
+    fn back_pipe(&mut self, pipe: usize) -> bool {
+        if self.pipes.is_none() || pipe >= PIPES {
+            return false;
+        }
+        self.pipe_blocks |= 1 << (pipe / PIPES_PER_BLOCK);
+        true
     }
 
     fn pipe_copy(

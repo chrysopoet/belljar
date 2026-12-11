@@ -82,6 +82,13 @@ fn round_trips_that_wait_in_poll_complete() {
 }
 
 #[test]
+fn pipes_in_every_block_of_their_buffers_keep_their_bytes() {
+    let _turn = turn();
+    // 126 pipes, 252 descriptors: the buffers of four 2 MiB blocks, each filled (ADR 0063).
+    assert_eq!(run(&["many"]), (0, "many ok 126\n".to_string()));
+}
+
+#[test]
 fn round_trips_over_a_socket_pair_complete() {
     let _turn = turn();
     let (status, text) = run(&["sockbench", "1000"]);

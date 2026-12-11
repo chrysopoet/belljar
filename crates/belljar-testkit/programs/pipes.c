@@ -11,6 +11,9 @@
                   in `ppoll` before it reads; prints {"round_trip","rounds","frequency"}
      sockbench M  M round trips of one byte between two threads over a pair of connected
                   sockets, with `sendto` and `recvfrom`; prints {"round_trip","rounds","frequency"}
+     many         126 pipes open at once, in every block of the pipes' buffers; 64 KiB written
+                  into each fills it, and every byte read back is its pipe's (ADR 0063); prints
+                  "many ok 126"
      bench M      M rounds of a 4 KiB write and read in one thread, then M round trips of one
                   byte between two threads over two pipes; prints
                   {"write_read","round_trip","rounds","frequency"}, ticks for all the rounds
@@ -80,6 +83,33 @@ static void self_case(void) {
     if (n != 16) xexit(16);
     put("got: ");
     xwrite(1, buf, (u64)n);
+    put("\n");
+}
+
+#define MANY 126
+static int many_fds[MANY][2];
+
+static void many_case(void) {
+    for (int i = 0; i < MANY; i++) {
+        if (xpipe(many_fds[i]) != 0) xexit(70);
+    }
+    for (int i = 0; i < MANY; i++) {
+        for (u64 j = 0; j < sizeof buf; j++) buf[j] = (char)(i + j % 7);
+        if (xwrite(many_fds[i][1], buf, sizeof buf) != (i64)sizeof buf) xexit(71);
+    }
+    for (int i = 0; i < MANY; i++) {
+        u64 got = 0;
+        while (got < sizeof buf) {
+            i64 r = xread(many_fds[i][0], buf + got, sizeof buf - got);
+            if (r <= 0) xexit(72);
+            got += (u64)r;
+        }
+        for (u64 j = 0; j < sizeof buf; j++) {
+            if (buf[j] != (char)(i + j % 7)) xexit(73);
+        }
+    }
+    put("many ok ");
+    put_u64(MANY);
     put("\n");
 }
 
@@ -271,5 +301,6 @@ void c_main(i64 argc, char **argv) {
     else if (same(argv[1], "sockbench") && argc > 2) sock_bench_case(number(argv[2]));
     else if (same(argv[1], "pollbench") && argc > 2) poll_bench_case(number(argv[2]));
     else if (same(argv[1], "bench") && argc > 2) bench_case(number(argv[2]));
+    else if (same(argv[1], "many")) many_case();
     else xexit(3);
 }

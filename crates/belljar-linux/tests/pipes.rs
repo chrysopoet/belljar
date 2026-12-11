@@ -4,8 +4,8 @@
 use std::sync::atomic::AtomicU64;
 
 use belljar_linux::{
-    Clock, LayerZone, PIPE_SIZE, PIPES, SLICE_WAIT_WORDS, Sentry, SliceMemory, Step, Wait, Wake,
-    errno, nr,
+    Clock, LayerZone, PIPE_SIZE, PIPES, PIPES_PER_BLOCK, SLICE_WAIT_WORDS, Sentry, SliceMemory,
+    Step, Wait, Wake, errno, nr,
 };
 use carboy::layer::{Capacity, Layer, LayerLayout};
 use carboy::{DEFAULT_MISSES, Image, ReadSet};
@@ -424,11 +424,20 @@ fn pipe2_checks_its_flags_and_its_limits() {
         ret(&mut s, nr::READ, [r as u64, buf, 1, 0, 0, 0]),
         -errno::EAGAIN
     );
-    // A pipe lives while either end is open: 31 of them, each with only its read end, then none.
+    // A pipe lives while either end is open: 127 of them, each with only its read end, then none.
+    // Their buffers are backed a 2 MiB block of 32 at a time, the first block for the first 32
+    // (ADR 0063).
     assert_eq!(ret(&mut s, nr::CLOSE, [w as u64, 0, 0, 0, 0, 0]), 0);
-    for _ in 1..PIPES {
+    assert_eq!(s.memory().pipe_blocks(), 0b1);
+    for i in 1..PIPES {
         let (_, w) = pipe(&mut s, out, 0);
         assert_eq!(ret(&mut s, nr::CLOSE, [w as u64, 0, 0, 0, 0, 0]), 0);
+        let blocks = i / PIPES_PER_BLOCK + 1;
+        assert_eq!(
+            s.memory().pipe_blocks(),
+            (1 << blocks) - 1,
+            "after pipe {i}"
+        );
     }
     assert_eq!(ret(&mut s, nr::PIPE2, [out, 0, 0, 0, 0, 0]), -ENFILE);
     // A memory with no room for pipes refuses them.
@@ -1099,8 +1108,8 @@ fn socket_pairs_use_two_pipes_each_and_give_them_back() {
     let out = rig.area(8);
     let mut s = rig.sealed();
     let mut open = Vec::new();
-    // 31 pipes make 15 pairs; the sixteenth has one pipe left.
-    for _ in 0..15 {
+    // 127 pipes make 63 pairs; the sixty-fourth has one pipe left.
+    for _ in 0..PIPES / 2 {
         open.push(socketpair(&mut s, out, SOCK_STREAM));
     }
     assert_eq!(

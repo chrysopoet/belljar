@@ -703,7 +703,12 @@ mod tests {
             assert!(IMAGE_BASE % (1 << 30) == 0 && IMAGE_BASE + IMAGE_MAX == WINDOW.0);
             assert!(IMAGE_BASE + IMAGE_MAX <= POOL_BASE);
             assert!(PROGRAM_LOW.0 < PROGRAM_LOW.1 && PROGRAM_LOW.1 <= REGION_BASE);
-            assert!(STACK_END <= SENTRY_AREA && SENTRY_AREA + 65 * BLOCK <= PHYSMAP);
+            // 64 threads' stacks after the first block, then the pipes' blocks (ADR 0063).
+            let pipe_blocks = belljar_linux::PIPES.div_ceil(belljar_linux::PIPES_PER_BLOCK) as u64;
+            assert!(
+                STACK_END <= SENTRY_AREA && SENTRY_AREA + (65 + pipe_blocks) * BLOCK <= PHYSMAP
+            );
+            assert!((SENTRY_AREA + (65 + pipe_blocks) * BLOCK - 1) >> 30 == SENTRY_AREA >> 30);
             assert!(SENTRY_AREA >> 30 != PHYSMAP >> 30 && SENTRY_AREA >> 30 != WINDOW.0 >> 30);
             assert!(WINDOW.1 < STACK_START && STACK_END <= 1 << 39);
             assert!(POOL_BASE + POOL_MAX <= 1 << 36);

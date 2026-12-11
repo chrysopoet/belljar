@@ -89,6 +89,11 @@ fn node_runs_what_a_harness_needs() {
             "const c = require('child_process').spawn('/bin/sh', ['-c', 'echo up; sleep 10'], { detached: true }); c.stdout.once('data', () => process.kill(-c.pid, 'SIGTERM')); c.on('exit', (x, s) => console.log(x, s))",
             "null SIGTERM\n",
         ),
+        // 15 commands at once, each through the shell: 90 pipes of socket pairs (ADR 0063).
+        (
+            "const { exec } = require('child_process'); let d = 0; for (let i = 0; i < 15; i++) exec('echo ' + i, (e, o) => { if (e || o.trim() != String(i)) process.exit(1); if (++d == 15) console.log('all', d) })",
+            "all 15\n",
+        ),
         // git's commit, whose automatic maintenance goes to the background through setsid
         // (ADR 0062).
         (
