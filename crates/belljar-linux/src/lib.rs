@@ -442,8 +442,9 @@ mod flags {
 /// The longest path a program may pass, with its NUL (Linux's `PATH_MAX`).
 pub const PATH_MAX: usize = 4096;
 /// Descriptors a program may hold open at once, and the open-file descriptions a world may have
-/// open (ADR 0046). A multiple of 64, for the bit sets of descriptors.
-pub const FDS: usize = 256;
+/// open (ADR 0068), Linux's default soft limit. A multiple of 64, for the bit sets of
+/// descriptors.
+pub const FDS: usize = 1024;
 /// The size of `struct stat` on aarch64.
 pub const STAT_SIZE: usize = 128;
 
@@ -636,14 +637,14 @@ pub struct ProcessExit {
     pub stop: u64,
 }
 
-/// An open descriptor. Small and `Copy`, so opening and closing one moves a few words: a file
-/// keeps its bytes, borrowed from the image, so a read copies with no lookup.
+/// An open descriptor. Small and `Copy`, so opening and closing one moves a few words. A file
+/// is named by its entry's number, and a read looks its bytes up in the image (ADR 0068), so a
+/// slot borrows nothing. The first kind is a file, so a slot of zeroes is valid.
 #[derive(Clone, Copy)]
-enum Slot<'a> {
+#[repr(u8)]
+enum Slot {
     File {
         number: Number,
-        /// The file's bytes in the image.
-        data: &'a [u8],
         offset: u64,
     },
     Folder {
@@ -663,10 +664,11 @@ enum Slot<'a> {
         read: bool,
         write: bool,
         append: bool,
+        /// Whether the file is the image's, whose bytes are read while the layer has had no
+        /// change.
+        image: bool,
         /// A file's offset, or a folder's position as in `Folder`.
         offset: u64,
-        /// The image's bytes of the file, used while the layer has had no change.
-        image_data: Option<&'a [u8]>,
     },
     /// A device the program opened by name (ADR 0027).
     Device(Device),
@@ -707,15 +709,14 @@ pub struct Sentry<'a, M: Memory> {
     image: Image<'a>,
     mem: M,
     reads: ReadSet<'a>,
-    /// The calling process's descriptors: each names a description (ADR 0033). Another
-    /// process's are in its record (ADR 0034).
-    fds: [Option<u8>; FDS],
-    /// The calling process's descriptors marked close-on-exec, a bit each (ADR 0032).
-    cloexec: [u64; FDS / 64],
-    /// The processes and their address spaces (ADR 0034).
+    /// The processes and their address spaces (ADR 0034). Each process's descriptors and
+    /// close-on-exec marks are in its record (ADR 0068).
     procs: proc::Procs<'a>,
-    /// The open-file descriptions.
-    descs: [Option<fd::Desc<'a>>; FDS],
+    /// The open-file descriptions, in the table apart from the sentry (ADR 0068).
+    descs: &'a mut [fd::Desc; FDS],
+    /// The image file last opened or read, and its bytes: a slot names a file by its number, and
+    /// a read of the same file looks nothing up (ADR 0068).
+    file: (Number, &'a [u8]),
     /// The pipes (ADR 0033).
     pipes: pipe::Pipes,
     /// The locks between processes (ADR 0066).
@@ -751,7 +752,7 @@ pub struct Sentry<'a, M: Memory> {
     active: bool,
     /// The running process's working folder: the description of a folder it opened with `chdir`
     /// or `fchdir`, or the root while it has none (ADR 0042).
-    cwd: Option<u8>,
+    cwd: Option<u16>,
     /// The running process's `umask` (ADR 0042).
     umask: u32,
     /// The path of the program the running process runs, which `/proc/self/exe` reads (ADR 0043).
@@ -884,18 +885,23 @@ impl<'a, M: Memory> Sentry<'a, M> {
         reads: ReadSet<'a>,
         table: &'a mut Processes,
     ) -> Sentry<'a, M> {
-        let Processes { procs, sigs, locks } = table;
+        let Processes {
+            procs,
+            sigs,
+            locks,
+            descs,
+        } = table;
         sigs[0] = signal::Signals::NEW;
         let root = image.root().map(|e| e.number()).unwrap_or(0);
-        let (fds, descs) = fd::start_tables();
+        let procs = proc::Procs::new(procs);
+        fd::start_tables(&mut procs.procs[0].fds, descs);
         Sentry {
             image,
             mem,
             reads,
-            fds,
-            cloexec: [0; FDS / 64],
-            procs: proc::Procs::new(procs),
+            procs,
             descs,
+            file: (Number::MAX, &[]),
             pipes: pipe::Pipes::new(),
             locks: lock::Locks::new(locks),
             events: event::Events::new(),
@@ -1354,6 +1360,21 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.image.entry(number).map_err(|_| errno::EIO)
     }
 
+    /// The bytes of the image's file `number`, which a slot names by its number (ADR 0068).
+    pub(crate) fn image_bytes(&self, number: Number) -> Result<&'a [u8], i64> {
+        let entry = self.entry(number)?;
+        self.image.content(&entry).map_err(|_| errno::EIO)
+    }
+
+    /// The bytes of the image's file `number`, kept for the next read: the image does not change
+    /// while a world runs.
+    pub(crate) fn file_bytes(&mut self, number: Number) -> Result<&'a [u8], i64> {
+        if self.file.0 != number {
+            self.file = (number, self.image_bytes(number)?);
+        }
+        Ok(self.file.1)
+    }
+
     fn openat(&mut self, dirfd: u64, path_addr: u64, open_flags: u64) -> i64 {
         if open_flags & (flags::CREAT | flags::TRUNC | flags::APPEND) != 0
             || open_flags & flags::ACCMODE != 0
@@ -1372,11 +1393,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     position: 0,
                 },
                 _ if open_flags & flags::DIRECTORY != 0 => return Err(errno::ENOTDIR),
-                _ => Slot::File {
-                    number,
-                    data: self.image.content(&entry).map_err(|_| errno::EIO)?,
-                    offset: 0,
-                },
+                _ => {
+                    // The lookup has the entry: its bytes are kept for the reads that follow.
+                    self.file = (number, self.image.content(&entry).map_err(|_| errno::EIO)?);
+                    Slot::File { number, offset: 0 }
+                }
             };
             self.install(slot)
         })();
@@ -1403,7 +1424,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // `O_NONBLOCK`, and a layer file's `O_APPEND`, are the status flags a program may
             // change; the others are kept as they were opened.
             F_SETFL => {
-                if let Some(d) = self.desc_index(fd).and_then(|d| self.descs[d].as_mut()) {
+                if let Some(d) = self.desc_index(fd).and_then(|d| self.desc_at_mut(d)) {
                     d.nonblock = arg & fd::O_NONBLOCK != 0;
                     if let Slot::Node { append, .. } = &mut d.slot {
                         *append = arg & flags::APPEND != 0;
@@ -1444,19 +1465,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// A read of an image file, at `at` or, with `None`, at the descriptor's offset, which then
     /// moves past what was read.
     fn read_file(&mut self, fd: u64, buf: u64, count: u64, at: Option<u64>) -> i64 {
-        // The description's fields are borrowed apart from the memory, which the copy writes.
-        let Some(Some(desc)) = self.desc_index(fd).map(|d| self.descs[d].as_mut()) else {
+        let Some(d) = self.desc_index(fd) else {
             return -errno::EBADF;
         };
-        let Slot::File {
-            number,
-            data,
-            offset,
-        } = &mut desc.slot
-        else {
+        let Slot::File { number, offset } = self.descs[d].slot else {
             return -errno::EISDIR;
         };
-        let from = at.unwrap_or(*offset);
+        // The bytes are the image's, borrowed apart from the memory, which the copy writes.
+        let data = match self.file_bytes(number) {
+            Ok(data) => data,
+            Err(e) => return -e,
+        };
+        let from = at.unwrap_or(offset);
         let start = usize::try_from(from).unwrap_or(usize::MAX).min(data.len());
         let n = (data.len() - start).min(usize::try_from(count).unwrap_or(usize::MAX));
         // Only the bytes copied must be the program's: a read at the end of the file touches none.
@@ -1464,10 +1484,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return -errno::EFAULT;
         };
         out.copy_from_slice(&data[start..start + n]);
-        if at.is_none() {
+        if at.is_none()
+            && let Slot::File { offset, .. } = &mut self.descs[d].slot
+        {
             *offset = from + n as u64;
         }
-        self.reads.record(Access::Read, *number);
+        self.reads.record(Access::Read, number);
         n as i64
     }
 
@@ -1503,19 +1525,26 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return -errno::EBADF;
         };
         let Slot::File {
-            data,
+            number,
             offset: current,
-            ..
-        } = slot
+        } = *slot
         else {
             return -errno::ESPIPE;
         };
-        let current: &mut u64 = current;
         let base = match whence {
             flags::SEEK_SET => 0i64,
-            flags::SEEK_CUR => *current as i64,
-            flags::SEEK_END => data.len() as i64,
+            flags::SEEK_CUR => current as i64,
+            flags::SEEK_END => match self.file_bytes(number) {
+                Ok(data) => data.len() as i64,
+                Err(e) => return -e,
+            },
             _ => return -errno::EINVAL,
+        };
+        let Some(Slot::File {
+            offset: current, ..
+        }) = self.slot_mut(fd)
+        else {
+            return -errno::ESPIPE;
         };
         match base.checked_add(offset) {
             Some(next) if next >= 0 => {
@@ -1757,7 +1786,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
 /// The access mode and status flags `F_GETFL` gives for an open `slot`, but `O_NONBLOCK`:
 /// `O_RDONLY` (0), `O_WRONLY` (1) or `O_RDWR` (2) in the low bits.
-pub(crate) fn access_mode(slot: &Slot<'_>) -> u64 {
+pub(crate) fn access_mode(slot: &Slot) -> u64 {
     match *slot {
         Slot::File { .. } | Slot::Proc { .. } => 0,
         Slot::Device(_) => 2,

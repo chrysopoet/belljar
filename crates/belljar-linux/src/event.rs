@@ -83,8 +83,8 @@ struct Counter {
 struct Entry {
     used: bool,
     set: u8,
-    fd: u8,
-    desc: u8,
+    fd: u16,
+    desc: u16,
     events: u32,
     data: u64,
     /// An edge-triggered entry's change counter at its last report, when `reported`.
@@ -201,7 +201,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     fn set_status(&mut self, fd: usize, new_flags: u64) {
         if new_flags & O_NONBLOCK != 0
             && let Some(d) = self.desc_index(fd as u64)
-            && let Some(desc) = self.descs[d].as_mut()
+            && let Some(desc) = self.desc_at_mut(d)
         {
             desc.nonblock = true;
         }
@@ -234,7 +234,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         // Only what can change can be waited on: a file, a folder and a device are refused, as
         // Linux refuses a file with no poll. A set in a set is not carried.
-        match self.descs[d].map(|desc| desc.slot) {
+        match self.desc_at(d).map(|desc| desc.slot) {
             Some(Slot::Stream(_) | Slot::Pipe { .. } | Slot::Socket { .. } | Slot::Event(_)) => {}
             Some(Slot::Epoll(_)) => return -errno::EINVAL,
             _ => return -errno::EPERM,
@@ -257,8 +257,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 self.events.entries[i] = Entry {
                     used: true,
                     set: s,
-                    fd: fd as u8,
-                    desc: d as u8,
+                    fd: fd as u16,
+                    desc: d as u16,
                     events,
                     data,
                     ..Entry::default()
@@ -316,7 +316,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if !e.used || e.set != s || e.spent {
                 continue;
             }
-            let Some(slot) = self.descs[usize::from(e.desc)].map(|d| d.slot) else {
+            let Some(slot) = self.desc_at(usize::from(e.desc)).map(|d| d.slot) else {
                 continue;
             };
             let ready = self.poll_events(slot, e.events);
@@ -351,14 +351,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
             e.used
                 && e.set == s
                 && !e.spent
-                && self.descs[usize::from(e.desc)]
+                && self
+                    .desc_at(usize::from(e.desc))
                     .is_some_and(|d| self.poll_events(d.slot, e.events) != 0)
         })
     }
 
     /// What `slot` is ready for, of `asked` (`poll`'s and epoll's bits are the same): an error and
     /// a hang-up whether asked or not.
-    pub(crate) fn poll_events(&self, slot: Slot<'a>, asked: u32) -> u32 {
+    pub(crate) fn poll_events(&self, slot: Slot, asked: u32) -> u32 {
         let read = asked & (EPOLLIN | EPOLLRDNORM);
         let write = asked & (EPOLLOUT | EPOLLWRNORM);
         match slot {
@@ -415,7 +416,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// A number that moves on with every change of `slot`, for an edge-triggered entry.
-    fn change_seq(&self, slot: Slot<'a>) -> u32 {
+    fn change_seq(&self, slot: Slot) -> u32 {
         match slot {
             Slot::Pipe { pipe, .. } => self.pipe_seq(usize::from(pipe)),
             Slot::Socket { rx, tx, .. } => self
@@ -523,7 +524,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Description `d` closed for the last time: its entries go from every set, and a counter or
     /// a set it was is free again.
-    pub(crate) fn event_desc_closed(&mut self, d: usize, slot: Slot<'a>) {
+    pub(crate) fn event_desc_closed(&mut self, d: usize, slot: Slot) {
         match slot {
             Slot::Event(c) => self.events.counters[usize::from(c)].used = false,
             Slot::Epoll(s) => {
@@ -549,6 +550,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 }
 
-const _: () = assert!(FDS <= 256, "an entry keeps its descriptor in a byte");
+const _: () = assert!(FDS <= 1 << 16, "an entry keeps its descriptor in a u16");
 const _: () = assert!(EPOLL_SETS <= 32, "the sets in use are the bits of a u32");
 const _: () = assert!(EPOLL_ENTRIES < u16::MAX as usize);

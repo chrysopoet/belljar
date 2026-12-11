@@ -102,7 +102,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 // The slot's kind is looked at in place, so a call on any other descriptor goes on
                 // with nothing copied.
                 let d = self.desc_index(a[0])?;
-                match self.descs[d] {
+                match self.desc_at(d) {
                     Some(crate::fd::Desc {
                         slot: Slot::Device(device),
                         ..

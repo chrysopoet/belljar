@@ -58,8 +58,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some((a_to_b, b_to_a)) = self.two_free_pipes() else {
             return -ENFILE;
         };
-        let free_fds = self.fds.iter().filter(|f| f.is_none()).count();
-        let free_descs = self.descs.iter().filter(|d| d.is_none()).count();
+        let free_fds = self.free_fds();
+        let free_descs = self.free_descs();
         if free_fds < 2 || free_descs < 2 {
             return -errno::EMFILE;
         }
@@ -81,7 +81,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             };
             if kind & O_NONBLOCK != 0
                 && let Some(d) = self.desc_index(fd as u64)
-                && let Some(desc) = self.descs[d].as_mut()
+                && let Some(desc) = self.desc_at_mut(d)
             {
                 desc.nonblock = true;
             }
@@ -174,7 +174,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             2 => SHUT_READ | SHUT_WRITE,
             _ => return -errno::EINVAL,
         };
-        let Some(Slot::Socket { rx, tx, shut }) = self.descs[d].map(|desc| desc.slot) else {
+        let Some(Slot::Socket { rx, tx, shut }) = self.desc_at(d).map(|desc| desc.slot) else {
             return -errno::EBADF;
         };
         let new = close & !shut;
@@ -184,7 +184,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if new & SHUT_WRITE != 0 {
             self.pipe_end_closed(usize::from(tx), true);
         }
-        if let Some(desc) = self.descs[d].as_mut() {
+        if let Some(desc) = self.desc_at_mut(d) {
             desc.slot = Slot::Socket {
                 rx,
                 tx,

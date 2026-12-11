@@ -34,7 +34,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let fixed = flags & (map::FIXED | map::FIXED_NOREPLACE) != 0;
         let (number, source) = match self.slot(fd)? {
-            Slot::File { number, data, .. } => (number, Source::Image(data)),
+            Slot::File { number, .. } => (number, Source::Image(self.image_bytes(number)?)),
             Slot::Node { folder: true, .. }
             | Slot::Folder { .. }
             | Slot::Device(_)
@@ -47,12 +47,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return Err(errno::ENODEV);
             }
             Slot::Node { read: false, .. } => return Err(errno::EACCES),
-            Slot::Node {
-                number, image_data, ..
-            } => match image_data.filter(|_| self.changes == 0) {
-                Some(data) => (number, Source::Image(data)),
+            Slot::Node { number, image, .. } => match image && self.changes == 0 {
+                true => (number, Source::Image(self.image_bytes(number)?)),
                 // The layer has changes, but maybe none to this file (ADR 0052).
-                None => {
+                false => {
                     let mut path = crate::layer::PathBuf::root();
                     self.node(fd, &mut path)?;
                     match self.find_image_bytes_at(path.as_bytes())? {
