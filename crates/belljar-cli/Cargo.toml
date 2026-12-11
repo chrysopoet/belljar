@@ -15,6 +15,11 @@ path = "src/main.rs"
 belljar = { workspace = true }
 belljar-hvf = { workspace = true }
 
+# The Ctrl-C handler (ADR 0056): `sigaction`, `pipe` and `write`, whose types differ by system. Already
+# in the build on macOS, through carboy's hash.
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }
+
 [dev-dependencies]
 belljar-testkit = { workspace = true }
 carboy-testkit = { workspace = true }

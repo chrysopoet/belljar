@@ -120,6 +120,11 @@ pub const SIGNALS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signals.elf
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const REGS_AT_START: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/regs_at_start.elf"));
 
+/// A program that never ends on its own, for the cancel of a run (ADR 0056): `spin` loops with no call, `sleep` sleeps in
+/// `nanosleep`, `threads` spins on two threads while the first sleeps. Prints `started`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const FOREVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/forever.elf"));
+
 /// The programs `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked at 0x400000, as
 /// a program built without `-pie` is, below the sentry's block (ADR 0045): the name is the
 /// source's. The same code as the programs above, at another address.
@@ -200,6 +205,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("signals", SIGNALS),
     ("devices", DEVICES),
     ("regs_at_start", REGS_AT_START),
+    ("forever", FOREVER),
     ("write_tree", WRITE_TREE),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),
@@ -209,6 +215,8 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
 
 use std::collections::VecDeque;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use belljar::Cancel;
 use belljar::{Error, Outcome, Platform, ReadSummary, World};
 
 /// A platform that gives back what it is told, and fails on demand: the test double of the port.
@@ -319,4 +327,72 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
         "a layer file that exists is refused"
     );
     assert_eq!(kept, b"keep me", "and left as it was");
+
+    check_cancels(platform, image);
+}
+
+/// The cancel of a run (ADR 0056): a cancel before or during a run ends it with
+/// `Cancelled`, leaves no layer file, and the platform runs the next world as before.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_cancels(platform: &mut dyn Platform, image: &std::path::Path) {
+    let layer = |name: &str| {
+        std::env::temp_dir().join(format!(
+            "belljar-contract-cancel-{}-{name}",
+            std::process::id()
+        ))
+    };
+    let before = Cancel::new();
+    before.cancel();
+    let path = layer("before");
+    let world = World::new(EXIT_STATUS.to_vec())
+        .image(image)
+        .layer(&path)
+        .cancelled_by(&before);
+    assert_eq!(
+        platform.run(&world),
+        Err(Error::Cancelled),
+        "a cancel before the run ends it"
+    );
+    assert!(!path.exists(), "a cancelled run leaves no layer file");
+
+    for mode in ["spin", "sleep", "threads"] {
+        let cancel = Cancel::new();
+        let path = layer(mode);
+        let world = World::new(FOREVER.to_vec())
+            .image(image)
+            .layer(&path)
+            .args(vec![b"forever".to_vec(), mode.as_bytes().to_vec()])
+            .cancelled_by(&cancel);
+        // The layer file is made before the program starts: once it is there, the run is under
+        // way, and the program never ends on its own, so the cancel always meets a running world.
+        let canceller = {
+            let (cancel, path) = (cancel.clone(), path.clone());
+            std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                while !path.exists() && start.elapsed() < std::time::Duration::from_secs(30) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                cancel.cancel();
+            })
+        };
+        let answer = platform.run(&world);
+        canceller.join().expect("the canceller");
+        assert_eq!(
+            answer,
+            Err(Error::Cancelled),
+            "a cancel during a run ({mode}) ends it"
+        );
+        assert!(
+            !path.exists(),
+            "a cancelled run ({mode}) leaves no layer file"
+        );
+    }
+
+    let out = platform
+        .run(&World::new(EXIT_STATUS.to_vec()).image(image))
+        .expect("the next world runs");
+    assert_eq!(
+        out.status, 42,
+        "the platform runs the next world after an cancel"
+    );
 }

@@ -13,6 +13,15 @@ fn belljar(args: &[&str]) -> Output {
 
 /// Runs the signed command, in `dir` when one is given.
 fn belljar_in(dir: Option<&std::path::Path>, args: &[&str]) -> Output {
+    let mut command = Command::new(signed());
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    command.args(args).output().expect("belljar runs")
+}
+
+/// The command's binary, signed for the hypervisor on macOS.
+fn signed() -> &'static str {
     // Signed once for this test process: the tests run in parallel, and signing the binary again
     // while another test runs it makes that run fail.
     #[cfg(target_os = "macos")]
@@ -30,11 +39,7 @@ fn belljar_in(dir: Option<&std::path::Path>, args: &[&str]) -> Output {
             .expect("codesign runs");
         assert!(status.status.success(), "codesign the belljar binary");
     });
-    let mut command = Command::new(bin);
-    if let Some(dir) = dir {
-        command.current_dir(dir);
-    }
-    command.args(args).output().expect("belljar runs")
+    bin
 }
 
 /// The golden path of the main README, as written: `run --image tree.img -- ./read_tree`, from
@@ -450,4 +455,57 @@ fn the_schema_refuses_what_the_command_never_prints() {
     assert!(errors.is_valid(&serde_json::json!({"code": "usage", "message": "m"})));
     assert!(!errors.is_valid(&serde_json::json!({"code": "no_such_code", "message": "m"})));
     assert!(!errors.is_valid(&serde_json::json!({"code": "usage", "message": "m", "more": 1})));
+}
+
+/// ADR 0056: Ctrl-C during a run is exit 130 with the code `cancelled`, and leaves no layer
+/// file. The program never ends on its own; the layer file is made before it starts, so once the
+/// file is there the signal meets a running world.
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn ctrl_c_is_exit_130_and_leaves_no_layer() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let image = image_with_readme();
+    let program = program(belljar_testkit::FOREVER, "forever.elf");
+    for (json, mode) in [(true, "spin"), (false, "threads")] {
+        let layer = scratch(&format!("cancel-{mode}")).join("run.layer");
+        let _ = std::fs::remove_file(&layer);
+        let mut args = vec!["run"];
+        if json {
+            args.push("--json");
+        }
+        let (image, layer_arg) = (image.to_str().unwrap(), layer.to_str().unwrap());
+        args.extend(["--image", image, "--layer", layer_arg, "--"]);
+        args.extend([program.to_str().unwrap(), mode]);
+        let child = Command::new(signed())
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("belljar starts");
+        let start = Instant::now();
+        while !layer.exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "the run never made its layer"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // SAFETY: a signal to the child this test started.
+        assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+        let out = child.wait_with_output().expect("belljar ends");
+        assert_eq!(out.status.code(), Some(130), "{out:?}");
+        assert!(out.stdout.is_empty(), "a cancelled run prints no result");
+        if json {
+            assert_eq!(stderr_json(&out)["code"], "cancelled");
+        } else {
+            // The exit code is the identity; the message is one line for a person.
+            let text = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                text.starts_with("belljar: ") && text.trim().lines().count() == 1,
+                "{text}"
+            );
+        }
+        assert!(!layer.exists(), "a cancelled run leaves no layer file");
+    }
 }

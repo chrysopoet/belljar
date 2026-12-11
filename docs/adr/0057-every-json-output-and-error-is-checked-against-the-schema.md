@@ -2,12 +2,14 @@
 number: 0057
 title: "Every JSON output and error is checked against the schema"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: []
 needs: [0054]
 ---
 # ADR 0057: Every JSON output and error is checked against the schema
+
+Approved by the owner on 2026-12-11, after it was built and verified.
 
 ## Context
 

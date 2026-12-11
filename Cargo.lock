@@ -50,6 +50,7 @@ dependencies = [
  "belljar-testkit",
  "carboy-testkit",
  "jsonschema",
+ "libc",
  "serde_json",
 ]
 
