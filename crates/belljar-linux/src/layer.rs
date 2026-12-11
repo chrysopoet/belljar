@@ -958,6 +958,50 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(0)
     }
 
+    /// `linkat`: a layer keeps no hard links, so a link is `EPERM` for a file that exists, which is
+    /// what Linux answers for a filesystem that has none, and a program copies (ADR 0043).
+    pub(crate) fn l_linkat(
+        &mut self,
+        olddir: u64,
+        old: u64,
+        newdir: u64,
+        at_flags: u64,
+    ) -> Result<i64, Flow> {
+        let _ = newdir;
+        let mut path = PathBuf::root();
+        let follow = at_flags & flags::AT_SYMLINK_FOLLOW != 0;
+        let found = self.lookup_in_layer(olddir, old, follow, &mut path)?;
+        match found.stat {
+            Some(_) => Err(Flow::Err(errno::EPERM)),
+            None => Err(Flow::Err(errno::ENOENT)),
+        }
+    }
+
+    /// `fchown`: every file of a world belongs to user 0 and group 0, so those, and `-1` for
+    /// "leave it", are accepted and change nothing; any other owner is `EPERM` (ADR 0043).
+    pub(crate) fn l_fchown(&mut self, fd: u64, uid: u64, gid: u64) -> Result<i64, Flow> {
+        self.slot(fd).map_err(Flow::Err)?;
+        owner_kept(uid, gid)
+    }
+
+    /// `fchownat`, as `fchown` is, of the file the path names.
+    pub(crate) fn l_fchownat(
+        &mut self,
+        dirfd: u64,
+        addr: u64,
+        uid: u64,
+        gid: u64,
+        at_flags: u64,
+    ) -> Result<i64, Flow> {
+        let mut path = PathBuf::root();
+        let follow = at_flags & flags::AT_SYMLINK_NOFOLLOW == 0;
+        let found = self.lookup_in_layer(dirfd, addr, follow, &mut path)?;
+        if found.stat.is_none() {
+            return Err(Flow::Err(errno::ENOENT));
+        }
+        owner_kept(uid, gid)
+    }
+
     /// `utimensat`: sets the modification time, the one time the layer keeps. A null path sets it
     /// on the descriptor itself, as `futimens` does.
     pub(crate) fn l_utimensat(
@@ -1178,4 +1222,15 @@ pub(crate) fn image_path(
 ) -> Result<(), i64> {
     let e = image.entry(number).map_err(|_| errno::EIO)?;
     out.set(e.path())
+}
+
+/// Whether a change of owner leaves the owner as it is: user 0 and group 0, or `-1` (as a
+/// 32-bit value, which is how `chown` gives "no change").
+fn owner_kept(uid: u64, gid: u64) -> Result<i64, Flow> {
+    let kept = |id: u64| id == 0 || id as u32 == u32::MAX;
+    if kept(uid) && kept(gid) {
+        Ok(0)
+    } else {
+        Err(Flow::Err(errno::EPERM))
+    }
 }

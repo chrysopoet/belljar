@@ -55,6 +55,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Answers a call about the process, or `None` when `nr` is not one.
     pub(crate) fn process_call(&mut self, nr: u64, a: [u64; 6]) -> Option<i64> {
         Some(match nr {
+            nr::READLINKAT => return self.readlink_exe(a[1], a[2], a[3]),
+            nr::GETRUSAGE => self.getrusage(a[0], a[1]),
             nr::STATX => self.statx(a[0], a[1], a[2], a[4]),
             nr::GETXATTR | nr::LGETXATTR | nr::FGETXATTR => self.xattr(nr, a[0], -errno::ENODATA),
             nr::LISTXATTR | nr::LLISTXATTR | nr::FLISTXATTR => self.xattr(nr, a[0], 0),

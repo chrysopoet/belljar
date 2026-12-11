@@ -77,6 +77,12 @@ fn the_child_has_its_own_id_and_its_id_word_is_written_in_its_memory_alone() {
 }
 
 #[test]
+fn a_program_run_by_execve_reads_its_own_path_and_getrusage_is_zero() {
+    let _turn = turn();
+    assert_eq!(run(&["self"]), (0, "self ok\n".to_string()));
+}
+
+#[test]
 fn a_child_calls_execve_and_is_reaped() {
     let _turn = turn();
     assert_eq!(run(&["exec"]), (0, "exec ok\n".to_string()));

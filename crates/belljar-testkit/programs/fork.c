@@ -23,6 +23,8 @@
      cwd           a working folder: `chdir`, `getcwd` and a relative `open`; a child has its
                    parent's, changes its own with `chdir` and runs a relative `execve`; `umask`
                    returns the old mask; prints "cwd ok"
+     self           a child's `execve` of this program makes `/proc/self/exe` read as
+                   "/bin/fork" in it, and `getrusage` answers with zeros; prints "self ok"
      memory        the memory a fork costs: `sysinfo`'s free memory falls by the three blocks a
                    child needs to run and by no block of the shared 16 MiB, then by one block for
                    each of its blocks a child writes, and returns when the child ends; prints
@@ -50,6 +52,8 @@
 #define SYS_sysinfo 179
 #define SYS_getcwd 17
 #define SYS_chdir 49
+#define SYS_readlinkat 78
+#define SYS_getrusage 165
 #define SYS_umask 166
 #define SYS_socketpair 199
 #define SYS_sendto 206
@@ -349,6 +353,30 @@ static void cwd_case(void) {
     put("cwd ok\n");
 }
 
+static int exe_is(const char *want) {
+    char buf[64];
+    i64 n = sc(SYS_readlinkat, -100, (i64)"/proc/self/exe", (i64)buf, sizeof buf, 0, 0);
+    if (n != (i64)slen(want)) return 0;
+    for (i64 i = 0; i < n; i++) if (buf[i] != want[i]) return 0;
+    return 1;
+}
+
+static void self_case(void) {
+    u64 usage[18];
+    for (int i = 0; i < 18; i++) usage[i] = 7;
+    if (sc(SYS_getrusage, 0, (i64)usage, 0, 0, 0, 0) != 0) xexit(160);
+    for (int i = 0; i < 18; i++) if (usage[i] != 0) xexit(161);
+    i64 pid = fork();
+    if (pid < 0) xexit(162);
+    if (pid == 0) {
+        char *argv[] = {self, "child", "exe", 0};
+        sc(SYS_execve, (i64)self, (i64)argv, (i64)env, 0, 0, 0);
+        xexit(163);
+    }
+    if (reap(pid) != 0) xexit(164);
+    put("self ok\n");
+}
+
 static void fail_with(int code, u64 a, u64 b) {
     put("memory check "); put_u64((u64)code); put(": "); put_u64(a); put(" "); put_u64(b); put("\n");
     xexit(code);
@@ -461,6 +489,7 @@ void c_main(i64 argc, char **argv) {
     self = argv[0];
     if (argc < 2) xexit(2);
     const char *what = argv[1];
+    if (same(what, "child") && argc > 2 && same(argv[2], "exe")) xexit(exe_is("/bin/fork") ? 0 : 165);
     if (same(what, "child")) xexit(argc > 2 && same(argv[2], "exit") ? 0 : 3);
     if (same(what, "private")) private_case();
     else if (same(what, "many") && argc > 2) many_case(number(argv[2]));
@@ -470,6 +499,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(what, "exec")) exec_case();
     else if (same(what, "socket")) socket_case();
     else if (same(what, "cwd")) cwd_case();
+    else if (same(what, "self")) self_case();
     else if (same(what, "memory")) memory_case();
     else if (same(what, "tables")) tables_case();
     else if (same(what, "threads")) threads_case();

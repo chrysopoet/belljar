@@ -342,6 +342,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.close_on_exec();
         self.threads.exec();
         self.signals_exec();
+        self.exe = crate::selfinfo::ExePath::of(main_path.as_bytes());
         // A parent waiting since `vfork` goes on (ADR 0034).
         self.release_vfork(self.procs.cur);
         let loaded = (|| {
@@ -379,6 +380,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return Err(errno::EACCES);
             }
             self.reads.record(Access::Open, entry.number());
+            // The path is kept for `/proc/self/exe` (ADR 0043).
+            crate::layer::image_path(&self.image, entry.number(), out)?;
             return Ok(Exe::Image(
                 self.image.content(&entry).map_err(|_| errno::EIO)?,
             ));
