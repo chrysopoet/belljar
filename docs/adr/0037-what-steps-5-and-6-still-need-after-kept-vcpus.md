@@ -5,7 +5,7 @@ type: deferred
 status: Proposed
 date: 2026-12-11
 amends: []
-needs: [0034, 0035, 0036]
+needs: [0034, 0036]
 ---
 # ADR 0037: What steps 5 and 6 still need after kept vCPUs: fork, signals, conformance, a cheaper lock and the clocks, then the gate
 
