@@ -15,6 +15,8 @@ The build gate of the sandbox design is a `cargo build` with its toolchain and u
 
 The image's entries are 2 MiB blocks in level 2 tables, one table for each GiB, in the first space's level 1 table; every space shares those entries (`shared_l1`). The physical address space is 36 bits; the pool is at `0x8_0000_0000` and takes up to 32 GiB.
 
+**Order.** The code of this ADR was written before the ADR, which breaks the principle that an ADR is written first (general documentation rules). Found by `principles-check` on 2026-12-11; the decision is the one the code has, and the ADR is kept as the record of it.
+
 ## Decision
 
 1. **The image is at `0x1_0000_0000` (4 GiB), in the guest's physical and virtual addresses alike, and is at most 16 GiB** (level 1 entries 4 to 19). It ends at `0x5_0000_0000`, below the pool. A larger image is refused before anything is mapped, as `ImageTooLarge`, as before.
