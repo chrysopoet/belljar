@@ -99,6 +99,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::CLOCK_GETRES => self.clock_getres(a[0], a[1]),
             nr::GETTIMEOFDAY => self.gettimeofday(a[0], a[1]),
             nr::GETCWD => self.getcwd(a[0], a[1]),
+            nr::CHDIR => self.chdir(a[0]),
+            nr::FCHDIR => self.fchdir(a[0]),
+            nr::UMASK => self.set_umask(a[0]),
             nr::SYSINFO => self.sysinfo(a[0]),
             nr::GETRESUID | nr::GETRESGID => self.ids([a[0], a[1], a[2]]),
             // The world's one process leads its group and its session (ADR 0032): only it may be
@@ -361,20 +364,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         0
-    }
-
-    /// `getcwd`: the world's working folder, its root. A world has no `chdir` yet.
-    fn getcwd(&mut self, buf: u64, size: u64) -> i64 {
-        if size < 2 {
-            return -errno::ERANGE;
-        }
-        match self.mem.bytes_mut(buf, 2) {
-            Some(out) => {
-                out.copy_from_slice(b"/\0");
-                2
-            }
-            None => -errno::EFAULT,
-        }
     }
 
     /// `sched_getaffinity`: one processor, the world's vCPU.

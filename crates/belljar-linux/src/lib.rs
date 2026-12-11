@@ -42,6 +42,7 @@
 
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
+mod cwd;
 mod device;
 pub mod elf;
 mod exec;
@@ -92,6 +93,12 @@ pub mod nr {
     pub const CLONE3: u64 = 435;
     /// `getcwd`.
     pub const GETCWD: u64 = 17;
+    /// `chdir(path)`.
+    pub const CHDIR: u64 = 49;
+    /// `fchdir(fd)`.
+    pub const FCHDIR: u64 = 50;
+    /// `umask(mask)`.
+    pub const UMASK: u64 = 166;
     /// `mkdirat`.
     pub const MKDIRAT: u64 = 34;
     /// `unlinkat`.
@@ -659,6 +666,11 @@ pub struct Sentry<'a, M: Memory> {
     /// Whether any thread may have a signal due, or any wait is to be cut short: false for the
     /// calls of a world that sends no signal, which pay this one test (ADR 0039).
     active: bool,
+    /// The running process's working folder: the description of a folder it opened with `chdir`
+    /// or `fchdir`, or the root while it has none (ADR 0042).
+    cwd: Option<u8>,
+    /// The running process's `umask` (ADR 0042).
+    umask: u32,
 }
 
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
@@ -699,6 +711,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             sig_check: 0,
             waiting: 0,
             active: false,
+            cwd: None,
+            umask: cwd::DEFAULT_UMASK,
             sigs: [signal::Signals::NEW; proc::MAX_PROCS],
         }
     }
@@ -1083,10 +1097,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         entry.map_err(|_| errno::EIO)?.ok_or(errno::ENOENT)
     }
 
-    /// The folder `dirfd` names, or the root for `AT_FDCWD`.
+    /// The folder `dirfd` names, or the working folder for `AT_FDCWD`.
     fn base(&self, dirfd: u64) -> Result<Number, i64> {
         if dirfd == flags::AT_FDCWD {
-            return Ok(self.root);
+            return self.cwd_number();
         }
         match self.slot(dirfd)? {
             Slot::Folder { number, .. } => Ok(number),
@@ -1477,7 +1491,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     fn statfs(&mut self, path_addr: u64, buf: u64) -> i64 {
         let found = (|| -> Result<(), i64> {
             let path = self.path(path_addr)?;
-            let from = self.root;
+            let from = self.base(flags::AT_FDCWD)?;
             let entry = self.lookup(from, path, Last::Follow)?;
             self.reads.record(Access::Stat, entry.number());
             Ok(())

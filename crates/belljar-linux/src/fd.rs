@@ -126,7 +126,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// One name of description `d` is gone; the last closes it.
-    fn release_desc(&mut self, d: usize) {
+    pub(crate) fn release_desc(&mut self, d: usize) {
         let Some(desc) = self.descs[d].as_mut() else {
             return;
         };

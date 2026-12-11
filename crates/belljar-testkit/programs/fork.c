@@ -20,6 +20,9 @@
                    `SOCK_SEQPACKET | SOCK_CLOEXEC`; the parent waits in `recvfrom` for its end to be
                    read as 0 when the child's `execve` closes the child's ends, and in a second
                    pair for the child's four bytes and then 0; prints "socket ok"
+     cwd           a working folder: `chdir`, `getcwd` and a relative `open`; a child has its
+                   parent's, changes its own with `chdir` and runs a relative `execve`; `umask`
+                   returns the old mask; prints "cwd ok"
      memory        the memory a fork costs: `sysinfo`'s free memory falls by the three blocks a
                    child needs to run and by no block of the shared 16 MiB, then by one block for
                    each of its blocks a child writes, and returns when the child ends; prints
@@ -45,6 +48,9 @@
 #define SYS_pipe2 59
 #define SYS_getrandom 278
 #define SYS_sysinfo 179
+#define SYS_getcwd 17
+#define SYS_chdir 49
+#define SYS_umask 166
 #define SYS_socketpair 199
 #define SYS_sendto 206
 #define SYS_recvfrom 207
@@ -307,6 +313,42 @@ static void socket_case(void) {
     put("socket ok\n");
 }
 
+static int cwd_is(const char *want) {
+    char buf[64];
+    i64 n = sc(SYS_getcwd, (i64)buf, sizeof buf, 0, 0, 0, 0);
+    if (n != (i64)slen(want) + 1) return 0;
+    for (i64 i = 0; i < n; i++) if (buf[i] != want[i]) return 0;
+    return 1;
+}
+
+static void cwd_case(void) {
+    char head[4];
+    if (!cwd_is("/")) xexit(140);
+    if (sc(SYS_chdir, (i64)"/bin", 0, 0, 0, 0, 0) != 0) xexit(141);
+    if (!cwd_is("/bin")) xexit(142);
+    /* A relative name is the working folder's. */
+    i64 fd = xopen(-100, "fork", 0);
+    if (fd < 0 || xread(fd, head, 4) != 4 || head[0] != 0x7f || head[1] != 'E') xexit(143);
+    xclose(fd);
+    if (xopen(-100, "bin/fork", 0) >= 0) xexit(144);
+    if (sc(SYS_umask, 077, 0, 0, 0, 0, 0) != 022) xexit(145);
+    i64 pid = fork();
+    if (pid < 0) xexit(146);
+    if (pid == 0) {
+        if (!cwd_is("/bin")) xexit(147);
+        if (sc(SYS_chdir, (i64)"/", 0, 0, 0, 0, 0) != 0 || !cwd_is("/")) xexit(148);
+        if (sc(SYS_umask, 0, 0, 0, 0, 0, 0) != 077) xexit(149);
+        char *argv[] = {"bin/fork", "child", "exit", 0};
+        sc(SYS_execve, (i64)"bin/fork", (i64)argv, (i64)env, 0, 0, 0);
+        xexit(150);
+    }
+    if (reap(pid) != 0) xexit(151);
+    /* The child's changes are its own. */
+    if (!cwd_is("/bin")) xexit(152);
+    if (sc(SYS_umask, 022, 0, 0, 0, 0, 0) != 077) xexit(153);
+    put("cwd ok\n");
+}
+
 static void fail_with(int code, u64 a, u64 b) {
     put("memory check "); put_u64((u64)code); put(": "); put_u64(a); put(" "); put_u64(b); put("\n");
     xexit(code);
@@ -427,6 +469,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(what, "ids")) ids_case();
     else if (same(what, "exec")) exec_case();
     else if (same(what, "socket")) socket_case();
+    else if (same(what, "cwd")) cwd_case();
     else if (same(what, "memory")) memory_case();
     else if (same(what, "tables")) tables_case();
     else if (same(what, "threads")) threads_case();

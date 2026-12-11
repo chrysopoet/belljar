@@ -54,6 +54,9 @@ pub(crate) struct Proc {
     pub(crate) fds: [Option<u8>; FDS],
     /// Its descriptors marked close-on-exec, a bit each (ADR 0032), kept as `fds` is.
     pub(crate) cloexec: u64,
+    /// Its working folder (a description) and its `umask`, kept as `fds` is (ADR 0042).
+    pub(crate) cwd: Option<u8>,
+    pub(crate) umask: u32,
     /// Whether the parent waits for this child's `execve` or end (`CLONE_VFORK`).
     vforked: bool,
     /// A space this process ended in and no other runs, whose tables go when it is reaped.
@@ -72,6 +75,8 @@ impl Proc {
         space: 0,
         fds: [None; FDS],
         cloexec: 0,
+        cwd: None,
+        umask: crate::cwd::DEFAULT_UMASK,
         vforked: false,
         drop_space: None,
         seq: 0,
@@ -154,8 +159,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if p != cur {
             self.procs.procs[cur].fds = self.fds;
             self.procs.procs[cur].cloexec = self.cloexec;
+            self.procs.procs[cur].cwd = self.cwd;
+            self.procs.procs[cur].umask = self.umask;
             self.fds = self.procs.procs[p].fds;
             self.cloexec = self.procs.procs[p].cloexec;
+            self.cwd = self.procs.procs[p].cwd;
+            self.umask = self.procs.procs[p].umask;
         }
         self.procs.cur = p;
         let space = usize::from(self.procs.procs[p].space);
@@ -219,9 +228,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some((slot, tid)) = self.threads.add(child as u8) else {
             return Step::Return(-errno::EAGAIN);
         };
-        // The child's descriptors name the parent's descriptions.
+        // The child's descriptors name the parent's descriptions, and so does its working folder.
         let fds = self.fds;
-        for d in fds.iter().flatten() {
+        for d in fds.iter().flatten().chain(self.cwd.iter()) {
             if let Some(desc) = self.descs[usize::from(*d)].as_mut() {
                 desc.refs += 1;
             }
@@ -236,6 +245,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             space,
             fds,
             cloexec: self.cloexec,
+            cwd: self.cwd,
+            umask: self.umask,
             vforked: true,
             drop_space: None,
             seq,
@@ -289,9 +300,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             heaps[space] = self.heap.clone();
         }
         self.procs.spaces[space] = Space { users: 1, id };
-        // The child's descriptors name the parent's descriptions.
+        // The child's descriptors name the parent's descriptions, and so does its working folder.
         let fds = self.fds;
-        for d in fds.iter().flatten() {
+        for d in fds.iter().flatten().chain(self.cwd.iter()) {
             if let Some(desc) = self.descs[usize::from(*d)].as_mut() {
                 desc.refs += 1;
             }
@@ -304,6 +315,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             space: space as u8,
             fds,
             cloexec: self.cloexec,
+            cwd: self.cwd,
+            umask: self.umask,
             vforked: false,
             drop_space: None,
             seq,
@@ -380,6 +393,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 self.close(fd as u64);
             }
         }
+        if let Some(d) = self.cwd.take() {
+            self.release_desc(usize::from(d));
+        }
         if other {
             self.swap_tables(p);
         }
@@ -389,6 +405,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     fn swap_tables(&mut self, p: usize) {
         core::mem::swap(&mut self.fds, &mut self.procs.procs[p].fds);
         core::mem::swap(&mut self.cloexec, &mut self.procs.procs[p].cloexec);
+        core::mem::swap(&mut self.cwd, &mut self.procs.procs[p].cwd);
+        core::mem::swap(&mut self.umask, &mut self.procs.procs[p].umask);
     }
 
     /// A child that a parent waits for after `vfork` has called `execve` or ended: the parent goes
