@@ -1,0 +1,780 @@
+//! Signals (ADR 0039): the actions a process sets, the masks and pending signals, `kill`,
+//! `tkill` and `tgkill`, and a handler's frame, built when a call returns and read back by
+//! `rt_sigreturn`. A signal reaches a thread only at a call it makes or while it waits, as nothing
+//! interrupts a program that computes. A thread that waits is told by [`Sentry::interrupt_due`].
+
+use crate::proc::State;
+use crate::{Memory, ProcessExit, Sentry, Step, errno, nr, put_u32, put_u64};
+
+/// The signals a process has: 1 to 64.
+pub const NSIG: usize = 64;
+const SIGKILL: u64 = 9;
+pub(crate) const SIGPIPE: u64 = 13;
+const SIGCHLD: u64 = 17;
+const SIGCONT: u64 = 18;
+const SIGSTOP: u64 = 19;
+const SIGTSTP: u64 = 20;
+const SIGTTIN: u64 = 21;
+const SIGTTOU: u64 = 22;
+const SIGURG: u64 = 23;
+const SIGWINCH: u64 = 28;
+const SIGSEGV: u64 = 11;
+const SIG_DFL: u64 = 0;
+const SIG_IGN: u64 = 1;
+/// `SA_RESTART`, `SA_NODEFER`, `SA_RESETHAND`, `SA_ONSTACK`: what delivery reads of the flags.
+const SA_ONSTACK: u64 = 0x0800_0000;
+const SA_RESTART: u64 = 0x1000_0000;
+const SA_NODEFER: u64 = 0x4000_0000;
+const SA_RESETHAND: u64 = 0x8000_0000;
+const SS_ONSTACK: u32 = 1;
+const SS_DISABLE: u32 = 2;
+/// Linux's `MINSIGSTKSZ` on aarch64.
+const MINSIGSTKSZ: u64 = 5120;
+const SIGSET_SIZE: u64 = 8;
+const SI_USER: i32 = 0;
+const SI_TKILL: i32 = -6;
+/// `CLD_EXITED` and `CLD_KILLED`.
+const CLD_EXITED: i32 = 1;
+const CLD_KILLED: i32 = 2;
+/// The bytes a handler's frame takes below the frame record: `siginfo` (128), the context up to its
+/// reserved area (464) and the end record (8), rounded to 16.
+const FRAME_SIZE: u64 = 608;
+const UC: usize = 128;
+const MCONTEXT: usize = UC + 176;
+/// Where a pending signal's mask bits are never kept: `SIGKILL` and `SIGSTOP` cannot be blocked.
+const UNBLOCKABLE: u64 = 1 << (SIGKILL - 1) | 1 << (SIGSTOP - 1);
+
+/// What a process does on one signal.
+#[derive(Clone, Copy)]
+pub(crate) struct Action {
+    handler: u64,
+    flags: u64,
+    restorer: u64,
+    mask: u64,
+}
+
+impl Action {
+    const DEFAULT: Action = Action {
+        handler: SIG_DFL,
+        flags: 0,
+        restorer: 0,
+        mask: 0,
+    };
+}
+
+/// Who sent a pending signal and how: the last send's, as a standard signal does not queue.
+#[derive(Clone, Copy)]
+struct Info {
+    code: i32,
+    pid: i32,
+    value: i32,
+}
+
+/// The signals of a process: its actions, and what is pending for it as a whole.
+#[derive(Clone, Copy)]
+pub(crate) struct Signals {
+    actions: [Action; NSIG],
+    pending: u64,
+    info: [Info; NSIG],
+}
+
+impl Signals {
+    pub(crate) const NEW: Signals = Signals {
+        actions: [Action::DEFAULT; NSIG],
+        pending: 0,
+        info: [Info {
+            code: 0,
+            pid: 0,
+            value: 0,
+        }; NSIG],
+    };
+
+    /// A new process's: the parent's actions, and nothing pending.
+    pub(crate) fn inherited(&self) -> Signals {
+        Signals {
+            pending: 0,
+            ..*self
+        }
+    }
+
+    /// After `execve`: a caught signal is the default again, an ignored one stays ignored.
+    fn exec(&mut self) {
+        for a in self.actions.iter_mut() {
+            if a.handler != SIG_IGN {
+                *a = Action::DEFAULT;
+            }
+        }
+    }
+}
+
+/// The signals of a thread: its mask, what is pending for it, and its alternate stack.
+#[derive(Clone, Copy)]
+pub(crate) struct ThreadSignals {
+    pub(crate) mask: u64,
+    pub(crate) pending: u64,
+    alt_sp: u64,
+    alt_size: u64,
+    alt_flags: u32,
+}
+
+impl ThreadSignals {
+    pub(crate) const NEW: ThreadSignals = ThreadSignals::inheriting(0);
+
+    /// A new thread's: its creator's mask, no alternate stack, nothing pending.
+    pub(crate) const fn inheriting(mask: u64) -> ThreadSignals {
+        ThreadSignals {
+            mask,
+            pending: 0,
+            alt_sp: 0,
+            alt_size: 0,
+            alt_flags: SS_DISABLE,
+        }
+    }
+}
+
+/// The registers of a program that a handler's frame saves and restores.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Regs {
+    /// `x0` to `x30`.
+    pub x: [u64; 31],
+    /// The program's stack pointer.
+    pub sp: u64,
+    /// The program counter: where it runs next.
+    pub pc: u64,
+    /// The processor state (`SPSR_EL1`).
+    pub pstate: u64,
+}
+
+/// What [`Sentry::deliver`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// No signal was due: the registers are as they were.
+    None,
+    /// A handler will run: the registers are its entry, with its frame on the stack.
+    Handled,
+    /// The signal's action ends the process, or the frame could not be written: the caller carries
+    /// out this step instead of returning to the program.
+    Fatal(Step),
+}
+
+/// Whether the default action of `sig` does nothing: it is ignored, or it stops a process, which
+/// a world cannot (no job control).
+fn default_ignored(sig: u64) -> bool {
+    matches!(
+        sig,
+        SIGCHLD | SIGCONT | SIGSTOP | SIGTSTP | SIGTTIN | SIGTTOU | SIGURG | SIGWINCH
+    )
+}
+
+/// Whether `sig` is a signal a program may name.
+fn valid(sig: u64) -> bool {
+    (1..=NSIG as u64).contains(&sig)
+}
+
+const fn bit(sig: u64) -> u64 {
+    1 << (sig - 1)
+}
+
+/// The calls that restart after a handler when it has `SA_RESTART`.
+fn restartable(call: u64) -> bool {
+    matches!(call, nr::READ | nr::WRITE | nr::WRITEV | nr::WAIT4)
+}
+
+/// Whether `nr` may be a call about signals: the test every call passes.
+#[inline(always)]
+pub(crate) fn is_signal_call(nr: u64) -> bool {
+    (nr::KILL..=nr::RT_SIGPENDING).contains(&nr)
+}
+
+impl<'a, M: Memory> Sentry<'a, M> {
+    fn signals(&mut self) -> &mut Signals {
+        &mut self.sigs[self.procs.cur]
+    }
+
+    /// Answers a call about signals, or `None` when `nr` is not one.
+    pub(crate) fn signal_call(&mut self, nr: u64, a: [u64; 6]) -> Option<Step> {
+        Some(match nr {
+            nr::RT_SIGACTION => Step::Return(self.sigaction(a[0], a[1], a[2], a[3])),
+            nr::RT_SIGPROCMASK => Step::Return(self.sigprocmask(a[0], a[1], a[2], a[3])),
+            nr::SIGALTSTACK => Step::Return(self.sigaltstack(a[0], a[1])),
+            nr::RT_SIGPENDING => Step::Return(self.sigpending(a[0], a[1])),
+            nr::KILL => self.kill(a[0] as i64, a[1]),
+            nr::TKILL => self.tgkill(0, a[0] as i64, a[1]),
+            nr::TGKILL => self.tgkill(a[0] as i64, a[1] as i64, a[2]),
+            _ => return None,
+        })
+    }
+
+    /// `rt_sigaction`: the action of `sig` is read back into `old` and set from `new`.
+    fn sigaction(&mut self, sig: u64, new: u64, old: u64, size: u64) -> i64 {
+        if size != SIGSET_SIZE || !valid(sig) || (new != 0 && (sig == SIGKILL || sig == SIGSTOP)) {
+            return -errno::EINVAL;
+        }
+        let set = if new == 0 {
+            None
+        } else {
+            match self.mem.bytes(new, 32) {
+                Some(b) => {
+                    let w = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap_or([0; 8]));
+                    Some(Action {
+                        handler: w(0),
+                        flags: w(8),
+                        restorer: w(16),
+                        mask: w(24) & !UNBLOCKABLE,
+                    })
+                }
+                None => return -errno::EFAULT,
+            }
+        };
+        let current = self.signals().actions[sig as usize - 1];
+        if old != 0 {
+            let Some(out) = self.mem.bytes_mut(old, 32) else {
+                return -errno::EFAULT;
+            };
+            put_u64(out, 0, current.handler);
+            put_u64(out, 8, current.flags);
+            put_u64(out, 16, current.restorer);
+            put_u64(out, 24, current.mask);
+        }
+        if let Some(action) = set {
+            self.signals().actions[sig as usize - 1] = action;
+            // A signal that is now ignored is discarded wherever it waits.
+            if action.handler == SIG_IGN || (action.handler == SIG_DFL && default_ignored(sig)) {
+                self.discard(sig);
+            }
+        }
+        0
+    }
+
+    /// Drops signal `sig` from what is pending for the calling process and its threads.
+    fn discard(&mut self, sig: u64) {
+        self.signals().pending &= !bit(sig);
+        let p = self.procs.cur as u8;
+        let slots = self.threads.slots_of(p);
+        for slot in 0..crate::thread::MAX_THREADS {
+            if slots & (1 << slot) != 0
+                && let Some(t) = self.threads.sig(slot)
+            {
+                t.pending &= !bit(sig);
+            }
+        }
+    }
+
+    /// `rt_sigprocmask`: the thread's mask is read back into `old` and changed by `set`.
+    fn sigprocmask(&mut self, how: u64, set: u64, old: u64, size: u64) -> i64 {
+        if size != SIGSET_SIZE || (set != 0 && how > 2) {
+            return -errno::EINVAL;
+        }
+        let new = if set == 0 {
+            None
+        } else {
+            match self.mem.bytes(set, 8) {
+                Some(b) => Some(u64::from_le_bytes(b.try_into().unwrap_or([0; 8]))),
+                None => return -errno::EFAULT,
+            }
+        };
+        let Some(current) = self.threads.sig_now().map(|t| t.mask) else {
+            return -errno::ESRCH;
+        };
+        if old != 0 {
+            let Some(out) = self.mem.bytes_mut(old, 8) else {
+                return -errno::EFAULT;
+            };
+            put_u64(out, 0, current);
+        }
+        if let Some(set) = new {
+            let mask = match how {
+                0 => current | set,
+                1 => current & !set,
+                _ => set,
+            } & !UNBLOCKABLE;
+            if let Some(t) = self.threads.sig_now() {
+                t.mask = mask;
+            }
+            self.check_signals(self.threads.slot());
+        }
+        0
+    }
+
+    /// `sigaltstack`: the thread's alternate stack is read back into `old` and set from `new`.
+    fn sigaltstack(&mut self, new: u64, old: u64) -> i64 {
+        let set = if new == 0 {
+            None
+        } else {
+            match self.mem.bytes(new, 24) {
+                Some(b) => {
+                    let sp = u64::from_le_bytes(b[0..8].try_into().unwrap_or([0; 8]));
+                    let flags = u32::from_le_bytes(b[8..12].try_into().unwrap_or([0; 4]));
+                    let size = u64::from_le_bytes(b[16..24].try_into().unwrap_or([0; 8]));
+                    if flags & !(SS_DISABLE | 1 << 31) != 0 {
+                        return -errno::EINVAL;
+                    }
+                    if flags & SS_DISABLE == 0 && size < MINSIGSTKSZ {
+                        return -errno::ENOMEM;
+                    }
+                    Some((sp, size, flags & SS_DISABLE))
+                }
+                None => return -errno::EFAULT,
+            }
+        };
+        let Some(t) = self.threads.sig_now() else {
+            return -errno::ESRCH;
+        };
+        let (sp, size, flags) = (t.alt_sp, t.alt_size, t.alt_flags);
+        if old != 0 {
+            let Some(out) = self.mem.bytes_mut(old, 24) else {
+                return -errno::EFAULT;
+            };
+            put_u64(out, 0, sp);
+            put_u32(out, 8, flags);
+            put_u32(out, 12, 0);
+            put_u64(out, 16, size);
+        }
+        if let Some((sp, size, flags)) = set
+            && let Some(t) = self.threads.sig_now()
+        {
+            t.alt_sp = sp;
+            t.alt_size = size;
+            t.alt_flags = flags;
+        }
+        0
+    }
+
+    /// `rt_sigpending`: the signals pending for the thread and its process.
+    fn sigpending(&mut self, out: u64, size: u64) -> i64 {
+        if size != SIGSET_SIZE {
+            return -errno::EINVAL;
+        }
+        let mine = self.threads.sig_now().map_or(0, |t| t.pending);
+        let all = mine | self.signals().pending;
+        match self.mem.bytes_mut(out, 8) {
+            Some(b) => {
+                put_u64(b, 0, all);
+                0
+            }
+            None => -errno::EFAULT,
+        }
+    }
+
+    /// `kill`: a signal to a process, or to every process of the world's one group.
+    fn kill(&mut self, pid: i64, sig: u64) -> Step {
+        if sig != 0 && !valid(sig) {
+            return Step::Return(-errno::EINVAL);
+        }
+        let me = self.procs.cur;
+        let live = |p: &crate::proc::Proc| p.state == State::Running;
+        let mut targets = 0u32;
+        for (i, p) in self.procs.procs.iter().enumerate() {
+            let named = match pid {
+                0 | i64::MIN..=-2 => live(p),
+                -1 => live(p) && i != 0 && i != me,
+                _ => live(p) && p.pid == pid,
+            };
+            if named {
+                targets |= 1 << i;
+            }
+        }
+        if targets == 0 {
+            return Step::Return(-errno::ESRCH);
+        }
+        let info = Info {
+            code: SI_USER,
+            pid: self.procs.procs[me].pid as i32,
+            value: 0,
+        };
+        self.send_to(targets, None, sig, info)
+    }
+
+    /// `tkill` and `tgkill`: a signal to one thread. A `tgid` of 0 names no process.
+    fn tgkill(&mut self, tgid: i64, tid: i64, sig: u64) -> Step {
+        if tid <= 0 || (sig != 0 && !valid(sig)) {
+            return Step::Return(-errno::EINVAL);
+        }
+        let Some(slot) = self.threads.find(tid) else {
+            return Step::Return(-errno::ESRCH);
+        };
+        let Some(p) = self.threads.process_of(slot) else {
+            return Step::Return(-errno::ESRCH);
+        };
+        if tgid != 0 && self.procs.procs[usize::from(p)].pid != tgid {
+            return Step::Return(-errno::ESRCH);
+        }
+        let info = Info {
+            code: SI_TKILL,
+            pid: self.procs.procs[self.procs.cur].pid as i32,
+            value: 0,
+        };
+        self.send_to(1 << p, Some(slot), sig, info)
+    }
+
+    /// Sends `sig` to each process in `targets`, a bit each, or to the thread `thread` of the one.
+    /// A process the signal ends is ended here, the caller's last: the step says what the caller
+    /// carries out.
+    fn send_to(&mut self, targets: u32, thread: Option<usize>, sig: u64, info: Info) -> Step {
+        if sig == 0 {
+            return Step::Return(0);
+        }
+        let me = self.procs.cur;
+        let mut stop = 0u64;
+        let mut own = false;
+        for p in 0..crate::proc::MAX_PROCS {
+            if targets & (1 << p) == 0 {
+                continue;
+            }
+            if self.generate(p, thread, sig, info) {
+                if p == 0 {
+                    return self.world_ends(sig);
+                }
+                if p == me {
+                    own = true;
+                } else {
+                    stop |= self.end_process_of(p, 0, signal_status(sig));
+                }
+            }
+        }
+        if own {
+            return self.end_for_signal(sig, stop);
+        }
+        match stop {
+            0 => Step::Return(0),
+            stop => Step::Stop(stop),
+        }
+    }
+
+    /// The step that ends the world because `sig` ended its first process.
+    fn world_ends(&self, sig: u64) -> Step {
+        Step::Forward {
+            nr: nr::EXIT_GROUP,
+            args: [128 + sig, 0, 0, 0, 0, 0],
+        }
+    }
+
+    /// The calling process ends because of `sig`.
+    fn end_for_signal(&mut self, sig: u64, stop: u64) -> Step {
+        if self.procs.cur == 0 {
+            return self.world_ends(sig);
+        }
+        match self.exit_process_as(signal_status(sig), 128 + sig as i32) {
+            Step::ExitProcess(e) => Step::ExitProcess(ProcessExit {
+                stop: e.stop | stop,
+                ..e
+            }),
+            other => other,
+        }
+    }
+
+    /// Makes `sig` pending for process `p`, or for its thread `thread`, if its action does not
+    /// ignore it. Gives whether the action ends the process, now (the default of most signals,
+    /// when a thread does not block it).
+    fn generate(&mut self, p: usize, thread: Option<usize>, sig: u64, info: Info) -> bool {
+        let action = self.sigs[p].actions[sig as usize - 1];
+        let ignored =
+            action.handler == SIG_IGN || (action.handler == SIG_DFL && default_ignored(sig));
+        let slots = self.threads.slots_of(p as u8);
+        // The thread that takes the signal: the one named, or the first that does not block it.
+        let mut target = thread;
+        if target.is_none() {
+            for slot in 0..crate::thread::MAX_THREADS {
+                if slots & (1 << slot) != 0
+                    && self
+                        .threads
+                        .sig(slot)
+                        .is_some_and(|t| t.mask & bit(sig) == 0)
+                {
+                    target = Some(slot);
+                    break;
+                }
+            }
+        }
+        let blocked = target
+            .is_none_or(|s| self.threads.sig(s).is_none_or(|t| t.mask & bit(sig) != 0))
+            && sig != SIGKILL;
+        if ignored && !blocked {
+            return false;
+        }
+        self.sigs[p].info[sig as usize - 1] = info;
+        match target {
+            Some(s) if thread.is_some() || !blocked => {
+                if let Some(t) = self.threads.sig(s) {
+                    t.pending |= bit(sig);
+                }
+                self.check_signals(s);
+            }
+            _ => self.sigs[p].pending |= bit(sig),
+        }
+        if blocked {
+            return false;
+        }
+        if action.handler == SIG_DFL && !default_ignored(sig) {
+            // Ends the process, whatever its threads do: the pending bit goes with it.
+            return true;
+        }
+        if let Some(s) = target
+            && self.waiting & (1 << s) != 0
+        {
+            self.interrupts |= 1 << s;
+            self.active = true;
+        }
+        false
+    }
+
+    /// A signal from the sentry itself to the calling thread or process: `SIGPIPE` to a writer,
+    /// which the write's answer then delivers.
+    pub(crate) fn raise(&mut self, sig: u64) -> Option<Step> {
+        let info = Info {
+            code: SI_USER,
+            pid: self.procs.procs[self.procs.cur].pid as i32,
+            value: 0,
+        };
+        let me = self.threads.slot();
+        if self.generate(self.procs.cur, Some(me), sig, info) {
+            return Some(self.end_for_signal(sig, 0));
+        }
+        None
+    }
+
+    /// `SIGCHLD` to the parent of process `child`, which has ended with `status` (a wait status).
+    pub(crate) fn raise_child(&mut self, child: usize, status: i32) {
+        let parent = usize::from(self.procs.procs[child].parent);
+        let (code, value) = if status & 0x7f == 0 {
+            (CLD_EXITED, (status >> 8) & 0xff)
+        } else {
+            (CLD_KILLED, status & 0x7f)
+        };
+        let info = Info {
+            code,
+            pid: self.procs.procs[child].pid as i32,
+            value,
+        };
+        // `SIGCHLD`'s default ends nothing, so no process ends here.
+        let _ = self.generate(parent, None, SIGCHLD, info);
+    }
+
+    /// The next thread slot whose wait must be cut short, after a call.
+    #[inline]
+    pub fn interrupt_due(&mut self) -> Option<u32> {
+        if self.interrupts == 0 {
+            return None;
+        }
+        let slot = self.interrupts.trailing_zeros();
+        self.interrupts &= !(1 << slot);
+        Some(slot)
+    }
+
+    /// Whether any signal work may be due: the test a call with no signals passes, and no more.
+    /// When it is false, [`Sentry::interrupt_due`] and [`Sentry::signal_due`] have nothing to give.
+    #[inline(always)]
+    pub fn signals_active(&self) -> bool {
+        self.active
+    }
+
+    /// Whether a signal is due for the thread whose call is answered, so its wait is not begun and
+    /// its call returns through [`Sentry::deliver`]. A thread that nothing was sent to, and whose
+    /// mask did not change, costs one test.
+    #[inline]
+    pub fn signal_due(&mut self) -> bool {
+        if !self.active || self.sig_check & (1 << self.threads.slot()) == 0 {
+            return false;
+        }
+        self.signal_due_slow()
+    }
+
+    fn signal_due_slow(&mut self) -> bool {
+        let slot = self.threads.slot();
+        let (pending, mask) = self
+            .threads
+            .sig_now()
+            .map_or((0, 0), |t| (t.pending, t.mask));
+        let due = (pending | self.sigs[self.procs.cur].pending) & !mask != 0;
+        if !due {
+            self.sig_check &= !(1 << slot);
+            self.active = self.sig_check != 0 || self.interrupts != 0;
+        }
+        due
+    }
+
+    /// A call that would wait: `step` is carried out, unless a signal is due for the thread, which
+    /// ends the call as `EINTR` before it waits. A thread that waits is recorded, so a signal sent
+    /// meanwhile cuts the wait short.
+    pub(crate) fn waits(&mut self, step: Step) -> Step {
+        if self.signal_due() {
+            return Step::Return(-errno::EINTR);
+        }
+        self.waiting |= 1 << self.threads.slot();
+        step
+    }
+
+    /// The thread in `slot` may have a signal due: a signal was sent to it, or its mask changed.
+    fn check_signals(&mut self, slot: usize) {
+        self.sig_check |= 1 << slot;
+        self.active = true;
+    }
+
+    /// After `execve`: the process's caught signals are the default (ADR 0039).
+    pub(crate) fn signals_exec(&mut self) {
+        self.signals().exec();
+        if let Some(t) = self.threads.sig_now() {
+            t.alt_sp = 0;
+            t.alt_size = 0;
+            t.alt_flags = SS_DISABLE;
+        }
+    }
+
+    /// Delivers the first signal that is due to the thread whose call was just answered: `regs`
+    /// are its registers with the answer in `x0`, `call` the call's number and `orig_x0` its first
+    /// argument. A handler's frame is written on the stack and `regs` become the handler's entry;
+    /// an action that ends the process is a [`Delivery::Fatal`] step.
+    pub fn deliver(&mut self, regs: &mut Regs, call: u64, orig_x0: u64) -> Delivery {
+        loop {
+            let me = self.procs.cur;
+            let Some(t) = self.threads.sig_now() else {
+                return Delivery::None;
+            };
+            let mask = t.mask;
+            let own = t.pending & !mask;
+            let sig = if own != 0 {
+                let sig = u64::from(own.trailing_zeros()) + 1;
+                t.pending &= !bit(sig);
+                sig
+            } else {
+                let shared = self.sigs[me].pending & !mask;
+                if shared == 0 {
+                    return Delivery::None;
+                }
+                let sig = u64::from(shared.trailing_zeros()) + 1;
+                self.sigs[me].pending &= !bit(sig);
+                sig
+            };
+            let action = self.sigs[me].actions[sig as usize - 1];
+            if action.handler == SIG_IGN || (action.handler == SIG_DFL && default_ignored(sig)) {
+                continue;
+            }
+            if action.handler == SIG_DFL {
+                return Delivery::Fatal(self.end_for_signal(sig, 0));
+            }
+            return match self.push_frame(regs, sig, action, call, orig_x0) {
+                true => Delivery::Handled,
+                false => Delivery::Fatal(self.end_for_signal(SIGSEGV, 0)),
+            };
+        }
+    }
+
+    /// Writes the frame of a handler for `sig` below the program's stack, and points `regs` at the
+    /// handler. Gives false when the stack is not the program's memory.
+    fn push_frame(
+        &mut self,
+        regs: &mut Regs,
+        sig: u64,
+        action: Action,
+        call: u64,
+        orig_x0: u64,
+    ) -> bool {
+        if action.restorer == 0 {
+            return false;
+        }
+        // A call cut short restarts after the handler when it asked to (`SA_RESTART`).
+        if regs.x[0] as i64 == -errno::EINTR && action.flags & SA_RESTART != 0 && restartable(call)
+        {
+            regs.pc = regs.pc.wrapping_sub(4);
+            regs.x[0] = orig_x0;
+        }
+        let info = self.sigs[self.procs.cur].info[sig as usize - 1];
+        let Some(t) = self.threads.sig_now() else {
+            return false;
+        };
+        let (old_mask, alt_sp, alt_size, alt_flags) = (t.mask, t.alt_sp, t.alt_size, t.alt_flags);
+        let on_alt = alt_flags & SS_DISABLE == 0 && regs.sp.wrapping_sub(alt_sp) < alt_size;
+        let top = if action.flags & SA_ONSTACK != 0 && alt_flags & SS_DISABLE == 0 && !on_alt {
+            alt_sp.wrapping_add(alt_size)
+        } else {
+            regs.sp
+        };
+        let record = top.wrapping_sub(16) & !15;
+        let frame = record.wrapping_sub(FRAME_SIZE) & !15;
+        let total = (record + 16 - frame) as usize;
+        let Some(out) = self.mem.bytes_mut(frame, total) else {
+            return false;
+        };
+        out.fill(0);
+        put_u32(out, 0, sig as u32);
+        put_u32(out, 8, info.code as u32);
+        put_u32(out, 16, info.pid as u32);
+        put_u32(out, 24, info.value as u32);
+        // ucontext: the alternate stack, the mask, and the registers.
+        put_u64(out, UC + 16, alt_sp);
+        put_u32(
+            out,
+            UC + 24,
+            if on_alt {
+                alt_flags | SS_ONSTACK
+            } else {
+                alt_flags
+            },
+        );
+        put_u64(out, UC + 32, alt_size);
+        put_u64(out, UC + 40, old_mask);
+        for (i, x) in regs.x.iter().enumerate() {
+            put_u64(out, MCONTEXT + 8 + i * 8, *x);
+        }
+        put_u64(out, MCONTEXT + 256, regs.sp);
+        put_u64(out, MCONTEXT + 264, regs.pc);
+        put_u64(out, MCONTEXT + 272, regs.pstate);
+        // The frame record, for a backtrace through the handler.
+        let at = (record - frame) as usize;
+        put_u64(out, at, regs.x[29]);
+        put_u64(out, at + 8, regs.pc);
+        regs.x[29] = record;
+        regs.x[30] = action.restorer;
+        regs.x[0] = sig;
+        regs.x[1] = frame;
+        regs.x[2] = frame + UC as u64;
+        regs.sp = frame;
+        regs.pc = action.handler;
+        let mut mask = old_mask | action.mask;
+        if action.flags & SA_NODEFER == 0 {
+            mask |= bit(sig);
+        }
+        if let Some(t) = self.threads.sig_now() {
+            t.mask = mask & !UNBLOCKABLE;
+        }
+        if action.flags & SA_RESETHAND != 0 {
+            self.signals().actions[sig as usize - 1] = Action::DEFAULT;
+        }
+        true
+    }
+
+    /// `rt_sigreturn`: the registers and the mask come back from the frame at the stack pointer.
+    /// Only the condition flags of the saved processor state return: a frame cannot put the program
+    /// anywhere but where it runs. Gives false when there is no frame.
+    pub fn sigreturn(&mut self, regs: &mut Regs) -> bool {
+        let frame = regs.sp;
+        if frame % 16 != 0 {
+            return false;
+        }
+        let Some(b) = self.mem.bytes(frame, FRAME_SIZE as usize) else {
+            return false;
+        };
+        let w = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap_or([0; 8]));
+        let mask = w(UC + 40) & !UNBLOCKABLE;
+        let mut saved = Regs {
+            sp: w(MCONTEXT + 256),
+            pc: w(MCONTEXT + 264),
+            pstate: (regs.pstate & !0xf000_0000) | (w(MCONTEXT + 272) & 0xf000_0000),
+            x: [0; 31],
+        };
+        for (i, x) in saved.x.iter_mut().enumerate() {
+            *x = w(MCONTEXT + 8 + i * 8);
+        }
+        *regs = saved;
+        if let Some(t) = self.threads.sig_now() {
+            t.mask = mask;
+        }
+        self.check_signals(self.threads.slot());
+        true
+    }
+}
+
+/// The wait status of a process a signal ended: the signal's number in the low bits.
+fn signal_status(sig: u64) -> i32 {
+    sig as i32 & 0x7f
+}

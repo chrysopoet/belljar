@@ -1,0 +1,320 @@
+/* Signals (ADR 0039): a handler's frame, `rt_sigreturn`, a wait cut short, the default actions.
+   argv[0] is its own path in the image. The first argument is the case:
+
+     handler    a signal sent to oneself runs its handler before `tgkill` returns, with the signal,
+                a `siginfo` (`SI_TKILL`, the sender's ID) and a `ucontext`; a register the handler
+                changes in the context is the one the program has after it, which shows that
+                `rt_sigreturn` restores every register; prints "handler ok"
+     eintr      a thread blocked in `read` of a pipe, as `cargo`'s jobserver helper is, is cut short
+                by `tgkill` of a handler without `SA_RESTART`: the read is `EINTR` after the
+                handler ran; prints "eintr ok"
+     restart    the same with `SA_RESTART`: the read starts again after the handler and gets the
+                byte written later; prints "restart ok"
+     sleep      a `nanosleep` of 30 s is cut short by a thread's signal, and returns `EINTR` in
+                under 5 s; prints "sleep ok"
+     mask       a blocked signal stays pending, `rt_sigpending` shows it, and its handler runs
+                before `rt_sigprocmask` that unblocks it returns; prints "mask ok"
+     kill       `kill` ends a child that never calls the sentry, and `SIGTERM` to oneself ends a
+                child; `wait4` reports each signal; prints "kill ok"
+     pipe       a write with no reader is `EPIPE` when `SIGPIPE` is ignored, and ends a child
+                (status 13) when it is not; prints "pipe ok"
+     chld       a child's end runs the parent's `SIGCHLD` handler, with the child's ID and status;
+                prints "chld ok"
+     chldsleep  the same while the parent sleeps: the sleep is cut short and the handler runs;
+                prints "chldsleep ok"
+     altstack   a handler with `SA_ONSTACK` runs on the alternate stack; prints "altstack ok"
+     bench M    M signals to oneself, each with its handler; prints {"signal","rounds","frequency"}
+
+   The exit status is 0, or the number of the check that failed. */
+#include "clone.h"
+
+#define SYS_kill 129
+#define SYS_tgkill 131
+#define SYS_sigaltstack 132
+#define SYS_rt_sigaction 134
+#define SYS_rt_sigprocmask 135
+#define SYS_rt_sigpending 136
+#define SYS_getpid 172
+#define SYS_pipe2 59
+#define SYS_wait4 260
+#define SIGKILL 9
+#define SIGUSR1 10
+#define SIGPIPE 13
+#define SIGTERM 15
+#define SIGCHLD 17
+#define SA_RESTORER 0x04000000UL
+#define SA_ONSTACK 0x08000000UL
+#define SA_RESTART 0x10000000UL
+#define SIG_IGN 1UL
+#define EINTR 4
+#define EPIPE 32
+
+struct sa {
+    u64 handler, flags, restorer, mask;
+};
+
+__asm__(".global restore\nrestore:\n  mov x8, #139\n  svc #0\n");
+extern void restore(void);
+
+static i64 sigaction(int sig, u64 handler, u64 flags) {
+    struct sa a = {handler, flags | SA_RESTORER, (u64)restore, 0};
+    return sc(SYS_rt_sigaction, sig, (i64)&a, 0, 8, 0, 0);
+}
+
+static i64 block(int sig, int how) {
+    u64 set = 1UL << (sig - 1);
+    return sc(SYS_rt_sigprocmask, how, (i64)&set, 0, 8, 0, 0);
+}
+
+static i64 mypid(void) { return sc(SYS_getpid, 0, 0, 0, 0, 0, 0); }
+static i64 mytid(void) { return sc(SYS_gettid, 0, 0, 0, 0, 0, 0); }
+static i64 tgkill(i64 pid, i64 tid, int sig) { return sc(SYS_tgkill, pid, tid, sig, 0, 0, 0); }
+
+static volatile int runs;
+static volatile int got_sig;
+static volatile int got_code;
+static volatile int got_pid;
+static volatile int got_status;
+static volatile u64 handler_sp;
+
+static void handler(int sig, int *info, char *uc) {
+    runs++;
+    got_sig = sig;
+    got_code = info[2];
+    got_pid = info[4];
+    got_status = info[6];
+    /* x20 in the context is what the program has after the handler. */
+    *(u64 *)(uc + 176 + 8 + 8 * 20) = 0x1234;
+    char here;
+    handler_sp = (u64)&here;
+}
+
+static int same(const char *a, const char *b) {
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
+}
+
+static void pipe2_(int fds[2]) {
+    if (sc(SYS_pipe2, (i64)fds, 0, 0, 0, 0, 0) != 0) xexit(92);
+}
+
+static i64 fork(void) { return sc(SYS_clone, 17, 0, 0, 0, 0, 0); }
+
+/* Reaps `pid`: its wait status, or -1. */
+static int reap(i64 pid) {
+    int status = -1;
+    if (sc(SYS_wait4, pid, (i64)&status, 0, 0, 0, 0) != pid) return -1;
+    return status;
+}
+
+static void handler_case(void) {
+    if (sigaction(SIGUSR1, (u64)handler, 0) != 0) xexit(10);
+    i64 pid = mypid(), tid = mytid();
+    i64 r20;
+    __asm__ volatile(
+        "mov x20, #0x77\n"
+        "mov x8, %[nr]\n"
+        "mov x0, %[pid]\n"
+        "mov x1, %[tid]\n"
+        "mov x2, %[sig]\n"
+        "svc #0\n"
+        "mov %[out], x20\n"
+        : [out] "=r"(r20)
+        : [nr] "r"((i64)SYS_tgkill), [pid] "r"(pid), [tid] "r"(tid), [sig] "r"((i64)SIGUSR1)
+        : "x0", "x1", "x2", "x8", "x20", "memory");
+    if (runs != 1) xexit(11);
+    if (got_sig != SIGUSR1) xexit(12);
+    if (got_code != -6) xexit(13);
+    if (got_pid != (int)pid) xexit(14);
+    if (r20 != 0x1234) xexit(15);
+    put("handler ok\n");
+}
+
+static int pipe_fds[2];
+static volatile i64 read_result;
+static volatile int blocked;
+
+static void reader(struct thread *t) {
+    char b;
+    blocked = 1;
+    read_result = sc(SYS_read, pipe_fds[0], (i64)&b, 1, 0, 0, 0);
+    t->seen = 1;
+}
+
+static void nap(u64 ms) {
+    u64 ts[2] = {ms / 1000, (ms % 1000) * 1000000};
+    sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0);
+}
+
+static void eintr_case(u64 flags, int restart) {
+    pipe2_(pipe_fds);
+    if (sigaction(SIGUSR1, (u64)handler, flags) != 0) xexit(20);
+    if (spawn(1, reader) < 0) xexit(21);
+    while (!blocked) nap(1);
+    nap(50);
+    if (tgkill(mypid(), threads[1].tid, SIGUSR1) != 0) xexit(22);
+    if (restart) {
+        nap(50);
+        if (threads[1].seen) xexit(23); /* the read starts again and waits */
+        char b = 'x';
+        if (sc(SYS_write, pipe_fds[1], (i64)&b, 1, 0, 0, 0) != 1) xexit(24);
+    }
+    join(1);
+    if (runs != 1) xexit(25);
+    if (restart ? read_result != 1 : read_result != -EINTR) xexit(26);
+    put(restart ? "restart ok\n" : "eintr ok\n");
+}
+
+static void signaller(struct thread *t) {
+    nap(50);
+    tgkill(mypid(), t->arg, SIGUSR1);
+}
+
+static void sleep_case(void) {
+    if (sigaction(SIGUSR1, (u64)handler, 0) != 0) xexit(30);
+    threads[2].arg = (u64)mytid();
+    if (spawn(2, signaller) < 0) xexit(31);
+    u64 t0 = guest_ticks();
+    u64 ts[2] = {30, 0};
+    i64 r = sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0);
+    u64 took = (guest_ticks() - t0) / guest_ticks_per_second();
+    join(2);
+    if (r != -EINTR) xexit(32);
+    if (took >= 5) xexit(33);
+    if (runs != 1) xexit(34);
+    put("sleep ok\n");
+}
+
+static void mask_case(void) {
+    if (sigaction(SIGUSR1, (u64)handler, 0) != 0) xexit(40);
+    if (block(SIGUSR1, 0) != 0) xexit(41);
+    if (tgkill(mypid(), mytid(), SIGUSR1) != 0) xexit(42);
+    if (runs != 0) xexit(43);
+    u64 pending = 0;
+    if (sc(SYS_rt_sigpending, (i64)&pending, 8, 0, 0, 0, 0) != 0) xexit(44);
+    if (!(pending & (1UL << (SIGUSR1 - 1)))) xexit(45);
+    if (block(SIGUSR1, 1) != 0) xexit(46);
+    if (runs != 1) xexit(47);
+    put("mask ok\n");
+}
+
+static void kill_case(void) {
+    int up[2];
+    pipe2_(up);
+    i64 pid = fork();
+    if (pid < 0) xexit(50);
+    if (pid == 0) {
+        /* Tells its parent it runs, then never calls the sentry. */
+        char b = 'x';
+        sc(SYS_write, up[1], (i64)&b, 1, 0, 0, 0);
+        for (;;) __asm__ volatile("");
+    }
+    char b;
+    if (sc(SYS_read, up[0], (i64)&b, 1, 0, 0, 0) != 1) xexit(51);
+    if (sc(SYS_kill, pid, SIGKILL, 0, 0, 0, 0) != 0) xexit(52);
+    int st = reap(pid);
+    if (st != SIGKILL) xexit(53); /* WIFSIGNALED, WTERMSIG 9, no exit code */
+    pid = fork();
+    if (pid < 0) xexit(54);
+    if (pid == 0) {
+        sc(SYS_kill, mypid(), SIGTERM, 0, 0, 0, 0);
+        xexit(0); /* not reached */
+    }
+    st = reap(pid);
+    if (st != SIGTERM) xexit(55);
+    put("kill ok\n");
+}
+
+static void pipe_case(void) {
+    int fds[2];
+    pipe2_(fds);
+    xclose(fds[0]);
+    char b = 'x';
+    if (sigaction(SIGPIPE, SIG_IGN, 0) != 0) xexit(60);
+    if (sc(SYS_write, fds[1], (i64)&b, 1, 0, 0, 0) != -EPIPE) xexit(61);
+    if (sigaction(SIGPIPE, 0, 0) != 0) xexit(62);
+    i64 pid = fork();
+    if (pid < 0) xexit(63);
+    if (pid == 0) {
+        sc(SYS_write, fds[1], (i64)&b, 1, 0, 0, 0);
+        xexit(0); /* not reached: the write ends the process */
+    }
+    if (reap(pid) != SIGPIPE) xexit(64);
+    put("pipe ok\n");
+}
+
+static void chld_case(void) {
+    if (sigaction(SIGCHLD, (u64)handler, 0) != 0) xexit(70);
+    i64 pid = fork();
+    if (pid < 0) xexit(71);
+    if (pid == 0) xexit(5);
+    int st = reap(pid);
+    if (st != (5 << 8)) xexit(72);
+    if (runs != 1) xexit(73);
+    if (got_sig != SIGCHLD || got_code != 1) xexit(74);
+    if (got_pid != (int)pid || got_status != 5) xexit(75);
+    put("chld ok\n");
+}
+
+static void chldsleep_case(void) {
+    if (sigaction(SIGCHLD, (u64)handler, 0) != 0) xexit(70);
+    i64 pid = fork();
+    if (pid < 0) xexit(71);
+    if (pid == 0) xexit(5);
+    nap(100);
+    int st = reap(pid);
+    if (st != (5 << 8)) xexit(72);
+    if (runs != 1) xexit(73);
+    put("chldsleep ok\n");
+}
+
+static char altstack[16384] __attribute__((aligned(16)));
+
+static void altstack_case(void) {
+    u64 ss[3] = {(u64)altstack, 0, sizeof altstack};
+    if (sc(SYS_sigaltstack, (i64)ss, 0, 0, 0, 0, 0) != 0) xexit(80);
+    if (sigaction(SIGUSR1, (u64)handler, SA_ONSTACK) != 0) xexit(81);
+    if (tgkill(mypid(), mytid(), SIGUSR1) != 0) xexit(82);
+    if (runs != 1) xexit(83);
+    if (handler_sp < (u64)altstack || handler_sp >= (u64)altstack + sizeof altstack) xexit(84);
+    put("altstack ok\n");
+}
+
+static u64 number(const char *s) {
+    u64 n = 0;
+    while (*s >= '0' && *s <= '9') n = n * 10 + (u64)(*s++ - '0');
+    return n;
+}
+
+static void bench_case(u64 rounds) {
+    if (sigaction(SIGUSR1, (u64)handler, 0) != 0) xexit(90);
+    i64 pid = mypid(), tid = mytid();
+    u64 t0 = guest_ticks();
+    for (u64 i = 0; i < rounds; i++) tgkill(pid, tid, SIGUSR1);
+    u64 ticks = guest_ticks() - t0;
+    if (runs != (int)rounds) xexit(91);
+    put("{\"signal\":");
+    put_u64(ticks);
+    put(",\"rounds\":");
+    put_u64(rounds);
+    put(",\"frequency\":");
+    put_u64(guest_ticks_per_second());
+    put("}\n");
+}
+
+void c_main(i64 argc, char **argv) {
+    if (argc < 2) xexit(1);
+    const char *c = argv[1];
+    if (same(c, "handler")) handler_case();
+    else if (same(c, "eintr")) eintr_case(0, 0);
+    else if (same(c, "restart")) eintr_case(SA_RESTART, 1);
+    else if (same(c, "sleep")) sleep_case();
+    else if (same(c, "mask")) mask_case();
+    else if (same(c, "kill")) kill_case();
+    else if (same(c, "pipe")) pipe_case();
+    else if (same(c, "chld")) chld_case();
+    else if (same(c, "altstack")) altstack_case();
+    else if (same(c, "chldsleep")) chldsleep_case();
+    else if (same(c, "bench") && argc > 2) bench_case(number(argv[2]));
+    else xexit(2);
+}

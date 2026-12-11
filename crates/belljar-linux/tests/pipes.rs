@@ -324,6 +324,7 @@ fn a_pipe_carries_bytes_and_ends_as_linux_says() {
     let text = rig.put(b"hello");
     let buf = rig.area(64);
     let stat = rig.area(128);
+    let rig_act = rig.area(32);
     let mut s = rig.sealed();
     let (r, w) = pipe(&mut s, out, 0);
     assert_eq!((r, w), (3, 4));
@@ -382,7 +383,16 @@ fn a_pipe_carries_bytes_and_ends_as_linux_says() {
         0,
         "no writer: the end"
     );
-    // With no reader, a write is EPIPE.
+    // With no reader, a write is EPIPE, once SIGPIPE is ignored as Rust and most programs do
+    // (ADR 0039: its default ends the process).
+    let mut ignore = [0u8; 32];
+    ignore[0] = 1;
+    let act = rig_act;
+    s.memory_mut()
+        .bytes_mut(act, 32)
+        .unwrap()
+        .copy_from_slice(&ignore);
+    assert_eq!(ret(&mut s, nr::RT_SIGACTION, [13, act, 0, 8, 0, 0]), 0);
     let (r, w) = pipe(&mut s, out, 0);
     assert_eq!(ret(&mut s, nr::CLOSE, [r as u64, 0, 0, 0, 0, 0]), 0);
     assert_eq!(ret(&mut s, nr::WRITE, [w as u64, text, 2, 0, 0, 0]), -EPIPE);

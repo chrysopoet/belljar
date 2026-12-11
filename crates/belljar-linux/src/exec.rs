@@ -341,6 +341,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         self.close_on_exec();
         self.threads.exec();
+        self.signals_exec();
         // A parent waiting since `vfork` goes on (ADR 0034).
         self.release_vfork(self.procs.cur);
         let loaded = (|| {

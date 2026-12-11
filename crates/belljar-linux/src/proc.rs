@@ -23,7 +23,7 @@ const FORK_OPTIONS: u64 =
 const SIGCHLD: u64 = 17;
 const WNOHANG: u64 = 1;
 /// The options `wait4` accepts: `WNOHANG`, `WUNTRACED`, `WCONTINUED`, `__WNOTHREAD`, `__WALL`
-/// and `__WCLONE`. No child stops or continues, as no signal reaches a world.
+/// and `__WCLONE`. No child stops or continues, as a world has no job control.
 const WAIT_OPTIONS: u64 = 1 | 2 | 8 | 0x2000_0000 | 0x4000_0000 | 0x8000_0000;
 /// No child to wait for.
 const ECHILD: i64 = 10;
@@ -35,7 +35,8 @@ const RUSAGE_SIZE: usize = 144;
 pub(crate) enum State {
     Free,
     Running,
-    /// Ended with this status, `exit_group`'s argument, until its parent reaps it.
+    /// Ended with this wait status (`exit_group`'s argument shifted up a byte, or the number of the
+    /// signal that ended it), until its parent reaps it.
     Ended(i32),
 }
 
@@ -241,6 +242,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             waiting: false,
         };
         self.threads.set_vfork_child(me, Some(child as u8));
+        self.sigs[child] = self.sigs[parent].inherited();
         self.procs.many = true;
         Step::Start(NewThread {
             slot,
@@ -307,6 +309,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             word: self.mem.set_wait_word(PIPES + child, seq),
             waiting: false,
         };
+        self.sigs[child] = self.sigs[parent].inherited();
         self.procs.many = true;
         // The child's ID word is written in the child's memory: the copy, while the processor
         // runs it, and a word the program does not map is not written, as on Linux. The parent's
@@ -413,12 +416,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             proc.word = self.mem.set_wait_word(PIPES + p, proc.seq);
         }
         proc.waiting = true;
-        Step::Block(Wait {
+        let wait = Wait {
             addr: proc.word,
             value: proc.seq,
             bitset: u32::MAX,
             timeout_ns: None,
-        })
+        };
+        self.waits(Step::Block(wait))
     }
 
     /// The next wake of a process's waiters, after a call.
@@ -435,8 +439,41 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// descriptors close, its space's memory goes when no other process runs it, and it waits to
     /// be reaped.
     pub(crate) fn exit_process(&mut self, status: i32) -> Step {
+        self.exit_process_as((status & 0xff) << 8, status)
+    }
+
+    /// The end of the calling process as `wait_status` says to its parent, and `status` to the
+    /// host (ADR 0039).
+    pub(crate) fn exit_process_as(&mut self, wait_status: i32, status: i32) -> Step {
         let p = self.procs.cur;
         let me = self.threads.slot();
+        let stop = self.end_process(p, me, wait_status);
+        Step::ExitProcess(crate::ProcessExit { status, stop })
+    }
+
+    /// The end of process `p`, which is not the calling one and not PID 1, by a signal (ADR 0039):
+    /// every thread of it stops. Gives them, a bit each.
+    pub(crate) fn end_process_of(&mut self, p: usize, me: usize, wait_status: i32) -> u64 {
+        let back = self.procs.cur;
+        // Its memory is given back in its own space, not the caller's.
+        let id = |s: &Self, q: usize| s.procs.spaces[usize::from(s.procs.procs[q].space)].id;
+        let (mine, theirs) = (id(self, back), id(self, p));
+        self.enter_process(p);
+        if mine != theirs {
+            self.mem.enter_space(theirs);
+        }
+        let stop = self.end_process(p, me, wait_status);
+        if mine != theirs {
+            self.mem.enter_space(mine);
+        }
+        self.enter_process(back);
+        stop
+    }
+
+    /// Ends process `p`, which is the one loaded, except for the thread in `me` (a slot no
+    /// thread of `p` holds ends them all). Gives the slots of its other threads, which the caller
+    /// stops.
+    fn end_process(&mut self, p: usize, me: usize, wait_status: i32) -> u64 {
         let stop = self.threads.remove_process(p as u8, me);
         self.close_all(p);
         let space = usize::from(self.procs.procs[p].space);
@@ -453,9 +490,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         self.release_vfork(p);
-        self.procs.procs[p].state = State::Ended(status);
+        self.procs.procs[p].state = State::Ended(wait_status);
         self.process_changed(usize::from(self.procs.procs[p].parent));
-        Step::ExitProcess(crate::ProcessExit { status, stop })
+        self.raise_child(p, wait_status);
+        stop
     }
 
     /// `wait4`: reaps an ended child, or waits for one.
@@ -490,7 +528,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             let Some(out) = self.mem.bytes_mut(status, 4) else {
                 return Step::Return(-errno::EFAULT);
             };
-            out.copy_from_slice(&(((code & 0xff) as u32) << 8).to_le_bytes());
+            out.copy_from_slice(&(code as u32).to_le_bytes());
         }
         if rusage != 0 {
             let Some(out) = self.mem.bytes_mut(rusage, RUSAGE_SIZE) else {

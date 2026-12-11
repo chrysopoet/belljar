@@ -133,7 +133,8 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                 | Step::Wake(_)
                 | Step::Sleep(_)
                 | Step::ExitThread(_)
-                | Step::ExitProcess(_) => {}
+                | Step::ExitProcess(_)
+                | Step::Stop(_) => {}
                 // A random path that names a program replaces the one running (ADR 0032).
                 Step::Exec(_) => {}
                 Step::ExecFailed => panic!("seed {seed}: an execve failed past its checks"),
