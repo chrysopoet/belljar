@@ -19,7 +19,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step, PIPES, PIPE_SIZE};
+use belljar_linux::{errno, nr, Clock, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPE_SIZE, WAIT_WORDS};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -53,7 +53,7 @@ const CLONE_FRAMES: u64 = 0x4010_2000;
 /// The frame: x0 to x30, 8 bytes each, and a word of padding.
 const FRAME_WORDS: usize = 32;
 /// The pipes' change counters, a word each, which the host reads for a wait (ADR 0033).
-const PIPE_WORDS: u64 = 0x4010_6000;
+const WAIT_WORDS_AT: u64 = 0x4010_6000;
 /// The pipes' buffers: one pool block only EL1 reaches, below the sentry's block (ADR 0033).
 const PIPES_VA: u64 = 0x3FE0_0000;
 /// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
@@ -81,7 +81,15 @@ const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
 /// The attributes of a block of the program's memory, and of a thread's sentry stack, which only
 /// the sentry reaches (ADR 0030).
-const PROGRAM_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN;
+const PROGRAM_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN | NG;
+/// Not global: the TLB keeps the entry for its address space's ASID alone (ADR 0034).
+const NG: u64 = 1 << 11;
+/// Where the pool is mapped for EL1 in every address space (ADR 0034), with level 1 blocks.
+const PHYSMAP: u64 = 0x78_0000_0000;
+/// The level 1 index of the physmap's first GiB.
+const PHYSMAP_L1: u64 = PHYSMAP >> 30;
+/// The ASID's place in `TTBR0_EL1`.
+const ASID_SHIFT: u64 = 48;
 const STACK_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | PXN | UXN;
 const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
 
@@ -135,8 +143,99 @@ static POOL: PoolCell = PoolCell(UnsafeCell::new(Pool::EMPTY));
 /// The tables written so far: the host's, then the sentry's.
 static TABLES_USED: AtomicU64 = AtomicU64::new(0);
 /// The block last found backed, plus one (0: none): most calls touch the block the last one did,
-/// so this spares them the walk of the tables. `unback` forgets it.
+/// so this spares them the walk of the tables. `unback` forgets it, and so does a call from
+/// another address space (`LAST_SPACE`).
 static LAST_BACKED: AtomicU64 = AtomicU64::new(0);
+/// The `TTBR0_EL1` of the last call: `LAST_BACKED` is of its space, and `entry` walks its level 1
+/// table (ADR 0034).
+static LAST_SPACE: AtomicU64 = AtomicU64::new(TABLES);
+/// Whether a second address space was ever made: until then every call runs the first, and the
+/// block remembered as backed needs no check of the space (ADR 0034).
+static SPACES_MADE: AtomicBool = AtomicBool::new(false);
+/// The tables given back, a bit each from `TABLES`, taken before new ones (ADR 0034).
+static TABLES_FREE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// The records of the address spaces whose processes do not run the call (ADR 0034).
+struct HeapsCell(UnsafeCell<[Heap; MAX_PROCS]>);
+// SAFETY: handed to the sentry once, at the start, before any other thread; touched by it alone.
+unsafe impl Sync for HeapsCell {}
+static HEAPS: HeapsCell = HeapsCell(UnsafeCell::new([const { Heap::EMPTY }; MAX_PROCS]));
+
+/// The calling vCPU's `TTBR0_EL1`: its address space's level 1 table, and its ASID.
+fn ttbr0() -> u64 {
+    let v: u64;
+    // SAFETY: reading TTBR0_EL1 has no effect.
+    unsafe { asm!("mrs {}, ttbr0_el1", out(reg) v, options(nomem, nostack)) };
+    v
+}
+
+/// The calling vCPU's `TTBR0_EL1`, after forgetting the block remembered as backed when it is of
+/// another space (ADR 0034). Called under the lock.
+fn note_space() -> u64 {
+    if !SPACES_MADE.load(Ordering::Relaxed) {
+        return TABLES;
+    }
+    let space = ttbr0();
+    if LAST_SPACE.load(Ordering::Relaxed) != space {
+        LAST_BACKED.store(0, Ordering::Relaxed);
+        LAST_SPACE.store(space, Ordering::Relaxed);
+    }
+    space
+}
+
+/// Whether the level 1 entry `i` is one every address space shares: the threads' stacks and the
+/// pipes (0), the image (2), the layer (3) and the physmap. Those are found from the first
+/// space's table, so a table made for one is made for all.
+fn shared_l1(i: u64) -> bool {
+    matches!(i, 0 | 2 | 3) || i >= PHYSMAP_L1
+}
+
+/// A zeroed table from the tables' range: one given back, or the next unused.
+fn take_table() -> Option<u64> {
+    let at = match TABLES_FREE.iter().enumerate().find(|(_, w)| w.load(Ordering::Relaxed) != 0) {
+        Some((w, word)) => {
+            let bits = word.load(Ordering::Relaxed);
+            let i = u64::from(bits.trailing_zeros());
+            word.store(bits & !(1 << i), Ordering::Relaxed);
+            TABLES + (w as u64 * 64 + i) * 0x1000
+        }
+        None => {
+            let used = TABLES_USED.load(Ordering::Relaxed);
+            let at = TABLES + used * 0x1000;
+            if at >= TABLES_END {
+                return None;
+            }
+            TABLES_USED.store(used + 1, Ordering::Relaxed);
+            at
+        }
+    };
+    // SAFETY: the table lies in the tables' range of the sentry's block, and no entry names it.
+    unsafe { core::ptr::write_bytes(at as *mut u8, 0, 0x1000) };
+    Some(at)
+}
+
+/// Gives the table at `at` back.
+fn free_table(at: u64) {
+    let i = (at - TABLES) / 0x1000;
+    let word = &TABLES_FREE[(i / 64) as usize];
+    word.store(word.load(Ordering::Relaxed) | 1 << (i % 64), Ordering::Relaxed);
+}
+
+fn read_entry(at: u64) -> u64 {
+    // SAFETY: callers pass an entry of a table in the sentry's block.
+    unsafe { core::ptr::read_volatile(at as *const u64) }
+}
+
+fn write_entry(at: u64, value: u64) {
+    // SAFETY: callers pass an entry of a table in the sentry's block.
+    unsafe { core::ptr::write_volatile(at as *mut u64, value) }
+}
+
+/// Removes every TLB entry of `asid`, on every vCPU.
+fn forget_asid(asid: u64) {
+    // SAFETY: barriers and a TLB invalidation change no data.
+    unsafe { asm!("dsb ishst", "tlbi aside1is, {}", "dsb ish", "isb", in(reg) asid << ASID_SHIFT, options(nostack)) };
+}
 
 fn pool() -> &'static mut Pool {
     // SAFETY: called under `LOCK`; no reference to the pool outlives the call that takes it.
@@ -153,22 +252,19 @@ fn in_program(addr: u64, len: u64) -> bool {
 }
 
 /// The level 2 entry of `va`, with its table made when `make` is set and it has none.
+/// The level 1 table is the calling vCPU's space's, as `note_space` found it, or the first
+/// space's for an entry they share (ADR 0034).
 fn entry(va: u64, make: bool) -> Option<*mut u64> {
-    let l1 = (TABLES + (va >> 30) * 8) as *mut u64;
+    let i = va >> 30;
+    let base = if shared_l1(i) { TABLES } else { LAST_SPACE.load(Ordering::Relaxed) & ADDRESS };
+    let l1 = (base + i * 8) as *mut u64;
     // SAFETY: the level 1 table is in the sentry's block; `va` is below 2^39, so the index is too.
     let mut desc = unsafe { core::ptr::read_volatile(l1) };
     if desc & 0b11 != TABLE_DESC {
         if !make {
             return None;
         }
-        let used = TABLES_USED.load(Ordering::Relaxed);
-        let at = TABLES + used * 0x1000;
-        if at >= TABLES_END {
-            return None;
-        }
-        TABLES_USED.store(used + 1, Ordering::Relaxed);
-        // SAFETY: the new table lies in the tables' range of the sentry's block, unused until now.
-        unsafe { core::ptr::write_bytes(at as *mut u8, 0, 0x1000) };
+        let at = take_table()?;
         desc = at | TABLE_DESC;
         // SAFETY: the table is zero before the walker can see it.
         unsafe {
@@ -262,11 +358,19 @@ fn back_range(addr: u64, len: u64) -> Option<()> {
 /// The guest's memory, as the addresses the host maps for it.
 struct GuestMemory {
     image_len: u64,
+    /// The block `execve` stages in, in the physmap, or 0 (ADR 0034).
+    stage: u64,
+    /// The level 1 table of each address space by ASID; 0 is the first space's, at `TABLES`.
+    spaces: [u64; MAX_PROCS + 1],
 }
 
 impl GuestMemory {
     fn inside(addr: u64, len: usize, (lo, hi): (u64, u64)) -> bool {
         addr >= lo && addr.checked_add(len as u64).is_some_and(|end| end <= hi)
+    }
+
+    fn in_stage(&self, addr: u64, len: usize) -> bool {
+        self.stage != 0 && Self::inside(addr, len, (self.stage, self.stage + BLOCK))
     }
 }
 
@@ -275,15 +379,21 @@ impl Memory for GuestMemory {
         let image = (IMAGE_BASE, IMAGE_BASE + self.image_len);
         if in_program(addr, len as u64) {
             back_range(addr, len as u64)?;
-        } else if !Self::inside(addr, len, image) {
+        } else if !Self::inside(addr, len, image) && !self.in_stage(addr, len) {
             return None;
         }
-        // SAFETY: the range lies in memory the guest maps for the whole run, backed above.
+        // SAFETY: the range lies in memory the guest maps for the whole run, backed above, or in
+        // the staging block, a pool block mapped for EL1 in every space.
         Some(unsafe { core::slice::from_raw_parts(addr as *const u8, len) })
     }
 
     fn bytes_mut(&mut self, addr: u64, len: usize) -> Option<&mut [u8]> {
         if !in_program(addr, len as u64) {
+            if self.in_stage(addr, len) {
+                // SAFETY: the staging block is a pool block mapped for EL1 in every space, the
+                // sentry's alone until `execve` gives it back.
+                return Some(unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, len) });
+            }
             return None;
         }
         back_range(addr, len as u64)?;
@@ -393,12 +503,107 @@ impl Memory for GuestMemory {
         Some(())
     }
 
-    fn set_pipe_word(&mut self, pipe: usize, value: u32) -> u64 {
-        let at = PIPE_WORDS + 4 * pipe as u64;
+    fn set_wait_word(&mut self, word: usize, value: u32) -> u64 {
+        if word >= WAIT_WORDS {
+            fault();
+        }
+        let at = WAIT_WORDS_AT + 4 * word as u64;
         // SAFETY: the word lies in the sentry's block, below the tables; the host reads it as an
         // atomic under its crew's lock.
         unsafe { core::ptr::write_volatile(at as *mut u32, value) };
         at
+    }
+
+    /// A pool block, reached through the physmap from any space (ADR 0034).
+    fn back_stage(&mut self, _gap: u64) -> Option<u64> {
+        if self.stage != 0 {
+            fault();
+        }
+        let taken = pool().take()?;
+        let block = u64::from(taken.block);
+        let dirty = (DIRTY + block / 64 * 8) as *mut u64;
+        // SAFETY: the dirty set lies in the sentry's block.
+        unsafe { core::ptr::write_volatile(dirty, core::ptr::read_volatile(dirty) | 1 << (block % 64)) };
+        let at = PHYSMAP + block * BLOCK;
+        if taken.zero {
+            zero_blocks(at, BLOCK as usize);
+        }
+        self.stage = at;
+        Some(at)
+    }
+
+    fn release_stage(&mut self, at: u64) {
+        if at == self.stage && at != 0 {
+            self.stage = 0;
+            pool().free(((at - PHYSMAP) / BLOCK) as u32, ticks());
+        }
+    }
+
+    /// A level 1 table of its own, sharing the first space's entries that every space shares,
+    /// and a level 2 table for the sentry's block and the program's segments, whose first entry
+    /// is the sentry's block. Its ASID's old TLB entries are removed.
+    fn new_space(&mut self) -> Option<u32> {
+        let asid = (1..self.spaces.len()).find(|&a| self.spaces[a] == 0)?;
+        // The threads' stacks and the pipes have their table in the first space before it is
+        // shared.
+        entry(0, true)?;
+        let l1 = take_table()?;
+        let Some(l2) = take_table() else {
+            free_table(l1);
+            return None;
+        };
+        for i in (0..512).filter(|&i| shared_l1(i)) {
+            write_entry(l1 + i * 8, read_entry(TABLES + i * 8));
+        }
+        write_entry(l2, read_entry(read_entry(TABLES + 8) & ADDRESS));
+        write_entry(l1 + 8, l2 | TABLE_DESC);
+        forget_asid(asid as u64);
+        self.spaces[asid] = l1;
+        SPACES_MADE.store(true, Ordering::Relaxed);
+        Some(asid as u32)
+    }
+
+    fn enter_space(&mut self, id: u32) {
+        let l1 = self.spaces.get(id as usize).copied().unwrap_or(0);
+        if l1 == 0 {
+            fault();
+        }
+        let ttbr = l1 | u64::from(id) << ASID_SHIFT;
+        // SAFETY: the new space maps the sentry's block, its stacks and statics as the old did,
+        // with global entries, so the sentry runs on; the ASID's entries were removed when it was
+        // made.
+        unsafe { asm!("msr ttbr0_el1, {}", "isb", in(reg) ttbr, options(nostack)) };
+        LAST_BACKED.store(0, Ordering::Relaxed);
+        LAST_SPACE.store(ttbr, Ordering::Relaxed);
+    }
+
+    /// Gives back every block the space still maps and its tables; the shared entries are the
+    /// first space's, and stay.
+    fn drop_space(&mut self, id: u32) {
+        let id = id as usize;
+        let l1 = self.spaces.get(id).copied().unwrap_or(0);
+        if id == 0 || l1 == 0 {
+            return;
+        }
+        for i in (1..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
+            let desc = read_entry(l1 + i * 8);
+            if desc & 0b11 != TABLE_DESC {
+                continue;
+            }
+            let l2 = desc & ADDRESS;
+            // Entry 0 of the table at level 1 entry 1 is the sentry's block, not the pool's.
+            for j in u64::from(i == 1)..512 {
+                let e = read_entry(l2 + j * 8);
+                if e & 0b11 == BLOCK_DESC {
+                    pool().free(((e & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32, ticks());
+                }
+            }
+            free_table(l2);
+        }
+        free_table(l1);
+        self.spaces[id] = 0;
+        forget_asid(id as u64);
+        LAST_BACKED.store(0, Ordering::Relaxed);
     }
 }
 
@@ -496,7 +701,11 @@ extern "C" fn sentry_start() {
         fault();
     };
     let cpus = read_u64(CONTROL_CPUS).min(64) as u32;
-    let mut sentry = Sentry::new(image, GuestMemory { image_len: len }, reads).with_heap(heap).with_cpus(cpus);
+    let mut sentry = Sentry::new(image, GuestMemory { image_len: len, stage: 0, spaces: first_space() }, reads)
+        .with_heap(heap)
+        .with_cpus(cpus);
+    // SAFETY: the records are handed over once, here, before any other thread runs.
+    sentry = sentry.with_spaces(unsafe { &mut *HEAPS.0.get() });
     // The layer, when the world writes one (ADR 0023): the host made it empty with carboy, in
     // memory the program cannot reach, with the descriptors' paths after it.
     let layer_base = read_u64(CONTROL + 64);
@@ -546,6 +755,13 @@ extern "C" fn sentry_start() {
     }
 }
 
+/// The address spaces' tables at the start: the first space's alone.
+const fn first_space() -> [u64; MAX_PROCS + 1] {
+    let mut spaces = [0; MAX_PROCS + 1];
+    spaces[0] = TABLES;
+    spaces
+}
+
 /// Writes the result block for the host: the ticks and the read set's counts.
 fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u64) {
     let reads = sentry.reads();
@@ -579,9 +795,16 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         let Some(sentry) = state.sentry.as_mut() else {
             fault();
         };
+        let space = note_space();
         sentry.on_thread(slot);
-        sentry.at(ticks());
-        let mut step = sentry.syscall(f[8], args);
+        // A thread of a process that ended (ADR 0034) ends without its call being answered; the
+        // process's last thread frees its slot once the host has stopped it.
+        let mut step = if sentry.thread_ending(slot) {
+            Step::ExitThread(ThreadExit { status: 0, clear_tid: 0 })
+        } else {
+            sentry.at(ticks());
+            sentry.syscall(f[8], args)
+        };
         // The layer asks for a spill (ADR 0023): the host writes those pages to the layer's file
         // and maps them back, and the same call is made again, which nothing has changed yet.
         while let Step::Spill { first, count } = step {
@@ -591,6 +814,15 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         // A pipe the call changed wakes its waiters (ADR 0033).
         while let Some(w) = sentry.wake_due() {
             host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]);
+        }
+        // A process's first thread runs on its parent's stack when it is given none (ADR 0034).
+        if let Step::Start(t) = &mut step {
+            if t.vfork && t.stack == 0 {
+                let sp: u64;
+                // SAFETY: reading SP_EL0, the program's stack pointer, has no effect.
+                unsafe { asm!("mrs {}, sp_el0", out(reg) sp, options(nomem, nostack)) };
+                t.stack = sp;
+            }
         }
         match step {
             Step::Start(t) if back_as(stack_base(t.slot), STACK_ATTRS).is_none() => {
@@ -637,7 +869,9 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
                 }
                 // A write to descriptor 1 or 2 goes through the ring when the host turned it on
                 // (ADR 0021). The host checks the request again; the sentry only chooses the route.
-                if state.ring_on && call == ring::WRITE && (fwd[0] == 1 || fwd[0] == 2) && fwd[2] <= ring::MAX_WRITE {
+                // The ring's thread reads the program's memory through the first space's tables, so
+                // a process in a space of its own writes through the host (ADR 0034).
+                if state.ring_on && space & ADDRESS == TABLES && call == ring::WRITE && (fwd[0] == 1 || fwd[0] == 2) && fwd[2] <= ring::MAX_WRITE {
                     if let Some(result) = ring_write(&mut state.ring_seq, fwd) {
                         f[0] = result;
                         return 0;
@@ -652,8 +886,25 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), u64::MAX]);
         continue;
     }
+    if let Step::ExitProcess(e) = later {
+        // The process's other threads are stopped by the host, then their slots are free; this
+        // thread ends last (ADR 0034).
+        if e.stop != 0 {
+            host_thread_call(4, [e.stop, 0, 0, 0]);
+            let _guard = lock();
+            // SAFETY: under the lock (see `Cell`).
+            if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
+                sentry.free_slots(e.stop);
+                count_threads(sentry);
+            }
+        }
+        host_thread_call(3, [0, 0, 0, 0]);
+        fault();
+    }
     f[0] = match later {
         Step::Start(t) => match start_thread(t) {
+            // The parent of a new process asks its call again, and waits for the child to let go.
+            0 if t.vfork => continue,
             0 => t.tid as u64,
             refused => {
                 let _guard = lock();
@@ -865,12 +1116,21 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     if !(ec == 0x24 || ec == 0x20) || !translation {
         return 1;
     }
-    let _guard = lock();
+    let guard = lock();
     let state = STATE.0.get();
     // SAFETY: under the lock (see `Cell`).
-    let Some(sentry) = (unsafe { (*state).sentry.as_ref() }) else {
+    let Some(sentry) = (unsafe { (*state).sentry.as_mut() }) else {
         return 1;
     };
+    // The memory is the faulting thread's process's, in its space (ADR 0034).
+    note_space();
+    let slot = slot();
+    if sentry.thread_ending(slot) {
+        drop(guard);
+        host_thread_call(3, [0, 0, 0, 0]);
+        fault();
+    }
+    sentry.on_thread(slot);
     if !sentry.covers(far, 1) || back(far).is_none() {
         return 1;
     }

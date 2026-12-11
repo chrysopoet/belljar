@@ -51,6 +51,7 @@ pub mod heap;
 pub mod layer;
 mod pipe;
 pub mod pool;
+mod proc;
 mod process;
 pub mod thread;
 pub use device::Device;
@@ -60,6 +61,7 @@ use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
 pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES};
 pub use pool::{Pool, Release, Taken};
+pub use proc::{MAX_PROCS, WAIT_WORDS};
 pub use process::PID;
 pub use thread::{MAX_THREADS, NewThread, ThreadExit, Wait, Wake};
 
@@ -259,6 +261,8 @@ pub mod nr {
     pub const DUP3: u64 = 24;
     /// `pipe2(fds, flags)`.
     pub const PIPE2: u64 = 59;
+    /// `wait4(pid, status, options, rusage)`.
+    pub const WAIT4: u64 = 260;
     /// `flock(fd, operation)`.
     pub const FLOCK: u64 = 32;
 }
@@ -420,11 +424,38 @@ pub trait Memory {
         let _ = (pipe, at, addr, len, into_pipe);
         None
     }
-    /// Sets the change counter of pipe `pipe` to `value`, in a word the host reads for a wait the
-    /// program cannot write, and gives the word's address (ADR 0033).
-    fn set_pipe_word(&mut self, pipe: usize, value: u32) -> u64 {
-        let _ = (pipe, value);
+    /// Sets wait word `word`, below [`WAIT_WORDS`], to `value`: a pipe's change counter
+    /// (ADR 0033), then a process's (ADR 0034), in a word the host reads for a wait and the
+    /// program cannot write. Gives the word's address.
+    fn set_wait_word(&mut self, word: usize, value: u32) -> u64 {
+        let _ = (word, value);
         0
+    }
+    /// Backs the block `execve` stages its arguments in, [`heap::BLOCK`] bytes, and gives its
+    /// address, which every address space reaches (ADR 0034). The default stages in `gap`, a free
+    /// block of the running space (ADR 0032).
+    fn back_stage(&mut self, gap: u64) -> Option<u64> {
+        self.bytes_mut(gap, heap::BLOCK as usize)?;
+        Some(gap)
+    }
+    /// Gives back the staging block at `at`.
+    fn release_stage(&mut self, at: u64) {
+        self.release(at, heap::BLOCK);
+    }
+    /// Makes an address space for a process (ADR 0034), with the mappings every space shares,
+    /// and gives the memory's name for it; `None` when no table or name is left. The default has
+    /// one space only.
+    fn new_space(&mut self) -> Option<u32> {
+        None
+    }
+    /// The calling processor runs space `id` from now on.
+    fn enter_space(&mut self, id: u32) {
+        let _ = id;
+    }
+    /// Gives back the tables of space `id`, which no processor runs and whose blocks were
+    /// released.
+    fn drop_space(&mut self, id: u32) {
+        let _ = id;
     }
 }
 
@@ -476,9 +507,22 @@ pub enum Step {
     /// `execve` gave up the old program and could not load the new one: the caller ends the world,
     /// as Linux kills the process (ADR 0032).
     ExecFailed,
-    /// The call must wait for a change of a pipe (ADR 0033): the caller lets go of the sentry,
-    /// waits on the host as for a futex, then makes the same call again.
+    /// The call must wait for a change of a pipe (ADR 0033) or of a process's children
+    /// (ADR 0034): the caller lets go of the sentry, waits on the host as for a futex, then makes
+    /// the same call again.
     Block(Wait),
+    /// The calling process, which is not PID 1, ended (ADR 0034): the caller stops the threads in
+    /// `stop`, then ends its own vCPU.
+    ExitProcess(ProcessExit),
+}
+
+/// The end of a process that is not PID 1 (ADR 0034).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessExit {
+    /// Its status.
+    pub status: i32,
+    /// The thread slots of its other threads, a bit each, which the caller stops.
+    pub stop: u64,
 }
 
 /// An open descriptor. Small and `Copy`, so opening and closing one moves a few words: a file
@@ -531,8 +575,13 @@ pub struct Sentry<'a, M: Memory> {
     image: Image<'a>,
     mem: M,
     reads: ReadSet<'a>,
-    /// Each descriptor's description (ADR 0033).
+    /// The calling process's descriptors: each names a description (ADR 0033). Another
+    /// process's are in its record (ADR 0034).
     fds: [Option<u8>; FDS],
+    /// The calling process's descriptors marked close-on-exec, a bit each (ADR 0032).
+    cloexec: u64,
+    /// The processes and their address spaces (ADR 0034).
+    procs: proc::Procs<'a>,
     /// The open-file descriptions.
     descs: [Option<fd::Desc<'a>>; FDS],
     /// The pipes (ADR 0033).
@@ -551,8 +600,6 @@ pub struct Sentry<'a, M: Memory> {
     threads: thread::Threads,
     /// The CPUs the program is told it may run on (ADR 0030).
     cpus: u32,
-    /// The descriptors marked close-on-exec, a bit each (ADR 0032).
-    cloexec: u64,
 }
 
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
@@ -577,6 +624,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             mem,
             reads,
             fds,
+            cloexec: 0,
+            procs: proc::Procs::new(),
             descs,
             pipes: pipe::Pipes::new(),
             root,
@@ -587,7 +636,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             clock: Clock::default(),
             threads: thread::Threads::new(),
             cpus: 1,
-            cloexec: 0,
         }
     }
 
@@ -647,6 +695,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub fn syscall(&mut self, nr: u64, args: [u64; 6]) -> Step {
         // The calls about the process, its standard streams and its devices are the same in every
         // world.
+        if proc::is_proc_call(nr) {
+            if let Some(step) = self.proc_call(nr, args) {
+                return step;
+            }
+        }
         if let Some(step) = self.thread_call(nr, args) {
             return step;
         }
@@ -1480,11 +1533,16 @@ pub struct SliceMemory<'m> {
     /// The pipes' buffers, when the test gives them (ADR 0033).
     pipes: Option<&'m mut [u8]>,
     /// The pipes' change counters.
-    words: [u32; PIPES],
+    words: [u32; WAIT_WORDS],
+    /// The address spaces made, as names: every one is this memory, so a test sees which space a
+    /// process runs, not what it holds (ADR 0034). Bit `id` is set while space `id` exists.
+    spaces: u32,
+    /// The space the last `enter_space` named.
+    entered: u32,
 }
 
-/// Where a [`SliceMemory`] says the pipes' counters are: the address the guest keeps them at.
-pub const SLICE_PIPE_WORDS: u64 = 0x4010_6000;
+/// Where a [`SliceMemory`] says the wait words are: the address the guest keeps them at.
+pub const SLICE_WAIT_WORDS: u64 = 0x4010_6000;
 
 impl<'m> SliceMemory<'m> {
     /// `program` at guest address `program_base`, and `image` at `image_base`.
@@ -1500,8 +1558,20 @@ impl<'m> SliceMemory<'m> {
             image_base,
             image,
             pipes: None,
-            words: [0; PIPES],
+            words: [0; WAIT_WORDS],
+            spaces: 1,
+            entered: 0,
         }
+    }
+
+    /// The address spaces that exist, a bit each by name: space 0 is the first (ADR 0034).
+    pub fn spaces(&self) -> u32 {
+        self.spaces
+    }
+
+    /// The space the last `execve` that needed one moved to.
+    pub fn entered(&self) -> u32 {
+        self.entered
     }
 
     /// The same memory with `buffers`, at least [`PIPES`] × [`PIPE_SIZE`] bytes, for the pipes'
@@ -1511,9 +1581,9 @@ impl<'m> SliceMemory<'m> {
         self
     }
 
-    /// The change counter of pipe `pipe`.
-    pub fn pipe_word(&self, pipe: usize) -> u32 {
-        self.words[pipe]
+    /// Wait word `word`: pipe `word`'s change counter, or process `word - PIPES`'s.
+    pub fn wait_word(&self, word: usize) -> u32 {
+        self.words[word]
     }
 
     /// The program's memory, as the run leaves it.
@@ -1581,8 +1651,25 @@ impl Memory for SliceMemory<'_> {
         Some(())
     }
 
-    fn set_pipe_word(&mut self, pipe: usize, value: u32) -> u64 {
-        self.words[pipe] = value;
-        SLICE_PIPE_WORDS + 4 * pipe as u64
+    fn set_wait_word(&mut self, word: usize, value: u32) -> u64 {
+        self.words[word] = value;
+        SLICE_WAIT_WORDS + 4 * word as u64
+    }
+
+    fn new_space(&mut self) -> Option<u32> {
+        let id = (!self.spaces).trailing_zeros();
+        if id as usize > MAX_PROCS {
+            return None;
+        }
+        self.spaces |= 1 << id;
+        Some(id)
+    }
+
+    fn enter_space(&mut self, id: u32) {
+        self.entered = id;
+    }
+
+    fn drop_space(&mut self, id: u32) {
+        self.spaces &= !(1 << id);
     }
 }

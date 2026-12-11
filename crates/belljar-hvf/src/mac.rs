@@ -1331,7 +1331,7 @@ impl HvfPlatform {
         let end = std::thread::scope(|scope| {
             shared.crew.join(0, vcpu);
             // SAFETY: this platform's vCPU, on its own thread.
-            let left = unsafe { serve(vcpu, exit, &shared, scope) };
+            let left = unsafe { serve(vcpu, 0, exit, &shared, scope) };
             shared.crew.leave(0);
             finish(&shared, left);
             shared.crew.wait_end(0, STOP_EVERY, stop)
@@ -1419,6 +1419,8 @@ unsafe fn set_system(vcpu: u64, sctlr: u64) -> Result<(), Error> {
 /// A thread the program started, as the parent's vCPU left it at `hvc #5` (ADR 0030).
 struct Start {
     slot: u32,
+    /// The parent's address space, which the thread runs too (ADR 0034).
+    ttbr0: u64,
     stack: u64,
     tls: u64,
     regs: [u64; 31],
@@ -1452,7 +1454,7 @@ fn start_thread<'scope, 'env>(
                 return;
             }
             let _ = tx.send(true);
-            let left = serve(vcpu, exit, shared, scope);
+            let left = serve(vcpu, t.slot, exit, shared, scope);
             shared.crew.leave(t.slot);
             finish(shared, left);
             hv_vcpu_destroy(vcpu);
@@ -1471,6 +1473,7 @@ unsafe fn thread_registers(vcpu: u64, t: &Start, sctlr: u64) -> Result<(), Error
     // SAFETY: the caller owns the vCPU, on this thread.
     unsafe {
         set_system(vcpu, sctlr)?;
+        sys(vcpu, TTBR0_EL1, t.ttbr0)?;
         sys(vcpu, SP_EL1, layout::thread_stack_top(t.slot))?;
         sys(vcpu, TPIDR_EL1, u64::from(t.slot))?;
         sys(vcpu, SP_EL0, t.stack)?;
@@ -1488,11 +1491,28 @@ unsafe fn thread_registers(vcpu: u64, t: &Start, sctlr: u64) -> Result<(), Error
     }
 }
 
-/// The word a wait the sentry asked for compares: a pipe's counter in the sentry's block, which
-/// the program cannot write (ADR 0033), or a word of the program's memory.
-fn wait_word(region: &Region, addr: u64) -> Option<u32> {
-    if !(layout::PIPE_WORDS..layout::PIPE_WORDS_END).contains(&addr) {
-        return program_word(region, addr);
+/// Whether `addr` is a wait word of the sentry's block, which every address space shares.
+fn is_wait_word(addr: u64) -> bool {
+    (layout::WAIT_WORDS..layout::WAIT_WORDS_END).contains(&addr)
+}
+
+/// The key of a futex at `addr` for a vCPU whose `TTBR0_EL1` is `ttbr0`: the address with its
+/// space's ASID, so two processes that wait on the same address of their own memory do not meet
+/// (ADR 0034). A wait word of the sentry's block is the same word in every space.
+fn futex_key(addr: u64, ttbr0: u64) -> u64 {
+    if is_wait_word(addr) {
+        addr
+    } else {
+        addr | (ttbr0 & layout::ASID_MASK)
+    }
+}
+
+/// The word a wait the sentry asked for compares: a wait word in the sentry's block, which the
+/// program cannot write (ADR 0033, ADR 0034), or a word of the program's memory, read through the
+/// tables of the space `ttbr0` names.
+fn wait_word(region: &Region, ttbr0: u64, addr: u64) -> Option<u32> {
+    if !is_wait_word(addr) {
+        return program_word(region, ttbr0, addr);
     }
     if addr % 4 != 0 {
         return None;
@@ -1506,11 +1526,11 @@ fn wait_word(region: &Region, addr: u64) -> Option<u32> {
 
 /// The 32-bit word of the program's memory at `addr`, read through the tables, or `None` when it
 /// is not backed program memory.
-fn program_word(region: &Region, addr: u64) -> Option<u32> {
+fn program_word(region: &Region, ttbr0: u64, addr: u64) -> Option<u32> {
     if addr % 4 != 0 {
         return None;
     }
-    let at = layout::translate(region.block.bytes(), region.pool.len as u64, addr)? as usize;
+    let at = layout::translate(region.block.bytes(), region.pool.len as u64, ttbr0, addr)? as usize;
     if at + 4 > region.pool.len {
         return None;
     }
@@ -1523,6 +1543,7 @@ fn program_word(region: &Region, addr: u64) -> Option<u32> {
 /// Runs one vCPU of the world until its thread ends, the world ends, or a fault (ADR 0030).
 unsafe fn serve<'scope, 'env>(
     vcpu: u64,
+    slot: u32,
     exit: *const ExitInfo,
     shared: &'scope Shared<'_, '_, '_, '_>,
     scope: &'scope std::thread::Scope<'scope, 'env>,
@@ -1538,6 +1559,12 @@ unsafe fn serve<'scope, 'env>(
     let left = 'run: loop {
         if shared.crew.ending() {
             break Ok(Leave::Stopped);
+        }
+        // A thread whose process ended leaves when it runs the program, never inside the sentry,
+        // which may hold the sentry's lock; there it is stopped again later (ADR 0034).
+        // SAFETY: the caller's vCPU, stopped on this thread.
+        if shared.crew.stopped(slot) && unsafe { get(vcpu, CPSR) } & 0xf == 0 {
+            break Ok(Leave::Thread);
         }
         // SAFETY: the caller's vCPU, on this thread; the exit information is read after the run.
         hv("hv_vcpu_run", unsafe { hv_vcpu_run(vcpu) })?;
@@ -1604,10 +1631,11 @@ unsafe fn serve<'scope, 'env>(
                     *r = u64::from_le_bytes(frame[i * 8..i * 8 + 8].try_into().unwrap());
                 }
                 // SAFETY: the caller's vCPU, stopped on this thread.
-                let (elr, spsr, tls) = unsafe {
+                let (elr, spsr, ttbr0, tls) = unsafe {
                     (
                         get_sys(vcpu, ELR_EL1),
                         get_sys(vcpu, SPSR_EL1),
+                        get_sys(vcpu, TTBR0_EL1),
                         if reg(3) != 0 {
                             reg(2)
                         } else {
@@ -1617,6 +1645,7 @@ unsafe fn serve<'scope, 'env>(
                 };
                 let t = Start {
                     slot: new_slot,
+                    ttbr0,
                     stack: reg(1),
                     tls,
                     regs,
@@ -1630,6 +1659,8 @@ unsafe fn serve<'scope, 'env>(
             }
             6 => {
                 // A call about this thread, made without the sentry's lock (ADR 0030).
+                // SAFETY: the caller's vCPU, stopped on this thread.
+                let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
                 let answer: i64 = match reg(0) {
                     0 => {
                         let timeout = match reg(4) {
@@ -1637,11 +1668,15 @@ unsafe fn serve<'scope, 'env>(
                             ns => Some(std::time::Duration::from_nanos(ns)),
                         };
                         let addr = reg(1);
-                        match shared
-                            .crew
-                            .wait(addr, reg(2) as u32, reg(3) as u32, timeout, || {
-                                wait_word(region, addr)
-                            }) {
+                        let key = futex_key(addr, ttbr0);
+                        match shared.crew.wait(
+                            slot,
+                            key,
+                            reg(2) as u32,
+                            reg(3) as u32,
+                            timeout,
+                            || wait_word(region, ttbr0, addr),
+                        ) {
                             WaitEnd::Woken => 0,
                             WaitEnd::Changed => -EAGAIN,
                             WaitEnd::TimedOut => -ETIMEDOUT,
@@ -1649,9 +1684,16 @@ unsafe fn serve<'scope, 'env>(
                             WaitEnd::Ended => break 'run Ok(Leave::Stopped),
                         }
                     }
-                    1 => i64::from(shared.crew.wake(reg(1), reg(2) as u32, reg(3) as u32)),
+                    1 => i64::from(shared.crew.wake(
+                        futex_key(reg(1), ttbr0),
+                        reg(2) as u32,
+                        reg(3) as u32,
+                    )),
                     2 => {
-                        if !shared.crew.sleep(std::time::Duration::from_nanos(reg(1))) {
+                        if !shared
+                            .crew
+                            .sleep(slot, std::time::Duration::from_nanos(reg(1)))
+                        {
                             break 'run Ok(Leave::Stopped);
                         }
                         0
@@ -1659,9 +1701,17 @@ unsafe fn serve<'scope, 'env>(
                     3 => {
                         // The thread's end: one waiter on its cleared ID word is woken (a join).
                         if reg(2) != 0 {
-                            shared.crew.wake(reg(2), 1, u32::MAX);
+                            shared.crew.wake(futex_key(reg(2), ttbr0), 1, u32::MAX);
                         }
                         break 'run Ok(Leave::Thread);
+                    }
+                    4 => {
+                        // The other threads of a process that ended, a bit each by slot, are
+                        // stopped; the answer comes once none runs (ADR 0034).
+                        shared
+                            .crew
+                            .stop_slots(reg(1) & !(1u64 << slot), STOP_EVERY, stop);
+                        0
                     }
                     _ => {
                         break 'run Err(Error::GuestFault {
@@ -1685,6 +1735,9 @@ unsafe fn serve<'scope, 'env>(
         }
         let call = reg(8);
         let args = [reg(0), reg(1), reg(2), reg(3), reg(4), reg(5)];
+        // The program's memory is read through the tables of the caller's space (ADR 0034).
+        // SAFETY: the caller's vCPU, stopped on this thread.
+        let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
         match call {
             nr::WRITE => {
                 // The sentry's ordinary write: the fallback, or a write the ring does not carry. A
@@ -1700,7 +1753,7 @@ unsafe fn serve<'scope, 'env>(
                 // The sentry forwards only descriptors 1 and 2. The buffer is checked here too: it
                 // must be the program's backed memory (ADR 0029).
                 let (buf, len) = (args[1], args[2]);
-                let pieces = program_pieces(region, buf, len)?;
+                let pieces = program_pieces(region, ttbr0, buf, len)?;
                 if let Some(probe) = probe {
                     probe("before-read", crate::footprint::process_footprint());
                 }
@@ -1730,7 +1783,7 @@ unsafe fn serve<'scope, 'env>(
                 let mut bytes = vec![0u8; len as usize];
                 getrandom(&mut bytes)?;
                 let mut done = 0usize;
-                for (at, n) in program_pieces(region, buf, len)? {
+                for (at, n) in program_pieces(region, ttbr0, buf, len)? {
                     // SAFETY: `[at, at + n)` lies in the pool, the buffer the stopped vCPU named,
                     // and no reference to it is live.
                     unsafe {
@@ -1752,7 +1805,7 @@ unsafe fn serve<'scope, 'env>(
                     set_x0((-EINVAL) as u64)?;
                     continue;
                 }
-                let table = program_read(region, iov, count * 16)?;
+                let table = program_read(region, ttbr0, iov, count * 16)?;
                 let mut total = 0u64;
                 let mut pieces = Vec::with_capacity(count as usize);
                 for i in 0..count as usize {
@@ -1761,7 +1814,7 @@ unsafe fn serve<'scope, 'env>(
                         u64::from_le_bytes(table[at..at + 8].try_into().unwrap())
                     };
                     let (base, len) = (word(0), word(8));
-                    pieces.extend(program_pieces(region, base, len)?);
+                    pieces.extend(program_pieces(region, ttbr0, base, len)?);
                     total += len;
                 }
                 let mut sink = shared.out.lock().expect("the output lock");
@@ -1785,19 +1838,29 @@ unsafe fn serve<'scope, 'env>(
 
 /// The pool's pieces of `[addr, addr + len)`, which must be the program's backed memory: a buffer
 /// the program names is checked by the host too, through the tables (ADR 0029).
-fn program_pieces(region: &Region, addr: u64, len: u64) -> Result<Vec<(usize, usize)>, Error> {
-    layout::pieces(region.block.bytes(), region.pool.len as u64, addr, len).ok_or(
-        Error::GuestFault {
-            syndrome: 0,
-            far: addr,
-        },
+fn program_pieces(
+    region: &Region,
+    ttbr0: u64,
+    addr: u64,
+    len: u64,
+) -> Result<Vec<(usize, usize)>, Error> {
+    layout::pieces(
+        region.block.bytes(),
+        region.pool.len as u64,
+        ttbr0,
+        addr,
+        len,
     )
+    .ok_or(Error::GuestFault {
+        syndrome: 0,
+        far: addr,
+    })
 }
 
 /// A copy of the program's `len` bytes at `addr`.
-fn program_read(region: &Region, addr: u64, len: u64) -> Result<Vec<u8>, Error> {
+fn program_read(region: &Region, ttbr0: u64, addr: u64, len: u64) -> Result<Vec<u8>, Error> {
     let mut out = Vec::with_capacity(len as usize);
-    for (at, n) in program_pieces(region, addr, len)? {
+    for (at, n) in program_pieces(region, ttbr0, addr, len)? {
         out.extend_from_slice(&region.pool.bytes()[at..at + n]);
     }
     Ok(out)

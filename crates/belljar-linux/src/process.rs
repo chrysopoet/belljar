@@ -81,8 +81,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 true => -errno::ENOTSOCK,
                 false => -errno::EBADF,
             },
-            nr::GETPID => PID,
-            nr::GETPPID => 0,
             nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID => 0,
             nr::SET_ROBUST_LIST => 0,
             // Restartable sequences need the kernel to rewrite a thread's state on preemption;

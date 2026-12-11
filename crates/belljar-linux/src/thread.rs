@@ -8,6 +8,10 @@ use crate::{Memory, Sentry, Slot, Step, errno, nr, process::PID};
 /// The most threads a world runs at once: the vCPUs a VM may have.
 pub const MAX_THREADS: usize = 64;
 
+/// The process of a thread whose process ended while it ran (ADR 0034): its slot stays taken
+/// until the caller has stopped it, so no new thread shares its sentry stack meanwhile.
+const ENDING: u8 = u8::MAX;
+
 const CLONE_VM: u64 = 0x100;
 const CLONE_FS: u64 = 0x200;
 const CLONE_FILES: u64 = 0x400;
@@ -52,6 +56,10 @@ pub struct NewThread {
     pub stack: u64,
     /// The thread pointer (`TPIDR_EL0`), or `None` to keep the parent's.
     pub tls: Option<u64>,
+    /// The first thread of a process that `vfork` started (ADR 0034): the parent's call is asked
+    /// again once the thread runs, and answers when the child lets go. A stack of 0 is the
+    /// parent's own stack pointer.
+    pub vfork: bool,
 }
 
 /// A futex wait the caller carries out on the host: while the 32-bit word at `addr` holds
@@ -93,6 +101,10 @@ pub struct ThreadExit {
 #[derive(Clone, Copy)]
 struct Thread {
     tid: i64,
+    /// The process it belongs to (ADR 0034).
+    proc: u8,
+    /// The child this thread started with `vfork` and waits for.
+    vfork_child: Option<u8>,
     /// Where the thread's ID is cleared, and a waiter woken, when it ends.
     clear_tid: u64,
 }
@@ -109,6 +121,8 @@ impl Threads {
         let mut slots = [None; MAX_THREADS];
         slots[0] = Some(Thread {
             tid: PID,
+            proc: 0,
+            vfork_child: None,
             clear_tid: 0,
         });
         Threads {
@@ -125,6 +139,62 @@ impl Threads {
 
     fn live(&self) -> usize {
         self.slots.iter().filter(|s| s.is_some()).count()
+    }
+
+    /// The threads of process `p`.
+    fn of_process(&self, p: u8) -> usize {
+        self.slots.iter().flatten().filter(|t| t.proc == p).count()
+    }
+
+    /// The process of the thread in `slot`.
+    pub(crate) fn process_of(&self, slot: usize) -> Option<u8> {
+        self.slots.get(slot).copied().flatten().map(|t| t.proc)
+    }
+
+    /// A new thread of process `p`, the first of a new process: its slot and ID.
+    pub(crate) fn add(&mut self, p: u8) -> Option<(u32, i64)> {
+        let slot = self.slots.iter().position(Option::is_none)?;
+        let tid = self.next_tid;
+        self.next_tid += 1;
+        self.slots[slot] = Some(Thread {
+            tid,
+            proc: p,
+            vfork_child: None,
+            clear_tid: 0,
+        });
+        Some((slot as u32, tid))
+    }
+
+    /// The child the thread in `slot` waits for after `vfork`.
+    pub(crate) fn vfork_child(&self, slot: usize) -> Option<u8> {
+        self.slots
+            .get(slot)
+            .copied()
+            .flatten()
+            .and_then(|t| t.vfork_child)
+    }
+
+    pub(crate) fn set_vfork_child(&mut self, slot: usize, child: Option<u8>) {
+        if let Some(Some(t)) = self.slots.get_mut(slot) {
+            t.vfork_child = child;
+        }
+    }
+
+    /// Removes every thread of process `p`: `me`'s slot is free, and the others' are marked as
+    /// ending until the caller has stopped them. Gives those, a bit each.
+    pub(crate) fn remove_process(&mut self, p: u8, me: usize) -> u64 {
+        let mut stop = 0;
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            match s {
+                Some(t) if t.proc == p && i == me => *s = None,
+                Some(t) if t.proc == p => {
+                    t.proc = ENDING;
+                    stop |= 1 << i;
+                }
+                _ => {}
+            }
+        }
+        stop
     }
 
     fn current(&mut self) -> Option<&mut Thread> {
@@ -145,20 +215,55 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// the [`NewThread::slot`] of each one started. A slot no thread holds answers as no thread.
     pub fn on_thread(&mut self, slot: u32) {
         self.threads.current = (slot as usize).min(MAX_THREADS - 1);
+        if !self.procs.many {
+            return;
+        }
+        if let Some(p) = self
+            .threads
+            .process_of(self.threads.current)
+            .filter(|&p| p != ENDING)
+        {
+            self.enter_process(usize::from(p));
+        }
+    }
+
+    /// Whether the thread in `slot` belongs to a process that has ended (ADR 0034): it must end
+    /// without its call being answered.
+    pub fn thread_ending(&self, slot: u32) -> bool {
+        self.procs.many && self.threads.process_of(slot as usize) == Some(ENDING)
+    }
+
+    /// The threads in `slots`, a bit each, which were ending, have stopped: their slots are free.
+    pub fn free_slots(&mut self, slots: u64) {
+        for (i, s) in self.threads.slots.iter_mut().enumerate() {
+            if slots & (1 << i) != 0 && s.is_some_and(|t| t.proc == ENDING) {
+                *s = None;
+            }
+        }
     }
 
     /// The host could not start the thread in `slot`: the slot is free again.
     pub fn thread_failed(&mut self, slot: u32) {
+        let p = self.threads.process_of(slot as usize);
         if let Some(s) = self.threads.slots.get_mut(slot as usize)
             && slot != 0
         {
             *s = None;
+        }
+        // The first thread of a process `vfork` started: the process is undone (ADR 0034).
+        if let Some(p) = p.filter(|&p| usize::from(p) != self.procs.cur) {
+            self.process_failed(usize::from(p));
         }
     }
 
     /// How many threads the world runs.
     pub fn threads(&self) -> usize {
         self.threads.live()
+    }
+
+    /// How many threads the calling process runs.
+    pub(crate) fn process_threads(&self) -> usize {
+        self.threads.of_process(self.procs.cur as u8)
     }
 
     /// The ID of the thread whose call is answered, or 0 when no thread holds the slot.
@@ -227,6 +332,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.threads.next_tid += 1;
         self.threads.slots[slot] = Some(Thread {
             tid,
+            proc: self.procs.cur as u8,
+            vfork_child: None,
             clear_tid: if flags & CLONE_CHILD_CLEARTID != 0 {
                 ctid
             } else {
@@ -238,21 +345,27 @@ impl<'a, M: Memory> Sentry<'a, M> {
             tid,
             stack,
             tls: (flags & CLONE_SETTLS != 0).then_some(tls),
+            vfork: false,
         })
     }
 
     /// `exit` of one thread. Its ID word is cleared for whoever joins it; the last thread to end
     /// ends the world, as `exit_group` does.
     fn exit_thread(&mut self, status: i32) -> Step {
-        let Some(thread) = self.threads.slots[self.threads.current].take() else {
-            return Step::Return(-errno::ESRCH);
-        };
-        if self.threads.live() == 0 {
+        if self.process_threads() <= 1 {
+            // The process's last thread: its end is the process's (ADR 0034), and PID 1's the
+            // world's.
+            if self.procs.cur != 0 {
+                return self.exit_process(status);
+            }
             return Step::Forward {
                 nr: nr::EXIT_GROUP,
                 args: [status as u64, 0, 0, 0, 0, 0],
             };
         }
+        let Some(thread) = self.threads.slots[self.threads.current].take() else {
+            return Step::Return(-errno::ESRCH);
+        };
         let mut clear_tid = thread.clear_tid;
         // A word the program no longer maps is not cleared, and no one is woken, as on Linux.
         match self.mem.bytes_mut(clear_tid, 4) {

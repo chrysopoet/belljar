@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicU64;
 
 use belljar_linux::{
-    LayerZone, PIPE_SIZE, PIPES, SLICE_PIPE_WORDS, Sentry, SliceMemory, Step, Wait, Wake, errno, nr,
+    LayerZone, PIPE_SIZE, PIPES, SLICE_WAIT_WORDS, Sentry, SliceMemory, Step, Wait, Wake, errno, nr,
 };
 use carboy::layer::{Capacity, Layer, LayerLayout};
 use carboy::{DEFAULT_MISSES, Image, ReadSet};
@@ -436,8 +436,8 @@ fn a_read_of_an_empty_pipe_waits_for_a_write() {
     let buf = rig.area(64);
     let mut s = rig.sealed();
     let (r, w) = pipe(&mut s, out, 0);
-    let word = SLICE_PIPE_WORDS;
-    let seq = s.memory().pipe_word(0);
+    let word = SLICE_WAIT_WORDS;
+    let seq = s.memory().wait_word(0);
     let wait = Wait {
         addr: word,
         value: seq,
@@ -452,7 +452,7 @@ fn a_read_of_an_empty_pipe_waits_for_a_write() {
     // Another thread writes: the counter moves on and the waiter is woken after the call.
     s.on_thread(1);
     assert_eq!(ret(&mut s, nr::WRITE, [w as u64, text, 4, 0, 0, 0]), 4);
-    assert_ne!(s.memory().pipe_word(0), seq);
+    assert_ne!(s.memory().wait_word(0), seq);
     assert_eq!(
         s.wake_due(),
         Some(Wake {
@@ -470,7 +470,7 @@ fn a_read_of_an_empty_pipe_waits_for_a_write() {
     assert_eq!(s.wake_due(), None);
     // The counter is the sentry's: the program cannot wait or wake on it.
     const FUTEX_WAIT: u64 = 0;
-    let seq = u64::from(s.memory().pipe_word(0));
+    let seq = u64::from(s.memory().wait_word(0));
     assert_eq!(
         s.syscall(nr::FUTEX, [word, FUTEX_WAIT, seq, 0, 0, 0]),
         Step::Return(-errno::EFAULT)

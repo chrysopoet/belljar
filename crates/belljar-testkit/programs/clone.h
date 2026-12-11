@@ -55,7 +55,7 @@ static i64 spawn(int i, void (*fn)(struct thread *)) {
 }
 
 /* Waits for slot i's thread to end, as pthread_join does. */
-static void join(int i) {
+static __attribute__((unused)) void join(int i) {
     int v;
     while ((v = threads[i].tid) != 0) futex(&threads[i].tid, FUTEX_WAIT, v);
 }
