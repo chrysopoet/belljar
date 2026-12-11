@@ -529,15 +529,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
             && fd < FDS
         {
             if on {
-                self.cloexec |= 1 << fd;
+                self.cloexec[fd / 64] |= 1 << (fd % 64);
             } else {
-                self.cloexec &= !(1 << fd);
+                self.cloexec[fd / 64] &= !(1 << (fd % 64));
             }
         }
     }
 
     /// Whether `fd` is marked close-on-exec.
     pub(crate) fn is_cloexec(&self, fd: u64) -> bool {
-        fd < FDS as u64 && self.cloexec & (1 << fd) != 0
+        fd < FDS as u64 && self.cloexec[fd as usize / 64] & (1 << (fd % 64)) != 0
     }
 }

@@ -53,7 +53,7 @@ pub(crate) struct Proc {
     /// running process's are the sentry's own.
     pub(crate) fds: [Option<u8>; FDS],
     /// Its descriptors marked close-on-exec, a bit each (ADR 0032), kept as `fds` is.
-    pub(crate) cloexec: u64,
+    pub(crate) cloexec: [u64; FDS / 64],
     /// Its working folder (a description) and its `umask`, kept as `fds` is (ADR 0042).
     pub(crate) cwd: Option<u8>,
     pub(crate) umask: u32,
@@ -76,7 +76,7 @@ impl Proc {
         parent: 0,
         space: 0,
         fds: [None; FDS],
-        cloexec: 0,
+        cloexec: [0; FDS / 64],
         cwd: None,
         umask: crate::cwd::DEFAULT_UMASK,
         exe: crate::selfinfo::ExePath::NONE,

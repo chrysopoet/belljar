@@ -243,7 +243,11 @@ fn dup3_follows_linux() {
         "itself"
     );
     assert_eq!(
-        ret(&mut s, nr::DUP3, [a as u64, 64, 0, 0, 0, 0]),
+        ret(
+            &mut s,
+            nr::DUP3,
+            [a as u64, belljar_linux::FDS as u64, 0, 0, 0, 0]
+        ),
         -errno::EBADF,
         "out of range"
     );

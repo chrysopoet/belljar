@@ -323,10 +323,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Closes every descriptor marked close-on-exec (ADR 0032), each as `close` does.
     pub(crate) fn close_on_exec(&mut self) {
         for fd in 0..FDS {
-            if self.cloexec & (1 << fd) != 0 {
+            if self.cloexec[fd / 64] & (1 << (fd % 64)) != 0 {
                 self.close(fd as u64);
             }
         }
-        self.cloexec = 0;
+        self.cloexec = [0; FDS / 64];
     }
 }

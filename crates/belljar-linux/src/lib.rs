@@ -406,8 +406,9 @@ mod flags {
 
 /// The longest path a program may pass, with its NUL (Linux's `PATH_MAX`).
 pub const PATH_MAX: usize = 4096;
-/// Descriptors a program may hold open at once.
-pub const FDS: usize = 64;
+/// Descriptors a program may hold open at once, and the open-file descriptions a world may have
+/// open (ADR 0046). A multiple of 64, for the bit sets of descriptors.
+pub const FDS: usize = 256;
 /// The size of `struct stat` on aarch64.
 pub const STAT_SIZE: usize = 128;
 
@@ -651,7 +652,7 @@ pub struct Sentry<'a, M: Memory> {
     /// process's are in its record (ADR 0034).
     fds: [Option<u8>; FDS],
     /// The calling process's descriptors marked close-on-exec, a bit each (ADR 0032).
-    cloexec: u64,
+    cloexec: [u64; FDS / 64],
     /// The processes and their address spaces (ADR 0034).
     procs: proc::Procs<'a>,
     /// The open-file descriptions.
@@ -811,7 +812,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             mem,
             reads,
             fds,
-            cloexec: 0,
+            cloexec: [0; FDS / 64],
             procs: proc::Procs::new(),
             descs,
             pipes: pipe::Pipes::new(),

@@ -35,6 +35,9 @@
      threads       a thread of the parent writes a counter without stopping while the parent forks
                    20 times; no child sees the counter change after it started; prints
                    "threads ok"
+     stress T R    T threads each fork and `execve` this program R times at once, with 24 arguments
+                   and 3 environment words each that the child checks, the other threads writing
+                   memory the while; no child sees a wrong word; prints "stress ok T R"
      bench M MIB   M forks of a process that has touched MIB MiB, each child exiting at once and
                    reaped; prints {"fork_wait","rounds","frequency"}, ticks for all of them
      touch MIB     a child writes one byte to each block of MIB MiB its parent touched, the copy
@@ -481,6 +484,101 @@ static void threads_case(void) {
     put("threads ok\n");
 }
 
+/* Writes `v` in decimal at `out`, with its end. */
+static char *decimal_into(char *out, u64 v) {
+    char tmp[24];
+    int n = 0;
+    do { tmp[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    char *p = out;
+    while (n) *p++ = tmp[--n];
+    *p = 0;
+    return p;
+}
+
+#define STRESS_WORDS 24
+static u64 stress_rounds;
+static volatile int stress_bad;
+static char scratch[MAX][64 << 10];
+
+/* The word k of the arguments a child of `tid` in `round` is given, 20 to 39 bytes. */
+static void stress_word(char *out, u64 tid, u64 round, u64 k) {
+    char *p = out;
+    *p++ = 'w';
+    for (u64 v = k; ; v /= 10) { *p++ = (char)('0' + v % 10); if (v < 10) break; }
+    *p++ = '-';
+    for (u64 v = tid; ; v /= 10) { *p++ = (char)('0' + v % 10); if (v < 10) break; }
+    *p++ = '-';
+    for (u64 v = round; ; v /= 10) { *p++ = (char)('0' + v % 10); if (v < 10) break; }
+    for (u64 i = 0; i < 12 + k % 8; i++) *p++ = (char)('a' + (i + k + tid) % 26);
+    *p = 0;
+}
+
+static int stress_ok(const char *a, const char *b) {
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
+}
+
+/* In the child: its arguments and environment are what its parent built. Gives 0 or the check. */
+static int stress_verify(i64 argc, char **argv) {
+    if (argc != 5 + STRESS_WORDS) return 80;
+    u64 tid = number(argv[3]), round = number(argv[4]);
+    char want[48];
+    for (u64 k = 0; k < STRESS_WORDS; k++) {
+        stress_word(want, tid, round, k);
+        if (!stress_ok(argv[5 + k], want)) return 100 + (int)k;
+    }
+    if (argv[argc] != 0) return 81;
+    return 0;
+}
+
+static void stress_thread(struct thread *t) {
+    u64 tid = t->arg;
+    for (u64 r = 0; r < stress_rounds && !stress_bad; r++) {
+        for (u64 i = 0; i < sizeof scratch[0]; i += 64) scratch[tid][i] = (char)r;
+        char words[STRESS_WORDS][48], tidstr[8], roundstr[12];
+        char *argv[5 + STRESS_WORDS + 1] = {self, "child", "verify", 0, 0};
+        char *e[] = {"FROM=stress", "PATH=/bin:/usr/bin", "HOME=/root", 0};
+        decimal_into(tidstr, tid);
+        decimal_into(roundstr, r);
+        argv[3] = tidstr;
+        argv[4] = roundstr;
+        for (u64 k = 0; k < STRESS_WORDS; k++) {
+            stress_word(words[k], tid, r, k);
+            argv[5 + k] = words[k];
+        }
+        argv[5 + STRESS_WORDS] = 0;
+        i64 pid = fork();
+        if (pid < 0) { stress_bad = 1; return; }
+        if (pid == 0) {
+            sc(SYS_execve, (i64)self, (i64)argv, (i64)e, 0, 0, 0);
+            xexit(71);
+        }
+        int status = reap(pid);
+        if (status != 0) { stress_bad = 100 + status; return; }
+    }
+}
+
+static void stress_case(u64 nthreads, u64 rounds) {
+    if (nthreads == 0 || nthreads > 16) xexit(170);
+    stress_rounds = rounds;
+    for (u64 i = 1; i < nthreads; i++) {
+        threads[i].arg = i;
+        if (spawn((int)i, stress_thread) <= 0) xexit(171);
+    }
+    threads[0].arg = 0;
+    stress_thread(&threads[0]);
+    for (u64 i = 1; i < nthreads; i++) join((int)i);
+    if (stress_bad) {
+        put("stress failed: "); put_u64((u64)stress_bad); put("\n");
+        xexit(172);
+    }
+    put("stress ok ");
+    put_u64(nthreads);
+    put(" ");
+    put_u64(rounds);
+    put("\n");
+}
+
 static void touch_bytes(char *p, u64 len) {
     for (u64 i = 0; i < len; i += 4096) p[i] = 1;
 }
@@ -490,6 +588,7 @@ void c_main(i64 argc, char **argv) {
     if (argc < 2) xexit(2);
     const char *what = argv[1];
     if (same(what, "child") && argc > 2 && same(argv[2], "exe")) xexit(exe_is("/bin/fork") ? 0 : 165);
+    if (same(what, "child") && argc > 2 && same(argv[2], "verify")) xexit(stress_verify(argc, argv));
     if (same(what, "child")) xexit(argc > 2 && same(argv[2], "exit") ? 0 : 3);
     if (same(what, "private")) private_case();
     else if (same(what, "many") && argc > 2) many_case(number(argv[2]));
@@ -503,6 +602,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(what, "memory")) memory_case();
     else if (same(what, "tables")) tables_case();
     else if (same(what, "threads")) threads_case();
+    else if (same(what, "stress") && argc > 3) stress_case(number(argv[2]), number(argv[3]));
     else if (same(what, "bench") && argc > 3) {
         u64 m = number(argv[2]), mib = number(argv[3]);
         if (mib > 0) {
