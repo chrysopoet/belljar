@@ -837,8 +837,10 @@ fn the_process_leads_its_group_and_session() {
         assert_eq!(ret(&mut s, call, [1, 0, 0, 0, 0, 0]), 1);
         assert_eq!(ret(&mut s, call, [7, 0, 0, 0, 0, 0]), -errno::ESRCH);
     }
-    assert_eq!(ret(&mut s, nr::SETPGID, [0, 0, 0, 0, 0, 0]), 0);
+    // A session leader stays in its group, as on Linux (ADR 0062).
+    assert_eq!(ret(&mut s, nr::SETPGID, [0, 0, 0, 0, 0, 0]), -1, "EPERM");
     assert_eq!(ret(&mut s, nr::SETPGID, [0, 5, 0, 0, 0, 0]), -1, "EPERM");
+    assert_eq!(ret(&mut s, nr::SETSID, [0; 6]), -1, "EPERM");
     assert_eq!(ret(&mut s, nr::SETPGID, [5, 0, 0, 0, 0, 0]), -errno::ESRCH);
     // No descriptor is a socket.
     assert_eq!(

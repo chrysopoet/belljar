@@ -121,17 +121,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::UMASK => self.set_umask(a[0]),
             nr::SYSINFO => self.sysinfo(a[0]),
             nr::GETRESUID | nr::GETRESGID => self.ids([a[0], a[1], a[2]]),
-            // The world's one process leads its group and its session (ADR 0032): only it may be
-            // named, by its ID or 0, and it may only stay where it is.
-            nr::GETPGID | nr::GETSID => match a[0] as i64 {
-                0 | PID => PID,
-                _ => -errno::ESRCH,
-            },
-            nr::SETPGID => match (a[0] as i64, a[1] as i64) {
-                (0 | PID, 0 | PID) => 0,
-                (0 | PID, _) => -EPERM,
-                _ => -errno::ESRCH,
-            },
+            // Process groups and sessions (ADR 0062).
+            nr::GETPGID => self.group_of(a[0] as i64, false),
+            nr::GETSID => self.group_of(a[0] as i64, true),
+            nr::SETPGID => self.setpgid(a[0] as i64, a[1] as i64),
+            nr::SETSID => self.setsid(),
             _ => return None,
         })
     }

@@ -49,6 +49,7 @@ mod event;
 mod exec;
 mod fd;
 mod filemap;
+mod group;
 pub mod heap;
 pub mod layer;
 mod pipe;
@@ -214,6 +215,8 @@ pub mod nr {
     pub const GETPGID: u64 = 155;
     /// `getsid(pid)`.
     pub const GETSID: u64 = 156;
+    /// `setsid()`.
+    pub const SETSID: u64 = 157;
     /// `getresuid(ruid, euid, suid)`.
     pub const GETRESUID: u64 = 148;
     /// `getresgid(rgid, egid, sgid)`.
@@ -781,11 +784,15 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::EPOLL_CTL,
     nr::EPOLL_PWAIT,
     nr::EPOLL_PWAIT2,
+    nr::SETPGID,
+    nr::GETPGID,
+    nr::GETSID,
 ]);
 
-/// The calls with another argument that is an `int`, besides the first: `dup3` and `tgkill` the
-/// second, `linkat`, the renames and `epoll_ctl` the third, `symlinkat` its second only.
+/// The calls with another argument that is an `int`, besides the first: `dup3`, `tgkill` and
+/// `setpgid` the second, `linkat`, the renames and `epoll_ctl` the third, `symlinkat` its second only.
 const INT_OTHER: [u64; 7] = bits(&[
+    nr::SETPGID,
     nr::EPOLL_CTL,
     nr::DUP3,
     nr::TGKILL,
@@ -821,7 +828,7 @@ fn truncate_int_args(nr: u64, args: &mut [u64; 6]) {
     }
     if has(&INT_OTHER, nr) {
         match nr {
-            nr::DUP3 | nr::TGKILL => args[1] = int(args[1]),
+            nr::DUP3 | nr::TGKILL | nr::SETPGID => args[1] = int(args[1]),
             nr::SYMLINKAT => args[1] = int(args[1]),
             _ => args[2] = int(args[2]),
         }
