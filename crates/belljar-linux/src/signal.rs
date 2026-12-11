@@ -117,6 +117,10 @@ pub(crate) struct ThreadSignals {
     alt_sp: u64,
     alt_size: u64,
     alt_flags: u32,
+    /// The thread's own mask while a call waits with a mask of its own (`rt_sigsuspend`, the
+    /// mask of `ppoll` or `epoll_pwait`), given back when the call returns, or kept in the frame
+    /// of the handler of the signal that ended it (ADR 0065).
+    saved: Option<u64>,
 }
 
 impl ThreadSignals {
@@ -130,6 +134,7 @@ impl ThreadSignals {
             alt_sp: 0,
             alt_size: 0,
             alt_flags: SS_DISABLE,
+            saved: None,
         }
     }
 }
@@ -200,6 +205,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::RT_SIGPROCMASK => Step::Return(self.sigprocmask(a[0], a[1], a[2], a[3])),
             nr::SIGALTSTACK => Step::Return(self.sigaltstack(a[0], a[1])),
             nr::RT_SIGPENDING => Step::Return(self.sigpending(a[0], a[1])),
+            // Waits, with `mask` for the wait, until a signal ends it: its answer is `EINTR`.
+            nr::RT_SIGSUSPEND => self.with_wait_mask(a[0], a[1], |s| s.poll_wait(None)),
             nr::KILL => self.kill(a[0] as i64, a[1]),
             nr::TKILL => self.tgkill(0, a[0] as i64, a[1]),
             nr::TGKILL => self.tgkill(a[0] as i64, a[1] as i64, a[2]),
@@ -259,6 +266,53 @@ impl<'a, M: Memory> Sentry<'a, M> {
             {
                 t.pending &= !bit(sig);
             }
+        }
+    }
+
+    /// Runs a call that waits with the mask at `set` in place of the thread's own (ADR 0065): the
+    /// thread's mask is kept while the call waits, and given back when it returns with no signal
+    /// due; with one due, the handler's frame keeps it, and `rt_sigreturn` gives it back. A `set`
+    /// of 0 changes nothing.
+    pub(crate) fn with_wait_mask(
+        &mut self,
+        set: u64,
+        size: u64,
+        call: impl FnOnce(&mut Self) -> Step,
+    ) -> Step {
+        if set == 0 {
+            return call(self);
+        }
+        if size != SIGSET_SIZE {
+            return Step::Return(-errno::EINVAL);
+        }
+        let Some(mask) = self
+            .mem
+            .bytes(set, 8)
+            .map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])) & !UNBLOCKABLE)
+        else {
+            return Step::Return(-errno::EFAULT);
+        };
+        let Some(t) = self.threads.sig_now() else {
+            return Step::Return(-errno::ESRCH);
+        };
+        // Asked again after a wake, the call finds the thread's own mask kept already.
+        t.saved = t.saved.or(Some(t.mask));
+        t.mask = mask;
+        self.check_signals(self.threads.slot());
+        let step = call(self);
+        if !matches!(step, Step::Block(_)) && !self.signal_due() {
+            self.give_back_mask();
+        }
+        step
+    }
+
+    /// The thread's own mask comes back, after a call that waited with a mask of its own.
+    fn give_back_mask(&mut self) {
+        if let Some(t) = self.threads.sig_now()
+            && let Some(mask) = t.saved.take()
+        {
+            t.mask = mask;
+            self.check_signals(self.threads.slot());
         }
     }
 
@@ -649,6 +703,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             } else {
                 let shared = self.sigs[me].pending & !mask;
                 if shared == 0 {
+                    self.give_back_mask();
                     return Delivery::None;
                 }
                 let sig = u64::from(shared.trailing_zeros()) + 1;
@@ -689,7 +744,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some(t) = self.threads.sig_now() else {
             return false;
         };
-        let (old_mask, alt_sp, alt_size, alt_flags) = (t.mask, t.alt_sp, t.alt_size, t.alt_flags);
+        // The mask the handler's return gives back: the thread's own, not the one a call waited
+        // with (ADR 0065).
+        let (mask_now, old_mask) = (t.mask, t.saved.take().unwrap_or(t.mask));
+        let (alt_sp, alt_size, alt_flags) = (t.alt_sp, t.alt_size, t.alt_flags);
         let on_alt = alt_flags & SS_DISABLE == 0 && regs.sp.wrapping_sub(alt_sp) < alt_size;
         let top = if action.flags & SA_ONSTACK != 0 && alt_flags & SS_DISABLE == 0 && !on_alt {
             alt_sp.wrapping_add(alt_size)
@@ -745,7 +803,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         regs.x[2] = frame + UC as u64;
         regs.sp = frame;
         regs.pc = action.handler;
-        let mut mask = old_mask | action.mask;
+        // The handler runs with the mask of the moment, the call's if it waited with one, as on
+        // Linux.
+        let mut mask = mask_now | action.mask;
         if action.flags & SA_NODEFER == 0 {
             mask |= bit(sig);
         }

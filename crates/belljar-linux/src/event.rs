@@ -142,14 +142,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::EPOLL_PWAIT => {
                 let ms = a[3] as i32;
                 let limit = Ok((ms >= 0).then(|| ms as u64 * 1_000_000));
-                self.epoll_pwait(a[0], a[1], a[2], limit)
+                self.with_wait_mask(a[4], a[5], |s| s.epoll_pwait(a[0], a[1], a[2], limit))
             }
             nr::EPOLL_PWAIT2 => {
                 let limit = match a[3] {
                     0 => Ok(None),
                     at => self.timeout(at, false, 1).map(Some),
                 };
-                self.epoll_pwait(a[0], a[1], a[2], limit)
+                self.with_wait_mask(a[4], a[5], |s| s.epoll_pwait(a[0], a[1], a[2], limit))
             }
             _ => return None,
         })
