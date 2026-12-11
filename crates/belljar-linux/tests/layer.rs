@@ -57,7 +57,11 @@ struct Rig {
 
 impl Rig {
     fn new(budget: u32) -> Rig {
-        let image = carboy_testkit::image_of(&tree(), 1);
+        Rig::of(&tree(), budget)
+    }
+
+    fn of(tree: &FakeTree, budget: u32) -> Rig {
+        let image = carboy_testkit::image_of(tree, 1);
         let img = Image::open(&image).expect("image");
         let number_space = img.number_space();
         let total = LayerLayout::new(capacity()).unwrap().total as usize;
@@ -750,4 +754,48 @@ fn a_mapping_after_a_change_is_a_copy_through_the_layer() {
         s.memory().bytes(addr as u64, 17),
         Some(&b"through the layer"[..])
     );
+}
+
+/// After a change to another file, a read-only mapping of a large file the layer has not written
+/// is its bytes in the image, with no copy, for a descriptor opened before the change and one
+/// opened after; once the file is written, a mapping is a copy that shows the write (ADR 0052).
+#[test]
+fn a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change() {
+    const PROT_READ: u64 = 1;
+    const MAP_PRIVATE: u64 = 2;
+    let big: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
+    let mut t = tree();
+    t.file(b"big.so", &big);
+    let mut r = Rig::of(&t, 64);
+    let image = r.image.clone();
+    let in_image =
+        |addr: i64| (IMAGE_BASE..IMAGE_BASE + image.len() as u64).contains(&(addr as u64));
+    let new = r.path("new.txt");
+    let lib = r.path("big.so");
+    let byte = r.put(b"!");
+    let mut s = r.sentry_with_arena();
+    let before = openat(&mut s, lib, O_RDONLY, 0) as u64;
+    let w = openat(&mut s, new, O_CREAT | O_RDWR, 0o644) as u64;
+    assert_eq!(ret(&mut s, nr::WRITE, [w, byte, 1, 0, 0, 0]), 1);
+    let after = openat(&mut s, lib, O_RDONLY, 0) as u64;
+    for fd in [before, after] {
+        let addr = ret(&mut s, nr::MMAP, [0, 40_000, PROT_READ, MAP_PRIVATE, fd, 0]);
+        assert!(
+            in_image(addr),
+            "fd {fd}: no copy, the image's address, got {addr:#x}"
+        );
+        assert_eq!(s.memory().bytes(addr as u64, 40_000), Some(&big[..]));
+    }
+    // Written: the mapping is a copy, through the layer.
+    let rw = openat(&mut s, lib, O_RDWR, 0) as u64;
+    assert_eq!(ret(&mut s, nr::WRITE, [rw, byte, 1, 0, 0, 0]), 1);
+    let addr = ret(
+        &mut s,
+        nr::MMAP,
+        [0, 40_000, PROT_READ, MAP_PRIVATE, after, 0],
+    );
+    assert!(addr > 0 && !in_image(addr), "a copy, got {addr:#x}");
+    let mapped = s.memory().bytes(addr as u64, 40_000).unwrap();
+    assert_eq!(mapped[0], b'!');
+    assert_eq!(&mapped[1..], &big[1..]);
 }

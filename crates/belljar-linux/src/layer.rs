@@ -239,6 +239,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         LayerView::open(zone.mem, &self.image).map_err(|_| errno::EIO)
     }
 
+    /// The image's own bytes for the file at `path`, when the layer has written none of them
+    /// (ADR 0052), so a mapping can use them in place of a copy.
+    pub(crate) fn find_image_bytes_at(&self, path: &[u8]) -> Result<Option<&'a [u8]>, i64> {
+        self.view()?.find_image_bytes(path).map_err(layer_errno)
+    }
+
     /// Runs `f` on the layer, as carboy's `Layer` over the zone's memory, and counts a change.
     fn change<R>(
         &mut self,
