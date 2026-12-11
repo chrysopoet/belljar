@@ -53,6 +53,7 @@ mod pipe;
 pub mod pool;
 mod proc;
 mod process;
+pub mod signal;
 pub mod thread;
 pub use device::Device;
 pub use exec::ExecStart;
@@ -63,6 +64,7 @@ pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES};
 pub use pool::{Pool, Release, Taken};
 pub use proc::{MAX_PROCS, WAIT_WORDS};
 pub use process::PID;
+pub use signal::{Delivery, Regs};
 pub use thread::{MAX_THREADS, NewThread, ThreadExit, Wait, Wake};
 
 /// Linux system call numbers for aarch64 (the generic table).
@@ -175,6 +177,16 @@ pub mod nr {
     pub const EXECVE: u64 = 221;
     /// `execveat(dirfd, path, argv, envp, flags)`.
     pub const EXECVEAT: u64 = 281;
+    /// `kill(pid, sig)`.
+    pub const KILL: u64 = 129;
+    /// `tkill(tid, sig)`.
+    pub const TKILL: u64 = 130;
+    /// `tgkill(tgid, tid, sig)`.
+    pub const TGKILL: u64 = 131;
+    /// `rt_sigpending(set, sigsetsize)`.
+    pub const RT_SIGPENDING: u64 = 136;
+    /// `rt_sigreturn()`.
+    pub const RT_SIGRETURN: u64 = 139;
     /// `rt_sigaction(sig, act, oact, sigsetsize)`.
     pub const RT_SIGACTION: u64 = 134;
     /// `rt_sigprocmask(how, set, oset, sigsetsize)`.
@@ -325,6 +337,8 @@ pub mod errno {
     pub const ETIMEDOUT: i64 = 110;
     /// No such process.
     pub const ESRCH: i64 = 3;
+    /// A signal cut the call short.
+    pub const EINTR: i64 = 4;
     /// No data: the attribute asked for is not there.
     pub const ENODATA: i64 = 61;
     /// The operation is not supported on this file system.
@@ -521,6 +535,9 @@ pub enum Step {
     /// The calling process, which is not PID 1, ended (ADR 0034): the caller stops the threads in
     /// `stop`, then ends its own vCPU.
     ExitProcess(ProcessExit),
+    /// A signal ended other processes (ADR 0039): the caller stops the threads in this set, a bit
+    /// each, frees their slots with [`Sentry::free_slots`], and answers 0.
+    Stop(u64),
 }
 
 /// The end of a process that is not PID 1 (ADR 0034).
@@ -607,6 +624,19 @@ pub struct Sentry<'a, M: Memory> {
     threads: thread::Threads,
     /// The CPUs the program is told it may run on (ADR 0030).
     cpus: u32,
+    /// The thread slots whose waits a signal must cut short, a bit each (ADR 0039).
+    interrupts: u64,
+    /// The thread slots that may have a signal due, a bit each: a call of any other asks nothing
+    /// more (ADR 0039).
+    sig_check: u64,
+    /// The thread slots whose calls wait on the host, a bit each.
+    waiting: u64,
+    /// The signal actions and pending signals of each process, apart from the process table so
+    /// the calls that do not use them read what they did before (ADR 0039).
+    sigs: [signal::Signals; proc::MAX_PROCS],
+    /// Whether any thread may have a signal due, or any wait is to be cut short: false for the
+    /// calls of a world that sends no signal, which pay this one test (ADR 0039).
+    active: bool,
 }
 
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
@@ -643,6 +673,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             clock: Clock::default(),
             threads: thread::Threads::new(),
             cpus: 1,
+            interrupts: 0,
+            sig_check: 0,
+            waiting: 0,
+            active: false,
+            sigs: [signal::Signals::NEW; proc::MAX_PROCS],
         }
     }
 
@@ -698,7 +733,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         &self.mem
     }
 
-    /// Answers one system call from the program.
+    /// Answers one system call from the program. A call that would wait while a signal is due
+    /// for the thread is `EINTR` instead (ADR 0039).
     pub fn syscall(&mut self, nr: u64, args: [u64; 6]) -> Step {
         // The calls about the process, its standard streams and its devices are the same in every
         // world.
@@ -709,6 +745,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         if let Some(step) = self.thread_call(nr, args) {
             return step;
+        }
+        if signal::is_signal_call(nr) {
+            if let Some(step) = self.signal_call(nr, args) {
+                return step;
+            }
         }
         // A call on a standard stream or a pipe, or one that makes descriptors (ADR 0033).
         if let Some(step) = self.descriptor_call(nr, args) {

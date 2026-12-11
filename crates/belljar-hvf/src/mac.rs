@@ -16,7 +16,7 @@ use carboy::layer::Capacity;
 use carboy_fs::{LayerFile, MappedImage};
 
 use crate::batch::{Span, TouchedBatch};
-use crate::crew::{Crew, WaitEnd};
+use crate::crew::{Crew, SleepEnd, WaitEnd};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
@@ -223,6 +223,7 @@ const CONTROL_CPUS: u64 = CONTROL + 120;
 /// How often the world's first thread stops the vCPUs still running once the world has ended.
 const STOP_EVERY: std::time::Duration = std::time::Duration::from_millis(1);
 const EAGAIN: i64 = 11;
+const EINTR: i64 = 4;
 const EFAULT: i64 = 14;
 const EINVAL: i64 = 22;
 const ETIMEDOUT: i64 = 110;
@@ -1847,6 +1848,7 @@ unsafe fn serve(
                             WaitEnd::TimedOut => -ETIMEDOUT,
                             WaitEnd::Unmapped => -EFAULT,
                             WaitEnd::Ended => break 'run Ok(Leave::Stopped),
+                            WaitEnd::Interrupted => -EINTR,
                         }
                     }
                     1 => i64::from(shared.crew.wake(
@@ -1854,15 +1856,14 @@ unsafe fn serve(
                         reg(2) as u32,
                         reg(3) as u32,
                     )),
-                    2 => {
-                        if !shared
-                            .crew
-                            .sleep(slot, std::time::Duration::from_nanos(reg(1)))
-                        {
-                            break 'run Ok(Leave::Stopped);
-                        }
-                        0
-                    }
+                    2 => match shared
+                        .crew
+                        .sleep(slot, std::time::Duration::from_nanos(reg(1)))
+                    {
+                        SleepEnd::Done => 0,
+                        SleepEnd::Interrupted => -EINTR,
+                        SleepEnd::Ended => break 'run Ok(Leave::Stopped),
+                    },
                     3 => {
                         // The thread's end: one waiter on its cleared ID word is woken (a join).
                         if reg(2) != 0 {
@@ -1876,6 +1877,11 @@ unsafe fn serve(
                         shared
                             .crew
                             .stop_slots(reg(1) & !(1u64 << slot), STOP_EVERY, stop);
+                        0
+                    }
+                    5 => {
+                        // A signal was sent to the thread in this slot: its wait ends (ADR 0039).
+                        shared.crew.interrupt(reg(1) as u32);
                         0
                     }
                     _ => {

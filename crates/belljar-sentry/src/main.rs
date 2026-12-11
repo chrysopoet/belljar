@@ -19,7 +19,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPE_SIZE, WAIT_WORDS};
+use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Ram, Regs, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPE_SIZE, WAIT_WORDS};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -930,6 +930,12 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
     let f = unsafe { core::slice::from_raw_parts_mut(frame, FRAME_WORDS) };
     let args = [f[0], f[1], f[2], f[3], f[4], f[5]];
     let slot = slot();
+    // `rt_sigreturn` restores every register from the handler's frame (ADR 0039).
+    if f[8] == nr::RT_SIGRETURN {
+        return sigreturn(f, slot);
+    }
+    // A signal that ended the process the call was made in, to be carried out (ADR 0039).
+    let mut forced: Option<Step> = None;
     // A call that waits for a pipe is made again after the host's wait (ADR 0033).
     loop {
     // The `TTBR0_EL1` a forked child starts with, found under the lock (ADR 0038).
@@ -948,7 +954,9 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         sentry.on_thread(slot);
         // A thread of a process that ended (ADR 0034) ends without its call being answered; the
         // process's last thread frees its slot once the host has stopped it.
-        let mut step = if sentry.thread_ending(slot) {
+        let mut step = if forced.is_some() {
+            forced.take().unwrap_or(Step::Return(0))
+        } else if sentry.thread_ending(slot) {
             Step::ExitThread(ThreadExit { status: 0, clear_tid: 0 })
         } else {
             sentry.at(ticks());
@@ -963,6 +971,22 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         // A pipe the call changed wakes its waiters (ADR 0033).
         while let Some(w) = sentry.wake_due() {
             host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]);
+        }
+        // A signal sent to a thread that waits cuts its wait short (ADR 0039).
+        if sentry.signals_active() {
+            while let Some(waiting) = sentry.interrupt_due() {
+                host_thread_call(5, [u64::from(waiting), 0, 0, 0]);
+            }
+        }
+        // A signal due to this thread is delivered as the call returns: a handler's frame, or the
+        // end of the process (ADR 0039).
+        if let Step::Return(value) = step {
+            f[0] = value as u64;
+            if sentry.signals_active() && sentry.signal_due() {
+                if let Some(fatal) = deliver_signal(sentry, f, f[8], args[0]) {
+                    step = fatal;
+                }
+            }
         }
         // A process's first thread runs on its parent's stack when it is given none (ADR 0034,
         // ADR 0038).
@@ -986,8 +1010,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             _ => count_threads(sentry),
         }
         match step {
-            Step::Return(value) => {
-                f[0] = value as u64;
+            Step::Return(_) => {
                 // Memory the call freed may be due to go back to the host (ADR 0010): one call each.
                 while let Some(release) = sentry.release_due() {
                     give_back(release);
@@ -1054,6 +1077,18 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         host_thread_call(3, [0, 0, 0, 0]);
         fault();
     }
+    // Other processes ended by a signal: their threads stop, then their slots are free (ADR 0039).
+    if let Step::Stop(mask) = later {
+        host_thread_call(4, [mask, 0, 0, 0]);
+        let _guard = lock();
+        // SAFETY: under the lock (see `Cell`).
+        if let Some(sentry) = unsafe { (*STATE.0.get()).sentry.as_mut() } {
+            sentry.free_slots(mask);
+            count_threads(sentry);
+        }
+        f[0] = 0;
+        return 0;
+    }
     f[0] = match later {
         Step::Start(t) => match start_thread(t, child_space) {
             // The parent of a new process asks its call again, and waits for the child to let go.
@@ -1069,9 +1104,13 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
                 refused
             }
         },
-        Step::Wait(w) => host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), w.timeout_ns.unwrap_or(u64::MAX)]),
+        // A wait that a signal ended with none due is a wake the program may see (ADR 0039).
+        Step::Wait(w) => match host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), w.timeout_ns.unwrap_or(u64::MAX)]) {
+            r if r as i64 == -errno::EINTR && !signal_due(slot) => 0,
+            r => r,
+        },
         Step::Wake(w) => host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]),
-        Step::Sleep(ns) => host_thread_call(2, [ns, 0, 0, 0]),
+        Step::Sleep(ns) => sleep(slot, ns),
         Step::ExitThread(e) => {
             host_thread_call(3, [e.status as u64, e.clear_tid, 0, 0]);
             // The host never runs an ended thread again.
@@ -1079,8 +1118,117 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         }
         _ => fault(),
     };
+    // A signal due as a wait ends, or a call that went to the host and back, is delivered here
+    // (ADR 0039); one that ends the process is carried out by the loop's next turn.
+    if signal_due(slot) {
+        let _guard = lock();
+        let state = STATE.0.get();
+        // SAFETY: under the lock (see `Cell`).
+        if let Some(sentry) = unsafe { (*state).sentry.as_mut() } {
+            note_space();
+            sentry.on_thread(slot);
+            if let Some(fatal) = deliver_signal(sentry, f, f[8], args[0]) {
+                forced = Some(fatal);
+                continue;
+            }
+        }
+    }
     return 0;
     }
+}
+
+/// Whether a signal is due for the thread in `slot` (ADR 0039).
+#[inline(never)]
+fn signal_due(slot: u32) -> bool {
+    let _guard = lock();
+    // SAFETY: under the lock (see `Cell`).
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry.as_mut() }) else {
+        return false;
+    };
+    sentry.on_thread(slot);
+    sentry.signal_due()
+}
+
+/// A sleep of `ns` nanoseconds on the host, which goes on for what is left when a signal's wake
+/// found none due (ADR 0039). Gives the host's answer.
+#[inline(never)]
+fn sleep(slot: u32, ns: u64) -> u64 {
+    let (start, frequency) = (ticks(), frequency().max(1));
+    let mut left = ns;
+    loop {
+        let answer = host_thread_call(2, [left, 0, 0, 0]);
+        if answer as i64 != -errno::EINTR || signal_due(slot) {
+            return answer;
+        }
+        let spent = (u128::from(ticks().wrapping_sub(start)) * 1_000_000_000 / u128::from(frequency)) as u64;
+        left = ns.saturating_sub(spent);
+        if left == 0 {
+            return 0;
+        }
+    }
+}
+
+/// The registers of the program, from the frame the vectors saved and the system registers.
+#[inline(never)]
+fn read_regs(f: &[u64]) -> Regs {
+    let (sp, pc, pstate): (u64, u64, u64);
+    // SAFETY: reading the program's SP_EL0, ELR_EL1 and SPSR_EL1 has no effect.
+    unsafe {
+        asm!("mrs {}, sp_el0", out(reg) sp, options(nomem, nostack));
+        asm!("mrs {}, elr_el1", out(reg) pc, options(nomem, nostack));
+        asm!("mrs {}, spsr_el1", out(reg) pstate, options(nomem, nostack));
+    }
+    let mut x = [0u64; 31];
+    x.copy_from_slice(&f[..31]);
+    Regs { x, sp, pc, pstate }
+}
+
+/// Puts `regs` where the vectors' `eret` takes them from: the frame and the system registers.
+#[inline(never)]
+fn write_regs(f: &mut [u64], regs: &Regs) {
+    f[..31].copy_from_slice(&regs.x);
+    // SAFETY: the registers of the program this vCPU runs, which the `eret` that follows reads;
+    // nothing in the sentry uses them.
+    unsafe {
+        asm!("msr sp_el0, {}", in(reg) regs.sp, options(nomem, nostack));
+        asm!("msr elr_el1, {}", in(reg) regs.pc, options(nomem, nostack));
+        asm!("msr spsr_el1, {}", in(reg) regs.pstate, options(nomem, nostack));
+    }
+}
+
+/// Delivers the signal due after a call that answered `f[0]` (ADR 0039): a handler's frame is
+/// written and the registers become its entry, and `None` is given; a signal whose action ends
+/// the process gives the step that does it.
+#[inline(never)]
+fn deliver_signal(sentry: &mut Sentry<'static, GuestMemory>, f: &mut [u64], call: u64, first: u64) -> Option<Step> {
+    let mut regs = read_regs(f);
+    match sentry.deliver(&mut regs, call, first) {
+        Delivery::None => None,
+        Delivery::Handled => {
+            write_regs(f, &regs);
+            None
+        }
+        Delivery::Fatal(step) => Some(step),
+    }
+}
+
+/// `rt_sigreturn`: every register comes back from the frame at the stack pointer, and the vectors
+/// restore them all (answer 2). A stack with no frame ends the world, as Linux ends the process.
+#[inline(never)]
+fn sigreturn(f: &mut [u64], slot: u32) -> u64 {
+    let _guard = lock();
+    // SAFETY: under the lock (see `Cell`).
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry.as_mut() }) else {
+        fault();
+    };
+    note_space();
+    sentry.on_thread(slot);
+    let mut regs = read_regs(f);
+    if !sentry.sigreturn(&mut regs) {
+        fault();
+    }
+    write_regs(f, &regs);
+    2
 }
 
 /// Starts the program `execve` loaded (ADR 0032): its 16 random bytes from the host, then

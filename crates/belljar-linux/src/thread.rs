@@ -112,6 +112,8 @@ struct Thread {
     vfork_child: Option<u8>,
     /// Where the thread's ID is cleared, and a waiter woken, when it ends.
     clear_tid: u64,
+    /// The thread's signal mask, its pending signals and its alternate stack (ADR 0039).
+    pub(crate) sig: crate::signal::ThreadSignals,
 }
 
 /// The world's threads by slot. Slot 0 is the first thread, whose ID is the process's.
@@ -129,6 +131,7 @@ impl Threads {
             proc: 0,
             vfork_child: None,
             clear_tid: 0,
+            sig: crate::signal::ThreadSignals::NEW,
         });
         Threads {
             slots,
@@ -158,6 +161,7 @@ impl Threads {
 
     /// A new thread of process `p`, the first of a new process: its slot and ID.
     pub(crate) fn add(&mut self, p: u8) -> Option<(u32, i64)> {
+        let mask = self.slots[self.current].map_or(0, |t| t.sig.mask);
         let slot = self.slots.iter().position(Option::is_none)?;
         let tid = self.next_tid;
         self.next_tid += 1;
@@ -166,6 +170,7 @@ impl Threads {
             proc: p,
             vfork_child: None,
             clear_tid: 0,
+            sig: crate::signal::ThreadSignals::inheriting(mask),
         });
         Some((slot as u32, tid))
     }
@@ -222,6 +227,35 @@ impl Threads {
         self.slots[self.current].as_mut()
     }
 
+    /// The signal state of the thread in `slot`.
+    pub(crate) fn sig(&mut self, slot: usize) -> Option<&mut crate::signal::ThreadSignals> {
+        self.slots.get_mut(slot)?.as_mut().map(|t| &mut t.sig)
+    }
+
+    /// The signal state of the thread whose call is answered.
+    pub(crate) fn sig_now(&mut self) -> Option<&mut crate::signal::ThreadSignals> {
+        let at = self.current;
+        self.sig(at)
+    }
+
+    /// The slot of the thread with this ID, if it is live.
+    pub(crate) fn find(&self, tid: i64) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|s| s.is_some_and(|t| t.tid == tid && t.proc != ENDING))
+    }
+
+    /// The slots of the live threads of process `p`, a bit each.
+    pub(crate) fn slots_of(&self, p: u8) -> u64 {
+        let mut bits = 0;
+        for (i, s) in self.slots.iter().enumerate() {
+            if s.is_some_and(|t| t.proc == p) {
+                bits |= 1 << i;
+            }
+        }
+        bits
+    }
+
     /// The thread that called `execve` keeps its ID and forgets its ID word, which belonged to
     /// the program it replaced (ADR 0032).
     pub(crate) fn exec(&mut self) {
@@ -236,6 +270,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// the [`NewThread::slot`] of each one started. A slot no thread holds answers as no thread.
     pub fn on_thread(&mut self, slot: u32) {
         self.threads.current = (slot as usize).min(MAX_THREADS - 1);
+        if self.waiting != 0 {
+            self.waiting &= !(1 << self.threads.current);
+        }
         if !self.procs.many {
             return;
         }
@@ -351,6 +388,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         self.threads.next_tid += 1;
+        self.waiting &= !(1 << slot);
         self.threads.slots[slot] = Some(Thread {
             tid,
             proc: self.procs.cur as u8,
@@ -360,6 +398,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             } else {
                 0
             },
+            sig: crate::signal::ThreadSignals::inheriting(
+                self.threads.slots[self.threads.current].map_or(0, |t| t.sig.mask),
+            ),
         });
         Step::Start(NewThread {
             slot: slot as u32,
@@ -439,25 +480,25 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         Err(e) => return Step::Return(-e),
                     }
                 };
-                Step::Wait(Wait {
+                self.waits(Step::Wait(Wait {
                     addr,
                     value,
                     bitset,
                     timeout_ns,
-                })
+                }))
             }
         }
     }
 
-    /// `nanosleep` and `clock_nanosleep`: the thread sleeps on the host. A sleep is never cut
-    /// short, as no signal reaches a world yet, so the time left is not written.
+    /// `nanosleep` and `clock_nanosleep`: the thread sleeps on the host. A signal cuts it short
+    /// (ADR 0039); the time left is not written.
     fn sleep(&mut self, clock: u64, flags: u64, req: u64) -> Step {
         if self.clock_of(clock).is_none() || flags & !TIMER_ABSTIME != 0 {
             return Step::Return(-errno::EINVAL);
         }
         match self.timeout(req, flags & TIMER_ABSTIME != 0, clock) {
             Ok(0) => Step::Return(0),
-            Ok(ns) => Step::Sleep(ns),
+            Ok(ns) => self.waits(Step::Sleep(ns)),
             Err(e) => Step::Return(-e),
         }
     }
@@ -523,11 +564,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         if timeout == 0 {
             // No limit, and nothing will become ready: the thread sleeps until the world ends.
-            return Step::Sleep(u64::MAX);
+            return self.waits(Step::Sleep(u64::MAX));
         }
         match self.timeout(timeout, false, 1) {
             Ok(0) => Step::Return(0),
-            Ok(ns) => Step::Sleep(ns),
+            Ok(ns) => self.waits(Step::Sleep(ns)),
             Err(e) => Step::Return(-e),
         }
     }

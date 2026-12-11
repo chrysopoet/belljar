@@ -19,6 +19,19 @@ pub enum WaitEnd {
     Unmapped,
     /// The world is ending: the thread stops.
     Ended,
+    /// A signal was sent to the thread (ADR 0039): the wait ends and the sentry looks.
+    Interrupted,
+}
+
+/// How a sleep ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepEnd {
+    /// The time ran out.
+    Done,
+    /// A signal was sent to the thread (ADR 0039).
+    Interrupted,
+    /// The world is ending, or the thread was stopped.
+    Ended,
 }
 
 struct Waiter {
@@ -46,6 +59,9 @@ pub struct Crew<E> {
     /// The slots whose threads are stopped, a bit each: their process ended (ADR 0034). Changed
     /// under the lock, and read without it by a vCPU's loop.
     stopped: AtomicU64,
+    /// The slots whose waits a signal cuts short, a bit each (ADR 0039). Set under the lock, so a
+    /// wait that has not begun yet still sees it.
+    signalled: AtomicU64,
 }
 
 impl<E> Default for Crew<E> {
@@ -60,6 +76,7 @@ impl<E> Default for Crew<E> {
             cond: Condvar::new(),
             ended: AtomicBool::new(false),
             stopped: AtomicU64::new(0),
+            signalled: AtomicU64::new(0),
         }
     }
 }
@@ -89,6 +106,7 @@ impl<E> Crew<E> {
             return false;
         }
         self.stopped.fetch_and(!bit(slot), Ordering::AcqRel);
+        self.signalled.fetch_and(!bit(slot), Ordering::AcqRel);
         s.running.push((slot, vcpu));
         true
     }
@@ -126,6 +144,19 @@ impl<E> Crew<E> {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
+    }
+
+    /// A signal was sent to the thread in `slot` while it waits, or is about to (ADR 0039): its
+    /// wait or sleep ends, as `Interrupted`, once.
+    pub fn interrupt(&self, slot: u32) {
+        let _s = self.lock();
+        self.signalled.fetch_or(bit(slot), Ordering::AcqRel);
+        self.cond.notify_all();
+    }
+
+    /// Whether a signal was sent to the thread in `slot`; clears it.
+    fn take_signalled(&self, slot: u32) -> bool {
+        self.signalled.fetch_and(!bit(slot), Ordering::AcqRel) & bit(slot) != 0
     }
 
     /// Whether the thread in `slot` was stopped: its loop leaves when its vCPU is in the program
@@ -209,6 +240,9 @@ impl<E> Crew<E> {
         if s.end.is_some() || self.stopped(slot) {
             return WaitEnd::Ended;
         }
+        if self.take_signalled(slot) {
+            return WaitEnd::Interrupted;
+        }
         match read() {
             None => return WaitEnd::Unmapped,
             Some(v) if v != value => return WaitEnd::Changed,
@@ -229,6 +263,9 @@ impl<E> Crew<E> {
             }
             if s.end.is_some() || self.stopped(slot) {
                 break WaitEnd::Ended;
+            }
+            if self.take_signalled(slot) {
+                break WaitEnd::Interrupted;
             }
             s = match deadline {
                 None => self.cond.wait(s).unwrap_or_else(|e| e.into_inner()),
@@ -269,22 +306,24 @@ impl<E> Crew<E> {
         woken
     }
 
-    /// Sleeps for `d`, or until the world's end or the thread in `slot` is stopped. Gives false
-    /// when the world is ending or the thread stopped. A time past what the clock can count lasts
-    /// until the end.
-    pub fn sleep(&self, slot: u32, d: Duration) -> bool {
+    /// Sleeps for `d`, or until the world's end, the thread in `slot` is stopped, or a signal is
+    /// sent to it. A time past what the clock can count lasts until one of those.
+    pub fn sleep(&self, slot: u32, d: Duration) -> SleepEnd {
         let deadline = Instant::now().checked_add(d);
         let mut s = self.lock();
         loop {
             if s.end.is_some() || self.stopped(slot) {
-                return false;
+                return SleepEnd::Ended;
+            }
+            if self.take_signalled(slot) {
+                return SleepEnd::Interrupted;
             }
             s = match deadline {
                 None => self.cond.wait(s).unwrap_or_else(|e| e.into_inner()),
                 Some(d) => {
                     let now = Instant::now();
                     if now >= d {
-                        return true;
+                        return SleepEnd::Done;
                     }
                     self.cond
                         .wait_timeout(s, d - now)
@@ -350,7 +389,7 @@ mod tests {
             WaitEnd::TimedOut
         );
         assert!(t.elapsed() >= Duration::from_millis(20));
-        assert!(crew.sleep(1, Duration::from_millis(1)));
+        assert_eq!(crew.sleep(1, Duration::from_millis(1)), SleepEnd::Done);
     }
 
     #[test]
@@ -390,9 +429,10 @@ mod tests {
         assert!(crew.ending());
         assert_eq!(crew.finish(Err("later")).len(), 2, "the first end stays");
         assert_eq!(waiter.join().unwrap(), WaitEnd::Ended);
-        assert!(!sleeper.join().unwrap());
-        assert!(
-            !crew.sleep(1, Duration::MAX),
+        assert_eq!(sleeper.join().unwrap(), SleepEnd::Ended);
+        assert_eq!(
+            crew.sleep(1, Duration::MAX),
+            SleepEnd::Ended,
             "a sleep without end returns at the end"
         );
         assert!(!crew.join(2, 12), "no thread starts once the world ends");
@@ -435,7 +475,7 @@ mod tests {
             })
         };
         assert_eq!(waiter.join().unwrap(), WaitEnd::Ended);
-        assert!(!sleeper.join().unwrap());
+        assert_eq!(sleeper.join().unwrap(), SleepEnd::Ended);
         assert!(crew.stopped(2) && crew.stopped(3) && !crew.stopped(4));
         // A new thread for slot 2 waits until the stopped one leaves.
         let starter = {
@@ -451,6 +491,43 @@ mod tests {
         assert!(starter.join().unwrap());
         assert!(!crew.stopped(2), "the new thread is not stopped");
         // The other process's thread was not touched.
-        assert!(crew.sleep(4, Duration::from_millis(1)));
+        assert_eq!(crew.sleep(4, Duration::from_millis(1)), SleepEnd::Done);
+    }
+
+    /// ADR 0039: a signal ends one wait or sleep of its thread, once, and only that thread's; one
+    /// sent before the wait begins is not lost.
+    #[test]
+    fn an_interrupt_ends_the_wait_or_sleep_of_its_thread_once() {
+        let crew: Arc<Crew<()>> = Arc::new(Crew::default());
+        assert!(crew.join(1, 10) && crew.join(2, 20));
+        let (c1, c2) = (crew.clone(), crew.clone());
+        let waiter = std::thread::spawn(move || c1.wait(1, 4, 0, u32::MAX, None, || Some(0)));
+        let sleeper = std::thread::spawn(move || c2.sleep(2, Duration::from_secs(60)));
+        while crew.lock().waiters.is_empty() {
+            std::thread::yield_now();
+        }
+        crew.interrupt(1);
+        assert_eq!(waiter.join().unwrap(), WaitEnd::Interrupted);
+        assert!(!sleeper.is_finished(), "another thread's sleep goes on");
+        crew.interrupt(2);
+        assert_eq!(sleeper.join().unwrap(), SleepEnd::Interrupted);
+        // Once: the next wait is a wait again.
+        assert_eq!(
+            crew.wait(1, 4, 0, u32::MAX, Some(Duration::from_millis(5)), || Some(
+                0
+            )),
+            WaitEnd::TimedOut
+        );
+        // Sent before the wait begins, it ends the wait at once.
+        crew.interrupt(1);
+        assert_eq!(
+            crew.wait(1, 4, 0, u32::MAX, None, || Some(0)),
+            WaitEnd::Interrupted
+        );
+        crew.interrupt(2);
+        assert_eq!(
+            crew.sleep(2, Duration::from_secs(60)),
+            SleepEnd::Interrupted
+        );
     }
 }

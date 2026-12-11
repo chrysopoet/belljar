@@ -1,7 +1,6 @@
 //! The calls about the process itself (ADR 0027): who it is, its limits, its signals' set-up and
 //! the system's name. A world is one process (its threads are in `thread.rs`), run by the world's user, uid 0, so
-//! each is answered from fixed facts, with no host call. Signals are not delivered yet: a handler
-//! is accepted and kept by nobody, as no signal reaches the world.
+//! each is answered from fixed facts, with no host call. Signals are in `signal.rs`.
 
 use crate::{Memory, STAT_SIZE, Sentry, errno, flags, nr, put_u32, put_u64};
 
@@ -18,8 +17,6 @@ const RLIM_INFINITY: u64 = u64::MAX;
 /// `struct sysinfo` on a 64-bit system: the time, the loads, six memory counts, the processes,
 /// two high-memory counts and the unit.
 const SYSINFO_SIZE: usize = 112;
-/// The size of a signal set, which every signal call names: 64 signals.
-const SIGSET_SIZE: u64 = 8;
 const TCGETS: u64 = 0x5401;
 const TIOCGWINSZ: u64 = 0x5413;
 /// `ENOTTY`: the descriptor is not a terminal. A world's output is captured, never a terminal.
@@ -92,7 +89,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 TCGETS | TIOCGWINSZ => -ENOTTY,
                 _ => -ENOTTY,
             },
-            nr::RT_SIGACTION | nr::RT_SIGPROCMASK | nr::SIGALTSTACK => self.signal_setup(nr, a),
             nr::SCHED_GETAFFINITY => self.affinity(a[1], a[2]),
             nr::PRCTL => self.prctl(a[0], a[1], a[2]),
             nr::CLOCK_GETTIME => self.clock_gettime(a[0], a[1]),
@@ -237,36 +233,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
         ];
         for (i, f) in fields.iter().enumerate() {
             out[i * UTS_FIELD..i * UTS_FIELD + f.len()].copy_from_slice(f);
-        }
-        0
-    }
-
-    /// `rt_sigaction`, `rt_sigprocmask` and `sigaltstack`: accepted, and the old value read back is
-    /// the default (no handler, an empty mask, no alternate stack), because no signal reaches a
-    /// world yet. Each call writes only its own old value, chosen by its number: a mask is 8 bytes,
-    /// and the bytes after it are the program's.
-    fn signal_setup(&mut self, nr: u64, a: [u64; 6]) -> i64 {
-        let (old, len) = match nr {
-            // rt_sigaction(sig, act, oact, sigsetsize): `struct sigaction` is 32 bytes on aarch64.
-            nr::RT_SIGACTION if a[3] != SIGSET_SIZE => return -errno::EINVAL,
-            nr::RT_SIGACTION => (a[2], 32),
-            // rt_sigprocmask(how, set, oset, sigsetsize): `how` counts only with a new mask.
-            nr::RT_SIGPROCMASK if a[3] != SIGSET_SIZE || (a[1] != 0 && a[0] > 2) => {
-                return -errno::EINVAL;
-            }
-            nr::RT_SIGPROCMASK => (a[2], SIGSET_SIZE as usize),
-            // sigaltstack(ss, old_ss): `stack_t` is 24 bytes, its flags SS_DISABLE.
-            _ => (a[1], 24),
-        };
-        if old != 0 {
-            let Some(out) = self.mem.bytes_mut(old, len) else {
-                return -errno::EFAULT;
-            };
-            out.fill(0);
-            if nr == nr::SIGALTSTACK {
-                // SS_DISABLE, at the flags' offset.
-                out[8] = 2;
-            }
         }
         0
     }

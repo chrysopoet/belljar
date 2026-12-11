@@ -16,6 +16,7 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `exec` | `exec PATH ARG0…` replaces itself with `PATH` with `FROM=exec` in the environment; `exec chain N` replaces itself with itself N times; a refusal prints `execve refused: N` and exits 4 (ADR 0032) |
   | `args` | Its own `_start` checks that every register is clear, then prints `registers: clear` or `not clear`, its arguments and its environment (ADR 0032) |
   | `fork` | `fork` (ADR 0038): `private`, `many N`, `chain`, `calls`, `ids`, `exec`, `memory`, `tables`, `threads`, `bench M MIB`, `touch MIB` (listed in `programs/fork.c`) |
+  | `signals` | Signals (ADR 0039): `handler`, `eintr`, `restart`, `sleep`, `mask`, `kill`, `pipe`, `chld`, `chldsleep`, `altstack`, `bench M` (listed in `programs/signals.c`) |
   | `spawn` | Processes (ADR 0034): `vfork` and `execve` of itself by its `argv[0]`, then `wait4`; `status N`, `shared`, `concurrent N`, `threads`, `futex`, `bench M` (listed in `programs/spawn.c`) |
   | `regs_at_start` | The registers a program starts with (ADR 0036): which general, SIMD and system registers are not zero, as JSON; `fill` leaves a marker in them, `thread` reports a thread's SIMD registers (listed in `programs/regs_at_start.c`) |
   | `pipes` | Pipes and duplicates (ADR 0033): `self` (a pipe, and standard output pointed at it with `dup2` and back), `threads N` (N bytes across a pipe between two threads, every byte checked), `bench M` (M rounds of a 4 KiB write and read, then M round trips between two threads; one JSON line of ticks) |

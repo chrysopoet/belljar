@@ -224,8 +224,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return finish(self, 0);
         }
         if self.pipes.pipes[p].readers == 0 {
-            // No signal reaches a world yet, so the write is EPIPE without a SIGPIPE.
-            return finish(self, if done > 0 { done as i64 } else { -EPIPE });
+            // A write with no reader is EPIPE, after a SIGPIPE (ADR 0039).
+            let answer = finish(self, if done > 0 { done as i64 } else { -EPIPE });
+            return self.raise(crate::signal::SIGPIPE).unwrap_or(answer);
         }
         let room = (PIPE_SIZE - self.pipes.pipes[p].len as usize) as u64;
         let need = if total <= PIPE_BUF as u64 { total } else { 1 };
@@ -290,12 +291,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     fn block_on(&mut self, p: usize) -> Step {
         let pipe = &mut self.pipes.pipes[p];
         pipe.waiting = true;
-        Step::Block(Wait {
+        let wait = Wait {
             addr: pipe.word,
             value: pipe.seq,
             bitset: u32::MAX,
             timeout_ns: None,
-        })
+        };
+        self.waits(Step::Block(wait))
     }
 
     /// Pipe `p` changed: its counter moves on, and its waiters are woken after the call.
