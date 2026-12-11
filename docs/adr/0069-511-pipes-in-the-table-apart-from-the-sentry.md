@@ -2,12 +2,14 @@
 number: 0069
 title: "511 pipes, in the table apart from the sentry"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: [0063, 0064]
 needs: [0033, 0040, 0041, 0063, 0064, 0066, 0068]
 ---
 # ADR 0069: 511 pipes, in the table apart from the sentry
+
+Approved by the owner on 2026-12-12.
 
 ## Context
 

@@ -2,12 +2,14 @@
 number: 0068
 title: "1,024 descriptors and descriptions, in the table apart from the sentry"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-11
 amends: [0046, 0064]
 needs: [0023, 0033, 0034, 0039, 0042, 0046, 0061, 0064, 0066]
 ---
 # ADR 0068: 1,024 descriptors and descriptions, in the table apart from the sentry
+
+Approved by the owner on 2026-12-12.
 
 ## Context
 
