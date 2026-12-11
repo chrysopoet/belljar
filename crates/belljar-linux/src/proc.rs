@@ -50,6 +50,12 @@ pub(crate) struct Proc {
     pub(crate) state: State,
     pub(crate) pid: i64,
     pub(crate) parent: u8,
+    /// Its process group and its session (ADR 0062); a child starts in its parent's.
+    pub(crate) pgid: i64,
+    pub(crate) sid: i64,
+    /// Whether it has called `execve` since it was made: its parent may no longer move it to
+    /// another group (ADR 0062).
+    pub(crate) execed: bool,
     /// The address space it runs.
     pub(crate) space: u8,
     /// Its descriptors, each naming a description (ADR 0033), while another process runs; the
@@ -80,6 +86,9 @@ impl Proc {
         state: State::Free,
         pid: 0,
         parent: 0,
+        pgid: 0,
+        sid: 0,
+        execed: false,
         space: 0,
         fds: [None; FDS],
         cloexec: [0; FDS / 64],
@@ -124,6 +133,8 @@ impl<'a> Procs<'a> {
         let mut procs = [Proc::FREE; MAX_PROCS];
         procs[0].state = State::Running;
         procs[0].pid = crate::process::PID;
+        procs[0].pgid = crate::process::PID;
+        procs[0].sid = crate::process::PID;
         let mut spaces = [Space { users: 0, id: 0 }; MAX_PROCS];
         spaces[0].users = 1;
         Procs {
@@ -254,6 +265,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             state: State::Running,
             pid: tid,
             parent: parent as u8,
+            pgid: self.procs.procs[parent].pgid,
+            sid: self.procs.procs[parent].sid,
+            execed: false,
             space,
             fds,
             cloexec: self.cloexec,
@@ -326,6 +340,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             state: State::Running,
             pid: tid,
             parent: parent as u8,
+            pgid: self.procs.procs[parent].pgid,
+            sid: self.procs.procs[parent].sid,
+            execed: false,
             space: space as u8,
             fds,
             cloexec: self.cloexec,
@@ -581,9 +598,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Step::Return(-errno::EINVAL);
         }
         let me = self.procs.cur;
-        // Every process of a world is in one group, so a group's children are all of them.
+        // -1 is any child, 0 a child in the caller's group, below -1 one in that group (ADR 0062).
+        let group = self.procs.procs[me].pgid;
         let matches = |q: &Proc| {
-            q.state != State::Free && usize::from(q.parent) == me && (pid <= 0 || q.pid == pid)
+            q.state != State::Free
+                && usize::from(q.parent) == me
+                && match pid {
+                    -1 => true,
+                    0 => q.pgid == group,
+                    _ if pid < -1 => q.pgid == -pid,
+                    _ => q.pid == pid,
+                }
         };
         let mut any = false;
         let mut ended = None;

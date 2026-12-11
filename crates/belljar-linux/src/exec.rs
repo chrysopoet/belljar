@@ -341,6 +341,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.threads.exec();
         self.signals_exec();
         self.exe = crate::selfinfo::ExePath::of(main_path.as_bytes());
+        // Its parent may no longer move it to another group (ADR 0062).
+        let cur = self.procs.cur;
+        self.procs.procs[cur].execed = true;
         // A parent waiting since `vfork` goes on (ADR 0034).
         self.release_vfork(self.procs.cur);
         let loaded = (|| {

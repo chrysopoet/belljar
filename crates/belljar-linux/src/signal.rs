@@ -365,10 +365,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let me = self.procs.cur;
         let live = |p: &crate::proc::Proc| p.state == State::Running;
+        // 0 names the caller's group, below -1 the group of that number (ADR 0062).
+        let group = self.procs.procs[me].pgid;
         let mut targets = 0u32;
         for (i, p) in self.procs.procs.iter().enumerate() {
             let named = match pid {
-                0 | i64::MIN..=-2 => live(p),
+                0 => live(p) && p.pgid == group,
+                i64::MIN..=-2 => live(p) && p.pgid == pid.wrapping_neg(),
                 -1 => live(p) && i != 0 && i != me,
                 _ => live(p) && p.pid == pid,
             };

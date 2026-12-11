@@ -1,8 +1,8 @@
 //! Node in a world (ADR 0061, the sandbox design's step 6): Node 26 from Wolfi, on the root that
 //! the organisation's `measurements/belljar/step-6h/make-root.sh` builds, pinned by its carboy
 //! digest. A harness on Node uses an event loop (epoll and event counters), V8's code written at
-//! run time, the thread pool, worker threads, child processes over socket pairs, and files in a
-//! layer. Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
+//! run time, the thread pool, worker threads, child processes over socket pairs, process groups
+//! (ADR 0062), git, and files in a layer. Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -82,6 +82,18 @@ fn node_runs_what_a_harness_needs() {
         (
             "console.log(require('crypto').createHash('sha256').update('x').digest('hex').slice(0, 8))",
             "2d711642\n",
+        ),
+        // A detached child leads its own session and group, and a kill of the group ends it
+        // (ADR 0062).
+        (
+            "const c = require('child_process').spawn('/bin/sh', ['-c', 'echo up; sleep 10'], { detached: true }); c.stdout.once('data', () => process.kill(-c.pid, 'SIGTERM')); c.on('exit', (x, s) => console.log(x, s))",
+            "null SIGTERM\n",
+        ),
+        // git's commit, whose automatic maintenance goes to the background through setsid
+        // (ADR 0062).
+        (
+            "const x = s => require('child_process').execSync(s, { cwd: '/tmp/r' }).toString(); require('fs').mkdirSync('/tmp/r'); x('git init -q && echo hi > f && git add f && git -c user.email=a@b -c user.name=a commit -q -m one'); console.log(x('git log --format=%s'))",
+            "one\n\n",
         ),
     ];
     for (script, expected) in cases {

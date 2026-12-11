@@ -75,6 +75,12 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::CAPGET,
             nr::GETSOCKOPT,
             nr::SHUTDOWN,
+            // Process groups and sessions (ADR 0062).
+            nr::SETSID,
+            nr::SETPGID,
+            nr::GETPGID,
+            nr::GETSID,
+            nr::KILL,
             nr::READ,
             nr::LSEEK,
             nr::GETDENTS64,
