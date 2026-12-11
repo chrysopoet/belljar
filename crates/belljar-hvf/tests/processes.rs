@@ -71,6 +71,17 @@ fn children_run_at_once_and_are_reaped_in_any_order() {
 }
 
 #[test]
+fn a_world_holds_64_processes_and_refuses_the_next() {
+    let _turn = turn();
+    // 63 children of the first process, each in a space of its own after its `execve`, then a
+    // 64th refused with `EAGAIN` (ADR 0064).
+    assert_eq!(
+        run(&["concurrent", "63"]),
+        (0, "concurrent ok 63\n".to_string())
+    );
+}
+
+#[test]
 fn a_child_that_ends_stops_its_threads_in_the_program_and_in_a_wait() {
     let _turn = turn();
     assert_eq!(run(&["threads"]), (0, "threads ok\n".to_string()));
@@ -85,7 +96,7 @@ fn processes_waiting_on_the_same_address_do_not_wake_each_other() {
 #[test]
 fn many_children_in_turn_leave_no_space_behind() {
     let _turn = turn();
-    // 200 spawns: more than the 16 processes and the tables a world has, so each child's space
+    // 200 spawns: more than the 64 processes and the tables a world has, so each child's space
     // and tables must go back when it is reaped.
     let (status, text) = run(&["bench", "200"]);
     assert_eq!(status, 0, "{text}");

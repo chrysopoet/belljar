@@ -367,7 +367,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let live = |p: &crate::proc::Proc| p.state == State::Running;
         // 0 names the caller's group, below -1 the group of that number (ADR 0062).
         let group = self.procs.procs[me].pgid;
-        let mut targets = 0u32;
+        let mut targets = 0u64;
         for (i, p) in self.procs.procs.iter().enumerate() {
             let named = match pid {
                 0 => live(p) && p.pgid == group,
@@ -415,7 +415,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Sends `sig` to each process in `targets`, a bit each, or to the thread `thread` of the one.
     /// A process the signal ends is ended here, the caller's last: the step says what the caller
     /// carries out.
-    fn send_to(&mut self, targets: u32, thread: Option<usize>, sig: u64, info: Info) -> Step {
+    fn send_to(&mut self, targets: u64, thread: Option<usize>, sig: u64, info: Info) -> Step {
         if sig == 0 {
             return Step::Return(0);
         }

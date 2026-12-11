@@ -38,6 +38,7 @@ struct Rig {
     program: Vec<u8>,
     bits: Vec<AtomicU64>,
     misses: Vec<AtomicU64>,
+    table: Box<belljar_linux::Processes>,
 }
 
 impl Rig {
@@ -57,6 +58,7 @@ impl Rig {
                 .map(|_| AtomicU64::new(0))
                 .collect(),
             misses: (0..DEFAULT_MISSES).map(|_| AtomicU64::new(0)).collect(),
+            table: Box::new(belljar_linux::Processes::NEW),
         }
     }
 
@@ -67,6 +69,7 @@ impl Rig {
             Image::open(&self.image).unwrap(),
             SliceMemory::new(PROGRAM_BASE, &mut self.program, IMAGE_BASE, &self.image),
             ReadSet::new(&self.bits, &self.misses),
+            &mut self.table,
         )
         .with_heap(heap)
     }

@@ -31,8 +31,9 @@ pub const DIRTY: u64 = 0x4010_1000;
 pub const WAIT_WORDS: u64 = 0x4010_6000;
 /// The end of the wait words.
 pub const WAIT_WORDS_END: u64 = WAIT_WORDS + 4 * belljar_linux::WAIT_WORDS as u64;
-/// The page tables: the level 1 table first, then level 2 tables, each 4 KiB, to `TABLES_END`.
-pub const TABLES: u64 = 0x4018_0000;
+/// The page tables: the level 1 table first, then level 2 tables, each 4 KiB, to `TABLES_END`:
+/// from after the wait words to the sentry's stack, 232 tables (ADR 0064).
+pub const TABLES: u64 = 0x4010_8000;
 /// The end of the tables, where the sentry's stack begins.
 pub const TABLES_END: u64 = 0x401F_0000;
 /// The most tables a world has, the level 1 table among them.
@@ -600,12 +601,12 @@ mod tests {
     #[test]
     fn only_a_table_in_range_with_an_asid_of_a_forked_space_is_one() {
         assert!(is_space((TABLES + 0x1000) | (1 << 48)));
-        assert!(is_space((TABLES_END - 0x1000) | (16 << 48)));
+        assert!(is_space((TABLES_END - 0x1000) | (64 << 48)));
         assert!(
             !is_space(TABLES + 0x1000),
             "the first space's ASID is for the first space"
         );
-        assert!(!is_space((TABLES + 0x1000) | (17 << 48)), "no such ASID");
+        assert!(!is_space((TABLES + 0x1000) | (65 << 48)), "no such ASID");
         assert!(!is_space(TABLES_END | (1 << 48)), "outside the tables");
         assert!(!is_space(CONTROL | (1 << 48)));
         assert!(!is_space((TABLES + 8) | (1 << 48)), "not aligned");
