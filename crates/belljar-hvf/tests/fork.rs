@@ -121,3 +121,13 @@ fn a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative
     // (ADR 0042).
     assert_eq!(run(&["cwd"]), (0, "cwd ok\n".to_string()));
 }
+
+#[test]
+fn threads_fork_and_exec_at_once_and_each_child_gets_its_own_arguments() {
+    let _turn = turn();
+    // The pattern of a build tool: many threads of one process start programs at the same time.
+    assert_eq!(
+        run(&["stress", "8", "40"]),
+        (0, "stress ok 8 40\n".to_string())
+    );
+}

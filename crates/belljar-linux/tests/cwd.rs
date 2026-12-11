@@ -154,7 +154,7 @@ fn chdir_leaves_no_descriptor_and_a_description_per_working_folder_only() {
     let fd = open(&mut s, readme, O_RDONLY);
     assert_eq!(fd, 3);
     // Every other description is free but this one, the streams' and the working folder's:
-    // 64 less 3 less 1 files open.
+    // FDS less 3 less 1 files open.
     let mut open_files = vec![fd];
     loop {
         let fd = open(&mut s, readme, O_RDONLY);
@@ -164,7 +164,7 @@ fn chdir_leaves_no_descriptor_and_a_description_per_working_folder_only() {
         }
         open_files.push(fd);
     }
-    assert_eq!(open_files.len(), 64 - 3 - 1);
+    assert_eq!(open_files.len(), belljar_linux::FDS - 3 - 1);
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn a_process_that_ends_gives_back_its_working_folder() {
     }
     assert_eq!(
         open_files,
-        64 - 3,
+        belljar_linux::FDS - 3,
         "no description is kept by a child that ended"
     );
 }
