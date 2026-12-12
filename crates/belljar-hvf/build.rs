@@ -69,6 +69,8 @@ fn build_sentry(sentry: &Path, out: &Path, map: &Path) -> PathBuf {
             "--target-dir",
         ])
         .arg(&target_dir)
+        // The sentry's counts (ADR 0075) are kept when the host is a profile build.
+        .args(profile_features())
         .arg("--")
         .arg(format!("-Clink-arg=-Map={}", map.display()))
         .current_dir(sentry)
@@ -92,6 +94,16 @@ fn build_sentry(sentry: &Path, out: &Path, map: &Path) -> PathBuf {
         "building the sentry failed. Check that `rustup target add aarch64-unknown-none-softfloat` was run"
     );
     target_dir.join("aarch64-unknown-none-softfloat/release/belljar-sentry")
+}
+
+/// `--features profile` when belljar-hvf is built with its `profile` feature, so the sentry keeps
+/// its counts too (ADR 0075); none otherwise.
+fn profile_features() -> Vec<&'static str> {
+    if env::var_os("CARGO_FEATURE_PROFILE").is_some() {
+        vec!["--features", "profile"]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The `rustc` of rustup's stable toolchain, which carries the guest target. A `cargo` or `rustc`

@@ -13,3 +13,7 @@ carboy = { workspace = true }
 [dev-dependencies]
 carboy-testkit = { workspace = true }
 carboy = { workspace = true, features = ["std"] }
+
+[features]
+# Keeps the sentry's counts of a run (ADR 0075): off, every count compiles to nothing.
+profile = []

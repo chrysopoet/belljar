@@ -23,3 +23,7 @@ carboy-fs = { workspace = true }
 belljar-testkit = { workspace = true }
 carboy = { workspace = true, features = ["std"] }
 carboy-testkit = { workspace = true }
+
+[features]
+# Keeps the sentry's counts of a run (ADR 0075): the host reads them into Outcome::profile.
+profile = ["belljar-linux/profile"]
