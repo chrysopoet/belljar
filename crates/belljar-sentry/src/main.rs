@@ -26,6 +26,8 @@ use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
 global_asm!(include_str!("vectors.S"));
+// The sentry's own memcpy, 64 bytes a step (ADR 0082).
+global_asm!(include_str!("memcpy.S"));
 
 /// The program's loaded segments and its break.
 const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);

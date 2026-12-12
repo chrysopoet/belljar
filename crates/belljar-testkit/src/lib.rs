@@ -74,6 +74,10 @@ pub const SPILL_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spill_big
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const MAP_FILES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_files.elf"));
 
+/// The sentry's copies at every alignment and length, and a fork's block copies (ADR 0082):
+/// `copies read FILE` over a file whose byte i is `i * 7 % 253`, or `copies fork`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const COPIES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/copies.elf"));
 /// A file mapping at an address the image's own mapping cannot show (ADR 0074): `map_shift
 /// shift|write|unmap|fork|stdout|threads|reuse` over `/d/big.bin` (listed in
 /// `programs/map_shift.c`).
@@ -231,6 +235,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),
     ("map_shift", MAP_SHIFT),
+    ("copies", COPIES),
     ("pie_interp", PIE_INTERP),
     ("pie_main", PIE_MAIN),
 ];

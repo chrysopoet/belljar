@@ -24,6 +24,7 @@ const PROGRAMS: &[&str] = &[
     "spill_big",
     "map_files",
     "map_shift",
+    "copies",
     "residue",
     "simd_kept",
     "heap",
