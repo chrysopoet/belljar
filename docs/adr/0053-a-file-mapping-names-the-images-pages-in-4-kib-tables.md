@@ -31,7 +31,9 @@ While the lock was held, other vCPUs spun waiting for it for 66 M ticks, 2.75 s 
 
 ## Decision
 
-Proposed, not built. The options and their order for a build faster than the host's are under Alternatives; this ADR takes the first.
+Built in part by [ADR 0074](0074-a-file-mapping-names-the-images-pages-in-4-kib-tables.md) (decisions 1 to 8, with the changes it records there; 0074 is the record of what was built). The options for speed under Alternatives stay open, and the next ADR for the lock takes them over. Its status stays Proposed, as the format allows.
+
+What was proposed, not built, at the time: The options and their order for a build faster than the host's are under Alternatives; this ADR takes the first.
 
 1. **A file mapping of a file the layer has not written names the image's pages.** For each 4 KiB page of the mapping, a level 3 entry names the image's page at the file's offset, whatever the address the program or its loader asks for. A fixed mapping and a mapping placed by the sentry are the same. ADR 0026's conditions on the file stay: it starts on a 4 KiB boundary (carboy's large files do) and the rest of its last page is zero (carboy's ADR 0014). Otherwise, and for a file the layer wrote, the mapping is a copy, as now.
 2. **A 2 MiB slot of the program's memory is a block or a table.** A slot that holds a file page gets a level 3 table. The program's own pages in that slot come from one pool block, the slot's block, at the page's own offset in it. The slot's block is taken on the first such touch, as a block is now, so a slot that holds only file pages costs no block. A slot that was a block when a file mapping lands in it becomes a table whose entries name that block's pages, with no copy. Slots with no file pages stay 2 MiB blocks, as now.

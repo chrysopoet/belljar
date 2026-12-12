@@ -19,3 +19,7 @@ opt-level = 3
 debug = false
 lto = true
 codegen-units = 1
+
+[features]
+# The sentry's counts of a run (ADR 0075), for a profile build of belljar.
+profile = ["belljar-linux/profile"]

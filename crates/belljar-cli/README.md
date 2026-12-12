@@ -9,3 +9,4 @@ The `belljar` command: an adapter over the core and `belljar-hvf`. It parses arg
 - Errors are one line on stderr, or `{code, message}` with `--json`.
 
 Tests: `tests/cli.rs`. Those that need no hypervisor (help, version, usage, the schema and its snapshot, a closed output) run on every system; a run is macOS on Apple silicon, and the binary is signed first.
+- The `profile` feature (ADR 0075) prints the sentry's counts as `profile` in `run --json`, an object from each name to its value. The schema describes the object as optional; a normal build prints none.

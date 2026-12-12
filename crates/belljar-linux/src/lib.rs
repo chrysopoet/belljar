@@ -63,6 +63,7 @@ pub mod pool;
 mod proc;
 mod process;
 mod procfs;
+pub mod profile;
 mod selfinfo;
 pub mod signal;
 mod socket;

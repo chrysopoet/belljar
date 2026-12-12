@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use belljar::{Cancel, Error, Outcome, Platform, ReadSummary, World};
-use belljar_linux::{LayerZone, nr};
+use belljar::{Cancel, Error, Outcome, Platform, Profile, ProfileCounter, ReadSummary, World};
+use belljar_linux::{LayerZone, nr, profile};
 use carboy::layer::Capacity;
 use carboy_fs::{LayerFile, MappedImage};
 
@@ -865,6 +865,7 @@ impl HvfPlatform {
             frequency_hz: record.frequency,
             spills: ended.spills,
             spilled_bytes: ended.spilled_bytes,
+            profile: record.profile,
         })
     }
 }
@@ -892,6 +893,8 @@ struct Record {
     end: u64,
     frequency: u64,
     reads: ReadSummary,
+    /// The sentry's counts, when it kept them (ADR 0075).
+    profile: Option<Profile>,
 }
 
 /// How the vCPU's run ended: the program's status, its output, the exits and the spills.
@@ -1111,6 +1114,17 @@ fn read_result(region: &[u8]) -> Result<Record, Error> {
             misses: word(5),
             incomplete: word(6) != 0,
         },
+        profile: (word(profile::FLAG_WORD) == 1).then(|| Profile {
+            counters: profile::COUNTERS
+                .iter()
+                .enumerate()
+                .map(|(i, c)| ProfileCounter {
+                    name: c.name,
+                    unit: c.unit,
+                    value: word(profile::FIRST_WORD + i),
+                })
+                .collect(),
+        }),
     })
 }
 
