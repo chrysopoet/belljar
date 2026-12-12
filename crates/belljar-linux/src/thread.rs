@@ -3,6 +3,7 @@
 //! block, or start a vCPU, is a [`Step`] the caller carries out on the host, after it has let go
 //! of the sentry, so a thread that waits never holds up another.
 
+use crate::event::{EPOLLERR, EPOLLHUP, EPOLLIN, EPOLLOUT, EPOLLRDNORM, EPOLLWRNORM};
 use crate::{Memory, Sentry, Step, errno, nr, process::PID};
 
 /// The most threads a world runs at once: the vCPUs a VM may have.
@@ -386,7 +387,25 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::FUTEX => return Some(self.futex(a)),
             nr::NANOSLEEP => return Some(self.sleep(CLOCK_REALTIME, 0, a[0])),
             nr::PPOLL => {
-                return Some(self.with_wait_mask(a[3], a[4], |s| s.ppoll(a[0], a[1], a[2])));
+                return Some(self.with_wait_mask(a[3], a[4], |s| {
+                    s.with_time_left(a[2], |s| s.ppoll(a[0], a[1], a[2]))
+                }));
+            }
+            nr::PSELECT6 => {
+                // The sixth argument names the mask and its size, `{ sigset_t *ss; size_t len; }`.
+                let (set, size) = match a[5] {
+                    0 => (0, 0),
+                    at => match self.mem.bytes(at, 16) {
+                        Some(b) => (
+                            u64::from_le_bytes(b[..8].try_into().unwrap_or_default()),
+                            u64::from_le_bytes(b[8..].try_into().unwrap_or_default()),
+                        ),
+                        None => return Some(Step::Return(-errno::EFAULT)),
+                    },
+                };
+                return Some(self.with_wait_mask(set, size, |s| {
+                    s.with_time_left(a[4], |s| s.pselect6(a[0], [a[1], a[2], a[3]], a[4]))
+                }));
             }
             nr::CLOCK_NANOSLEEP => return Some(self.sleep(a[0], a[1], a[2])),
             // Each thread has a vCPU of its own, so giving way gives nothing to another thread.
@@ -584,6 +603,113 @@ impl<'a, M: Memory> Sentry<'a, M> {
             at => self.timeout(at, false, 1).map(Some),
         };
         self.poll_answer(ready, limit)
+    }
+
+    /// `pselect6`: the descriptors below `nfds` named in each of the three sets, read as `ppoll`
+    /// reads them (ADR 0073). A set is read ready for `POLLIN`, a hang-up or an error, written
+    /// ready for `POLLOUT` or an error, and nothing is ever an exception. A descriptor named and
+    /// not open is `EBADF`. The sets are written back only with the answer, so a call that waits
+    /// and is asked again reads what the program asked.
+    fn pselect6(&mut self, nfds: u64, sets: [u64; 3], timeout: u64) -> Step {
+        const WORDS: usize = crate::FDS / 64;
+        const READ: u32 = EPOLLIN | EPOLLRDNORM | EPOLLHUP | EPOLLERR;
+        const WRITE: u32 = EPOLLOUT | EPOLLWRNORM | EPOLLERR;
+        let n = nfds as i64;
+        if n < 0 {
+            return Step::Return(-errno::EINVAL);
+        }
+        // Linux reads no more of a set than the process may have descriptors.
+        let n = (n as usize).min(crate::FDS);
+        let words = n.div_ceil(64);
+        // The time is read first, as Linux does.
+        let limit = match timeout {
+            0 => Ok(None),
+            at => self.timeout(at, false, 1).map(Some),
+        };
+        if let Err(e) = limit {
+            return Step::Return(-e);
+        }
+        let mut asked = [[0u64; WORDS]; 3];
+        for (set, at) in asked.iter_mut().zip(sets) {
+            if at == 0 {
+                continue;
+            }
+            let Some(bytes) = self.mem.bytes(at, words * 8) else {
+                return Step::Return(-errno::EFAULT);
+            };
+            for (w, b) in set.iter_mut().zip(bytes.chunks_exact(8)) {
+                *w = u64::from_le_bytes(b.try_into().unwrap_or_default());
+            }
+        }
+        // Bits past `n` in the last word are not asked about.
+        if n % 64 != 0 {
+            for set in asked.iter_mut() {
+                set[words - 1] &= (1u64 << (n % 64)) - 1;
+            }
+        }
+        let mut found = [[0u64; WORDS]; 3];
+        let mut ready = 0i64;
+        for w in 0..words {
+            let mut any = asked[0][w] | asked[1][w] | asked[2][w];
+            while any != 0 {
+                let bit = any.trailing_zeros() as usize;
+                any &= any - 1;
+                let fd = (w * 64 + bit) as u64;
+                let slot = match self.slot(fd) {
+                    Ok(slot) => slot,
+                    Err(_) => return Step::Return(-errno::EBADF),
+                };
+                let events = self.poll_events(slot, EPOLLIN | EPOLLRDNORM | EPOLLOUT | EPOLLWRNORM);
+                for (k, wanted) in [READ, WRITE].into_iter().enumerate() {
+                    if asked[k][w] & (1 << bit) != 0 && events & wanted != 0 {
+                        found[k][w] |= 1 << bit;
+                        ready += 1;
+                    }
+                }
+            }
+        }
+        let step = self.poll_answer(ready, limit);
+        if let Step::Return(v) = step
+            && v >= 0
+        {
+            for (set, at) in found.iter().zip(sets) {
+                if at == 0 {
+                    continue;
+                }
+                let Some(out) = self.mem.bytes_mut(at, words * 8) else {
+                    return Step::Return(-errno::EFAULT);
+                };
+                for (b, w) in out.chunks_exact_mut(8).zip(set) {
+                    b.copy_from_slice(&w.to_le_bytes());
+                }
+            }
+        }
+        step
+    }
+
+    /// Runs `ppoll` or `pselect6`, and writes the time its limit at `timeout` had left into it
+    /// when the call returns, whatever its answer, as Linux does (ADR 0073). A limit the program
+    /// cannot write is left as it is, as on Linux.
+    fn with_time_left(&mut self, timeout: u64, call: impl FnOnce(&mut Self) -> Step) -> Step {
+        if timeout == 0 {
+            return call(self);
+        }
+        let now = self.clock_of(1).unwrap_or(0) as u64;
+        let until = match self.poll_until() {
+            0 => self
+                .timeout(timeout, false, 1)
+                .map(|ns| now.saturating_add(ns)),
+            kept => Ok(kept),
+        };
+        let step = call(self);
+        if let (Step::Return(_), Ok(until)) = (&step, until) {
+            let left = until.saturating_sub(self.clock_of(1).unwrap_or(0) as u64);
+            if let Some(out) = self.mem.bytes_mut(timeout, 16) {
+                out[..8].copy_from_slice(&(left / NS as u64).to_le_bytes());
+                out[8..].copy_from_slice(&(left % NS as u64).to_le_bytes());
+            }
+        }
+        step
     }
 
     /// The end of a `poll` or an epoll wait that found `ready` (ADR 0040): answers them, or, with

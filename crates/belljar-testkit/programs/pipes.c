@@ -9,6 +9,10 @@
                   prints "poll ok"
      pollbench M  M round trips of one byte between two threads over two pipes, each waiting
                   in `ppoll` before it reads; prints {"round_trip","rounds","frequency"}
+     select       the poll case with `pselect6` (ADR 0073): a wait for a write, with a signal
+                  mask, gives the read set back with the pipe in it; a limit with nothing to wait
+                  for gives 0, the set emptied and the time left 0; prints "select ok"
+     selectbench M  the pollbench case with each waiting in `pselect6`
      sockbench M  M round trips of one byte between two threads over a pair of connected
                   sockets, with `sendto` and `recvfrom`; prints {"round_trip","rounds","frequency"}
      many         126 pipes open at once, in every block of the pipes' buffers; 64 KiB written
@@ -25,6 +29,7 @@
 #define SYS_pipe2 59
 #define SYS_dup 23
 #define SYS_ppoll 73
+#define SYS_pselect6 72
 #define SYS_socketpair 199
 #define SYS_sendto 206
 #define SYS_recvfrom 207
@@ -227,6 +232,82 @@ static void poll_case(void) {
     put("poll ok\n");
 }
 
+/* pselect6 of one descriptor for input, with a limit in nanoseconds, or none when 0. Gives
+   the answer, and the time left in *left when there is a limit. */
+static i64 select_in(int fd, u64 limit_ns, u64 *left) {
+    u64 set[2] = {0, 0};
+    set[fd / 64] = 1ull << (fd % 64);
+    struct timespec ts = { (i64)(limit_ns / 1000000000), (i64)(limit_ns % 1000000000) };
+    u64 mask = 1ull << (10 - 1); /* SIGUSR1 blocked while it waits */
+    struct { u64 *ss; u64 len; } sig = { &mask, 8 };
+    i64 r = sc(SYS_pselect6, fd + 1, (i64)set, 0, 0, limit_ns ? (i64)&ts : 0, (i64)&sig);
+    if (left) *left = (u64)ts.sec * 1000000000 + (u64)ts.nsec;
+    if (r == 1 && set[fd / 64] != 1ull << (fd % 64)) return -1000;
+    if (r == 0 && (set[0] | set[1]) != 0) return -1001;
+    return r;
+}
+
+static void select_case(void) {
+    if (xpipe(late) != 0) xexit(101);
+    if (spawn(1, late_writer) <= 0) xexit(102);
+    u64 freq = guest_ticks_per_second();
+    u64 t0 = guest_ticks();
+    /* Nothing is ready: the call waits for the writer's byte, about 20 ms. */
+    if (select_in(late[0], 0, 0) != 1) xexit(103);
+    if ((guest_ticks() - t0) * 1000 < freq * 15) xexit(104);
+    char c;
+    if (xread(late[0], &c, 1) != 1 || c != 'z') xexit(105);
+    /* Then for the close, which reads as ready. */
+    if (select_in(late[0], 0, 0) != 1) xexit(106);
+    join(1);
+    /* A limit with nothing to wait for: 0, after about 30 ms, with no time left. */
+    int idle[2];
+    if (xpipe(idle) != 0) xexit(107);
+    u64 left = 1;
+    t0 = guest_ticks();
+    if (select_in(idle[0], 30000000, &left) != 0) xexit(108);
+    u64 waited = guest_ticks() - t0;
+    if (waited * 1000 < freq * 25 || waited * 1000 > freq * 2000) xexit(109);
+    if (left != 0) xexit(110);
+    /* A ready descriptor with a long limit: at once, nearly all of it left. */
+    if (xwrite(idle[1], "y", 1) != 1) xexit(111);
+    if (select_in(idle[0], 5000000000ull, &left) != 1) xexit(112);
+    if (left == 0 || left > 5000000000ull) xexit(113);
+    put("select ok\n");
+}
+
+static void select_echo(struct thread *t) {
+    (void)t;
+    char c;
+    for (u64 i = 0; i < rounds; i++) {
+        if (select_in(ping[0], 0, 0) != 1) xexit(114);
+        if (xread(ping[0], &c, 1) != 1) xexit(115);
+        if (xwrite(pong[1], &c, 1) != 1) xexit(116);
+    }
+}
+
+static void select_bench_case(u64 m) {
+    rounds = m;
+    if (xpipe(ping) != 0 || xpipe(pong) != 0) xexit(117);
+    if (spawn(1, select_echo) <= 0) xexit(118);
+    char c = 'x';
+    u64 t0 = guest_ticks();
+    for (u64 i = 0; i < m; i++) {
+        if (xwrite(ping[1], &c, 1) != 1) xexit(119);
+        if (select_in(pong[0], 0, 0) != 1) xexit(120);
+        if (xread(pong[0], &c, 1) != 1) xexit(121);
+    }
+    u64 ticks = guest_ticks() - t0;
+    join(1);
+    put("{\"round_trip\":");
+    put_u64(ticks);
+    put(",\"rounds\":");
+    put_u64(m);
+    put(",\"frequency\":");
+    put_u64(guest_ticks_per_second());
+    put("}\n");
+}
+
 static void poll_echo(struct thread *t) {
     (void)t;
     char c;
@@ -298,6 +379,8 @@ void c_main(i64 argc, char **argv) {
     if (same(argv[1], "self")) self_case();
     else if (same(argv[1], "threads") && argc > 2) threads_case(number(argv[2]));
     else if (same(argv[1], "poll")) poll_case();
+    else if (same(argv[1], "select")) select_case();
+    else if (same(argv[1], "selectbench") && argc > 2) select_bench_case(number(argv[2]));
     else if (same(argv[1], "sockbench") && argc > 2) sock_bench_case(number(argv[2]));
     else if (same(argv[1], "pollbench") && argc > 2) poll_bench_case(number(argv[2]));
     else if (same(argv[1], "bench") && argc > 2) bench_case(number(argv[2]));

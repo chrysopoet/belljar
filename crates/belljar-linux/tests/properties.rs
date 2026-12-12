@@ -74,6 +74,8 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::GETRUSAGE,
             nr::READLINKAT,
             nr::PPOLL,
+            // Its sets, its time and its mask's pair random too (ADR 0073).
+            nr::PSELECT6,
             // Event counters, epoll sets, socket options and shutdown (ADR 0061).
             nr::EVENTFD2,
             nr::EPOLL_CREATE1,

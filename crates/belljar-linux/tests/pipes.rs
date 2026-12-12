@@ -834,7 +834,12 @@ fn a_poll_gives_up_at_its_time_and_keeps_it_across_wakes() {
     s.at(1_000 + 5_000_000);
     assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, limit, 0, 8, 0]), 0);
     assert_eq!(revents(&s, fds), 0);
-    // The next poll has its own time.
+    // The next poll has its own time. The kernel wrote the time left (none) into the limit, as
+    // Linux's does, so the program gives it again (ADR 0073).
+    s.memory_mut()
+        .bytes_mut(limit + 8, 8)
+        .unwrap()
+        .copy_from_slice(&5_000_000u64.to_le_bytes());
     s.at(9_000_000);
     assert_eq!(
         s.syscall(nr::PPOLL, [fds, 1, limit, 0, 8, 0]),
@@ -1182,4 +1187,179 @@ fn socket_pairs_use_two_pipes_each_and_give_them_back() {
         assert_eq!(ret(&mut s, nr::CLOSE, [fd as u64, 0, 0, 0, 0, 0]), 0);
     }
     let _ = socketpair(&mut s, out, SOCK_STREAM);
+}
+
+/// An `fd_set` of 1,024 bits naming `fds`, at `at`.
+fn fd_set(s: &mut Sentry<'_, SliceMemory<'_>>, at: u64, fds: &[i64]) {
+    let mut words = [0u64; 16];
+    for &fd in fds {
+        words[fd as usize / 64] |= 1 << (fd % 64);
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    s.memory_mut()
+        .bytes_mut(at, 128)
+        .unwrap()
+        .copy_from_slice(&bytes);
+}
+
+/// The descriptors an `fd_set` at `at` names.
+fn fds_in(s: &Sentry<'_, SliceMemory<'_>>, at: u64) -> Vec<i64> {
+    let b = s.memory().bytes(at, 128).unwrap();
+    (0..1024)
+        .filter(|&fd| b[fd / 8] & (1 << (fd % 8)) != 0)
+        .map(|fd| fd as i64)
+        .collect()
+}
+
+#[test]
+fn a_select_reports_each_set_as_poll_does_and_writes_it_back() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let (rd, wr, ex) = (rig.area(128), rig.area(128), rig.area(128));
+    let zero = rig.put(&[0; 16]);
+    let mut s = rig.sealed();
+    let (r, w) = pipe(&mut s, out, 0);
+    let (r2, _w2) = pipe(&mut s, out, 0);
+    // Nothing to read yet; the write end takes bytes; standard input is hung up, so readable.
+    fd_set(&mut s, rd, &[0, r, r2]);
+    fd_set(&mut s, wr, &[1, w]);
+    fd_set(&mut s, ex, &[r, w]);
+    let n = (w.max(r2) + 1) as u64;
+    assert_eq!(ret(&mut s, nr::PSELECT6, [n, rd, wr, ex, zero, 0]), 3);
+    assert_eq!(fds_in(&s, rd), vec![0]);
+    assert_eq!(fds_in(&s, wr), vec![1, w]);
+    assert_eq!(fds_in(&s, ex), Vec::<i64>::new(), "nothing is an exception");
+    // A byte in the pipe: its read end is ready too.
+    assert_eq!(ret(&mut s, nr::WRITE, [w as u64, text, 1, 0, 0, 0]), 1);
+    fd_set(&mut s, rd, &[r, r2]);
+    assert_eq!(ret(&mut s, nr::PSELECT6, [n, rd, 0, 0, zero, 0]), 1);
+    assert_eq!(fds_in(&s, rd), vec![r]);
+    // Nothing ready and a time of 0: 0, and the set emptied.
+    fd_set(&mut s, rd, &[r2]);
+    assert_eq!(ret(&mut s, nr::PSELECT6, [n, rd, 0, 0, zero, 0]), 0);
+    assert_eq!(fds_in(&s, rd), Vec::<i64>::new());
+    // A descriptor at or past `nfds` is not looked at, even when named.
+    fd_set(&mut s, rd, &[r2, r]);
+    assert_eq!(ret(&mut s, nr::PSELECT6, [r as u64, rd, 0, 0, zero, 0]), 0);
+}
+
+#[test]
+fn a_select_refuses_what_linux_refuses() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let rd = rig.area(128);
+    let zero = rig.put(&[0; 16]);
+    let mut bad_time = [0u8; 16];
+    bad_time[8..].copy_from_slice(&1_000_000_000u64.to_le_bytes());
+    let bad_time = rig.put(&bad_time);
+    let mut s = rig.sealed();
+    let (r, _w) = pipe(&mut s, out, 0);
+    let n = (r + 1) as u64;
+    fd_set(&mut s, rd, &[r]);
+    // `nfds` is an `int`: a negative one is EINVAL, and one past the table is read as the table.
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::PSELECT6,
+            [u64::from(u32::MAX), rd, 0, 0, zero, 0]
+        ),
+        -errno::EINVAL
+    );
+    assert_eq!(ret(&mut s, nr::PSELECT6, [1 << 20, 0, 0, 0, zero, 0]), 0);
+    // A time with 10^9 nanoseconds, a set or a time the program cannot read.
+    assert_eq!(
+        ret(&mut s, nr::PSELECT6, [n, rd, 0, 0, bad_time, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(
+        ret(&mut s, nr::PSELECT6, [n, 8, 0, 0, zero, 0]),
+        -errno::EFAULT
+    );
+    assert_eq!(
+        ret(&mut s, nr::PSELECT6, [n, rd, 0, 0, 8, 0]),
+        -errno::EFAULT
+    );
+    // A descriptor named and not open is EBADF.
+    fd_set(&mut s, rd, &[r, 40]);
+    assert_eq!(
+        ret(&mut s, nr::PSELECT6, [41, rd, 0, 0, zero, 0]),
+        -errno::EBADF
+    );
+    assert_eq!(fds_in(&s, rd), vec![r, 40], "a refused call leaves the set");
+}
+
+#[test]
+fn a_select_waits_keeps_its_sets_and_gives_back_the_time_left() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let text = rig.put(b"x");
+    let rd = rig.area(128);
+    let mut limit = [0u8; 16];
+    limit[8..].copy_from_slice(&5_000_000u64.to_le_bytes());
+    let limit = rig.put(&limit);
+    let mut s = rig.sealed().with_clock(Clock {
+        epoch_ns: 0,
+        start: 0,
+        frequency: 1_000_000_000,
+    });
+    let (r, w) = pipe(&mut s, out, 0);
+    let n = (r + 1) as u64;
+    fd_set(&mut s, rd, &[r]);
+    let (addr, seq) = poll_word(&s);
+    // Nothing ready: it waits on the poll word, for its limit, and leaves the set as asked.
+    s.at(1_000);
+    assert_eq!(
+        s.syscall(nr::PSELECT6, [n, rd, 0, 0, limit, 0]),
+        Step::Block(Wait {
+            addr,
+            value: seq,
+            bitset: u32::MAX,
+            timeout_ns: Some(5_000_000),
+        })
+    );
+    assert_eq!(fds_in(&s, rd), vec![r]);
+    // A byte 2 ms later: asked again, it finds it and writes the 3 ms left into its time.
+    s.at(1_000 + 2_000_000);
+    assert_eq!(ret(&mut s, nr::WRITE, [w as u64, text, 1, 0, 0, 0]), 1);
+    assert_eq!(ret(&mut s, nr::PSELECT6, [n, rd, 0, 0, limit, 0]), 1);
+    assert_eq!(fds_in(&s, rd), vec![r]);
+    let t = s.memory().bytes(limit, 16).unwrap();
+    assert_eq!(u64::from_le_bytes(t[..8].try_into().unwrap()), 0);
+    assert_eq!(u64::from_le_bytes(t[8..].try_into().unwrap()), 3_000_000);
+    // With no time given it waits for ever.
+    assert_eq!(ret(&mut s, nr::READ, [r as u64, text, 1, 0, 0, 0]), 1);
+    assert!(matches!(
+        s.syscall(nr::PSELECT6, [n, rd, 0, 0, 0, 0]),
+        Step::Block(Wait {
+            timeout_ns: None,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_poll_gives_back_the_time_left_too() {
+    let mut rig = Rig::new();
+    let out = rig.area(8);
+    let fds = rig.area(8);
+    let mut limit = [0u8; 16];
+    limit[8..].copy_from_slice(&5_000_000u64.to_le_bytes());
+    let limit = rig.put(&limit);
+    let mut s = rig.sealed().with_clock(Clock {
+        epoch_ns: 0,
+        start: 0,
+        frequency: 1_000_000_000,
+    });
+    let (r, _w) = pipe(&mut s, out, 0);
+    pollfd(&mut s, fds, r, POLLIN);
+    s.at(1_000);
+    assert!(matches!(
+        s.syscall(nr::PPOLL, [fds, 1, limit, 0, 8, 0]),
+        Step::Block(_)
+    ));
+    // At its time: 0 events, and no time left.
+    s.at(1_000 + 5_000_000);
+    assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, limit, 0, 8, 0]), 0);
+    assert_eq!(s.memory().bytes(limit, 16).unwrap(), &[0u8; 16]);
 }
