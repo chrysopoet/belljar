@@ -237,17 +237,14 @@ fn json_output_matches_the_schema_it_names() {
         assert!(v["reads"].get(key).is_some(), "reads.{key}");
     }
     assert!(v["elapsed_ticks"].is_u64() && v["frequency_hz"].as_u64().unwrap() > 0);
-    // The sentry's counts are printed by a profile build only (ADR 0075), and the schema allows them.
-    if cfg!(feature = "profile") {
+    // The sentry's counts are printed by a counts build only (ADR 0075), and the schema allows them.
+    if cfg!(feature = "counts") {
         assert!(
-            v["profile"]["faults"].is_u64(),
-            "a profile build prints its counts"
+            v["counts"]["faults"].is_u64(),
+            "a counts build prints its counts"
         );
     } else {
-        assert!(
-            v.get("profile").is_none(),
-            "a normal build prints no counts"
-        );
+        assert!(v.get("counts").is_none(), "a normal build prints no counts");
     }
     check_against("run", &v);
 }

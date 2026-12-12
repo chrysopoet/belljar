@@ -39,8 +39,8 @@ pub mod footprint;
 mod mac;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod ring;
-/// The names and units of the sentry's counts, which a profile build reports (ADR 0075).
-pub use belljar_linux::profile::COUNTERS as PROFILE_COUNTERS;
+/// The names and units of the sentry's counts, which a counts build reports (ADR 0075).
+pub use belljar_linux::counts::COUNTERS as COUNT_NAMES;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use mac::{HvfPlatform, WARM_RESERVE};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

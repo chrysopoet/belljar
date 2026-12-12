@@ -1,6 +1,6 @@
 //! What a run cost inside the sentry: counts of the events the sentry's lock, faults, zeroing,
-//! file mappings and copies handle, and the ticks they took. A profile build (the `profile`
-//! feature) keeps them and the host reads them after the run (`Outcome::profile`); a normal build
+//! file mappings and copies handle, and the ticks they took. A counts build (the `counts`
+//! feature) keeps them and the host reads them after the run (`Outcome::counts`); a normal build
 //! has every function here empty, so it pays nothing. The table is the one list of names: the host
 //! and the schema read it, and each event names its index here, never a number of its own.
 
@@ -193,14 +193,14 @@ pub const COUNTERS: [Counter; 29] = [
 ];
 
 /// Whether this build keeps the counts.
-pub const ENABLED: bool = cfg!(feature = "profile");
+pub const ENABLED: bool = cfg!(feature = "counts");
 /// The result block's word that is 1 when the counts follow it, and 0 otherwise (the host's
 /// `RESULT` in belljar-hvf).
 pub const FLAG_WORD: usize = 7;
 /// The result block's word the first count is written to; the count `i` is at `FIRST_WORD + i`.
 pub const FIRST_WORD: usize = 8;
 
-#[cfg(feature = "profile")]
+#[cfg(feature = "counts")]
 mod keep {
     use super::COUNTERS;
     use core::sync::atomic::{AtomicU64, Ordering};
@@ -232,7 +232,7 @@ mod keep {
     }
 }
 
-#[cfg(not(feature = "profile"))]
+#[cfg(not(feature = "counts"))]
 mod keep {
     /// Does nothing: the build keeps no counts.
     #[inline(always)]

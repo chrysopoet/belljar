@@ -70,7 +70,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 if let Some(at) = self.image_pages(data, offset, len) {
                     // A fixed mapping where the image already shows these bytes is that mapping.
                     if !fixed || at == addr {
-                        crate::profile::add(crate::profile::IMAGE_MAPPINGS, 1);
+                        crate::counts::add(crate::counts::IMAGE_MAPPINGS, 1);
                         return Ok(at);
                     }
                 }
@@ -146,11 +146,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         match source {
             Source::Image(data)
                 if named && {
-                    let span = crate::profile::span(crate::profile::IMAGE_NAMED_TICKS);
+                    let span = crate::counts::span(crate::counts::IMAGE_NAMED_TICKS);
                     let ok = self.name_pages(data, addr, offset, len).is_some();
                     if ok {
-                        crate::profile::add(crate::profile::IMAGE_NAMED, 1);
-                        crate::profile::add(crate::profile::IMAGE_NAMED_BYTES, len);
+                        crate::counts::add(crate::counts::IMAGE_NAMED, 1);
+                        crate::counts::add(crate::counts::IMAGE_NAMED_BYTES, len);
                     }
                     drop(span);
                     ok
@@ -159,12 +159,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return Ok(addr);
             }
             Source::Image(data) => {
-                use crate::profile::{
+                use crate::counts::{
                     IMAGE_COPIES, IMAGE_COPIES_FIXED, IMAGE_COPIES_PLACED, IMAGE_COPY_BYTES,
                 };
-                crate::profile::add(IMAGE_COPIES, 1);
-                crate::profile::add(IMAGE_COPY_BYTES, len);
-                crate::profile::add(
+                crate::counts::add(IMAGE_COPIES, 1);
+                crate::counts::add(IMAGE_COPY_BYTES, len);
+                crate::counts::add(
                     if place.is_some() {
                         IMAGE_COPIES_FIXED
                     } else {
@@ -180,8 +180,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 out.copy_from_slice(&data[from..from + n]);
             }
             Source::Layer => {
-                crate::profile::add(crate::profile::LAYER_COPIES, 1);
-                crate::profile::add(crate::profile::LAYER_COPY_BYTES, len);
+                crate::counts::add(crate::counts::LAYER_COPIES, 1);
+                crate::counts::add(crate::counts::LAYER_COPY_BYTES, len);
                 let mut path = crate::layer::PathBuf::root();
                 self.node(fd, &mut path)?;
                 let zone = self.layer.as_ref().ok_or(errno::EBADF)?;

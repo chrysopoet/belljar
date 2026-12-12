@@ -206,21 +206,21 @@ pub struct Outcome {
     pub spills: u64,
     /// The bytes those spills wrote to the layer's file.
     pub spilled_bytes: u64,
-    /// What the sentry counted, when the build keeps its counts (`profile` feature, ADR 0075);
+    /// What the sentry counted, when the build keeps its counts (`counts` feature, ADR 0075);
     /// `None` otherwise.
-    pub profile: Option<Profile>,
+    pub counts: Option<Counts>,
 }
 
 /// The sentry's counts of one run, in the order of the table that names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Profile {
+pub struct Counts {
     /// Each count.
-    pub counters: Vec<ProfileCounter>,
+    pub counters: Vec<Count>,
 }
 
 /// One count of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfileCounter {
+pub struct Count {
     /// Its name, as the table names it.
     pub name: &'static str,
     /// Its unit: `count`, `ticks`, `bytes` or `blocks`.

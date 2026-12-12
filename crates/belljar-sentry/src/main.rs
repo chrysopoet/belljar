@@ -21,7 +21,7 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, INOTIFY_AREA, MAX_PROCS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
-use belljar_linux::profile;
+use belljar_linux::counts;
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -153,15 +153,15 @@ fn lock() -> Option<Guard> {
     if THREADS_LIVE.load(Ordering::Acquire) <= 1 {
         return None;
     }
-    let t0 = profile::now();
+    let t0 = counts::now();
     while LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
         while LOCK.load(Ordering::Relaxed) {
             core::hint::spin_loop();
         }
     }
-    let t1 = profile::now();
-    profile::add(profile::LOCKS, 1);
-    profile::add(profile::LOCK_WAIT_TICKS, t1.wrapping_sub(t0));
+    let t1 = counts::now();
+    counts::add(counts::LOCKS, 1);
+    counts::add(counts::LOCK_WAIT_TICKS, t1.wrapping_sub(t0));
     Some(Guard(t1))
 }
 
@@ -172,7 +172,7 @@ fn count_threads(sentry: &Sentry<'static, GuestMemory>) {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        profile::add(profile::LOCK_HOLD_TICKS, profile::now().wrapping_sub(self.0));
+        counts::add(counts::LOCK_HOLD_TICKS, counts::now().wrapping_sub(self.0));
         LOCK.store(false, Ordering::Release);
     }
 }
@@ -386,12 +386,12 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     // another thread of the space writes the block without a fault, and a zeroing after would
     // wipe what it wrote (ADR 0050).
     if taken.zero {
-        let t0 = profile::now();
+        let t0 = counts::now();
         zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
-        profile::add(profile::BLOCKS_ZEROED, 1);
-        profile::add(profile::ZERO_TICKS, profile::now().wrapping_sub(t0));
+        counts::add(counts::BLOCKS_ZEROED, 1);
+        counts::add(counts::ZERO_TICKS, counts::now().wrapping_sub(t0));
     }
-    profile::add(profile::BLOCKS_BACKED, 1);
+    counts::add(counts::BLOCKS_BACKED, 1);
     // SAFETY: the entry lies in a table of the sentry's block. The first barrier makes the zeroes
     // visible before the entry; the new entry is seen by the walker after the second. An entry
     // that was invalid is never in a TLB.
@@ -562,7 +562,7 @@ fn take_l3() -> Option<u64> {
         let block = u64::from(pool().take()?.block);
         // Each table is zeroed when it is handed out, so the block's old bytes need no clearing.
         mark_dirty(block);
-        profile::add(profile::TABLE_BLOCKS, 1);
+        counts::add(counts::TABLE_BLOCKS, 1);
         L3_BLOCK[k].store(block + 1, Ordering::Relaxed);
         for word in &L3_FREE[k * L3_PER_BLOCK / 64..(k + 1) * L3_PER_BLOCK / 64] {
             word.store(u64::MAX, Ordering::Relaxed);
@@ -638,8 +638,8 @@ const FORGET_BY_PAGE: u32 = 32;
 /// Removes the translations of the pages in `mask` of the slot at `slot_va` on every vCPU, and the
 /// slot's cached table entry: by page for a few, by the calling space's ASID for more.
 fn forget_pages(slot_va: u64, mask: &[u64; 8]) {
-    profile::add(profile::PAGE_FORGETS, 1);
-    let _t = profile::span(profile::PAGE_FORGET_TICKS);
+    counts::add(counts::PAGE_FORGETS, 1);
+    let _t = counts::span(counts::PAGE_FORGET_TICKS);
     let count: u32 = mask.iter().map(|w| w.count_ones()).sum();
     // SAFETY: barriers and TLB invalidations change no data.
     unsafe {
@@ -673,7 +673,7 @@ fn forget_page(va: u64) {
 /// under the file's pages stay zero, as decision 3 needs. Gives the block, or `None` when the pool
 /// is empty.
 fn fill_slot(l3: u64) -> Option<u64> {
-    profile::add(profile::SLOT_FILLS, 1);
+    counts::add(counts::SLOT_FILLS, 1);
     let taken = pool().take()?;
     let block = u64::from(taken.block);
     mark_dirty(block);
@@ -719,7 +719,7 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
     let taken = pool().take()?;
     let copy = u64::from(taken.block);
     mark_dirty(copy);
-    profile::add(profile::SLOT_BLOCK_COPIES, 1);
+    counts::add(counts::SLOT_BLOCK_COPIES, 1);
     // SAFETY: both blocks are in the pool, reached through the physmap; the copy is a block no
     // space maps, and the original is read-only in every space.
     unsafe {
@@ -777,8 +777,8 @@ fn make_page_writable(l3: u64, va: u64) -> Option<()> {
 /// Copies the image's page that entry `pe` names into pool block `block`, at `va`'s offset in its
 /// slot, and makes the entry name the copy, writable.
 fn copy_file_page(pe: u64, va: u64, block: u64) -> Option<()> {
-    profile::add(profile::PAGE_COPIES, 1);
-    let _t = profile::span(profile::PAGE_COPY_TICKS);
+    counts::add(counts::PAGE_COPIES, 1);
+    let _t = counts::span(counts::PAGE_COPY_TICKS);
     let desc = read_entry(pe);
     let to = PHYSMAP + block * BLOCK + (va % BLOCK) / PAGE * PAGE;
     // SAFETY: the image's page is mapped at its own guest address, read-only, for the whole run;
@@ -811,7 +811,7 @@ fn back_pages(l3: u64, lo: u64, hi: u64) -> Option<()> {
 /// cleared first and forgotten together. Any other page that names something is made writable and
 /// zeroed.
 fn zero_pages(l3: u64, addr: u64, n: u64) -> Option<()> {
-    let _t = profile::span(profile::ZERO_PAGES_TICKS);
+    let _t = counts::span(counts::ZERO_PAGES_TICKS);
     LAST_BACKED.store(0, Ordering::Relaxed);
     let (slot_va, end) = (addr / BLOCK * BLOCK, addr + n);
     let mut whole = [0u64; 8];
@@ -858,7 +858,7 @@ fn zero_pages(l3: u64, addr: u64, n: u64) -> Option<()> {
 /// Gives back the slot of `va`, whose level 2 entry `e` names the level 3 table `desc`: its block,
 /// its table and every translation of its pages (ADR 0074).
 fn unback_table(e: *mut u64, desc: u64, va: u64) {
-    profile::add(profile::SLOT_UNBACKS, 1);
+    counts::add(counts::SLOT_UNBACKS, 1);
     let l3 = physmap_of(desc & ADDRESS);
     let block = slot_block(l3);
     let mask = valid_pages(l3);
@@ -873,7 +873,7 @@ fn unback_table(e: *mut u64, desc: u64, va: u64) {
 /// Names the image's pages from `image_addr` at `[addr, addr + len)` (ADR 0074, `Memory::map_image`).
 /// Every table it needs is had before anything changes, so `None` changes nothing.
 fn map_image_pages(addr: u64, image_addr: u64, len: u64) -> Option<()> {
-    let _t = profile::span(profile::MAP_IMAGE_TICKS);
+    let _t = counts::span(counts::MAP_IMAGE_TICKS);
     let end = addr + len;
     let mut needed = 0;
     let mut at = addr / BLOCK * BLOCK;
@@ -1560,10 +1560,12 @@ fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u6
     write_u64(RESULT + 32, reads.numbers().count() as u64);
     write_u64(RESULT + 40, reads.misses().count() as u64);
     write_u64(RESULT + 48, reads.is_incomplete() as u64);
-    // The counts of a profile build follow the flag (ADR 0075); the host reads them only when set.
-    write_u64(RESULT + 8 * profile::FLAG_WORD as u64, profile::ENABLED as u64);
-    for i in 0..profile::COUNTERS.len() {
-        write_u64(RESULT + 8 * (profile::FIRST_WORD + i) as u64, profile::read(i));
+    // The counts of a counts build follow the flag (ADR 0075); the host reads them only when set.
+    write_u64(RESULT + 8 * counts::FLAG_WORD as u64, counts::ENABLED as u64);
+    if counts::ENABLED {
+        for i in 0..counts::COUNTERS.len() {
+            write_u64(RESULT + 8 * (counts::FIRST_WORD + i) as u64, counts::read(i));
+        }
     }
 }
 
@@ -2156,11 +2158,11 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     if !sentry.covers(far, 1) {
         return 1;
     }
-    let t0 = profile::now();
+    let t0 = counts::now();
     let done = if translation { back(far) } else { make_writable(far) };
-    profile::add(profile::FAULTS, 1);
-    profile::add(profile::FAULT_TICKS, profile::now().wrapping_sub(t0));
-    profile::max(profile::POOL_PEAK_BLOCKS, pool().count_used() as u64);
+    counts::add(counts::FAULTS, 1);
+    counts::add(counts::FAULT_TICKS, counts::now().wrapping_sub(t0));
+    counts::max(counts::POOL_PEAK_BLOCKS, pool().count_used() as u64);
     if done.is_none() {
         return 1;
     }

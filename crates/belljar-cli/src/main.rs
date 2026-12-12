@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use belljar::{Cancel, Error, Outcome, Platform, World};
-use belljar_hvf::{HvfPlatform, PROFILE_COUNTERS};
+use belljar_hvf::{COUNT_NAMES, HvfPlatform};
 
 const USAGE: &str = "\
 belljar runs an aarch64 Linux program in a world: its files are a carboy image, read-only
@@ -76,12 +76,12 @@ const SCHEMA: &str = r#"{
         "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"},
         "spills": {"type": "integer", "minimum": 0, "description": "Spills of the layer to its file during the run; 0 without --layer"},
         "spilled_bytes": {"type": "integer", "minimum": 0, "description": "The bytes those spills wrote"},
-        "profile": {
+        "counts": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The sentry's counts, in a profile build only (`profile` feature, ADR 0075); absent otherwise",
-          "required": [__PROFILE_NAMES__],
-          "properties": {__PROFILE_PROPERTIES__}
+          "description": "The sentry's counts, in a counts build only (`counts` feature, ADR 0075); absent otherwise",
+          "required": [__COUNT_NAMES__],
+          "properties": {__COUNT_PROPERTIES__}
         }
       }
     }
@@ -145,11 +145,11 @@ const CODES: [&str; 16] = [
 /// The JSON Schema document `belljar schema` prints.
 fn schema() -> String {
     let codes: Vec<String> = CODES.iter().map(|c| format!("\"{c}\"")).collect();
-    let names: Vec<String> = PROFILE_COUNTERS
+    let names: Vec<String> = COUNT_NAMES
         .iter()
         .map(|c| format!("\"{}\"", c.name))
         .collect();
-    let props: Vec<String> = PROFILE_COUNTERS
+    let props: Vec<String> = COUNT_NAMES
         .iter()
         .map(|c| {
             format!(
@@ -160,8 +160,8 @@ fn schema() -> String {
         .collect();
     SCHEMA
         .replace("__CODES__", &codes.join(", "))
-        .replace("__PROFILE_NAMES__", &names.join(", "))
-        .replace("__PROFILE_PROPERTIES__", &props.join(", "))
+        .replace("__COUNT_NAMES__", &names.join(", "))
+        .replace("__COUNT_PROPERTIES__", &props.join(", "))
 }
 
 /// The stable code of an error: what a script matches, never the message.
@@ -221,13 +221,13 @@ fn run_json(outcome: &Outcome) -> String {
         outcome.spills,
         outcome.spilled_bytes,
     );
-    if let Some(profile) = &outcome.profile {
-        let counts: Vec<String> = profile
+    if let Some(counts) = &outcome.counts {
+        let values: Vec<String> = counts
             .counters
             .iter()
             .map(|c| format!("\"{}\":{}", c.name, c.value))
             .collect();
-        out.push_str(&format!(",\"profile\":{{{}}}", counts.join(",")));
+        out.push_str(&format!(",\"counts\":{{{}}}", values.join(",")));
     }
     out.push('}');
     out
