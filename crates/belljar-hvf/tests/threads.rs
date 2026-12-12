@@ -163,3 +163,29 @@ fn a_write_into_a_block_another_thread_is_backing_is_kept() {
     assert_eq!(field(&text, "rounds"), 2000, "{text}");
     assert_eq!(field(&text, "lost"), 0, "no write is lost: {text}");
 }
+
+/// ADR 0081: with a second thread, a block used before is zeroed after the lock is let go, and the
+/// race above still loses no write. A counts build shows the zeroing outside the lock.
+#[cfg(feature = "counts")]
+#[test]
+fn a_block_used_before_is_zeroed_outside_the_lock_and_no_write_is_lost() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform
+        .run(&world(&["race", "200"]))
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(out.status, 0, "{text}");
+    assert_eq!(field(&text, "lost"), 0, "no write is lost: {text}");
+    let counts = out.counts.expect("a counts build keeps its counts");
+    let outside = counts
+        .counters
+        .iter()
+        .find(|c| c.name == "zero_outside_bytes")
+        .expect("the count")
+        .value;
+    assert!(
+        outside >= 100 * (2 << 20),
+        "most blocks zeroed outside the lock: {outside}"
+    );
+}

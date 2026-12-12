@@ -486,11 +486,26 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     // another thread of the space writes the block without a fault, and a zeroing after would
     // wipe what it wrote (ADR 0050).
     if taken.zero {
-        let t0 = counts::now();
-        zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
-        counts::add(counts::BLOCKS_ZEROED, 1);
-        counts::add(counts::ZERO_TICKS, counts::now().wrapping_sub(t0));
+        zero_block(block, false);
     }
+    name_block(e, block, attrs, block_va);
+    Some(())
+}
+
+/// Zeroes pool block `block` through the physmap, counted; `outside` when the lock is not held
+/// (ADR 0081).
+fn zero_block(block: u64, outside: bool) {
+    let t0 = counts::now();
+    zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
+    counts::add(counts::BLOCKS_ZEROED, 1);
+    counts::add(counts::ZERO_TICKS, counts::now().wrapping_sub(t0));
+    if outside {
+        counts::add(counts::ZERO_OUTSIDE_BYTES, BLOCK);
+    }
+}
+
+/// Writes the entry `e` of the slot at `block_va` to name pool block `block`, zeroed or fresh.
+fn name_block(e: *mut u64, block: u64, attrs: u64, block_va: u64) {
     counts::add(counts::BLOCKS_BACKED, 1);
     // SAFETY: the entry lies in a table of the sentry's block. The first barrier makes the zeroes
     // visible before the entry; the new entry is seen by the walker after the second. An entry
@@ -501,7 +516,79 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
         asm!("dsb ishst", "isb", options(nostack));
     }
     LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
-    Some(())
+}
+
+/// What a translation fault's backing came to under the lock (ADR 0081).
+enum Backing {
+    /// Backed, or not (`None`: the pool or the tables are full).
+    Done(Option<()>),
+    /// A pool block used before was taken for the fault's slot, which nothing names yet: it is
+    /// zeroed after the lock is let go, then named under the lock again.
+    Zero(u64),
+}
+
+/// Backs the block of `va` for the program's translation fault, as `back` does, except that a
+/// pool block used before is not zeroed under the lock when the caller holds it: it is given back
+/// to the caller to zero while it is still the caller's alone (ADR 0081).
+fn back_fault(va: u64) -> Backing {
+    let block_va = va / BLOCK * BLOCK;
+    if !deferred(slot()).holds || LAST_BACKED.load(Ordering::Relaxed) == block_va + 1 {
+        return Backing::Done(back(va));
+    }
+    let Some(e) = entry(va, true) else {
+        return Backing::Done(None);
+    };
+    if read_entry(e as u64) & 0b11 != 0b00 {
+        // A block or a table slot: what `back` does already.
+        return Backing::Done(back(va));
+    }
+    let Some(taken) = pool().take() else {
+        return Backing::Done(None);
+    };
+    let block = u64::from(taken.block);
+    mark_dirty(block);
+    if !taken.zero {
+        name_block(e, block, PROGRAM_ATTRS, block_va);
+        return Backing::Done(Some(()));
+    }
+    Backing::Zero(block)
+}
+
+/// Names pool block `block`, zeroed after the lock, for the program's fault on `far`, with the
+/// lock taken again: unless the thread's process ended, the address is no longer mapped, or
+/// another thread backed the slot meanwhile, when the block goes back (ADR 0081). Gives what
+/// `sentry_abort` gives.
+#[inline(never)]
+fn finish_fault(far: u64, block: u64) -> u64 {
+    let guard = lock();
+    // SAFETY: under the lock (see `Cell`).
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
+        free_block(block as u32);
+        return 1;
+    };
+    note_space();
+    let slot = slot();
+    if sentry.thread_ending(slot) {
+        free_block(block as u32);
+        drop(guard);
+        host_thread_call(3, [0, 0, 0, 0]);
+        fault();
+    }
+    sentry.on_thread(slot);
+    if !sentry.covers(far, 1) {
+        free_block(block as u32);
+        return 1;
+    }
+    let Some(e) = entry(far, true) else {
+        free_block(block as u32);
+        return 1;
+    };
+    if read_entry(e as u64) & 0b11 != 0b00 {
+        free_block(block as u32);
+        return if back(far).is_some() { 0 } else { 1 };
+    }
+    name_block(e, block, PROGRAM_ATTRS, far / BLOCK * BLOCK);
+    0
 }
 
 /// Takes the block of `va` back into the pool: its entry is cleared and its TLB entry removed.
@@ -2272,7 +2359,21 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
         return 1;
     }
     let t0 = counts::now();
-    let done = if translation { back(far) } else { make_writable(far) };
+    let done = if translation {
+        match back_fault(far) {
+            Backing::Done(done) => done,
+            Backing::Zero(block) => {
+                counts::add(counts::FAULTS, 1);
+                counts::max(counts::POOL_PEAK_BLOCKS, pool().count_used() as u64);
+                drop(guard);
+                // The block is this vCPU's alone: no entry names it, and no other vCPU frees it.
+                zero_block(block, true);
+                return finish_fault(far, block);
+            }
+        }
+    } else {
+        make_writable(far)
+    };
     counts::add(counts::FAULTS, 1);
     counts::add(counts::FAULT_TICKS, counts::now().wrapping_sub(t0));
     counts::max(counts::POOL_PEAK_BLOCKS, pool().count_used() as u64);
