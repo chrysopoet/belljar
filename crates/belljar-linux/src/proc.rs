@@ -225,6 +225,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let space = usize::from(self.procs.procs[p].space);
         if space != self.procs.loaded {
             let loaded = self.procs.loaded;
+            let _span = crate::counts::span(crate::counts::SPACE_SWITCH_TICKS);
+            crate::counts::add(crate::counts::SPACE_SWITCHES, 1);
             if let Some(heaps) = self.mem.space_records().filter(|r| r.len() >= MAX_PROCS) {
                 core::mem::swap(&mut self.heap, &mut heaps[loaded]);
                 core::mem::swap(&mut self.heap, &mut heaps[space]);

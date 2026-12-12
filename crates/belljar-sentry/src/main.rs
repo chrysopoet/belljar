@@ -1825,6 +1825,7 @@ fn free_slots(slot: u32, mask: u64) {
 #[inline(never)]
 fn signal_due(slot: u32) -> bool {
     let _guard = lock();
+    counts::add(counts::SIGNAL_CHECKS, 1);
     // SAFETY: under the lock (see `Cell`).
     let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
         return false;
