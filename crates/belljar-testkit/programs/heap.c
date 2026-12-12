@@ -14,6 +14,14 @@ static int all_zero(const unsigned char *p, u64 n) {
     return 1;
 }
 
+/* The free memory sysinfo reports, in bytes. */
+static u64 free_ram(void) {
+    u64 info[14];
+    for (int i = 0; i < 14; i++) info[i] = 0;
+    if (sc(179, (i64)info, 0, 0, 0, 0, 0) != 0) return 0;
+    return info[5];
+}
+
 void c_main(i64 argc, char **argv) {
     (void)argc; (void)argv;
     /* A mapping is zero, and a page written and freed is zero when it is handed out again. */
@@ -53,6 +61,19 @@ void c_main(i64 argc, char **argv) {
     check("the grown break reads as zero", all_zero(h, 10000));
     check("a break past the arena is refused", xbrk(0xFFFFFFFFFFFF) == grown);
     check("brk shrinks", xbrk(start) == start);
+
+    /* A fixed mapping over whole written blocks reads as zero, and gives the blocks back to the
+       pool before anything touches them again (ADR 0080). */
+    u64 big = 8UL << 20;
+    unsigned char *w = (unsigned char *)xmmap(big, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+    check("an 8 MiB mapping gives an address", (i64)w > 0);
+    for (u64 i = 0; i < big; i += 4096) w[i] = 0x5A;
+    u64 before = free_ram();
+    i64 again = sc(SYS_mmap, (i64)w, (i64)big, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | 0x10, -1, 0);
+    check("a fixed mapping over it gives the same address", again == (i64)w);
+    u64 after = free_ram();
+    check("its whole blocks go back to the pool", after >= before + (6UL << 20));
+    check("and it reads as zero", all_zero(w, big));
 
     put("failed: ");
     put_u64(failed);

@@ -18,9 +18,9 @@ use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, INOTIFY_AREA, MAX_PROCS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
+use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, INOTIFY_AREA, MAX_PROCS, MAX_THREADS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
 use belljar_linux::counts;
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
@@ -165,6 +165,7 @@ fn lock() -> Option<Guard> {
     let t1 = counts::now();
     counts::add(counts::LOCKS, 1);
     counts::add(counts::LOCK_WAIT_TICKS, t1.wrapping_sub(t0));
+    deferred(slot()).holds = true;
     Some(Guard(t1))
 }
 
@@ -175,9 +176,105 @@ fn count_threads(sentry: &Sentry<'static, GuestMemory>) {
 
 impl Drop for Guard {
     fn drop(&mut self) {
+        let mine = deferred(slot());
+        mine.holds = false;
         counts::add(counts::LOCK_HOLD_TICKS, counts::now().wrapping_sub(self.0));
         LOCK.store(false, Ordering::Release);
+        mine.run(true);
     }
+}
+
+/// The most zeroings a vCPU keeps for after the lock (ADR 0080); a call that asks for more zeroes
+/// the rest under the lock.
+const DEFER_MAX: usize = 8;
+
+/// The zeroings a call asked for, kept by the vCPU that answered it until it lets the lock go
+/// (ADR 0080): each is a pool block, pinned, and the range of it to zero. Only its own vCPU touches
+/// it.
+struct Deferred {
+    /// Whether this vCPU holds the lock: only then is a zeroing kept for later.
+    holds: bool,
+    count: usize,
+    items: [(u32, u32, u32); DEFER_MAX],
+}
+
+impl Deferred {
+    const EMPTY: Deferred = Deferred { holds: false, count: 0, items: [(0, 0, 0); DEFER_MAX] };
+
+    /// Keeps the zeroing of `len` bytes at `offset` of pool block `block` for after the lock, and
+    /// pins the block; `false` when this vCPU does not hold the lock or keeps as many as it can.
+    fn keep(&mut self, block: u32, offset: u32, len: u32) -> bool {
+        if !self.holds || self.count == DEFER_MAX {
+            return false;
+        }
+        PINS[block as usize].fetch_add(1, Ordering::Relaxed);
+        self.items[self.count] = (block, offset, len);
+        self.count += 1;
+        true
+    }
+
+    /// Zeroes what was kept, through the physmap, and lets each block go: after the lock is let
+    /// go, before the call returns to the program, or under it (`outside` false) when the sentry
+    /// is about to read or write the program's memory.
+    fn run(&mut self, outside: bool) {
+        for &(block, offset, len) in &self.items[..self.count] {
+            let _t = counts::span(counts::RANGE_ZERO_TICKS);
+            counts::add(counts::RANGE_ZERO_BYTES, u64::from(len));
+            if outside {
+                counts::add(counts::ZERO_OUTSIDE_BYTES, u64::from(len));
+            }
+            zero_blocks(PHYSMAP + u64::from(block) * BLOCK + u64::from(offset), len as usize);
+            // SAFETY: a barrier changes no data; the zeroes are seen before the pin goes.
+            unsafe { asm!("dsb ish", options(nostack)) };
+            PINS[block as usize].fetch_sub(1, Ordering::Release);
+        }
+        self.count = 0;
+    }
+
+    /// Drops what was kept for `block`, which this vCPU frees: a freed block is zeroed when it is
+    /// taken again.
+    fn forget(&mut self, block: u32) {
+        let mut i = 0;
+        while i < self.count {
+            if self.items[i].0 == block {
+                PINS[block as usize].fetch_sub(1, Ordering::Release);
+                self.items[i] = self.items[self.count - 1];
+                self.count -= 1;
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+struct DeferredCell(UnsafeCell<[Deferred; MAX_THREADS]>);
+// SAFETY: each vCPU touches only the entry of its own thread slot.
+unsafe impl Sync for DeferredCell {}
+static DEFERRED: DeferredCell = DeferredCell(UnsafeCell::new([Deferred::EMPTY; MAX_THREADS]));
+
+/// The zeroings kept by the vCPU of thread slot `slot`.
+fn deferred(slot: u32) -> &'static mut Deferred {
+    // SAFETY: the entry of a slot is touched only by the vCPU that runs that slot's thread, and
+    // never by two calls of it at once.
+    unsafe { &mut (*DEFERRED.0.get())[slot as usize % MAX_THREADS] }
+}
+
+/// For each pool block, the zeroings kept for after the lock that name it (ADR 0080). A block is
+/// not freed, shared or copied while it has one.
+static PINS: [AtomicU16; belljar_linux::pool::MAX_BLOCKS] = [const { AtomicU16::new(0) }; belljar_linux::pool::MAX_BLOCKS];
+
+/// Waits until no zeroing kept by another vCPU names `block`, dropping this vCPU's own.
+fn unpin(block: u32) {
+    deferred(slot()).forget(block);
+    while PINS[block as usize].load(Ordering::Acquire) != 0 {
+        core::hint::spin_loop();
+    }
+}
+
+/// Frees pool block `block` once no zeroing names it (ADR 0080).
+fn free_block(block: u32) {
+    unpin(block);
+    pool().free(block, ticks());
 }
 
 /// The slot of the thread this vCPU runs, which the host keeps in `TPIDR_EL1`.
@@ -435,7 +532,7 @@ fn unback(va: u64) {
             options(nostack),
         );
     }
-    pool().free(((desc & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32, ticks());
+    free_block(((desc & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32);
 }
 
 /// Records that the world has used pool block `block`, for the host's clear.
@@ -496,7 +593,7 @@ fn make_writable(va: u64) -> Option<()> {
         core::ptr::write_volatile(e, (POOL_BASE + copy * BLOCK) | attrs);
         asm!("dsb ishst", "isb", options(nostack));
     }
-    pool().free(block as u32, ticks());
+    free_block(block as u32);
     Some(())
 }
 
@@ -522,6 +619,9 @@ fn back_range_mut(addr: u64, len: u64) -> Option<()> {
 
 /// Backs every block of `[addr, addr + len)`, which lies in the program's memory.
 fn back_range(addr: u64, len: u64) -> Option<()> {
+    // The sentry reads or writes the program's memory: what this call asked to be zeroed is
+    // zeroed first, so its bytes are not wiped after it, or read before it (ADR 0080).
+    deferred(slot()).run(false);
     let end = addr + len;
     let mut at = addr / BLOCK * BLOCK;
     while at < end {
@@ -746,7 +846,7 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
     }
     // SAFETY: the walker sees the new entries after this.
     unsafe { asm!("dsb ishst", "isb", options(nostack)) };
-    pool().free(block as u32, ticks());
+    free_block(block as u32);
     Some(())
 }
 
@@ -870,7 +970,7 @@ fn unback_table(e: *mut u64, desc: u64, va: u64) {
     write_entry(e as u64, 0);
     forget_pages(va / BLOCK * BLOCK, &mask);
     if let Some((block, _)) = block {
-        pool().free(block as u32, ticks());
+        free_block(block as u32);
     }
     free_l3(desc & ADDRESS);
 }
@@ -942,7 +1042,7 @@ fn map_image_pages(addr: u64, image_addr: u64, len: u64) -> Option<()> {
         unsafe { asm!("dsb ishst", "isb", options(nostack)) };
         // A block whose every page is now under a file's names nothing: it goes back.
         if let (Some(block), None) = (before, slot_block(l3)) {
-            pool().free(block as u32, ticks());
+            free_block(block as u32);
         }
         at = hi;
     }
@@ -1056,15 +1156,21 @@ impl Memory for GuestMemory {
             if let Some(l3) = table_of(at) {
                 zero_pages(l3, at, n)?;
             } else if backed(at) {
-                // A shared block zeroed whole is let go of: it reads as zero when touched again,
-                // with no copy first (ADR 0038).
-                if n == BLOCK && block_is_shared(at) {
+                // A block zeroed whole is let go of: it reads as zero when touched again, where it
+                // is zeroed only if it was used before, and a shared one needs no copy first (ADR
+                // 0038, ADR 0080).
+                if n == BLOCK {
                     unback(at);
                 } else {
                     make_writable(at)?;
-                    let _t = counts::span(counts::RANGE_ZERO_TICKS);
-                    counts::add(counts::RANGE_ZERO_BYTES, n);
-                    zero_blocks(at, n as usize);
+                    // The range is zeroed after the lock is let go, through the physmap, with the
+                    // block pinned (ADR 0080); the call returns to the program only after it.
+                    let block = block_of(read_entry(entry(at, false)? as u64));
+                    if !deferred(slot()).keep(block as u32, (at % BLOCK) as u32, n as u32) {
+                        let _t = counts::span(counts::RANGE_ZERO_TICKS);
+                        counts::add(counts::RANGE_ZERO_BYTES, n);
+                        zero_blocks(at, n as usize);
+                    }
                 }
             }
             at += n;
@@ -1184,7 +1290,7 @@ impl Memory for GuestMemory {
     fn release_stage(&mut self, at: u64) {
         if at == self.stage && at != 0 {
             self.stage = 0;
-            pool().free(((at - PHYSMAP) / BLOCK) as u32, ticks());
+            free_block(((at - PHYSMAP) / BLOCK) as u32);
         }
     }
 
@@ -1274,6 +1380,8 @@ impl Memory for GuestMemory {
                     // file's pages are the image's, read-only in both (ADR 0074).
                     let (mine, copy) = (physmap_of(e & ADDRESS), physmap_of(read_entry(copy + j * 8) & ADDRESS));
                     if let Some((block, _)) = slot_block(mine) {
+                        // A zeroing kept for after the lock ends before the block is shared (ADR 0080).
+                        unpin(block as u32);
                         if !pool().share(block as u32) {
                             fault();
                         }
@@ -1290,7 +1398,9 @@ impl Memory for GuestMemory {
                 if e & 0b11 != BLOCK_DESC {
                     continue;
                 }
-                if !pool().share((((e & ADDRESS) - POOL_BASE) / BLOCK) as u32) {
+                let block = (((e & ADDRESS) - POOL_BASE) / BLOCK) as u32;
+                unpin(block);
+                if !pool().share(block) {
                     fault();
                 }
                 write_entry(mine + j * 8, e | AP_RO | COW);
@@ -1338,13 +1448,13 @@ impl Memory for GuestMemory {
             for j in u64::from(i == 1)..512 {
                 let e = read_entry(l2 + j * 8);
                 if e & 0b11 == BLOCK_DESC {
-                    pool().free(((e & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32, ticks());
+                    free_block(((e & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32);
                 }
                 if e & 0b11 == TABLE_DESC {
                     // A slot that is a level 3 table: its block and its table (ADR 0074).
                     let l3 = physmap_of(e & ADDRESS);
                     if let Some((block, _)) = slot_block(l3) {
-                        pool().free(block as u32, ticks());
+                        free_block(block as u32);
                     }
                     free_l3(e & ADDRESS);
                 }
@@ -2089,15 +2199,6 @@ fn sync_code_range(addr: u64, len: usize) {
         }
         asm!("isb", options(nostack));
     }
-}
-
-/// Whether the block of `va` is backed by a pool block that a `fork` shares (ADR 0038).
-fn block_is_shared(va: u64) -> bool {
-    entry(va, false).is_some_and(|e| {
-        // SAFETY: the entry lies in a table of the sentry's block.
-        let desc = unsafe { core::ptr::read_volatile(e) };
-        desc & 0b11 == BLOCK_DESC && desc & COW != 0 && pool().is_shared((((desc & ADDRESS) - POOL_BASE) / BLOCK) as u32)
-    })
 }
 
 /// Zeroes `len` bytes at `addr`, a multiple of the cache block with `dc zva`, which clears a whole
