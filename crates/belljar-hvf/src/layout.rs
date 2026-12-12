@@ -39,13 +39,17 @@ pub const TABLES: u64 = 0x4010_8000;
 pub const TABLES_END: u64 = 0x401F_0000;
 /// The most tables a world has, the level 1 table among them.
 pub const MAX_TABLES: usize = ((TABLES_END - TABLES) / 0x1000) as usize;
-/// The top of the sentry's stack: the 64 KiB below the sentry's block's end.
-pub const SENTRY_STACK_TOP: u64 = 0x4020_0000;
-/// The top of the sentry's stack for the thread in `slot`, 1 and up: a pool block at `slot`
-/// blocks into [`SENTRY_AREA`], which only EL1 reaches (ADR 0030, ADR 0045). The first thread's
-/// is [`SENTRY_STACK_TOP`].
+/// How far below its block's end each of the sentry's stacks starts (ADR 0071). A stack that
+/// starts at a 16 KiB boundary made an open and a close in a world 18% slower.
+pub const STACK_MARGIN: u64 = 1024;
+/// The top of the sentry's stack: in the 64 KiB below the sentry's block's end, [`STACK_MARGIN`]
+/// under it.
+pub const SENTRY_STACK_TOP: u64 = REGION_BASE + REGION_SIZE - STACK_MARGIN;
+/// The top of the sentry's stack for the thread in `slot`, 1 and up: in a pool block at `slot`
+/// blocks into [`SENTRY_AREA`], which only EL1 reaches (ADR 0030, ADR 0045), [`STACK_MARGIN`]
+/// under its end. The first thread's is [`SENTRY_STACK_TOP`].
 pub const fn thread_stack_top(slot: u32) -> u64 {
-    SENTRY_AREA + (slot as u64 + 1) * BLOCK
+    SENTRY_AREA + (slot as u64 + 1) * BLOCK - STACK_MARGIN
 }
 /// Where the pool starts, in the guest's physical addresses.
 pub const POOL_BASE: u64 = 0x8_0000_0000;
@@ -389,6 +393,24 @@ mod tests {
         // ADR 0034).
         const { assert!(WAIT_WORDS >= 0x4010_2000 + 64 * 256 && WAIT_WORDS_END <= TABLES) };
         assert!(!in_program(WAIT_WORDS) && !in_program(WAIT_WORDS_END - 4));
+    }
+
+    /// ADR 0071: no sentry stack starts at a 16 KiB boundary, the hypervisor's page, and each
+    /// starts inside its own stack's block, 16-byte aligned.
+    #[test]
+    fn no_sentry_stack_starts_at_a_16_kib_boundary() {
+        const PAGE: u64 = 16 << 10;
+        let tops = [SENTRY_STACK_TOP, thread_stack_top(1), thread_stack_top(63)];
+        for top in tops {
+            assert_ne!(top % PAGE, 0, "{top:#x}");
+            assert_eq!(top % 16, 0, "{top:#x}");
+        }
+        const { assert!(SENTRY_STACK_TOP > TABLES_END && SENTRY_STACK_TOP < REGION_BASE + REGION_SIZE) };
+        for slot in [1, 63] {
+            let block = SENTRY_AREA + u64::from(slot) * BLOCK;
+            let top = thread_stack_top(slot);
+            assert!(top > block && top < block + BLOCK, "{top:#x}");
+        }
     }
 
     /// ADR 0034: the pool is mapped for EL1 at the physmap, a level 1 block for each GiB.
