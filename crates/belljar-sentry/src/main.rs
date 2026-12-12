@@ -851,6 +851,8 @@ fn zero_pages(l3: u64, addr: u64, n: u64) -> Option<()> {
         let named_zero = whole[(i / 64) as usize] & (1 << (i % 64)) != 0;
         if !named_zero && read_entry(page_entry(l3, at)) & 0b11 == PAGE_DESC {
             make_page_writable(l3, at)?;
+            let _t = counts::span(counts::RANGE_ZERO_TICKS);
+            counts::add(counts::RANGE_ZERO_BYTES, next.min(end) - at);
             zero_blocks(at, (next.min(end) - at) as usize);
         }
         at = next;
@@ -1060,6 +1062,8 @@ impl Memory for GuestMemory {
                     unback(at);
                 } else {
                     make_writable(at)?;
+                    let _t = counts::span(counts::RANGE_ZERO_TICKS);
+                    counts::add(counts::RANGE_ZERO_BYTES, n);
                     zero_blocks(at, n as usize);
                 }
             }
