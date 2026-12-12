@@ -103,6 +103,22 @@ impl Heap {
         other: (0, 0),
     };
 
+    /// Makes this record equal to `src`, copying only the spans `src` uses (ADR 0077). The spans
+    /// past `count` are never read, so what this record held there stays and does no harm. A move
+    /// between address spaces costs the mappings the two processes have, not the whole record.
+    pub(crate) fn copy_from(&mut self, src: &Heap) {
+        self.floor = src.floor;
+        self.base = src.base;
+        self.brk = src.brk;
+        self.brk_limit = src.brk_limit;
+        self.lo = src.lo;
+        self.hi = src.hi;
+        self.stack = src.stack;
+        self.spans[..src.count].copy_from_slice(&src.spans[..src.count]);
+        self.count = src.count;
+        self.other = src.other;
+    }
+
     /// An address space whose break and mappings share `[base, limit)`: the break grows up from
     /// `base`, mappings come down from `limit`. Both ends 4 KiB aligned, `base < limit`.
     pub fn new(base: u64, limit: u64) -> Option<Heap> {
@@ -898,6 +914,36 @@ mod tests {
         assert_eq!(heap.mprotect(a + 1, PAGE, 3), -errno::EINVAL);
         assert_eq!(heap.mprotect(a - PAGE, PAGE, 3), -errno::ENOMEM);
         assert_eq!(heap.mprotect(BASE + SIZE, PAGE, 3), -errno::ENOMEM);
+    }
+
+    /// ADR 0077: a record copied over one with more spans behaves as its source, and the spans
+    /// left past its count are never seen.
+    #[test]
+    fn a_copy_over_a_larger_record_behaves_as_its_source() {
+        let (mut big, mut mem) = arena();
+        for i in 0..40u64 {
+            big.take_at(&mut mem, BASE + 4 * i * PAGE, 3 * PAGE, false)
+                .unwrap();
+        }
+        let (mut small, _) = arena();
+        small.take_at(&mut mem, BASE, PAGE, false).unwrap();
+        let brk = small.brk(&mut mem, small.base + 5 * PAGE);
+        big.copy_from(&small);
+        assert_eq!(big.count, 1);
+        assert!(big.covers(BASE, PAGE));
+        assert!(
+            !big.covers(BASE + 4 * PAGE, PAGE),
+            "a span of the old record is gone"
+        );
+        assert_eq!(big.brk(&mut mem, 0), brk, "the break is the source's");
+        assert_eq!(big.program_ranges(), small.program_ranges());
+        // Mapping where the old record had spans works, as in the source.
+        assert_eq!(
+            big.take_at(&mut mem, BASE + 4 * PAGE, 3 * PAGE, false)
+                .map(|_| ()),
+            Ok(())
+        );
+        assert_eq!(big.count, 2);
     }
 
     #[test]

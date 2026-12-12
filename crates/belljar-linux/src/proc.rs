@@ -228,8 +228,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             let _span = crate::counts::span(crate::counts::SPACE_SWITCH_TICKS);
             crate::counts::add(crate::counts::SPACE_SWITCHES, 1);
             if let Some(heaps) = self.mem.space_records().filter(|r| r.len() >= MAX_PROCS) {
-                core::mem::swap(&mut self.heap, &mut heaps[loaded]);
-                core::mem::swap(&mut self.heap, &mut heaps[space]);
+                // The record of the space left goes back to its place and the one entered comes
+                // out of its own, each copying only its spans in use (ADR 0077). The copy left in
+                // place for the space entered is not read while it is loaded.
+                heaps[loaded].copy_from(&self.heap);
+                self.heap.copy_from(&heaps[space]);
                 self.procs.loaded = space;
             }
         }
@@ -357,7 +360,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         // The child's own record of the memory is its parent's, as it is now.
         if let Some(heaps) = self.mem.space_records().filter(|r| r.len() >= MAX_PROCS) {
-            heaps[space] = self.heap.clone();
+            heaps[space].copy_from(&self.heap);
         }
         self.procs.spaces[space] = Space { users: 1, id };
         // The child's descriptors name the parent's descriptions, and so does its working folder.
