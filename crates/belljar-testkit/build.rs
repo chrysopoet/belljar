@@ -23,6 +23,7 @@ const PROGRAMS: &[&str] = &[
     "write_tree",
     "spill_big",
     "map_files",
+    "map_shift",
     "residue",
     "simd_kept",
     "heap",

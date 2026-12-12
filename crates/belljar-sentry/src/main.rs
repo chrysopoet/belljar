@@ -117,6 +117,20 @@ const AP_RO: u64 = 1 << 7;
 /// A software bit: the block is shared by a `fork` and copied when written (ADR 0038).
 const COW: u64 = 1 << 55;
 const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
+/// A page of a level 3 table (ADR 0074): its descriptor's low bits, as a table's at level 2.
+const PAGE_DESC: u64 = 0b11;
+/// A page of the guest, the granule of a level 3 table.
+const PAGE: u64 = 0x1000;
+/// The attributes of a page of the program's memory in a level 3 table (ADR 0074).
+const PAGE_ATTRS: u64 = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG;
+/// A software bit: the page is the image's, read-only, and copied when written (ADR 0074).
+const FILE: u64 = 1 << 56;
+/// The attributes of a page that names the image's.
+const FILE_ATTRS: u64 = PAGE_ATTRS | AP_RO | FILE;
+/// The most pool blocks a world cuts into level 3 tables: 32,768 tables (ADR 0074).
+const L3_BLOCKS: usize = 64;
+/// The tables of a block.
+const L3_PER_BLOCK: usize = (BLOCK / PAGE) as usize;
 
 /// The pool, made in place (it is about 140 KiB, more than the sentry's stack).
 struct PoolCell(UnsafeCell<Pool>);
@@ -183,6 +197,13 @@ static COW_LIVE: AtomicBool = AtomicBool::new(false);
 /// The tables given back, a bit each from `TABLES`, taken before new ones (ADR 0034).
 static TABLES_FREE: [AtomicU64; TABLES_WORDS] = [const { AtomicU64::new(0) }; TABLES_WORDS];
 const TABLES_WORDS: usize = ((TABLES_END - TABLES) / 0x1000).div_ceil(64) as usize;
+/// The pool blocks cut into level 3 tables, each its index plus one, or 0 (ADR 0074).
+static L3_BLOCK: [AtomicU64; L3_BLOCKS] = [const { AtomicU64::new(0) }; L3_BLOCKS];
+/// The level 3 tables free, a bit each, by block of `L3_BLOCK` and table in it.
+static L3_FREE: [AtomicU64; L3_BLOCKS * L3_PER_BLOCK / 64] = [const { AtomicU64::new(0) }; L3_BLOCKS * L3_PER_BLOCK / 64];
+/// Whether a slot was ever a level 3 table: until then no path looks for one, so a world that maps
+/// no file away from the image pays nothing for them (ADR 0074).
+static L3_LIVE: AtomicBool = AtomicBool::new(false);
 
 /// The table of the world's processes (ADR 0064): `Processes::NEW` is zeroes, so it lies in
 /// `.bss`, which the host zeroes for each world, and making the sentry writes PID 1's entry alone.
@@ -333,7 +354,22 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     }
     let e = entry(va, true)?;
     // SAFETY: the entry lies in a table of the sentry's block.
-    if unsafe { core::ptr::read_volatile(e) } & 0b11 == BLOCK_DESC {
+    let desc = unsafe { core::ptr::read_volatile(e) };
+    if desc & 0b11 == BLOCK_DESC {
+        LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
+        return Some(());
+    }
+    if desc & 0b11 == TABLE_DESC {
+        // A slot that is a level 3 table (ADR 0074): a page that names nothing gets the slot's
+        // block. The slot is remembered as backed only once it has its block, when every page
+        // names something.
+        let l3 = physmap_of(desc & ADDRESS);
+        let page = read_entry(page_entry(l3, va));
+        if page & 0b11 != PAGE_DESC {
+            fill_slot(l3)?;
+        } else if page & FILE != 0 {
+            return Some(());
+        }
         LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
         return Some(());
     }
@@ -365,6 +401,11 @@ fn unback(va: u64) {
     };
     // SAFETY: the entry lies in a table of the sentry's block.
     let desc = unsafe { core::ptr::read_volatile(e) };
+    if desc & 0b11 == TABLE_DESC {
+        LAST_BACKED.store(0, Ordering::Relaxed);
+        unback_table(e, desc, va);
+        return;
+    }
     if desc & 0b11 != BLOCK_DESC {
         return;
     }
@@ -399,6 +440,9 @@ fn make_writable(va: u64) -> Option<()> {
     let e = entry(va, false)?;
     // SAFETY: the entry lies in a table of the sentry's block.
     let desc = unsafe { core::ptr::read_volatile(e) };
+    if desc & 0b11 == TABLE_DESC {
+        return make_page_writable(physmap_of(desc & ADDRESS), va);
+    }
     if desc & 0b11 != BLOCK_DESC {
         return None;
     }
@@ -445,10 +489,11 @@ fn make_writable(va: u64) -> Option<()> {
 
 /// Makes every block of `[addr, addr + len)`, which is backed, writable (ADR 0038).
 fn writable_range(addr: u64, len: u64) -> Option<()> {
-    let mut at = addr / BLOCK * BLOCK;
+    let mut at = addr;
     while at < addr + len {
         make_writable(at)?;
-        at += BLOCK;
+        // A slot that is a level 3 table is made writable a page at a time (ADR 0074).
+        at = if table_of(at).is_some() { (at / PAGE + 1) * PAGE } else { (at / BLOCK + 1) * BLOCK };
     }
     Some(())
 }
@@ -456,7 +501,7 @@ fn writable_range(addr: u64, len: u64) -> Option<()> {
 /// Backs every block of `[addr, addr + len)` and makes each one the calling space may write.
 fn back_range_mut(addr: u64, len: u64) -> Option<()> {
     back_range(addr, len)?;
-    if COW_LIVE.load(Ordering::Relaxed) {
+    if COW_LIVE.load(Ordering::Relaxed) || L3_LIVE.load(Ordering::Relaxed) {
         writable_range(addr, len)?;
     }
     Some(())
@@ -464,10 +509,417 @@ fn back_range_mut(addr: u64, len: u64) -> Option<()> {
 
 /// Backs every block of `[addr, addr + len)`, which lies in the program's memory.
 fn back_range(addr: u64, len: u64) -> Option<()> {
+    let end = addr + len;
     let mut at = addr / BLOCK * BLOCK;
-    while at < addr + len {
-        back(at)?;
+    while at < end {
+        match table_of(at) {
+            // Only the pages of the range are asked for (ADR 0074).
+            Some(l3) if LAST_BACKED.load(Ordering::Relaxed) != at + 1 => back_pages(l3, addr.max(at), end.min(at + BLOCK))?,
+            _ => back(at)?,
+        }
         at += BLOCK;
+    }
+    Some(())
+}
+
+/// The physmap's address of the guest physical address `ipa`, in the pool (ADR 0034).
+fn physmap_of(ipa: u64) -> u64 {
+    PHYSMAP + (ipa - POOL_BASE)
+}
+
+/// The pool block that a page entry names.
+fn block_of(desc: u64) -> u64 {
+    ((desc & ADDRESS) - POOL_BASE) / BLOCK
+}
+
+/// A zeroed level 3 table, as its guest physical address: a free one, or one of a pool block cut
+/// into tables when none is free (ADR 0074). `None` when the pool or the table blocks run out.
+fn take_l3() -> Option<u64> {
+    loop {
+        if let Some((w, word)) = L3_FREE.iter().enumerate().find(|(_, w)| w.load(Ordering::Relaxed) != 0) {
+            let bits = word.load(Ordering::Relaxed);
+            let i = u64::from(bits.trailing_zeros());
+            word.store(bits & !(1 << i), Ordering::Relaxed);
+            let n = w as u64 * 64 + i;
+            let block = L3_BLOCK[(n / L3_PER_BLOCK as u64) as usize].load(Ordering::Relaxed) - 1;
+            let ipa = POOL_BASE + block * BLOCK + (n % L3_PER_BLOCK as u64) * PAGE;
+            // SAFETY: the table lies in a pool block the sentry holds for tables, reached through
+            // the physmap; no entry names it.
+            unsafe { core::ptr::write_bytes(physmap_of(ipa) as *mut u8, 0, PAGE as usize) };
+            return Some(ipa);
+        }
+        let k = L3_BLOCK.iter().position(|b| b.load(Ordering::Relaxed) == 0)?;
+        let block = u64::from(pool().take()?.block);
+        // Each table is zeroed when it is handed out, so the block's old bytes need no clearing.
+        mark_dirty(block);
+        L3_BLOCK[k].store(block + 1, Ordering::Relaxed);
+        for word in &L3_FREE[k * L3_PER_BLOCK / 64..(k + 1) * L3_PER_BLOCK / 64] {
+            word.store(u64::MAX, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Gives the level 3 table at guest physical address `ipa` back.
+fn free_l3(ipa: u64) {
+    let block = (ipa - POOL_BASE) / BLOCK;
+    let Some(k) = L3_BLOCK.iter().position(|b| b.load(Ordering::Relaxed) == block + 1) else {
+        fault();
+    };
+    let n = k * L3_PER_BLOCK + ((ipa % BLOCK) / PAGE) as usize;
+    let word = &L3_FREE[n / 64];
+    word.store(word.load(Ordering::Relaxed) | 1 << (n % 64), Ordering::Relaxed);
+}
+
+/// Whether at least `n` level 3 tables can be had, taking table blocks for them now.
+fn reserve_l3(n: usize) -> bool {
+    loop {
+        let free: usize = L3_FREE.iter().map(|w| w.load(Ordering::Relaxed).count_ones() as usize).sum();
+        if free >= n {
+            return true;
+        }
+        // A table taken and given back cuts a new block into tables.
+        let Some(ipa) = take_l3() else {
+            return false;
+        };
+        free_l3(ipa);
+        if L3_FREE.iter().map(|w| w.load(Ordering::Relaxed).count_ones() as usize).sum::<usize>() <= free {
+            return false;
+        }
+    }
+}
+
+/// The level 3 table of the slot of `va`, as the address the sentry writes it at, when the slot is
+/// one (ADR 0074).
+fn table_of(va: u64) -> Option<u64> {
+    if !L3_LIVE.load(Ordering::Relaxed) {
+        return None;
+    }
+    let desc = read_entry(entry(va, false)? as u64);
+    (desc & 0b11 == TABLE_DESC).then(|| physmap_of(desc & ADDRESS))
+}
+
+/// The entry of the page of `va` in the level 3 table `l3`.
+fn page_entry(l3: u64, va: u64) -> u64 {
+    l3 + ((va >> 12) & 511) * 8
+}
+
+/// The slot's block of the level 3 table `l3` and the attributes its pages carry, if it has one:
+/// every page that is not a file's names the block's page at its own offset (ADR 0074).
+fn slot_block(l3: u64) -> Option<(u64, u64)> {
+    (0..512).map(|i| read_entry(l3 + i * 8)).find(|&e| e & 0b11 == PAGE_DESC && e & FILE == 0).map(|e| (block_of(e), e & !ADDRESS))
+}
+
+/// The pages of the slot whose entries in the level 3 table `l3` name something, a bit each.
+fn valid_pages(l3: u64) -> [u64; 8] {
+    let mut mask = [0u64; 8];
+    for i in 0..512 {
+        if read_entry(l3 + i * 8) & 0b11 == PAGE_DESC {
+            mask[(i / 64) as usize] |= 1 << (i % 64);
+        }
+    }
+    mask
+}
+
+/// More pages than this are forgotten with the space's whole ASID: one invalidation, where a page
+/// at a time is a broadcast each (ADR 0074, Results).
+const FORGET_BY_PAGE: u32 = 32;
+
+/// Removes the translations of the pages in `mask` of the slot at `slot_va` on every vCPU, and the
+/// slot's cached table entry: by page for a few, by the calling space's ASID for more.
+fn forget_pages(slot_va: u64, mask: &[u64; 8]) {
+    let count: u32 = mask.iter().map(|w| w.count_ones()).sum();
+    // SAFETY: barriers and TLB invalidations change no data.
+    unsafe {
+        asm!("dsb ishst", options(nostack));
+        // Any address of the slot removes the cached level 2 entry the walk used for it.
+        asm!("tlbi vaae1is, {}", in(reg) slot_va >> 12, options(nostack));
+        if count > FORGET_BY_PAGE {
+            asm!("tlbi aside1is, {}", in(reg) LAST_SPACE.load(Ordering::Relaxed) & !ADDRESS & (0xffff << ASID_SHIFT), options(nostack));
+        } else {
+            for (w, &word) in mask.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let i = w as u64 * 64 + u64::from(bits.trailing_zeros());
+                    bits &= bits - 1;
+                    asm!("tlbi vaae1is, {}", in(reg) (slot_va + i * PAGE) >> 12, options(nostack));
+                }
+            }
+        }
+        asm!("dsb ish", "isb", options(nostack));
+    }
+}
+
+/// Removes the translation of the page at `va` on every vCPU.
+fn forget_page(va: u64) {
+    // SAFETY: barriers and a TLB invalidation change no data.
+    unsafe { asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) va >> 12, options(nostack)) };
+}
+
+/// Gives the slot of the level 3 table `l3` its block: a pool block, zeroed if it was used before,
+/// whose page at each offset the slot's entries that name nothing now name (ADR 0074). Its pages
+/// under the file's pages stay zero, as decision 3 needs. Gives the block, or `None` when the pool
+/// is empty.
+fn fill_slot(l3: u64) -> Option<u64> {
+    let taken = pool().take()?;
+    let block = u64::from(taken.block);
+    mark_dirty(block);
+    if taken.zero {
+        zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
+    }
+    // SAFETY: the barrier makes the zeroes visible before any entry names the block.
+    unsafe { asm!("dsb ishst", options(nostack)) };
+    for i in 0..512 {
+        let e = l3 + i * 8;
+        if read_entry(e) & 0b11 != PAGE_DESC {
+            write_entry(e, (POOL_BASE + block * BLOCK + i * PAGE) | PAGE_ATTRS);
+        }
+    }
+    // SAFETY: the entries were invalid, so no TLB holds them; the walker sees them after this.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    Some(block)
+}
+
+/// Makes the slot's block of the level 3 table `l3`, at the slot `slot_va`, the calling space's
+/// own (ADR 0038 for a slot that is a table): a block no `fork` shares any more has its pages made
+/// writable; a shared one is copied whole into a block of its own. `None` when the pool has none
+/// left for the copy.
+fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
+    let Some((block, attrs)) = slot_block(l3) else {
+        return Some(());
+    };
+    if attrs & COW == 0 {
+        return Some(());
+    }
+    let mine = attrs & !(AP_RO | COW);
+    if !pool().is_shared(block as u32) {
+        for i in 0..512 {
+            let e = read_entry(l3 + i * 8);
+            if e & FILE == 0 {
+                write_entry(l3 + i * 8, (e & ADDRESS) | mine);
+            }
+        }
+        // A stale read-only entry only makes a later write fault once more.
+        forget_pages(slot_va, &valid_pages(l3));
+        return Some(());
+    }
+    let taken = pool().take()?;
+    let copy = u64::from(taken.block);
+    mark_dirty(copy);
+    // SAFETY: both blocks are in the pool, reached through the physmap; the copy is a block no
+    // space maps, and the original is read-only in every space.
+    unsafe {
+        core::ptr::copy_nonoverlapping((PHYSMAP + block * BLOCK) as *const u8, (PHYSMAP + copy * BLOCK) as *mut u8, BLOCK as usize);
+    }
+    sync_code_range(PHYSMAP + copy * BLOCK, BLOCK as usize);
+    // Break before make: the entries that name the block are made invalid, their translations
+    // removed, then they name the copy.
+    let mut mask = [0u64; 8];
+    for i in 0..512 {
+        if read_entry(l3 + i * 8) & FILE == 0 {
+            write_entry(l3 + i * 8, 0);
+            mask[(i / 64) as usize] |= 1 << (i % 64);
+        }
+    }
+    forget_pages(slot_va, &mask);
+    for i in 0..512 {
+        if read_entry(l3 + i * 8) & 0b11 != PAGE_DESC {
+            write_entry(l3 + i * 8, (POOL_BASE + copy * BLOCK + i * PAGE) | mine);
+        }
+    }
+    // SAFETY: the walker sees the new entries after this.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    pool().free(block as u32, ticks());
+    Some(())
+}
+
+/// Makes the page of `va`, in a slot whose level 3 table is `l3`, one the calling space may write
+/// (ADR 0074): a page that names nothing gets the slot's block, a page of a shared block makes
+/// the block the space's own, and a file's page is copied into the slot's block. `None` when the
+/// pool has no block left.
+fn make_page_writable(l3: u64, va: u64) -> Option<()> {
+    let pe = page_entry(l3, va);
+    if read_entry(pe) & 0b11 != PAGE_DESC {
+        fill_slot(l3)?;
+    }
+    let desc = read_entry(pe);
+    if desc & (FILE | COW) == 0 {
+        return Some(());
+    }
+    let slot_va = va / BLOCK * BLOCK;
+    own_slot_block(l3, slot_va)?;
+    if desc & FILE == 0 {
+        return Some(());
+    }
+    // A slot with no block gets one, and every page that names nothing names it; when every page
+    // is a file's, this page's copy is the first to name it.
+    let block = match slot_block(l3) {
+        Some((block, _)) => block,
+        None => fill_slot(l3)?,
+    };
+    copy_file_page(pe, va, block)
+}
+
+/// Copies the image's page that entry `pe` names into pool block `block`, at `va`'s offset in its
+/// slot, and makes the entry name the copy, writable.
+fn copy_file_page(pe: u64, va: u64, block: u64) -> Option<()> {
+    let desc = read_entry(pe);
+    let to = PHYSMAP + block * BLOCK + (va % BLOCK) / PAGE * PAGE;
+    // SAFETY: the image's page is mapped at its own guest address, read-only, for the whole run;
+    // the block's page is the slot's, under the file's page, and no entry names it.
+    unsafe { core::ptr::copy_nonoverlapping((desc & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) };
+    sync_code_range(to, PAGE as usize);
+    write_entry(pe, 0);
+    forget_page(va);
+    write_entry(pe, (POOL_BASE + block * BLOCK + (va % BLOCK) / PAGE * PAGE) | PAGE_ATTRS);
+    // SAFETY: the walker sees the new entry after this.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    Some(())
+}
+
+/// Backs the pages of `[lo, hi)`, within one slot whose level 3 table is `l3`: when any of them
+/// names nothing, the slot gets its block (ADR 0074).
+fn back_pages(l3: u64, lo: u64, hi: u64) -> Option<()> {
+    let mut at = lo / PAGE * PAGE;
+    while at < hi {
+        if read_entry(page_entry(l3, at)) & 0b11 != PAGE_DESC {
+            return fill_slot(l3).map(drop);
+        }
+        at += PAGE;
+    }
+    Some(())
+}
+
+/// Zeroes `[addr, addr + n)`, within one slot whose level 3 table is `l3` (ADR 0074). A file's
+/// page zeroed whole names the slot's block's page under it, which is zero, or nothing: those are
+/// cleared first and forgotten together. Any other page that names something is made writable and
+/// zeroed.
+fn zero_pages(l3: u64, addr: u64, n: u64) -> Option<()> {
+    LAST_BACKED.store(0, Ordering::Relaxed);
+    let (slot_va, end) = (addr / BLOCK * BLOCK, addr + n);
+    let mut whole = [0u64; 8];
+    let mut page = addr.div_ceil(PAGE) * PAGE;
+    while page + PAGE <= end {
+        let pe = page_entry(l3, page);
+        let desc = read_entry(pe);
+        if desc & 0b11 == PAGE_DESC && desc & FILE != 0 {
+            write_entry(pe, 0);
+            let i = (page - slot_va) / PAGE;
+            whole[(i / 64) as usize] |= 1 << (i % 64);
+        }
+        page += PAGE;
+    }
+    if whole.iter().any(|&w| w != 0) {
+        forget_pages(slot_va, &whole);
+        if let Some((block, attrs)) = slot_block(l3) {
+            for (w, &word) in whole.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let i = w as u64 * 64 + u64::from(bits.trailing_zeros());
+                    bits &= bits - 1;
+                    write_entry(l3 + i * 8, (POOL_BASE + block * BLOCK + i * PAGE) | attrs);
+                }
+            }
+            // SAFETY: the walker sees the new entries after this.
+            unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+        }
+    }
+    let mut at = addr;
+    while at < end {
+        let next = (at / PAGE + 1) * PAGE;
+        let i = (at - slot_va) / PAGE;
+        let named_zero = whole[(i / 64) as usize] & (1 << (i % 64)) != 0;
+        if !named_zero && read_entry(page_entry(l3, at)) & 0b11 == PAGE_DESC {
+            make_page_writable(l3, at)?;
+            zero_blocks(at, (next.min(end) - at) as usize);
+        }
+        at = next;
+    }
+    Some(())
+}
+
+/// Gives back the slot of `va`, whose level 2 entry `e` names the level 3 table `desc`: its block,
+/// its table and every translation of its pages (ADR 0074).
+fn unback_table(e: *mut u64, desc: u64, va: u64) {
+    let l3 = physmap_of(desc & ADDRESS);
+    let block = slot_block(l3);
+    let mask = valid_pages(l3);
+    write_entry(e as u64, 0);
+    forget_pages(va / BLOCK * BLOCK, &mask);
+    if let Some((block, _)) = block {
+        pool().free(block as u32, ticks());
+    }
+    free_l3(desc & ADDRESS);
+}
+
+/// Names the image's pages from `image_addr` at `[addr, addr + len)` (ADR 0074, `Memory::map_image`).
+/// Every table it needs is had before anything changes, so `None` changes nothing.
+fn map_image_pages(addr: u64, image_addr: u64, len: u64) -> Option<()> {
+    let end = addr + len;
+    let mut needed = 0;
+    let mut at = addr / BLOCK * BLOCK;
+    while at < end {
+        // The level 2 table of each GiB is made now, so it cannot run out below.
+        let desc = read_entry(entry(at, true)? as u64);
+        needed += usize::from(desc & 0b11 != TABLE_DESC);
+        at += BLOCK;
+    }
+    if !reserve_l3(needed) {
+        return None;
+    }
+    L3_LIVE.store(true, Ordering::Relaxed);
+    LAST_BACKED.store(0, Ordering::Relaxed);
+    let mut at = addr;
+    while at < end {
+        let slot_va = at / BLOCK * BLOCK;
+        let hi = (slot_va + BLOCK).min(end);
+        let e = entry(at, false)? as u64;
+        let desc = read_entry(e);
+        let l3 = if desc & 0b11 == TABLE_DESC {
+            physmap_of(desc & ADDRESS)
+        } else {
+            let ipa = take_l3()?;
+            let l3 = physmap_of(ipa);
+            if desc & 0b11 == BLOCK_DESC {
+                // The block's pages, with its attributes, so a block a `fork` shares stays shared.
+                let attrs = (desc & !(ADDRESS | 0b11)) | PAGE_DESC;
+                for i in 0..512 {
+                    write_entry(l3 + i * 8, ((desc & ADDRESS) + i * PAGE) | attrs);
+                }
+                write_entry(e, 0);
+                forget_page(slot_va);
+            }
+            // SAFETY: the table is written before the walker can see it.
+            unsafe { asm!("dsb ishst", options(nostack)) };
+            write_entry(e, ipa | TABLE_DESC);
+            l3
+        };
+        let before = slot_block(l3).map(|(block, _)| block);
+        let mut stale = [0u64; 8];
+        let mut page = at;
+        while page < hi {
+            let pe = page_entry(l3, page);
+            if read_entry(pe) & 0b11 == PAGE_DESC {
+                write_entry(pe, 0);
+                let i = (page - slot_va) / PAGE;
+                stale[(i / 64) as usize] |= 1 << (i % 64);
+            }
+            page += PAGE;
+        }
+        if stale.iter().any(|&w| w != 0) {
+            forget_pages(slot_va, &stale);
+        }
+        let mut page = at;
+        while page < hi {
+            write_entry(page_entry(l3, page), (image_addr + (page - addr)) | FILE_ATTRS);
+            page += PAGE;
+        }
+        // SAFETY: the walker sees the new entries after this.
+        unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+        // A block whose every page is now under a file's names nothing: it goes back.
+        if let (Some(block), None) = (before, slot_block(l3)) {
+            pool().free(block as u32, ticks());
+        }
+        at = hi;
     }
     Some(())
 }
@@ -504,7 +956,16 @@ impl GuestMemory {
         for i in (0..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
             let desc = read_entry(l1 + i * 8);
             if desc & 0b11 == TABLE_DESC {
-                free_table(desc & ADDRESS);
+                let l2 = desc & ADDRESS;
+                // The copy's level 3 tables are its own (ADR 0074); entry 0 of level 1 entry 1 is
+                // the sentry's block.
+                for j in u64::from(i == 1)..512 {
+                    let e = read_entry(l2 + j * 8);
+                    if e & 0b11 == TABLE_DESC {
+                        free_l3(e & ADDRESS);
+                    }
+                }
+                free_table(l2);
             }
         }
         free_table(l1);
@@ -549,6 +1010,14 @@ impl Memory for GuestMemory {
         Some((IMAGE_BASE, IMAGE_BASE + self.image_len))
     }
 
+    fn map_image(&mut self, addr: u64, image_addr: u64, len: u64) -> Option<()> {
+        let aligned = addr % PAGE == 0 && image_addr % PAGE == 0 && len % PAGE == 0 && len != 0;
+        if !aligned || !in_program(addr, len) || !Self::inside(image_addr, len as usize, (IMAGE_BASE, IMAGE_BASE + self.image_len)) {
+            return None;
+        }
+        map_image_pages(addr, image_addr, len)
+    }
+
     /// Zeroes the backed parts of the range: a block not backed is zero when it is backed.
     fn zero(&mut self, addr: u64, len: usize) -> Option<()> {
         if !in_program(addr, len as u64) {
@@ -559,7 +1028,9 @@ impl Memory for GuestMemory {
         while at < end {
             let next = (at / BLOCK + 1) * BLOCK;
             let n = next.min(end) - at;
-            if backed(at) {
+            if let Some(l3) = table_of(at) {
+                zero_pages(l3, at, n)?;
+            } else if backed(at) {
                 // A shared block zeroed whole is let go of: it reads as zero when touched again,
                 // with no copy first (ADR 0038).
                 if n == BLOCK && block_is_shared(at) {
@@ -740,9 +1211,27 @@ impl Memory for GuestMemory {
             };
             let from = desc & ADDRESS;
             for j in 0..512 {
-                write_entry(l2 + j * 8, read_entry(from + j * 8));
+                let e = read_entry(from + j * 8);
+                // A slot that is a level 3 table gets a copy of it below (ADR 0074).
+                let level3 = j != 0 || i != 1;
+                write_entry(l2 + j * 8, if level3 && e & 0b11 == TABLE_DESC { 0 } else { e });
             }
             write_entry(l1 + i * 8, l2 | TABLE_DESC);
+            for j in u64::from(i == 1)..512 {
+                let e = read_entry(from + j * 8);
+                if e & 0b11 != TABLE_DESC {
+                    continue;
+                }
+                let Some(ipa) = take_l3() else {
+                    self.undo_fork(l1);
+                    return None;
+                };
+                let (mine, copy) = (physmap_of(e & ADDRESS), physmap_of(ipa));
+                for k in 0..512 {
+                    write_entry(copy + k * 8, read_entry(mine + k * 8));
+                }
+                write_entry(l2 + j * 8, ipa | TABLE_DESC);
+            }
         }
         for i in (0..PHYSMAP_L1).filter(|&i| !shared_l1(i)) {
             let (mine, copy) = (read_entry(parent_l1 + i * 8), read_entry(l1 + i * 8));
@@ -753,6 +1242,24 @@ impl Memory for GuestMemory {
             // Entry 0 of the table at level 1 entry 1 is the sentry's block, not the pool's.
             for j in u64::from(i == 1)..512 {
                 let e = read_entry(mine + j * 8);
+                if e & 0b11 == TABLE_DESC {
+                    // The slot's block is shared, read-only in both until either writes it; the
+                    // file's pages are the image's, read-only in both (ADR 0074).
+                    let (mine, copy) = (physmap_of(e & ADDRESS), physmap_of(read_entry(copy + j * 8) & ADDRESS));
+                    if let Some((block, _)) = slot_block(mine) {
+                        if !pool().share(block as u32) {
+                            fault();
+                        }
+                        for k in 0..512 {
+                            let p = read_entry(mine + k * 8);
+                            if p & FILE == 0 {
+                                write_entry(mine + k * 8, p | AP_RO | COW);
+                                write_entry(copy + k * 8, p | AP_RO | COW);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if e & 0b11 != BLOCK_DESC {
                     continue;
                 }
@@ -805,6 +1312,14 @@ impl Memory for GuestMemory {
                 let e = read_entry(l2 + j * 8);
                 if e & 0b11 == BLOCK_DESC {
                     pool().free(((e & ADDRESS) - POOL_BASE) as u32 / BLOCK as u32, ticks());
+                }
+                if e & 0b11 == TABLE_DESC {
+                    // A slot that is a level 3 table: its block and its table (ADR 0074).
+                    let l3 = physmap_of(e & ADDRESS);
+                    if let Some((block, _)) = slot_block(l3) {
+                        pool().free(block as u32, ticks());
+                    }
+                    free_l3(e & ADDRESS);
                 }
             }
             free_table(l2);

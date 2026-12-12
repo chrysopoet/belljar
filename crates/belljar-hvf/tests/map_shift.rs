@@ -1,0 +1,104 @@
+//! A file mapping at an address the image's own mapping cannot show (ADR 0074): the image's pages
+//! named in level 3 tables, each copied at its first write. Runs on macOS on Apple silicon. One
+//! VM per process, so the tests take turns.
+
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use belljar::{Platform, World};
+use belljar_hvf::HvfPlatform;
+use belljar_testkit::MAP_SHIFT;
+
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `/d/big.bin` as `map_shift.c` reads it: 12 MiB and 100 bytes, byte i being 'a' + i % 26.
+const BIG_LEN: usize = (12 << 20) + 100;
+
+fn big(i: usize) -> u8 {
+    b'a' + (i % 26) as u8
+}
+
+/// The image of `/d/big.bin` and `/d/code.bin`, made once for the file's tests.
+fn image() -> &'static PathBuf {
+    static IMAGE: OnceLock<PathBuf> = OnceLock::new();
+    IMAGE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("belljar-map-shift-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let mut tree = carboy_testkit::FakeTree::new();
+        tree.folder(b"d");
+        let bytes: Vec<u8> = (0..BIG_LEN).map(big).collect();
+        tree.file(b"d/big.bin", &bytes);
+        // `mov w0, #42; ret` at 0x2000 of 64 KiB, for `exec`.
+        let mut code = vec![0u8; 64 << 10];
+        code[0x2000..0x2008].copy_from_slice(&[0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6]);
+        tree.file(b"d/code.bin", &code);
+        let path = dir.join("big.img");
+        std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+        path
+    })
+}
+
+fn run(case: &str) -> (i32, String) {
+    let _turn = turn();
+    let world = World::new(MAP_SHIFT.to_vec())
+        .image(image())
+        .args(vec![b"map_shift".to_vec(), case.as_bytes().to_vec()]);
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform.run(&world).expect("the world runs");
+    (
+        out.status,
+        String::from_utf8_lossy(&out.output).into_owned(),
+    )
+}
+
+#[test]
+fn a_mapping_at_a_shifted_address_shows_the_file_and_costs_no_copy() {
+    assert_eq!(run("shift"), (0, "shift ok\n".to_string()));
+}
+
+#[test]
+fn a_write_copies_one_page_and_leaves_the_image_as_it_was() {
+    assert_eq!(run("write"), (0, "write ok\n".to_string()));
+}
+
+#[test]
+fn pages_unmapped_or_mapped_over_read_zero() {
+    assert_eq!(run("unmap"), (0, "unmap ok\n".to_string()));
+}
+
+#[test]
+fn after_a_fork_each_side_sees_only_its_own_writes_to_the_files_pages() {
+    assert_eq!(run("fork"), (0, "fork ok\n".to_string()));
+}
+
+#[test]
+fn the_host_writes_a_file_page_and_the_images_own_range_to_standard_output() {
+    let expect: String = (0x3000 + 0x2000..0x3000 + 0x2000 + 26)
+        .chain(0x2000..0x2000 + 26)
+        .map(|i| big(i) as char)
+        .collect();
+    assert_eq!(run("stdout"), (0, format!("{expect}\n")));
+}
+
+#[test]
+fn threads_fault_on_the_same_slot_at_once() {
+    assert_eq!(run("threads"), (0, "threads ok\n".to_string()));
+}
+
+#[test]
+fn a_process_that_ends_gives_its_tables_and_blocks_back() {
+    assert_eq!(run("reuse"), (0, "reuse ok\n".to_string()));
+}
+
+/// The image is mapped into the VM to be run as well as read: code mapped from a file runs at a
+/// shifted address and at the image's own (ADR 0074; before it, a fetch from the image faulted).
+#[test]
+fn code_mapped_from_a_file_runs_where_it_is_named_and_at_the_images_address() {
+    assert_eq!(run("exec"), (0, "exec ok\n".to_string()));
+}

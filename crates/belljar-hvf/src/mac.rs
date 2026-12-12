@@ -186,6 +186,8 @@ pub const LAYER_CAPACITY: Capacity = Capacity {
 pub const LAYER_BUDGET: u32 = 4096;
 const MAP_ANON: i32 = 0x1000;
 const HV_MEMORY_READ: u64 = 1 << 0;
+/// Instruction fetch: the program runs code from the image's pages (ADR 0074).
+const HV_MEMORY_EXEC: u64 = 1 << 2;
 const HV_MEMORY_RWX: u64 = 0b111;
 const EXIT_EXCEPTION: u32 = 1;
 /// The run was stopped by `hv_vcpus_exit` (ADR 0030).
@@ -777,7 +779,12 @@ impl HvfPlatform {
         unsafe {
             hv(
                 "hv_vm_map",
-                hv_vm_map(mapping.ptr.cast(), IMAGE_BASE, mapping.len, HV_MEMORY_READ),
+                hv_vm_map(
+                    mapping.ptr.cast(),
+                    IMAGE_BASE,
+                    mapping.len,
+                    HV_MEMORY_READ | HV_MEMORY_EXEC,
+                ),
             )?;
         }
         self.image = Some(KeptImage { key, mapping });
@@ -1408,12 +1415,18 @@ impl HvfPlatform {
         }
         // The world's output, shared with the ring's thread: a write by either goes here in order.
         let out = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let image = self
+            .image
+            .as_ref()
+            .map_or((0, 0), |kept| (kept.mapping.ptr as usize, kept.mapping.len));
         let responder = self.ring.then(|| {
             crate::ring::Responder::start(
                 crate::ring::Guest {
                     block: region.block.ptr as usize,
                     pool: region.pool.ptr as usize,
                     pool_len: region.pool.len,
+                    image: image.0,
+                    image_len: image.1,
                 },
                 out.clone(),
                 self.remap,
@@ -1426,6 +1439,7 @@ impl HvfPlatform {
             spares,
             jobs: std::sync::Arc::default(),
             region,
+            image,
             layer: Mutex::new(layer),
             out: out.clone(),
             responder: Mutex::new(responder),
@@ -1538,6 +1552,8 @@ struct Shared<'w, 'l, 'a, 'b> {
     spares: &'w Spares<Vcpu>,
     jobs: std::sync::Arc<Jobs>,
     region: &'w Region,
+    /// The image's mapping, as its address and length: file pages name it (ADR 0074).
+    image: (usize, usize),
     layer: Mutex<Option<&'l mut LayerHost<'a, 'b>>>,
     out: std::sync::Arc<Mutex<Vec<u8>>>,
     responder: Mutex<Option<crate::ring::Responder>>,
@@ -1557,6 +1573,15 @@ struct Shared<'w, 'l, 'a, 'b> {
 // memory the guest's threads share as on any machine, and the host writes only the buffers a
 // stopped vCPU named.
 unsafe impl Sync for Shared<'_, '_, '_, '_> {}
+
+impl Shared<'_, '_, '_, '_> {
+    /// The image, as the VM maps it, read-only.
+    fn image(&self) -> &[u8] {
+        // SAFETY: the platform keeps the image's mapping for as long as the VM maps it, which
+        // outlives every host thread of the world; nothing writes it.
+        unsafe { std::slice::from_raw_parts(self.image.0 as *const u8, self.image.1) }
+    }
+}
 
 /// How one vCPU's loop ended.
 enum Leave {
@@ -1723,9 +1748,9 @@ fn futex_key(addr: u64, ttbr0: u64) -> u64 {
 /// The word a wait the sentry asked for compares: a wait word in the sentry's block, which the
 /// program cannot write (ADR 0033, ADR 0034), or a word of the program's memory, read through the
 /// tables of the space `ttbr0` names.
-fn wait_word(region: &Region, ttbr0: u64, addr: u64) -> Option<u32> {
+fn wait_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<u32> {
     if !is_wait_word(addr) {
-        return program_word(region, ttbr0, addr);
+        return program_word(region, image, ttbr0, addr);
     }
     if addr % 4 != 0 {
         return None;
@@ -1739,17 +1764,16 @@ fn wait_word(region: &Region, ttbr0: u64, addr: u64) -> Option<u32> {
 
 /// The 32-bit word of the program's memory at `addr`, read through the tables, or `None` when it
 /// is not backed program memory.
-fn program_word(region: &Region, ttbr0: u64, addr: u64) -> Option<u32> {
+fn program_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<u32> {
     if addr % 4 != 0 {
         return None;
     }
-    let at = layout::translate(
-        region.block.bytes(),
-        region.pool.len as u64,
-        ttbr0,
-        addr,
-        false,
-    )? as usize;
+    let (source, at, _) = layout::translate(&guest(region, image), ttbr0, addr, false)?;
+    let at = at as usize;
+    if source == layout::Source::Image {
+        // The image is read-only for the whole run: a plain read.
+        return Some(u32::from_le_bytes(image.get(at..at + 4)?.try_into().ok()?));
+    }
     if at + 4 > region.pool.len {
         return None;
     }
@@ -1767,6 +1791,7 @@ unsafe fn serve(
     shared: &Shared<'_, '_, '_, '_>,
 ) -> Result<Leave, Error> {
     let region = shared.region;
+    let image = shared.image();
     let (remap, probe) = (shared.remap, shared.probe);
     let set_x0 = |v: u64| -> Result<(), Error> {
         // SAFETY: the caller's vCPU, stopped on this thread.
@@ -1925,7 +1950,7 @@ unsafe fn serve(
                             reg(2) as u32,
                             reg(3) as u32,
                             timeout,
-                            || wait_word(region, ttbr0, addr),
+                            || wait_word(region, shared.image(), ttbr0, addr),
                         ) {
                             WaitEnd::Woken => 0,
                             WaitEnd::Changed => -EAGAIN,
@@ -2008,21 +2033,23 @@ unsafe fn serve(
                 // The sentry forwards only descriptors 1 and 2. The buffer is checked here too: it
                 // must be the program's backed memory (ADR 0029).
                 let (buf, len) = (args[1], args[2]);
-                let pieces = program_pieces(region, ttbr0, buf, len, false)?;
+                let pieces = program_pieces(region, image, ttbr0, buf, len, false)?;
                 if let Some(probe) = probe {
                     probe("before-read", crate::footprint::process_footprint());
                 }
+                let guest = guest(region, image);
                 let mut sink = shared.out.lock().expect("the output lock");
-                for &(at, n) in &pieces {
-                    sink.extend_from_slice(&region.pool.bytes()[at..at + n]);
+                for &piece in &pieces {
+                    sink.extend_from_slice(guest.bytes(piece));
                 }
                 drop(sink);
                 if let Some(probe) = probe {
                     probe("read", crate::footprint::process_footprint());
                 }
                 if remap {
-                    for &(at, n) in &pieces {
-                        if let Some(span) = batch.touch(at, n, region.pool.len) {
+                    // The image is the host's file, not memory the world charged (ADR 0074).
+                    for p in pieces.iter().filter(|p| p.source == layout::Source::Pool) {
+                        if let Some(span) = batch.touch(p.at, p.len, region.pool.len) {
                             remap_span(region.pool.ptr, region.pool.len, span)?;
                         }
                     }
@@ -2038,7 +2065,9 @@ unsafe fn serve(
                 let mut bytes = vec![0u8; len as usize];
                 getrandom(&mut bytes)?;
                 let mut done = 0usize;
-                for (at, n) in program_pieces(region, ttbr0, buf, len, true)? {
+                for layout::Piece { at, len: n, .. } in
+                    program_pieces(region, image, ttbr0, buf, len, true)?
+                {
                     // SAFETY: `[at, at + n)` lies in the pool, the buffer the stopped vCPU named,
                     // and no reference to it is live.
                     unsafe {
@@ -2060,7 +2089,7 @@ unsafe fn serve(
                     set_x0((-EINVAL) as u64)?;
                     continue;
                 }
-                let table = program_read(region, ttbr0, iov, count * 16)?;
+                let table = program_read(region, image, ttbr0, iov, count * 16)?;
                 let mut total = 0u64;
                 let mut pieces = Vec::with_capacity(count as usize);
                 for i in 0..count as usize {
@@ -2069,12 +2098,13 @@ unsafe fn serve(
                         u64::from_le_bytes(table[at..at + 8].try_into().unwrap())
                     };
                     let (base, len) = (word(0), word(8));
-                    pieces.extend(program_pieces(region, ttbr0, base, len, false)?);
+                    pieces.extend(program_pieces(region, image, ttbr0, base, len, false)?);
                     total += len;
                 }
+                let guest = guest(region, image);
                 let mut sink = shared.out.lock().expect("the output lock");
-                for (at, len) in pieces {
-                    sink.extend_from_slice(&region.pool.bytes()[at..at + len]);
+                for piece in pieces {
+                    sink.extend_from_slice(guest.bytes(piece));
                 }
                 drop(sink);
                 set_x0(total)?;
@@ -2095,32 +2125,41 @@ unsafe fn serve(
 /// the program names is checked by the host too, through the tables (ADR 0029).
 fn program_pieces(
     region: &Region,
+    image: &[u8],
     ttbr0: u64,
     addr: u64,
     len: u64,
     write: bool,
-) -> Result<Vec<(usize, usize)>, Error> {
-    layout::pieces(
-        region.block.bytes(),
-        region.pool.len as u64,
-        ttbr0,
-        addr,
-        len,
-        write,
-    )
-    .ok_or(Error::GuestFault {
+) -> Result<Vec<layout::Piece>, Error> {
+    layout::pieces(&guest(region, image), ttbr0, addr, len, write).ok_or(Error::GuestFault {
         syndrome: 0,
         far: addr,
     })
 }
 
 /// A copy of the program's `len` bytes at `addr`.
-fn program_read(region: &Region, ttbr0: u64, addr: u64, len: u64) -> Result<Vec<u8>, Error> {
+fn program_read(
+    region: &Region,
+    image: &[u8],
+    ttbr0: u64,
+    addr: u64,
+    len: u64,
+) -> Result<Vec<u8>, Error> {
     let mut out = Vec::with_capacity(len as usize);
-    for (at, n) in program_pieces(region, ttbr0, addr, len, false)? {
-        out.extend_from_slice(&region.pool.bytes()[at..at + n]);
+    let guest = guest(region, image);
+    for piece in program_pieces(region, image, ttbr0, addr, len, false)? {
+        out.extend_from_slice(guest.bytes(piece));
     }
     Ok(out)
+}
+
+/// The memories the host reads the program's memory from: the region's and the image (ADR 0074).
+fn guest<'a>(region: &'a Region, image: &'a [u8]) -> layout::Guest<'a> {
+    layout::Guest {
+        block: region.block.bytes(),
+        pool: region.pool.bytes(),
+        image,
+    }
 }
 
 unsafe fn sys(vcpu: u64, reg: u16, value: u64) -> Result<(), Error> {

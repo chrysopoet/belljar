@@ -303,52 +303,137 @@ pub fn is_space(ttbr0: u64) -> bool {
         && (1..=belljar_linux::MAX_PROCS as u64).contains(&asid)
 }
 
-/// The pool offset of the program's address `va`, if the tables in `region` (the sentry's block)
-/// map it to a block of a pool of `pool_len` bytes, from the level 1 table at `l1`: the address
-/// space of the vCPU that asked, its `TTBR0_EL1` (ADR 0034). A table outside the tables' range,
-/// an entry that is not the program's, or a block outside the pool gives `None`: the host trusts
-/// the tables only as far as they point into the pool. A block a `fork` shares is the program's
-/// for a read, and not for a write: `write` is for the host's own writes into the program's
-/// memory, which the sentry made writable first (ADR 0038).
-pub fn translate(region: &[u8], pool_len: u64, l1: u64, va: u64, write: bool) -> Option<u64> {
+/// Where the host finds a world's program memory (ADR 0029, ADR 0074): the sentry's block, which
+/// holds the level 1 and level 2 tables, the pool, which holds the program's blocks and the level 3
+/// tables, and the image, which file pages name.
+#[derive(Clone, Copy)]
+pub struct Guest<'a> {
+    /// The sentry's block, from `REGION_BASE`.
+    pub block: &'a [u8],
+    /// The pool, from `POOL_BASE`.
+    pub pool: &'a [u8],
+    /// The image, from `IMAGE_BASE`.
+    pub image: &'a [u8],
+}
+
+/// Which of a world's memories a piece of the program's memory lies in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The pool: the program's own memory.
+    Pool,
+    /// The image, read-only: a file page (ADR 0074) or the image's own range (ADR 0026).
+    Image,
+}
+
+/// A piece of the program's memory: `len` bytes at offset `at` of a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Piece {
+    /// The memory it lies in.
+    pub source: Source,
+    /// Its offset there.
+    pub at: usize,
+    /// Its length.
+    pub len: usize,
+}
+
+impl<'a> Guest<'a> {
+    /// The bytes of `piece`, which `pieces` gave for this memory.
+    pub fn bytes(&self, piece: Piece) -> &'a [u8] {
+        let from = match piece.source {
+            Source::Pool => self.pool,
+            Source::Image => self.image,
+        };
+        &from[piece.at..piece.at + piece.len]
+    }
+}
+
+/// A level 3 table's page entry (ADR 0074).
+const PAGE_DESC: u64 = 0b11;
+/// A software bit: the page is the image's, read-only (ADR 0074).
+pub const FILE: u64 = 1 << 56;
+/// A page of the guest.
+const PAGE: u64 = 0x1000;
+
+/// Where the program's address `va` lies, and how many bytes from it lie there in a row, if the
+/// tables of the space whose level 1 table is `l1` (its `TTBR0_EL1`, ADR 0034) map it to the
+/// program's memory: a block of the pool, a page of the pool or of the image through a level 3
+/// table in the pool (ADR 0074), or the image's own range. A table outside the tables' range or
+/// the pool, an entry that is not the program's, or an address outside the pool or the image gives
+/// `None`: the host trusts the tables only as far as they point into the pool or the image. A block
+/// or a page a `fork` shares is the program's for a read, and not for a write: `write` is for the
+/// host's own writes into the program's memory, which the sentry made writable first (ADR 0038).
+/// The image is never written.
+pub fn translate(guest: &Guest<'_>, l1: u64, va: u64, write: bool) -> Option<(Source, u64, u64)> {
+    let image_len = guest.image.len() as u64;
+    if (IMAGE_BASE..IMAGE_BASE + image_len).contains(&va) {
+        return (!write).then_some((Source::Image, va - IMAGE_BASE, IMAGE_BASE + image_len - va));
+    }
+    let pool_len = guest.pool.len() as u64;
     let l1 = l1 & !ASID_MASK;
     if !in_program(va) || !(TABLES..TABLES_END).contains(&l1) || l1 % 0x1000 != 0 {
         return None;
     }
-    let l1 = read(region, in_block(l1) + ((va >> 30) as usize) * 8)?;
+    let l1 = read(guest.block, in_block(l1) + ((va >> 30) as usize) * 8)?;
     let l2 = l1 & ADDRESS;
     if l1 & 0b11 != TABLE_DESC || !(TABLES + 0x1000..TABLES_END).contains(&l2) {
         return None;
     }
-    let desc = read(region, in_block(l2) + (((va >> 21) & 511) as usize) * 8)?;
-    let ipa = desc & ADDRESS & !(BLOCK - 1);
+    let desc = read(
+        guest.block,
+        in_block(l2) + (((va >> 21) & 511) as usize) * 8,
+    )?;
+    let (desc, size) = if desc & 0b11 == TABLE_DESC {
+        let l3 = desc & ADDRESS;
+        if l3 < POOL_BASE || l3 - POOL_BASE + PAGE > pool_len {
+            return None;
+        }
+        let at = (l3 - POOL_BASE + ((va >> 12) & 511) * 8) as usize;
+        let page = read(guest.pool, at)?;
+        if page & 0b11 != PAGE_DESC {
+            return None;
+        }
+        if page & FILE != 0 {
+            let ipa = page & ADDRESS;
+            if write || ipa < IMAGE_BASE || ipa - IMAGE_BASE >= image_len {
+                return None;
+            }
+            return Some((
+                Source::Image,
+                ipa - IMAGE_BASE + (va & (PAGE - 1)),
+                PAGE - (va & (PAGE - 1)),
+            ));
+        }
+        (page, PAGE)
+    } else if desc & 0b11 == BLOCK_DESC {
+        (desc, BLOCK)
+    } else {
+        return None;
+    };
+    let ipa = desc & ADDRESS & !(size - 1);
     let shared = !write && desc & (AP_EL0 | AP_RO | COW) == AP_EL0 | AP_RO | COW;
-    let program = desc & 0b11 == BLOCK_DESC && (desc & (AP_EL0 | AP_RO) == AP_EL0 || shared);
-    if !program || ipa < POOL_BASE || ipa - POOL_BASE >= pool_len {
+    let program = desc & (AP_EL0 | AP_RO) == AP_EL0 || shared;
+    if !program || ipa < POOL_BASE || ipa - POOL_BASE + size > pool_len {
         return None;
     }
-    Some(ipa - POOL_BASE + (va & (BLOCK - 1)))
+    let off = va & (size - 1);
+    Some((Source::Pool, ipa - POOL_BASE + off, size - off))
 }
 
-/// The pool's pieces of `[va, va + len)`, in order, as offsets and lengths: one for each block the
+/// The pieces of `[va, va + len)`, in order: one for each block, page or run of the image the
 /// range covers. `None` when any byte is not the program's backed memory.
-pub fn pieces(
-    region: &[u8],
-    pool_len: u64,
-    l1: u64,
-    va: u64,
-    len: u64,
-    write: bool,
-) -> Option<Vec<(usize, usize)>> {
+pub fn pieces(guest: &Guest<'_>, l1: u64, va: u64, len: u64, write: bool) -> Option<Vec<Piece>> {
     let end = va.checked_add(len)?;
     let mut out = Vec::new();
     let mut at = va;
     while at < end {
-        let next = ((at / BLOCK) + 1) * BLOCK;
-        let n = next.min(end) - at;
-        let off = translate(region, pool_len, l1, at, write)?;
-        out.push((off as usize, n as usize));
-        at += n;
+        let (source, off, run) = translate(guest, l1, at, write)?;
+        let n = run.min(end - at) as usize;
+        out.push(Piece {
+            source,
+            at: off as usize,
+            len: n,
+        });
+        at += n as u64;
     }
     Some(out)
 }
@@ -357,9 +442,42 @@ pub fn pieces(
 mod tests {
     use super::*;
 
+    /// The pool offset `va` translates to, from a pool of `pool_len` zero bytes and no image.
+    fn translate_as(region: &[u8], pool_len: u64, l1: u64, va: u64, write: bool) -> Option<u64> {
+        let pool = vec![0u8; pool_len as usize];
+        let guest = Guest {
+            block: region,
+            pool: &pool,
+            image: &[],
+        };
+        match super::translate(&guest, l1, va, write)? {
+            (Source::Pool, off, _) => Some(off),
+            (Source::Image, ..) => None,
+        }
+    }
+
     /// Reads, as most of the host's calls do; `write` is tested on its own.
     fn translate(region: &[u8], pool_len: u64, l1: u64, va: u64) -> Option<u64> {
-        super::translate(region, pool_len, l1, va, false)
+        translate_as(region, pool_len, l1, va, false)
+    }
+
+    /// The pool's pieces, as offsets and lengths, from a pool of `pool_len` zero bytes.
+    fn pieces_as(
+        region: &[u8],
+        pool_len: u64,
+        l1: u64,
+        va: u64,
+        len: u64,
+        write: bool,
+    ) -> Option<Vec<(usize, usize)>> {
+        let pool = vec![0u8; pool_len as usize];
+        let guest = Guest {
+            block: region,
+            pool: &pool,
+            image: &[],
+        };
+        let pieces = super::pieces(&guest, l1, va, len, write)?;
+        Some(pieces.iter().map(|p| (p.at, p.len)).collect())
     }
 
     fn pieces(
@@ -369,7 +487,7 @@ mod tests {
         va: u64,
         len: u64,
     ) -> Option<Vec<(usize, usize)>> {
-        super::pieces(region, pool_len, l1, va, len, false)
+        pieces_as(region, pool_len, l1, va, len, false)
     }
 
     fn region() -> Vec<u8> {
@@ -600,7 +718,7 @@ mod tests {
         );
         assert_eq!(translate(&region, pool, l1, WINDOW.0 + 5), Some(BLOCK + 5));
         assert_eq!(
-            super::translate(&region, pool, l1, WINDOW.0 + 5, true),
+            translate_as(&region, pool, l1, WINDOW.0 + 5, true),
             None,
             "a write"
         );
@@ -610,15 +728,134 @@ mod tests {
             "the image's kind"
         );
         assert_eq!(
-            super::translate(&region, pool, l1, WINDOW.0 + 2 * BLOCK, true),
+            translate_as(&region, pool, l1, WINDOW.0 + 2 * BLOCK, true),
             Some(3 * BLOCK),
             "a block of one space is written"
         );
         assert_eq!(
-            super::pieces(&region, pool, l1, WINDOW.0, 4, true),
+            pieces_as(&region, pool, l1, WINDOW.0, 4, true),
             None,
             "a write across a shared block"
         );
+    }
+
+    /// ADR 0074: a slot that is a level 3 table in the pool is followed a page at a time; a file
+    /// page and the image's own range are pieces of the image, read and never written.
+    #[test]
+    fn translation_follows_a_level_3_table_into_the_pool_and_the_image() {
+        let mut region = region();
+        Tables::write(&mut region, BLOCK, 0, 8).unwrap();
+        let (l1, l2) = (TABLES + 10 * 0x1000, TABLES + 11 * 0x1000);
+        write(
+            &mut region,
+            in_block(l1) + (WINDOW.0 >> 30) as usize * 8,
+            table(l2),
+        );
+        // The window's first slot: a level 3 table at the pool's block 4.
+        let l3 = POOL_BASE + 4 * BLOCK;
+        write(&mut region, in_block(l2), l3 | TABLE_DESC);
+        let mut pool = vec![0u8; 8 * BLOCK as usize];
+        let attrs = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG;
+        let at = (4 * BLOCK) as usize;
+        // Page 0: the slot's block (pool block 2) at its own offset; page 1: an image page;
+        // page 2: shared by a fork; page 3: nothing; page 4: a file page past the image.
+        write(&mut pool, at, (POOL_BASE + 2 * BLOCK) | attrs);
+        write(
+            &mut pool,
+            at + 8,
+            (IMAGE_BASE + 0x3000) | attrs | AP_RO | FILE,
+        );
+        write(
+            &mut pool,
+            at + 16,
+            (POOL_BASE + 2 * BLOCK + 0x2000) | attrs | AP_RO | COW,
+        );
+        write(
+            &mut pool,
+            at + 32,
+            (IMAGE_BASE + 0x8000) | attrs | AP_RO | FILE,
+        );
+        let image = vec![7u8; 0x5000];
+        let guest = Guest {
+            block: &region,
+            pool: &pool,
+            image: &image,
+        };
+        let w = WINDOW.0;
+        assert_eq!(
+            super::translate(&guest, l1, w + 5, false),
+            Some((Source::Pool, 2 * BLOCK + 5, PAGE - 5))
+        );
+        assert_eq!(
+            super::translate(&guest, l1, w + PAGE + 9, false),
+            Some((Source::Image, 0x3009, PAGE - 9))
+        );
+        assert_eq!(
+            super::translate(&guest, l1, w + PAGE, true),
+            None,
+            "the image is never written"
+        );
+        assert_eq!(
+            super::translate(&guest, l1, w + 2 * PAGE, false),
+            Some((Source::Pool, 2 * BLOCK + 0x2000, PAGE))
+        );
+        assert_eq!(
+            super::translate(&guest, l1, w + 2 * PAGE, true),
+            None,
+            "shared"
+        );
+        assert_eq!(
+            super::translate(&guest, l1, w + 3 * PAGE, false),
+            None,
+            "names nothing"
+        );
+        assert_eq!(
+            super::translate(&guest, l1, w + 4 * PAGE, false),
+            None,
+            "past the image"
+        );
+        let pieces = super::pieces(&guest, l1, w + PAGE - 2, 4, false).unwrap();
+        assert_eq!(
+            pieces,
+            [
+                Piece {
+                    source: Source::Pool,
+                    at: 2 * BLOCK as usize + PAGE as usize - 2,
+                    len: 2
+                },
+                Piece {
+                    source: Source::Image,
+                    at: 0x3000,
+                    len: 2
+                },
+            ]
+        );
+        assert_eq!(guest.bytes(pieces[1]), [7, 7]);
+        // The image's own range, where a mapping at the image's address lies (ADR 0026).
+        assert_eq!(
+            super::translate(&guest, TABLES, IMAGE_BASE + 0x10, false),
+            Some((Source::Image, 0x10, 0x5000 - 0x10))
+        );
+        assert_eq!(
+            super::translate(&guest, TABLES, IMAGE_BASE + 0x10, true),
+            None
+        );
+        assert_eq!(
+            super::translate(&guest, TABLES, IMAGE_BASE + 0x5000, false),
+            None
+        );
+        // A level 3 table outside the pool is not followed.
+        write(
+            &mut region,
+            in_block(l2),
+            (POOL_BASE + 8 * BLOCK) | TABLE_DESC,
+        );
+        let guest = Guest {
+            block: &region,
+            pool: &pool,
+            image: &image,
+        };
+        assert_eq!(super::translate(&guest, l1, w, false), None);
     }
 
     #[test]
