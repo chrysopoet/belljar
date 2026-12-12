@@ -2,12 +2,14 @@
 number: 0082
 title: "The sentry copies memory 64 bytes a step, with a memcpy of its own"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: []
 needs: [0009, 0038, 0070, 0074, 0075]
 ---
 # ADR 0082: The sentry copies memory 64 bytes a step, with a memcpy of its own
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 

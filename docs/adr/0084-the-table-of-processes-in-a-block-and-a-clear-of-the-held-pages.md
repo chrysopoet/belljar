@@ -2,12 +2,14 @@
 number: 0084
 title: "The table of processes moves to a block of the sentry's area, and the clear zeroes the sentry's blocks only where pages hold bytes"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: [0016, 0029, 0064]
 needs: [0016, 0029, 0064, 0072, 0083]
 ---
 # ADR 0084: The table of processes moves to a block of the sentry's area, and the clear zeroes the sentry's blocks only where pages hold bytes
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 
