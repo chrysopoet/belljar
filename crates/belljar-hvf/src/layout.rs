@@ -26,6 +26,12 @@ pub const RESULT: u64 = 0x4010_0100;
 /// The dirty set: one bit for each pool block the world used, set by the host for the blocks it
 /// loads and by the sentry for each it hands out (ADR 0029). The host zeroes those after a world.
 pub const DIRTY: u64 = 0x4010_1000;
+/// The sparse set, after the dirty set: one bit for each pool block the sentry backed for its own
+/// memory (a thread's stack, the pipes, the records, inotify's area, the table of processes), of
+/// which a world touches little. The host's clear zeroes those page by page, only where a page holds
+/// bytes, and every other dirty block whole (ADR 0084). A bit is a hint of speed: either way of
+/// zeroing leaves the block zero.
+pub const SPARSE: u64 = DIRTY + POOL_MAX / BLOCK / 8;
 /// The wait words, a 32-bit word each, which the sentry alone writes and the host reads for a
 /// wait: each pipe's change counter (ADR 0033), then each process's (ADR 0034), then the lock
 /// word (ADR 0066) and the poll word (ADR 0040).
@@ -974,6 +980,8 @@ mod tests {
             assert!(WINDOW.1 < STACK_START && STACK_END <= 1 << 39);
             assert!(POOL_BASE + POOL_MAX <= 1 << 36);
             assert!(DIRTY + (POOL_MAX / BLOCK / 8) <= TABLES);
+            // The sparse set ends before the clone frames at 0x4010_2000.
+            assert!(SPARSE + (POOL_MAX / BLOCK / 8) <= 0x4010_2000);
         }
     }
 }
