@@ -9,8 +9,6 @@ needs: [0046, 0050, 0052, 0059]
 ---
 # ADR 0060: The build gate from potion's packs: met
 
-Approved by the owner on 2026-12-11.
-
 ## Context
 
 The gate of step 3 of the sandbox design is a `cargo build` in belljar within 25 % of the host, **with its toolchain and userland from packs**. [ADR 0052](0052-a-file-the-layer-has-not-written-is-mapped-from-the-image.md) brought carboy's cold build to 1699 ms against the host's 1465 ms, but on a root copied from a Linux container, a stand-in for packs ([ADR 0046](0046-more-open-files-256-descriptors-and-descriptions.md)), because potion's userland held no linker. [ADR 0051](0051-what-phase-3-still-needs-after-the-zeroing-fix.md), item 3, and [ADR 0058](0058-what-is-still-needed-after-the-cancel-and-the-schema-check.md), item 4, list the packs as what is left.

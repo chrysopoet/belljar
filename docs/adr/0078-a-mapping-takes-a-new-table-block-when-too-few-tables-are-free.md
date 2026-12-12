@@ -9,8 +9,6 @@ needs: [0074, 0075, 0077]
 ---
 # ADR 0078: A mapping takes a table block when needed
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 [ADR 0074](0074-a-file-mapping-names-the-images-pages-in-4-kib-tables.md) names an image file's pages in level 3 tables, which come from pool blocks cut into 512 tables each. Before a mapping writes its entries, `reserve_l3` makes sure that the tables it needs can be had. Past the limit of 64 table blocks, a mapping is a copy. ADR 0074 lists that limit as not verified.

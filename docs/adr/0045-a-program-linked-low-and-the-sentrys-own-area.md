@@ -9,8 +9,6 @@ needs: [0029, 0030, 0032, 0033, 0039, 0044]
 ---
 # ADR 0045: A program linked low, and the sentry's area
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 After [ADR 0044](0044-what-real-programs-found-signal-returns-device-reads-int-arguments-and-copies.md) the toolchain's own `cargo build` in a world got as far as the link of its binary, and stopped there: `cc` is `aarch64-linux-gnu-gcc-14`, an `ET_EXEC` linked at 0x400000, and `execve` answered `ENOEXEC`, because a program's addresses start at 0x4020_0000 (`PROGRAM`, [ADR 0029](0029-program-memory-backed-on-first-touch.md)). The same holds for every Debian compiler program (`gcc`, `collect2`, `cc1`) and for every program built with `-static -no-pie`, which is linked at 0x400000 by default, Go's among them.

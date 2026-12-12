@@ -9,8 +9,6 @@ needs: [0034, 0039, 0046]
 ---
 # ADR 0047: A process ends after its threads stop
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 The build gate ([ADR 0046](0046-more-open-files-256-descriptors-and-descriptions.md)) has an intermittent failure: `rustc` panics in `getopts` ("this long-format option was given no name") in 2 of 10 builds of carboy, so the build ends 101. Something corrupts a process's memory.

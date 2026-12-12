@@ -9,8 +9,6 @@ needs: [0004, 0006, 0007, 0008]
 ---
 # ADR 0009: Step 4a: the walk meets its gate
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 [ADR 0008](0008-step-4a-measured-gates-and-the-open-gaps.md) recorded the whole read of `ws-100000` in a world at a median of 31.5 ms against the 20 ms gate of [ADR 0007](0007-step-4a-a-static-program-reads-an-image.md), and moved the gate to step 4b. A later analysis showed that 4b cannot meet it: the walk makes 12 VM exits in all, so the ring of [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) (decision 2), which speeds up a crossing to the host, has nothing to speed up. The time is in the guest: about 400,000 system calls, each a trap into the sentry and the sentry's answer. On 2026-12-10 the owner asked for everything that can be done to meet the gate in 4a, and for the crosscheck failure (the test programs need `clang`, which the crosscheck image does not have) to be fixed in belljar, with no change to the tool.

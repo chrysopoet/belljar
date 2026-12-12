@@ -9,8 +9,6 @@ needs: [0001, 0004, 0006]
 ---
 # ADR 0007: Step 4a: a static program reads an image
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 [ADR 0001](0001-belljar-product.md) orders the steps: step 4 is "a static program reads a carboy image and writes a carboy layer", done when the 100,000-file read is within 25% of the host. [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) fixed how step 4 is built (decisions 1, 3, 8, 11, 12, 13) and what it must show (its "What this adds" row). This ADR builds **step 4a**, the reading half: the crates, the kept VM, the image mapped from its file, and the file calls answered in the guest. Step 4b (the ring, and the memory of ADR 0004 decisions 1, 2, 4, 5, 7) and step 4c (writing a layer, spills, and the remap of decision 4) follow as their own ADRs.

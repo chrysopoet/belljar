@@ -9,8 +9,6 @@ needs: [0001, 0004, 0008, 0012, 0016, 0017]
 ---
 # ADR 0018: The ring for host crossings
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, for belljar's phase 3 (organisation ADR 0003).
-
 ## Context
 
 A write from a world to the host is one exit from the VM today. [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md), decision 2, plans a ring: the sentry writes the call into shared memory, a host thread answers it, and the vCPU does not exit. Its gate for step 4 is a crossing under 300 ns in a burst, a parked call under 2.5 us, and a world that calls less often than the spin time costing its host thread under 1% of a core. The idle host thread must be parked.

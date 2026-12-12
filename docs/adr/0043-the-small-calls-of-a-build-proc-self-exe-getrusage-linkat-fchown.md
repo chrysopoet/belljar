@@ -9,8 +9,6 @@ needs: [0023, 0032, 0034, 0042]
 ---
 # ADR 0043: The small calls of a build
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0042](0042-a-working-folder-and-a-umask-for-each-process.md) left four calls of the gate's trace that the sentry still does not answer. Each is small, and `cargo` stops at the first it does not get.

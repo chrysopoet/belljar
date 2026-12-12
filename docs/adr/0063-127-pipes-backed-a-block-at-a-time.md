@@ -9,8 +9,6 @@ needs: [0033, 0040, 0041, 0046, 0061]
 ---
 # ADR 0063: 127 pipes, buffers backed by blocks
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0033](0033-descriptions-pipes-and-duplicates.md) gave a world 31 pipes, because 64 descriptors could hold no more. Their buffers of 64 KiB filled one 2 MiB block. [ADR 0046](0046-more-open-files-256-descriptors-and-descriptions.md) raised the descriptors to 256 and left the pipes as they were.

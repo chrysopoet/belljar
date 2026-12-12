@@ -9,8 +9,6 @@ needs: [0013, 0016, 0029, 0030, 0032, 0034]
 ---
 # ADR 0036: A clean start and kept vCPUs
 
-Approved by the owner on 2026-12-11, after it was built and verified.
-
 ## Context
 
 Another project runs a Linux system-call layer, a fork of gVisor, inside a Hypervisor.framework machine on Apple silicon, as belljar does. It publishes design notes on what the framework does, with probes behind them. They were read on 2026-12-11 for what belljar can use: faults it may share, costs it may avoid, and tests it lacks. Only facts were taken; no code was read for copying. Each fact belljar relies on below was checked here, by a test or a measurement, since the other project's notes say an observation is not a contract.

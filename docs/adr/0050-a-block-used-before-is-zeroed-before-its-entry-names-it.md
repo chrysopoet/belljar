@@ -9,8 +9,6 @@ needs: [0029, 0030, 0034]
 ---
 # ADR 0050: A block used before is zeroed first
 
-Approved by the owner on 2026-12-11, after it was built and verified.
-
 ## Context
 
 [ADR 0049](0049-what-phase-3-still-needs-the-cargo-build-gate-is-not-met.md) left the cargo build gate failing about one run in ten, with `rustc` refusing what looked like a wrong command line, and recommended finding the cause before anything else. Found on 2026-12-11, in this order:

@@ -9,8 +9,6 @@ needs: [0001, 0004, 0013, 0014, 0016, 0017, 0018]
 ---
 # ADR 0019: The remap after a boundary call
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, for belljar's phase 3 (organisation ADR 0003).
-
 ## Context
 
 [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md), decision 4, found that when the host reads or writes a guest page, the host charges the page a second time: the guest's copy in the region and the host's mapping of it. The remedy is to remap the touched host pages onto themselves in batches. Its gate for step 4 is a footprint within 1 MiB of its prior level after a boundary call that touched 64 MiB of guest pages, and its remap.

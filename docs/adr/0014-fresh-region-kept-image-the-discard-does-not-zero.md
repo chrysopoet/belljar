@@ -9,8 +9,6 @@ needs: [0004, 0010, 0012, 0013]
 ---
 # ADR 0014: A fresh zeroed region per world, kept image
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 [ADR 0013](0013-kept-region-and-image-between-worlds.md) decided to keep the region mapped in the VM between worlds, and to discard it before each world with `madvise(MADV_DONTNEED)`, so that every page reads as zero. Its decision 2 and its decision 7 rest on that discard zeroing memory.

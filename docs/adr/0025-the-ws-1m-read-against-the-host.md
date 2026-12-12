@@ -9,8 +9,6 @@ needs: [0004, 0009, 0012]
 ---
 # ADR 0025: ws-1m reads 431 times faster than the host
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) asks, in its row for step 4, that the read of `ws-1m` is within 1.25 times the host's. No ADR has measured it. [ADR 0009](0009-step-4a-the-walk-meets-its-gate.md) met the gate of `ws-100000`, ten times smaller, at 15.5 ms against the host's 2,106 ms.

@@ -9,7 +9,7 @@ needs: [0001, 0007, 0021, 0027, 0029]
 ---
 # ADR 0030: Threads, each on a vCPU of its own
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified. Written alongside its code; it stayed Proposed until it was verified.
+Written alongside its code; it stayed Proposed until it was verified.
 
 ## Context
 

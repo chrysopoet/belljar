@@ -9,8 +9,6 @@ needs: [0030, 0034, 0038, 0047, 0063]
 ---
 # ADR 0064: 64 processes, and a table of them
 
-Approved by the owner on 2026-12-11.
-
 ## Context
 
 [ADR 0063](0063-127-pipes-backed-a-block-at-a-time.md) left processes as a world's limit: 16 (`MAX_PROCS`), so Node ran 15 commands at once and the sixteenth was `EAGAIN`. A harness runs a test runner's workers, a search and a build side by side, and a shell pipeline is a process for each command, so 15 is too few.

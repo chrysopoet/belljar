@@ -9,8 +9,6 @@ needs: [0030, 0033, 0039]
 ---
 # ADR 0040: A poll that waits: ppoll
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0037](0037-what-steps-5-and-6-still-need-after-kept-vcpus.md) puts `poll`, `epoll`, `eventfd`, timers and `/proc` fourth. A defect shows first: `ppoll` with nothing ready does not wait for a pipe. [ADR 0030](0030-threads-each-on-a-vcpu-of-its-own.md) made it a sleep, for the limit or for ever, and [ADR 0033](0033-descriptions-pipes-and-duplicates.md) made the pipes without making the poll wait on them. A thread that polls a pipe for input, with no limit, never wakes; with a limit it wakes only when the limit ends, whatever the writer did.

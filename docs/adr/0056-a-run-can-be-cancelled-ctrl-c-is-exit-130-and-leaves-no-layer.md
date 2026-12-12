@@ -9,8 +9,6 @@ needs: [0023, 0054]
 ---
 # ADR 0056: A run can be cancelled with Ctrl-C
 
-Approved by the owner on 2026-12-11, after it was built and verified.
-
 ## Context
 
 The command-line rules say that an interruption is clean, so Ctrl-C leaves no half-written data, and that exit 130 means interrupted. belljar had no signal handling: Ctrl-C ended the command by the signal, so the exit was not 130, and the layer file a run makes before its program starts ([ADR 0023](0023-step-4c-a-world-writes-a-layer-and-spills.md)) stayed behind, half written. [ADR 0054](0054-the-commands-exit-codes-its-layer-and-its-groups-of-tests.md) left this open, and the deferred ADR 0055 listed it first, with a dependency to choose.

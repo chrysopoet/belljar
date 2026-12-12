@@ -9,8 +9,6 @@ needs: [0027, 0033, 0039, 0043]
 ---
 # ADR 0044: What real programs found
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 Until now the sentry was tested with programs written for it and with a few Debian programs that ran once and exited. On 2026-12-11 the toolchain's own `cargo build` was run in a world for the first time, over a root of 952 MB copied from the Linux container (`measurements/belljar/step-6a/make-root.sh`, a stand-in for potion's packs), started by Debian's `dash`. It found six defects in what earlier ADRs approved, each reproduced by a smaller program before it was fixed:

@@ -9,9 +9,6 @@ needs: [0001, 0004, 0018, 0019, 0020]
 ---
 # ADR 0021: The ring in the sentry's block
 
-
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0018](0018-the-ring-for-host-crossings.md) decided the ring for host crossings, and measured its gates on the spike (`spike/ring-4b4`, not merged). Building it as product code showed two things its decision 1 gets wrong.

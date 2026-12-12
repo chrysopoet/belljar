@@ -9,8 +9,6 @@ needs: [0021, 0023, 0027, 0029, 0030, 0032]
 ---
 # ADR 0033: Open-file descriptions and pipes
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0032](0032-execve-the-sentry-loads-a-program.md) is the first of four pieces of processes. This is the second: descriptors that share an open file, and pipes. `vfork`, `wait4` and `fork` need both, as a child shares its parent's open files and talks to it through pipes. A shell needs them alone too: `exec >file`, `cmd 2>&1` and `$(…)` in one process are `dup2` onto the standard streams and a pipe.

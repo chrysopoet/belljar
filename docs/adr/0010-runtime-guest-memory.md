@@ -9,8 +9,6 @@ needs: [0001, 0004, 0006, 0007, 0008, 0009]
 ---
 # ADR 0010: Runtime guest memory: a heap and mappings
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 Step 4a ([ADR 0007](0007-step-4a-a-static-program-reads-an-image.md), [ADR 0009](0009-step-4a-the-walk-meets-its-gate.md)) answers the file calls from the image and forwards every other call to the host, which refuses it as unknown. So a program that allocates memory cannot run: `brk`, `mmap` and `munmap` are refused.

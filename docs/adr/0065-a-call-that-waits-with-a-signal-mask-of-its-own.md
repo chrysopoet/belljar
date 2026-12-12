@@ -9,8 +9,6 @@ needs: [0039, 0040, 0061, 0064]
 ---
 # ADR 0065: A call that waits with its own mask
 
-Approved by the owner on 2026-12-11.
-
 ## Context
 
 [ADR 0039](0039-signals-delivered-at-a-call-and-interrupting-a-wait.md) gave a world signals: actions, masks, a handler's frame and `rt_sigreturn`, and a wait that a signal cuts short. Three calls take a signal mask for the length of their wait, and none was answered so:

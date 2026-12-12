@@ -9,8 +9,6 @@ needs: [0030, 0039, 0075, 0078]
 ---
 # ADR 0079: A thread learns of signals without the lock
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 After a call that the host answered or waited for, the sentry asks whether a signal is due for the thread before it returns to the program ([ADR 0039](0039-signals-delivered-at-a-call-and-interrupting-a-wait.md)). The question took the sentry's lock ([ADR 0030](0030-threads-each-on-a-vcpu-of-its-own.md)) every time, though the sentry keeps the answer for the common case in one word: `sig_check`, the thread slots to which a signal was sent or whose mask changed. A thread whose bit is clear has none due.

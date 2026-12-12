@@ -9,7 +9,7 @@ needs: [0001, 0010, 0016, 0017, 0027]
 ---
 # ADR 0029: Program memory backed on first touch
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified. Written after most of its code, not before; it stayed Proposed until it was verified.
+Written after most of its code, not before; it stayed Proposed until it was verified.
 
 ## Context
 

@@ -9,8 +9,6 @@ needs: [0032, 0034, 0038, 0039, 0061]
 ---
 # ADR 0062: Process groups and sessions
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 Node runs in a world since [ADR 0061](0061-node-runs-epoll-event-counters-and-a-jits-cache-instructions.md), and a harness runs git. `git commit` in a world ended the run with `unknown_call` for call 157, `setsid`, on 2026-12-11.

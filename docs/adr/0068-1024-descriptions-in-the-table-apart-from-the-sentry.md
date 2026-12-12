@@ -9,8 +9,6 @@ needs: [0023, 0033, 0034, 0039, 0042, 0046, 0061, 0064, 0066]
 ---
 # ADR 0068: 1,024 descriptors in their own table
 
-Approved by the owner on 2026-12-12.
-
 ## Context
 
 [ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md) gave a world 64 processes and left pipes as the next limit: Node runs 20 commands at once, and the 21st is `ENFILE`. Pipes are not the only limit behind it. Each command through `exec` holds six descriptions while it runs (its three pipe ends in Node and three in the child), so 256 descriptions for the world ([ADR 0046](0046-more-open-files-256-descriptors-and-descriptions.md)) end at about 38 commands, even with more pipes.

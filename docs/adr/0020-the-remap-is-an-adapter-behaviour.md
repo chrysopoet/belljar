@@ -9,8 +9,6 @@ needs: [0001, 0019]
 ---
 # ADR 0020: The remap is an adapter behaviour
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, for belljar's phase 3 (organisation ADR 0003).
-
 ## Context
 
 [ADR 0019](0019-the-remap-after-a-boundary-call.md), decision 1, remaps the host pages a boundary write read. Its gate is a footprint within 1 MiB of its level before the host read, after the remap. The principles check of the first implementation found three gaps: no test showed that the remap does anything, the placement of the remap was not recorded, and the README did not describe it.

@@ -9,8 +9,6 @@ needs: [0029, 0030, 0032, 0034, 0036]
 ---
 # ADR 0038: fork: a child in a copy-on-write space
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0037](0037-what-steps-5-and-6-still-need-after-kept-vcpus.md) recommends `fork` first. It is the fourth piece of processes that [ADR 0032](0032-execve-the-sentry-loads-a-program.md) set out, after `execve`, pipes and `vfork` ([ADR 0034](0034-processes-vfork-wait4-and-an-address-space-each.md)). The loop of this ADR runs to the phase-3 gate, a `cargo build` in a world within 25 % of the host.

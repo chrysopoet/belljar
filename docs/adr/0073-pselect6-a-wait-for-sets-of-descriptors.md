@@ -9,8 +9,6 @@ needs: [0033, 0039, 0040, 0044, 0061, 0065, 0068]
 ---
 # ADR 0073: pselect6, a wait for sets of descriptors
 
-Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 arm64 Linux has no `select` call. A C library builds `select` and `pselect` on `pselect6` (call 72), and [ADR 0040](0040-a-poll-that-waits-for-a-pipe.md) left it unanswered (decision 5). In a world, call 72 ends the run as an unknown call.

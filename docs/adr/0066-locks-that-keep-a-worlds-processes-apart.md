@@ -9,8 +9,6 @@ needs: [0027, 0033, 0034, 0039, 0040, 0064]
 ---
 # ADR 0066: Locks that keep a world's processes apart
 
-Approved by the owner on 2026-12-11.
-
 ## Context
 
 [ADR 0027](0027-step-5b-a-dynamically-linked-program-runs.md), decision 9, accepted every lock: `flock` answered 0, `fcntl`'s `F_SETLK`, `F_SETLKW`, `F_OFD_SETLK` and `F_OFD_SETLKW` answered 0, and `F_GETLK` found no lock, "as no other process holds one". That was true of a world of one process. Since [ADR 0034](0034-processes-vfork-wait4-and-an-address-space-each.md) a world has processes, 64 since [ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md), and two of them that lock the same file both get the lock. The principles pass of the last loop found it, and listed it as a defect.

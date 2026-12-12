@@ -9,8 +9,6 @@ needs: [0026, 0046, 0050]
 ---
 # ADR 0052: A file the layer has not written
 
-Approved by the owner on 2026-12-11, after it was built and verified.
-
 ## Context
 
 [ADR 0051](0051-what-phase-3-still-needs-after-the-zeroing-fix.md) put two things first: measure the build gate again, because [ADR 0046](0046-more-open-files-256-descriptors-and-descriptions.md)'s figure was stale, and then make it faster where that measurement points.

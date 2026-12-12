@@ -9,8 +9,6 @@ needs: [0006, 0033, 0034, 0039, 0040, 0041]
 ---
 # ADR 0061: Node runs: epoll, event counters and more
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 Step 6 of the sandbox design is a harness on Node in a world. [ADR 0060](0060-the-build-gate-from-potions-packs.md) met the build gate, and the loop of 2026-12-11 left Node first: Node 26 stopped at its 20th call, `epoll_create1`.

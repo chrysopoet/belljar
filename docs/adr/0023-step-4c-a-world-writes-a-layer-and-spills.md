@@ -9,8 +9,6 @@ needs: [0001, 0004, 0007, 0013, 0021]
 ---
 # ADR 0023: Step 4c: a world writes a carboy layer
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) fixed how step 4 writes: the sentry writes the layer with carboy's own `no_std` code (decision 11), carboy decides when a range spills and the adapter writes it with `carboy-fs` (decision 11), and a spilled range is mapped back as clean file pages (decision 15). Its step-4 row asks that a spilled range is mapped back and reads the same bytes, that a spilled 64 MiB range costs under 1 MiB of footprint, and that eight worlds reading one image add under 1 MiB each for it. [ADR 0007](0007-step-4a-a-static-program-reads-an-image.md) built the reading half, and left writing and spills to this step. It also gave `ENOENT` to a symlink whose target leaves the image, until a zone exists.

@@ -9,8 +9,6 @@ needs: [0029, 0030, 0038, 0050, 0075, 0079]
 ---
 # ADR 0080: Zeroing runs after the sentry's lock
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 A mapping, the break and `madvise(DONTNEED)` must read as zero ([ADR 0029](0029-program-memory-backed-on-first-touch.md)). The sentry zeroed the backed part of each such range at once, under its lock ([ADR 0030](0030-threads-each-on-a-vcpu-of-its-own.md)). Only a whole block that a `fork` shares was given back instead ([ADR 0038](0038-fork-copy-on-write-blocks.md)).

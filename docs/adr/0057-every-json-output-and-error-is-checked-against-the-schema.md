@@ -9,8 +9,6 @@ needs: [0054]
 ---
 # ADR 0057: Every JSON output and error is checked
 
-Approved by the owner on 2026-12-11, after it was built and verified.
-
 ## Context
 
 The command-line rules say that every `--json` output and every JSON error a test produces is validated against its schema. belljar's tests checked a few required keys by hand ([ADR 0054](0054-the-commands-exit-codes-its-layer-and-its-groups-of-tests.md)), so a key the schema does not name, a wrong type, or a code missing from the list passed. The deferred ADR 0055 listed this second, with the validator to choose.
