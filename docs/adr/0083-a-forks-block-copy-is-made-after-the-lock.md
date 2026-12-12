@@ -2,12 +2,14 @@
 number: 0083
 title: "A fork's copy of a shared block, at a program's write, is made after the sentry's lock is let go"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: [0038]
 needs: [0030, 0038, 0075, 0080, 0081, 0082]
 ---
 # ADR 0083: A fork's copy of a shared block, at a program's write, is made after the sentry's lock is let go
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 
