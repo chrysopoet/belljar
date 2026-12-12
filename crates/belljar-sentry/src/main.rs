@@ -145,6 +145,9 @@ static LOCK: AtomicBool = AtomicBool::new(false);
 /// runs and only the caller can start one, so the lock is not taken: a call costs what it did
 /// before threads.
 static THREADS_LIVE: AtomicU64 = AtomicU64::new(1);
+/// The thread slots that may have a signal due, a bit each, which the sentry keeps (ADR 0079): a
+/// thread whose bit is clear learns that no signal is due without taking the lock.
+static SIGNAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 
 struct Guard(u64);
 
@@ -1518,7 +1521,7 @@ extern "C" fn sentry_start() {
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *PROCESSES.0.get();
-        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_clock(clock);
+        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_clock(clock).with_signal_word(&SIGNAL_SLOTS);
         (*state).sentry.write(match layer {
             Some(zone) => made().with_layer(zone),
             None => made(),
@@ -1824,6 +1827,10 @@ fn free_slots(slot: u32, mask: u64) {
 /// Whether a signal is due for the thread in `slot` (ADR 0039).
 #[inline(never)]
 fn signal_due(slot: u32) -> bool {
+    // No signal was sent to the thread and its mask did not change: nothing is due (ADR 0079).
+    if SIGNAL_SLOTS.load(Ordering::Acquire) & (1 << slot) == 0 {
+        return false;
+    }
     let _guard = lock();
     counts::add(counts::SIGNAL_CHECKS, 1);
     // SAFETY: under the lock (see `Cell`).

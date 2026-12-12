@@ -654,10 +654,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
             .map_or((0, 0), |t| (t.pending, t.mask));
         let due = (pending | self.sigs[self.procs.cur].pending) & !mask != 0;
         if !due {
-            self.sig_check &= !(1 << slot);
+            self.set_sig_check(self.sig_check & !(1 << slot));
             self.active = self.sig_check != 0 || self.interrupts != 0;
         }
         due
+    }
+
+    /// Sets the slots that may have a signal due, and the caller's word of them (ADR 0079).
+    fn set_sig_check(&mut self, slots: u64) {
+        self.sig_check = slots;
+        if let Some(word) = self.sig_word {
+            word.store(slots, core::sync::atomic::Ordering::Release);
+        }
     }
 
     /// A call that would wait: `step` is carried out, unless a signal is due for the thread, which
@@ -674,7 +682,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The thread in `slot` may have a signal due: a signal was sent to it, or its mask changed.
     fn check_signals(&mut self, slot: usize) {
-        self.sig_check |= 1 << slot;
+        self.set_sig_check(self.sig_check | 1 << slot);
         self.active = true;
     }
 
