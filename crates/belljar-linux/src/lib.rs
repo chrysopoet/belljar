@@ -46,6 +46,7 @@
 
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
+pub mod counts;
 mod cwd;
 mod device;
 pub mod elf;
@@ -63,7 +64,6 @@ pub mod pool;
 mod proc;
 mod process;
 mod procfs;
-pub mod profile;
 mod selfinfo;
 pub mod signal;
 mod socket;

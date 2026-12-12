@@ -61,10 +61,10 @@ fn run(case: &str) -> (i32, String) {
     )
 }
 
-/// The value of the count `name` in a profile build's run (ADR 0075).
-#[cfg(feature = "profile")]
-fn count(profile: &belljar::Profile, name: &str) -> u64 {
-    profile
+/// The value of the count `name` in a counts build's run (ADR 0075).
+#[cfg(feature = "counts")]
+fn count(counts: &belljar::Counts, name: &str) -> u64 {
+    counts
         .counters
         .iter()
         .find(|c| c.name == name)
@@ -72,45 +72,42 @@ fn count(profile: &belljar::Profile, name: &str) -> u64 {
         .value
 }
 
-/// A profile build reports every count of the table, in its order, and a file mapping at a shifted
+/// A counts build reports every count of the table, in its order, and a file mapping at a shifted
 /// address is named, not copied (ADR 0075).
-#[cfg(feature = "profile")]
+#[cfg(feature = "counts")]
 #[test]
 fn a_profile_build_reports_its_counts_in_the_table_order() {
     let out = run_outcome("shift");
     assert_eq!(out.status, 0);
-    let profile = out.profile.expect("a profile build keeps its counts");
-    let names: Vec<&str> = profile.counters.iter().map(|c| c.name).collect();
-    let table: Vec<&str> = belljar_hvf::PROFILE_COUNTERS
-        .iter()
-        .map(|c| c.name)
-        .collect();
+    let counts = out.counts.expect("a counts build keeps its counts");
+    let names: Vec<&str> = counts.counters.iter().map(|c| c.name).collect();
+    let table: Vec<&str> = belljar_hvf::COUNT_NAMES.iter().map(|c| c.name).collect();
     assert_eq!(names, table);
     assert!(
-        count(&profile, "image_named") > 0,
+        count(&counts, "image_named") > 0,
         "the shifted mapping is named"
     );
-    assert!(count(&profile, "pool_peak_blocks") > 0);
+    assert!(count(&counts, "pool_peak_blocks") > 0);
 }
 
 /// Threads take the sentry's lock, and the counts show it (ADR 0075).
-#[cfg(feature = "profile")]
+#[cfg(feature = "counts")]
 #[test]
 fn threads_take_the_lock_and_the_counts_show_it() {
     let out = run_outcome("threads");
     assert_eq!(out.status, 0);
-    let profile = out.profile.expect("a profile build keeps its counts");
-    assert!(count(&profile, "locks") > 0);
-    assert!(count(&profile, "lock_hold_ticks") > 0);
+    let counts = out.counts.expect("a counts build keeps its counts");
+    assert!(count(&counts, "locks") > 0);
+    assert!(count(&counts, "lock_hold_ticks") > 0);
 }
 
-/// A build without the feature reports no counts, so a normal run's output has no `profile`.
-#[cfg(not(feature = "profile"))]
+/// A build without the feature reports no counts, so a normal run's output has no `counts`.
+#[cfg(not(feature = "counts"))]
 #[test]
 fn a_build_without_the_feature_reports_no_counts() {
     let out = run_outcome("shift");
     assert_eq!(out.status, 0);
-    assert!(out.profile.is_none());
+    assert!(out.counts.is_none());
 }
 
 #[test]
