@@ -59,7 +59,7 @@ Measured with ledgerbook on 2026-12-12, on the Apple M5 Pro, release commands, i
   - 1,000 round trips wait in `pselect6`.
 
 Not verified:
-- Linux's and Windows' behaviour on their own machines. crosscheck passes on Linux. Under Wine, Rosetta crashed in the command's tests ("invalid gdt selector index 5"), twice. It crashed the same way for ADR 0072's commit, which had passed earlier the same day, so the Windows tests did not run for this change.
+- Linux's and Windows' behaviour on their own machines. crosscheck passes on Linux and on Windows under Wine. The first Wine runs failed in Rosetta ("invalid gdt selector index 5") until Docker Desktop was restarted on 2026-12-12; the rerun passed.
 - GNU make's jobserver, which waits in `pselect`: the roots at hand hold no make.
 
 ## Consequences
