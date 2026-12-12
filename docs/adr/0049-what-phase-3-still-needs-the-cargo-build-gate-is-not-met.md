@@ -1,13 +1,13 @@
 ---
 number: 0049
-title: "What phase 3 still needs: the cargo build gate is not met, a build fails one run in ten"
-type: deferred
+title: "What phase 3 still needs: the build gate"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: []
 needs: [0046, 0047, 0048]
 ---
-# ADR 0049: What phase 3 still needs: the cargo build gate is not met, a build fails one run in ten
+# ADR 0049: What phase 3 still needs: the build gate
 
 ## Context
 
@@ -35,7 +35,7 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 ### What needs the owner or another machine
 
-- **Linux and Windows platforms:** a KVM host and a Windows host. Windows behaviour is not verified; crosscheck builds and lints for Windows, and runs the tests under Wine.
+- **Linux and Windows platforms:** as in [ADR 0037](0037-what-steps-5-and-6-still-need-after-kept-vcpus.md). Windows behaviour is not verified; crosscheck builds and lints for Windows, and runs the tests under Wine.
 - **The potion steps 2 to 4 of phase 3** belong to potion's own loop and were not touched in this one.
 
 ### Not verified
@@ -45,14 +45,10 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 ## Consequences
 
-- The next loop starts from item 1, unless the owner reorders the list.
+- The next loop starts from item 1, as in [ADR 0037](0037-what-steps-5-and-6-still-need-after-kept-vcpus.md).
 - ADR 0035 stays Proposed as the record of the earlier list.
 
 ## Alternatives considered
 
 - **Speed first.** Not recommended: a build that fails one run in ten gives a time that cannot be trusted, and the failure may be a defect in what the speed work would change.
 - **Hide the failure with a retry in the gate's script.** Rejected: it would report a gate met while a program of the world is given a wrong command line.
-
-## Open questions
-
-- Which order does the owner choose?

@@ -1,13 +1,13 @@
 ---
 number: 0005
-title: "Spike 2: gvx against ampoule's microVM on start, RAM, a 100,000-file read and a cargo build, on first, equal and as-designed terms, recorded and not adopted"
+title: "Spike 2: gvx against ampoule's microVM"
 type: decision
 status: Approved
 date: 2026-12-09
 amends: []
 needs: [0001, 0003]
 ---
-# ADR 0005: Spike 2: gvx against ampoule's microVM on start, RAM, a 100,000-file read and a cargo build, on first, equal and as-designed terms, recorded and not adopted
+# ADR 0005: Spike 2: gvx against ampoule's microVM
 
 Approved by the owner on 2026-12-10, once its open questions were closed. Proposed on 2026-12-09. On 2026-12-10 the owner merged into it the ADR that reran the read and the build on equal terms (the second sitting), and a third sitting answered that ADR's open questions: the build with the same libc on both sides, and the read in place against the read after a copy. The owner chose the terms of the comparison on 2026-12-10 (decision 2).
 
@@ -25,7 +25,7 @@ Spike 1 is a go ([ADR 0003](0003-spike-1-is-a-go.md)). The figures here are the 
    - **The read** is compared with each product as it is designed. belljar reads in place ([ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md)), so it is compared with gvx reading in place and with the microVM with its copy, which ampoule always makes. The host's own read is the floor. The cell where every side copies is kept as a record.
    - **The build** is compared on the gnu target, glibc on both sides. The musl figures are a record.
 
-**Setup.** gvx is `rungvx v0.38.10002026120701`, built from `github.com/gfire-sigs/gvx` and signed ad hoc with its own entitlements, on the `hvf` platform. ampoule is at commit `0372d87`. The machine is an Apple M5 Pro with 15 cores and 24 GiB, on macOS 27.2.1. A warm-up run is excluded from each cell, and cells are interleaved. Each figure is the median, with the range in brackets.
+**Setup.** gvx is `rungvx v0.38.10002026120701`, built from `github.com/gfire-sigs/gvx` and signed ad hoc with its own entitlements, on the `hvf` platform. ampoule is at commit `0372d87`. The machine is the one of [ADR 0002](0002-spike-1-the-sentry-runs.md). A warm-up run is excluded from each cell, and cells are interleaved. Each figure is the median, with the range in brackets.
 
 ### The first sitting (2026-12-09)
 
@@ -112,7 +112,3 @@ With the copy on both sides, the read is no longer faster on gvx: the first sitt
 - **Change ampoule so that a run does not copy the workspace.** Rejected: the copy is ampoule's design (its ADR 0048 and the VM run's `--apply`), and changing it is ampoule's decision.
 - **Use the host's Rust for both.** Rejected: gvx runs its command in a container, so the host's toolchain is not available to it.
 - **Skip the spike and decide on spike 1 alone.** Rejected: [ADR 0001](0001-belljar-product.md) names step 2 as a recorded measurement, and the reference it gives is what belljar is judged against.
-
-## Open questions
-
-None.

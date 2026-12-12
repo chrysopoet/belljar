@@ -1,13 +1,13 @@
 ---
 number: 0006
-title: "Spike 3: the machine definition on Hypervisor.framework: 4 KiB guest pages on a 16 KiB stage 2, and masked ID registers with SME masked and SVE not claimed, checked from inside the guest"
+title: "Spike 3: the machine definition on Hypervisor.framework"
 type: decision
 status: Approved
 date: 2026-12-09
 amends: []
 needs: [0001, 0003, 0005]
 ---
-# ADR 0006: Spike 3: the machine definition on Hypervisor.framework: 4 KiB guest pages on a 16 KiB stage 2, and masked ID registers with SME masked and SVE not claimed, checked from inside the guest
+# ADR 0006: Spike 3: the machine definition on Hypervisor.framework
 
 Approved by the owner on 2026-12-10, once its open questions were closed. Proposed on 2026-12-09. A second sitting on 2026-12-10 measured its open questions: the guest's and the hypervisor's page granules, SME in the guest, and the memory of a run shorter than the process-tree footprint's sample. The owner chose the stage-2 granule and what the definition presents for SVE and SME on 2026-12-10 (decisions 1 and 2).
 
@@ -107,7 +107,3 @@ The spike's start is the fastest of the three, and its spreads do not overlap wi
 - **Present SME when the host has it, in the non-deterministic mode.** Rejected for now by the owner: Hypervisor.framework keeps the state across exits, but the sentry would need to save it on its own thread switches and in signal frames, and worlds would differ between Macs. A later ADR may add it.
 - **Claim SVE, so that programs that test for it run.** Rejected: a claimed SVE instruction faults on this host.
 - **Drop the masked-ID row.** Rejected: every masked row was allowed, so the row holds.
-
-## Open questions
-
-None.

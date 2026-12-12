@@ -1,13 +1,13 @@
 ---
 number: 0041
-title: "Socket pairs: socketpair, recvfrom and sendto over two pipes"
+title: "Socket pairs over two pipes"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0033]
 needs: [0033, 0039, 0040]
 ---
-# ADR 0041: Socket pairs: socketpair, recvfrom and sendto over two pipes
+# ADR 0041: Socket pairs over two pipes
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -64,7 +64,3 @@ Not verified: a real `cargo` over this channel (the build gate is a later ADR); 
 - **A new kind of ring with message boundaries.** Right for `SOCK_SEQPACKET`; a second implementation of a ring, a second set of waits and wakes, and nothing in the gate's trace needs the boundaries. Left for a program that does.
 - **Keep `socketpair` as `EACCES`.** `cargo` does not start a process without it.
 - **One pipe for both directions.** A pipe has one reader end and one writer end; two directions need two.
-
-## Open questions
-
-None.

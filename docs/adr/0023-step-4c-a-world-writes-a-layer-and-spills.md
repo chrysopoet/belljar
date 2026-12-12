@@ -1,13 +1,13 @@
 ---
 number: 0023
-title: "Step 4c: a world writes a carboy layer in its own memory, spills it to the layer's file past a budget, and maps the spilled pages back as clean file pages"
+title: "Step 4c: a world writes a carboy layer"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0007]
 needs: [0001, 0004, 0007, 0013, 0021]
 ---
-# ADR 0023: Step 4c: a world writes a carboy layer in its own memory, spills it to the layer's file past a budget, and maps the spilled pages back as clean file pages
+# ADR 0023: Step 4c: a world writes a carboy layer
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -83,7 +83,3 @@ Tests: `belljar-linux/tests/layer.rs` (eleven cases: the calls, their errnos, th
 - **A budget set by the caller.** A setting is an exception (general principle 4); a fixed 64 MiB keeps a world's memory bounded. Rejected until a caller needs it.
 - **Splitting a large write into spills inside one call.** A short count is what Linux gives and programs handle, and it bounds a call's change to 66 pages. Rejected.
 - **Resolving paths in carboy alone.** carboy resolves within the image; a world's root, `..` above it and the merged view are the world's. Rejected.
-
-## Open questions
-
-None. The capacity and the budget are fixed by the recommendation above, with the reason given. What remains is in the deferred list: the clear that a zeroed memory makes unneeded.

@@ -1,13 +1,13 @@
 ---
 number: 0025
-title: "The read of ws-1m in a world is 431 times faster than the host's: ADR 0004's step-4 criterion of 1.25 times is met"
+title: "ws-1m reads 431 times faster than the host"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: []
 needs: [0004, 0009, 0012]
 ---
-# ADR 0025: The read of ws-1m in a world is 431 times faster than the host's: ADR 0004's step-4 criterion of 1.25 times is met
+# ADR 0025: ws-1m reads 431 times faster than the host
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -41,7 +41,3 @@ The world's run, from the start of the process to its end, took a median of 1,43
 ## Alternatives considered
 
 - **Comparing in ticks against the host's milliseconds by hand.** A comparison is made by ledgerbook, from one observation in both cells. Rejected.
-
-## Open questions
-
-None.

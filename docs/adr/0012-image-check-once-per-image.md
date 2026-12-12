@@ -1,13 +1,13 @@
 ---
 number: 0012
-title: "The image check once per image: a world maps a checked image without checking it again, keyed by the file's identity, and the start's measured floor"
+title: "The image check once per image"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: []
 needs: [0004, 0007, 0011]
 ---
-# ADR 0012: The image check once per image: a world maps a checked image without checking it again, keyed by the file's identity, and the start's measured floor
+# ADR 0012: The image check once per image
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -69,7 +69,3 @@ The start is 21 times faster. The start is still about 140 times the 1.2 µs tar
 - **A header digest in the identity.** It reads the file on every world, which is the cost being removed. Rejected.
 - **Checking in a background thread.** The first world would still wait, and the work is the same. Rejected.
 - **No check, trusting the path.** A damaged image would reach the sentry. Rejected: the check is what refuses it.
-
-## Open questions
-
-None.

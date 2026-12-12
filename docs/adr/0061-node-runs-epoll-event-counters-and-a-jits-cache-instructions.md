@@ -1,13 +1,13 @@
 ---
 number: 0061
-title: "Node runs: epoll sets, event counters, a JIT's cache instructions, capget, and a socket pair's options and shutdown"
+title: "Node runs: epoll, event counters and more"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0006, 0040, 0041]
 needs: [0006, 0033, 0034, 0039, 0040, 0041]
 ---
-# ADR 0061: Node runs: epoll sets, event counters, a JIT's cache instructions, capget, and a socket pair's options and shutdown
+# ADR 0061: Node runs: epoll, event counters and more
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -78,7 +78,3 @@ Not verified: Node's own test suite in a world; a set with many busy entries (ea
 - **A wait word for each set.** A change would have to find the sets that hold its description and move each word; one word is ADR 0040's choice, and the round trip through epoll costs what one through `ppoll` does. Kept until a measurement with many waiters asks for it.
 - **Emulate `CTR_EL0` and the cache instructions in the sentry** (trap them and answer). A fixed value would hide the host, but each cache line a JIT cleans would cost a trap, and V8 cleans every page of code it writes. Rejected for now; the machine definition may take it later.
 - **Answer every call with no answer `ENOSYS`.** Node would go further on its own, but a program would get a wrong answer where it expects a working call, silently. Rejected: only calls with a known fallback are refused so.
-
-## Open questions
-
-None.

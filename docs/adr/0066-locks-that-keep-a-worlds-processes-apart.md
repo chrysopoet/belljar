@@ -1,13 +1,13 @@
 ---
 number: 0066
-title: "Locks that keep a world's processes apart: flock, record locks and open-file-description locks"
+title: "Locks that keep a world's processes apart"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0027, 0039]
 needs: [0027, 0033, 0034, 0039, 0040, 0064]
 ---
-# ADR 0066: Locks that keep a world's processes apart: flock, record locks and open-file-description locks
+# ADR 0066: Locks that keep a world's processes apart
 
 Approved by the owner on 2026-12-11.
 
@@ -49,7 +49,7 @@ Linux has three kinds of lock, and a program may use any:
 
 ### Results
 
-Measured with ledgerbook on 2026-12-11 on the Apple M5 Pro, load average 2.5 to 3.2. The specs are in the organisation's `measurements/belljar/step-6m`. The before is ADR 0065's code (`6bbe401`), built in a worktree.
+Measured with ledgerbook on 2026-12-11 on the machine of [ADR 0065](0065-a-call-that-waits-with-a-signal-mask-of-its-own.md), load average 2.5 to 3.2. The specs are in the organisation's `measurements/belljar/step-6m`. The before is ADR 0065's code (`6bbe401`), built in a worktree.
 
 | Measure | Result | Batch |
 |---|---|---|
@@ -84,7 +84,3 @@ Not verified: Linux's and Windows' behaviour; cargo, SQLite or another real prog
 - **The lock table in the sentry.** One fewer borrow, but 4 KiB more in the sentry's value, which every world's start builds: the cost ADR 0064 took the processes out for. Rejected.
 - **`flock` only.** It is what cargo needs, but SQLite's record locks would still all succeed. Rejected.
 - **No deadlock check.** Simpler, but a cycle that Linux refuses would hang a world. Rejected.
-
-## Open questions
-
-None.

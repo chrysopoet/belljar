@@ -1,13 +1,13 @@
 ---
 number: 0016
-title: "The kept-region start with released pages: a clear of 0.26 ms a world, a start of 71 us on the critical path, and ADR 0015's figure corrected"
+title: "The kept-region start with released pages"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0014, 0015]
 needs: [0004, 0012, 0013, 0014, 0015]
 ---
-# ADR 0016: The kept-region start with released pages: a clear of 0.26 ms a world, a start of 71 us on the critical path, and ADR 0015's figure corrected
+# ADR 0016: The kept-region start with released pages
 
 Approved by the owner on 2026-12-10: the owner chose the released-pages variant, the recommended option, over keeping the pages resident. The resident variant is rejected in Consequences.
 
@@ -89,7 +89,3 @@ The walk stays under its gate: a median of 373,674 ticks, about 15.6 ms (batch `
 - **Resident pages (candidate C without release).** See Consequences: rejected for idle memory.
 - **A pool of regions prepared ahead.** Not measured: a pool of several multiplies the clear's cost by the pool's size. Could be measured if the owner wants more than one world at a time.
 - **Shrink the region.** [ADR 0015](0015-the-exact-reset-is-zeroing-the-whole-program-range.md), decision 4. It lowers the clear in proportion to the region's size, and changes the machine definition, which is the owner's decision.
-
-## Open questions
-
-None.

@@ -1,13 +1,13 @@
 ---
 number: 0075
-title: "The sentry's counts of a run, kept by a profile build and printed in run --json"
+title: "The sentry's counts of a run"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: []
 needs: [0070, 0074]
 ---
-# ADR 0075: The sentry's counts of a run, kept by a profile build and printed in run --json
+# ADR 0075: The sentry's counts of a run
 
 Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -85,7 +85,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet (
 - **Counts printed as `PROFILE` lines on standard error.** Rejected: text that ledgerbook must parse, and not in the `--json` output or the schema.
 - **Counts always compiled in, and turned on by a flag.** Rejected: the cost of the counts in a normal build would have to be shown, not compiled out. Measured in the Criteria, a build that compiles them out needs no such proof.
 - **Counts with a run-time flag in the normal build.** Rejected for the same reason: the code would be compiled and checked on every run.
-
-## Open questions
-
-None.

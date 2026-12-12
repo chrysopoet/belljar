@@ -1,13 +1,13 @@
 ---
 number: 0057
-title: "Every JSON output and error is checked against the schema"
+title: "Every JSON output and error is checked"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: []
 needs: [0054]
 ---
-# ADR 0057: Every JSON output and error is checked against the schema
+# ADR 0057: Every JSON output and error is checked
 
 Approved by the owner on 2026-12-11, after it was built and verified.
 
@@ -51,7 +51,3 @@ The schema also allowed any key it does not name (no `additionalProperties`), so
 - **`jsonschema` 0.65.** The newer release, but a second version across the project's products for one job. Rejected until the products move together.
 - **`boon`, another validator.** Fewer crates, but a second validator in the project for the same job. Rejected.
 - **Default features.** They bring an HTTP client to resolve remote references, which the schema does not have. Rejected.
-
-## Open questions
-
-None.

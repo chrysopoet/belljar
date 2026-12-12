@@ -1,13 +1,13 @@
 ---
 number: 0064
-title: "64 processes, and a table of them apart from the sentry"
+title: "64 processes, and a table of them"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0034, 0063]
 needs: [0030, 0034, 0038, 0047, 0063]
 ---
-# ADR 0064: 64 processes, and a table of them apart from the sentry
+# ADR 0064: 64 processes, and a table of them
 
 Approved by the owner on 2026-12-11.
 
@@ -39,7 +39,7 @@ Facts, checked on 2026-12-11 on the after's code unless said:
 
 ### Results
 
-Measured with ledgerbook on 2026-12-11 on the Apple M5 Pro, load average 2.6 to 3.2. The specs are in the organisation's `measurements/belljar/step-6k`. The before is ADR 0063's code (`e4ffd51`), built in a worktree and run interleaved with the after.
+Measured with ledgerbook on 2026-12-11 on the machine of [ADR 0062](0062-process-groups-and-sessions.md), load average 2.6 to 3.2. The specs are in the organisation's `measurements/belljar/step-6k`. The before is ADR 0063's code (`e4ffd51`), built in a worktree and run interleaved with the after.
 
 | Measure | Result | Batch |
 |---|---|---|
@@ -76,7 +76,3 @@ Not verified: Linux's and Windows' behaviour.
 - **Page tables from the pool.** No limit but the pool, but the host would have to trust tables outside the sentry's block when it reads a program's memory (`layout::translate`). 232 tables hold 64 processes of a dynamic program, checked above. Rejected for now.
 - **32 processes.** Fewer to keep, but a world could not run as many processes as threads, and Node's 20 commands already take 21. Rejected.
 - **Raise the pipes in the same step.** They are a table of their own, with their own blocks and tests. Kept for its own step.
-
-## Open questions
-
-None.

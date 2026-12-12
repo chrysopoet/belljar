@@ -1,13 +1,13 @@
 ---
 number: 0001
-title: "belljar: a process VM, with no guest kernel, as a product of its own"
+title: "belljar: a process VM with no guest kernel"
 type: decision
 status: Approved
 date: 2026-12-09
 amends: []
 needs: []
 ---
-# ADR 0001: belljar: a process VM, with no guest kernel, as a product of its own
+# ADR 0001: belljar: a process VM with no guest kernel
 
 Approved by the owner on 2026-12-09.
 
@@ -169,8 +169,3 @@ Another product depends on belljar through a path dependency while they are deve
 - **Use gvx.** It shows the approach, but brings Go, Seatbelt and gVisor's memory model. Rejected; measured in spike 2.
 - **Keep only a microVM.** A real kernel runs everything, but each world pays for a guest kernel and a file server. Not adopted as the only way; a microVM stays the way for programs that need a real kernel.
 - **A library alone, with no command.** A person and a script run programs in it, so it ships one. Rejected.
-
-## Open questions
-
-- **Whether macOS programs must run** (Swift, Xcode, programs that link Apple frameworks), through a Darwin interface on the same core. The owner decides; if they must, a spike first measures the system-call surface of `clang --version` and a small `cargo build`. Whether running the host's macOS programs under a sentry is allowed by Apple's licence is a question for a lawyer.
-- **Whether a world is a machine belljar defines** (`world/1`) in full, or only the rows spike 3 shows cheap. The owner decides after the spike.

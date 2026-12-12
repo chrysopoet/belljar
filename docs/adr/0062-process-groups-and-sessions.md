@@ -1,13 +1,13 @@
 ---
 number: 0062
-title: "Process groups and sessions: setsid, setpgid, and a signal or a wait that names a group"
+title: "Process groups and sessions"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0032, 0034, 0039]
 needs: [0032, 0034, 0038, 0039, 0061]
 ---
-# ADR 0062: Process groups and sessions: setsid, setpgid, and a signal or a wait that names a group
+# ADR 0062: Process groups and sessions
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -84,7 +84,3 @@ Not verified:
 - **Answer `setsid` with the caller's PID and keep one group.** git would run, but `kill(-pid)` would reach every process of the world, PID 1 included, and a child would see a session it does not lead. Rejected: a wrong answer where a working call is expected.
 - **Refuse `setsid` with `EPERM`.** git's `daemonize` fails and git goes on without its maintenance, but a detached child in libuv would stay in its parent's group. Rejected for the same reason.
 - **Keep a world running until its last process ends.** A background process would finish, but a run would then last as long as a program's daemon does, and a harness waits for its command, not for git's maintenance. Rejected: a world ends with PID 1, as ADR 0034 and a container decide.
-
-## Open questions
-
-None.

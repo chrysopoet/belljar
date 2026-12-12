@@ -1,13 +1,13 @@
 ---
 number: 0071
-title: "The sentry's stacks start off a 16 KiB boundary"
+title: "The sentry's stacks start at 16 KiB"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: []
 needs: [0030, 0045, 0064, 0068, 0069, 0070]
 ---
-# ADR 0071: The sentry's stacks start off a 16 KiB boundary
+# ADR 0071: The sentry's stacks start at 16 KiB
 
 Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -64,7 +64,3 @@ Not verified: Linux's and Windows' behaviour (the layout is the macOS platform's
 - **Move the statics.** The table aligned to 16 KiB, and every static moved by 64 bytes or 1 KiB, did not change the cost. Rejected.
 - **Revert ADR 0068's table.** It is what lets a world hold 1,024 descriptions and 63 commands at once; the cost was not in it. Rejected.
 - **Find the access first, with the guest's performance counters.** Whether Hypervisor.framework lets a guest count them is not known here, and the move fixes the cost whatever the access is. Kept as a step if the cost comes back.
-
-## Open questions
-
-None.

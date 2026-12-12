@@ -1,13 +1,13 @@
 ---
 number: 0069
-title: "511 pipes, in the table apart from the sentry"
+title: "511 pipes in a table of their own"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0063, 0064]
 needs: [0033, 0040, 0041, 0063, 0064, 0066, 0068]
 ---
-# ADR 0069: 511 pipes, in the table apart from the sentry
+# ADR 0069: 511 pipes in a table of their own
 
 Approved by the owner on 2026-12-12.
 
@@ -69,7 +69,3 @@ Not verified: Linux's and Windows' behaviour; why an open and a close cost more 
 - **Keep the pipes' records in the sentry.** 9 KiB more for a sentry built on its stack at every world's start, and the cost above was the same there. Rejected.
 - **Pipes from the pool with no fixed number.** No limit but memory, but a pipe would need a table to find it, and the wait words a range of their own. 511 hold what the descriptions allow. Rejected for now.
 - **255 pipes.** Enough for 42 commands, not for 63, the most the processes allow. Rejected.
-
-## Open questions
-
-None.

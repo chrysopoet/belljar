@@ -1,13 +1,13 @@
 ---
 number: 0021
-title: "The ring in the sentry's block, shared through a no_std crate: the sentry sends its writes to the host through the ring, with the ordinary call as fallback"
+title: "The ring in the sentry's block"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0018]
 needs: [0001, 0004, 0018, 0019, 0020]
 ---
-# ADR 0021: The ring in the sentry's block, shared through a no_std crate: the sentry sends its writes to the host through the ring, with the ordinary call as fallback
+# ADR 0021: The ring in the sentry's block
 
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
@@ -64,7 +64,3 @@ Each is recorded in ledgerbook with spread and batch ids. A miss is fixed, or an
 - **Share the constants by copying them into the sentry and the host.** Rejected: the rule is one table, and a copy drifts without a failing test.
 - **Put the layout in `belljar` (the core).** Rejected: the core is `std`, and the sentry is `no_std`.
 - **Route every forwarded call through the ring.** Rejected for now: only writes are measured, and the ring for other calls needs its own argument rules. Decision 3.
-
-## Open questions
-
-None. Decisions 1 to 7 are the recommended options; the measurements above decide the gates.

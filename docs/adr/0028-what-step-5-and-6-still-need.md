@@ -1,13 +1,13 @@
 ---
 number: 0028
-title: "What steps 5 and 6 still need: processes, threads, pipes and signals in a world, a larger region, and then the cargo build gate"
-type: deferred
+title: "What steps 5 and 6 still need"
+type: decision
 status: Proposed
 date: 2026-12-10
 amends: []
 needs: [0001, 0010, 0023, 0026, 0027]
 ---
-# ADR 0028: What steps 5 and 6 still need: processes, threads, pipes and signals in a world, a larger region, and then the cargo build gate
+# ADR 0028: What steps 5 and 6 still need
 
 ## Context
 
@@ -59,7 +59,3 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 - **A Linux guest kernel in a microVM for the programs that need processes.** Rejected for belljar: having no guest kernel is ADR 0001's reason to exist. Another product supplies that sandbox.
 - **Emulating `fork` by copying the whole region.** Kept as an option for decision 3, measured against an address space per process.
-
-## Open questions
-
-- Is the order above the owner's? It puts the region and threads before processes, because `cargo` and Node need threads and only the shells need `fork`.

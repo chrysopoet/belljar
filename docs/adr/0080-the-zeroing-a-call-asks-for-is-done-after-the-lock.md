@@ -1,13 +1,13 @@
 ---
 number: 0080
-title: "The zeroing a call asks for is done after the sentry's lock is let go, and a whole block is given back instead"
+title: "Zeroing runs after the sentry's lock"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0029, 0038]
 needs: [0029, 0030, 0038, 0050, 0075, 0079]
 ---
-# ADR 0080: The zeroing a call asks for is done after the sentry's lock is let go, and a whole block is given back instead
+# ADR 0080: Zeroing runs after the sentry's lock
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -37,7 +37,7 @@ Making the zero lazy, a page at a time on its first touch as Linux does, was wei
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not quiet (load average 4 to 8).
+Measured with ledgerbook on the machine of [ADR 0079](0079-a-thread-learns-that-no-signal-is-due-without-the-lock.md). The machine was not quiet (load average 4 to 8).
 
 - **The lock, met, with the spreads apart.** `belljar-step-6v-profile`, batch `20261212T112746-e849`, 5 interleaved runs of each counts build, every build's status 0. Held: 4.73 M ticks (4.52–5.21 M) against 7.08 M (6.49–7.97 M), 33 % less. Waited: 12.5 M (9.26–13.4 M) against 19.2 M (18.2–22.5 M), 35 % less.
 - **Bytes zeroed after the lock, met.** `belljar-step-6v-outside`, batch `20261212T112822-2cfe`, 3 runs: 3.66–3.68 GB of 3.90–3.92 GB, 94 %. The bytes zeroed in all fell from 4.65 GB to 3.91 GB, the whole blocks that are now given back. The held ticks of that batch, 7.76–10.3 M, came while another session loaded the machine, and are not this ADR's comparison.
@@ -50,7 +50,7 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not qui
 
 - Less time for the build: on this machine and at this load, the lock's 33 % shows in no build time beyond the noise.
 - A wait for a pin under real contention. No count records one, and no test makes one happen on purpose.
-- Windows and Linux behaviour: the change is portable code, checked by `crosscheck` (the Linux tests pass in an arm64 container; the Windows build lints and its tests pass under Wine), not on Windows.
+- Windows and Linux behaviour: as in [ADR 0079](0079-a-thread-learns-that-no-signal-is-due-without-the-lock.md), not on Windows.
 
 ## Consequences
 
@@ -70,7 +70,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not qui
 - **Zero lazily, a page at a time on first touch, through a level 3 table** ([ADR 0074](0074-a-file-mapping-names-the-images-pages-in-4-kib-tables.md)), as Linux does. Rejected: a fault and its take of the lock cost about 20 times the zeroing of a 4 KiB page, so lazy zeroing wins only where fewer than one page in twenty is touched again. An allocator maps a range to use it.
 - **Unlock and lock again inside the call to zero.** Rejected: the call's state, borrowed from the sentry under the lock, would have to be given up and taken again in the middle of every memory call.
 - **Skip a zeroing when the range is known to be zero already,** such as a range mapped with no access and mapped again. Rejected: protections are not enforced ([ADR 0027](0027-step-5b-a-dynamically-linked-program-runs.md)), so the sentry cannot know that nothing wrote it.
-
-## Open questions
-
-None.

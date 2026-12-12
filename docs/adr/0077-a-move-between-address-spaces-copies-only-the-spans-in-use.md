@@ -1,13 +1,13 @@
 ---
 number: 0077
-title: "A move between address spaces copies only the spans in use, not the whole record"
+title: "A move copies only the spans in use"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: []
 needs: [0034, 0064, 0075]
 ---
-# ADR 0077: A move between address spaces copies only the spans in use, not the whole record
+# ADR 0077: A move copies only the spans in use
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -36,7 +36,7 @@ ADR 0053's alternative 2 asks for the lock to be held for less. Measured on 2026
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not quiet: another session's builds ran at times (load average 5 to 12).
+Measured with ledgerbook on the machine of [ADR 0076](0076-the-counts-feature-and-key-are-named-counts-and-a-normal-build-writes-none.md). The machine was not quiet: another session's builds ran at times (load average 5 to 12).
 
 - **The moves, met.** `belljar-step-6v-profile`, batch `20261212T104925-a8fb`, 5 interleaved runs of each counts build: 137,457 ticks (122,725–179,137) against 3,962,435 (3,306,417–4,088,417). That is 96.5 % less, and `ledgerbook compare` gives the spreads apart. The moves themselves are 55,867 against 62,507: a count that follows the build's scheduling.
 - **The lock's held ticks, met in the median, within the noise.** 10.7 M ticks (8.75–17.3 M) against 14.0 M (12.8–15.2 M), 24 % less. The time waited for it is 40.7 M (25.4–91.2 M) against 49.3 M (43.3–63.8 M). Both spreads overlap. Lock takes (132,014 against 131,975), faults (22,978 against 22,979), layer copies (167) and page copies (21,064) are unchanged.
@@ -64,7 +64,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not qui
 - **Keep each record in place, and have the sentry name the loaded one by its index.** No copy at all. Rejected for now: a `Heap`'s methods take the memory (`&mut M`) alongside the record, and the records live in that memory's block, so the record and the memory would be borrowed at once. The memory trait's records would have to move out of `Memory` into the sentry's own state. With 137 k ticks left, against 10.7 M held, that change saves too little.
 - **A dirty flag, so a record that no call changed is not copied back.** It saves the copy out on most moves, since most calls (`read`, `openat`, `write`) change no mapping. Rejected for now for the same reason: what remains is about 1 % of the held time.
 - **Swap only the spans in use.** It does the same work as two copies, with more code.
-
-## Open questions
-
-None.

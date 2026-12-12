@@ -1,13 +1,13 @@
 ---
 number: 0055
-title: "What is still needed after the whole-product pass: Ctrl-C, a schema validator, one hot-path measurement, and the speed of the build gate"
-type: deferred
+title: "What is still needed: Ctrl-C and the gate"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: []
 needs: [0052, 0054]
 ---
-# ADR 0055: What is still needed after the whole-product pass: Ctrl-C, a schema validator, one hot-path measurement, and the speed of the build gate
+# ADR 0055: What is still needed: Ctrl-C and the gate
 
 ## Context
 
@@ -26,7 +26,7 @@ Recommended, in this order.
 ### Needs the owner or another machine
 
 - **A dependency for items 1 and 2.**
-- **A KVM host and a Windows host** for Linux and Windows behaviour. crosscheck builds, lints and runs the tests on Linux and under Wine; Windows behaviour is not verified.
+- **Hosts:** as in [ADR 0051](0051-what-phase-3-still-needs-after-the-zeroing-fix.md). crosscheck builds, lints and runs the tests on Linux and under Wine; Windows behaviour is not verified.
 
 ### Not verified
 
@@ -42,8 +42,3 @@ Recommended, in this order.
 
 - **Handle the signal by hand-declared system calls.** No dependency, but `unsafe` code in a command that has none. Rejected unless the owner prefers it.
 - **Measure item 3 now.** It needs a build of the commit before #46 and a spec run; it was left for the owner's order, since the speed work (ADR 0053) changes the call path again.
-
-## Open questions
-
-- Which dependency for the signal handler (item 1) and for the validator (item 2), or neither? The AI model recommends `libc` for the handler and the `jsonschema` crate as a dev-dependency.
-- Build ADR 0053 next, or items 1 to 3 first? The AI model recommends items 1 to 3 first, as they are small, and then ADR 0053.

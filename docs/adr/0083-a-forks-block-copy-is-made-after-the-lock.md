@@ -1,13 +1,13 @@
 ---
 number: 0083
-title: "A fork's copy of a shared block, at a program's write, is made after the sentry's lock is let go"
+title: "A fork's copy is made after the lock"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0038]
 needs: [0030, 0038, 0075, 0080, 0081, 0082]
 ---
-# ADR 0083: A fork's copy of a shared block, at a program's write, is made after the sentry's lock is let go
+# ADR 0083: A fork's copy is made after the lock
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -41,7 +41,7 @@ Two new counts, `block_copies` and `block_copy_ticks`, measured it on carboy's c
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace. `head` is belljar's last commit (ADR 0082) and `work` this change, each a counts build. Every build's status was 0.
+Measured with ledgerbook on the machine of [ADR 0082](0082-the-sentry-copies-memory-64-bytes-a-step.md), in belljar's workspace. `head` is belljar's last commit (ADR 0082) and `work` this change, each a counts build. Every build's status was 0.
 
 - **Faults, met, with the spreads apart.** `belljar-step-6w-profile`, batch `20261212T132832-642d`, 10 interleaved runs a cell: 599 k ticks (570–614 k) against 1.07 M (1.05–1.13 M), −44 %. Batch `20261212T132956-dfe8`: 598 k (586–610 k) against 1.09 M (1.07–1.13 M), −45 %.
 - **The lock's held ticks, met for the median; the spreads overlap by a run.** First batch: 2.83 M (2.75–5.03 M) against 3.17 M (3.13–4.82 M), −11 %. Second batch: 2.78 M (2.74–3.33 M) against 3.22 M (3.12–3.54 M), −14 %. The waits fell from 7.9–8.0 M to 5.6–6.1 M (medians), within the noise.
@@ -54,7 +54,7 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace.
 
 - A copy that goes back because a `fork` or a free happened in between. The drops counted in carboy's build show that it happens; no test forces each of the three reasons on purpose.
 - That `freed_at` cannot repeat a value. It is the counter tick of the last free, and the pool does not clear it between worlds. A block in use carries the tick of its last free, from this world or an earlier one, and a later free writes a later tick. Equality across worlds would need the virtual counter to go back. That is not checked.
-- Windows and Linux behaviour: the sentry runs only on Hypervisor.framework today. `crosscheck` builds and lints the change for Linux and Windows and runs their tests.
+- Windows and Linux behaviour: as in [ADR 0082](0082-the-sentry-copies-memory-64-bytes-a-step.md), the sentry runs only on Hypervisor.framework. `crosscheck` builds and lints the change for Linux and Windows and runs their tests.
 
 ## Consequences
 
@@ -75,7 +75,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace.
 - **A count of lets-go per block, checked in place of `freed_at` and the `fork`s.** Rejected: 16,384 blocks need 32 KiB of statics, more than the sentry's block has left. A count per block number modulo 256 (512 bytes) still left the counts build 640 bytes over.
 - **Copy after the lock for the sentry's own writes too.** Rejected for now: those writes come inside a call that holds the sentry's state under the lock, and letting the lock go in the middle of a call is what [ADR 0080](0080-the-zeroing-a-call-asks-for-is-done-after-the-lock.md) rejected.
 - **Make room by moving the table of processes (381 KiB) out of the sentry's block.** Not this ADR: it changes [ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md)'s decision, and a world's start would back and zero a block for it. It is a next step, with the start time measured.
-
-## Open questions
-
-None.

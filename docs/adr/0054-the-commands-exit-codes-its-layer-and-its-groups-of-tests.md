@@ -1,13 +1,13 @@
 ---
 number: 0054
-title: "The command's help, version, exit codes and output, a layer that is never replaced, and the groups of the tests"
+title: "The command's help, version and exit codes"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0023]
 needs: [0023, 0050]
 ---
-# ADR 0054: The command's help, version, exit codes and output, a layer that is never replaced, and the groups of the tests
+# ADR 0054: The command's help, version and exit codes
 
 Approved by the owner on 2026-12-11, after it was built and verified.
 
@@ -72,7 +72,3 @@ The README and help text are checked by `linkcheck` and by reading, not by a tes
 - **`O_EXCL` in carboy's `create_in`.** It closes the gap between the check and the creation, but changes another product for one caller's rule. The gap is a race with another process writing the same path, which the command does not defend against. Rejected for now; a note for carboy's owner if it matters.
 - **Move `cost.rs` to a ledgerbook spec.** The per-call costs already have specs, and `cost.rs` measures the host, not a world. Rejected.
 - **A `--help` for each command, apart from the root help.** There are two commands; the root help covers both. Rejected.
-
-## Open questions
-
-None.

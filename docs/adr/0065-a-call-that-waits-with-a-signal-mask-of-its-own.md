@@ -1,13 +1,13 @@
 ---
 number: 0065
-title: "A call that waits with a signal mask of its own"
+title: "A call that waits with its own mask"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0039, 0040, 0061]
 needs: [0039, 0040, 0061, 0064]
 ---
-# ADR 0065: A call that waits with a signal mask of its own
+# ADR 0065: A call that waits with its own mask
 
 Approved by the owner on 2026-12-11.
 
@@ -30,7 +30,7 @@ On Linux each of these puts the mask in place of the thread's for the wait. When
 
 ### Results
 
-Measured with ledgerbook on 2026-12-11 on the Apple M5 Pro, load average 2.0 to 2.8. The specs are in the organisation's `measurements/belljar/step-6l`. The before is ADR 0064's code (`2c0144b`), built in a worktree.
+Measured with ledgerbook on 2026-12-11 on the machine of [ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md), load average 2.0 to 2.8. The specs are in the organisation's `measurements/belljar/step-6l`. The before is ADR 0064's code (`2c0144b`), built in a worktree.
 
 | Measure | Result | Batch |
 |---|---|---|
@@ -57,7 +57,3 @@ Not verified: Linux's and Windows' behaviour.
 - **`rt_sigsuspend` alone.** It is what the shell needs, but `ppoll` and `epoll_pwait` would still wait with the wrong mask, and the same kept mask serves all three. Rejected.
 - **Wait on a word of its own.** No pipe's change would wake the wait, but a new wait word changes the sentry's block and the host's layout for a wake that is cheap to repeat. Rejected for now.
 - **Give the mask back in the host, at every call's return.** It would cost every call a test; only these three calls set a mask, so they give it back themselves. Rejected.
-
-## Open questions
-
-None.

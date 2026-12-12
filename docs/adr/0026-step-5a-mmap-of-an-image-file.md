@@ -1,13 +1,13 @@
 ---
 number: 0026
-title: "Step 5a: a guest's mmap of an image file gives the file's own pages in the image, read-only, with no copy; any other file mapping is a copy"
+title: "Step 5a: image file mappings with no copy"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0010, 0025]
 needs: [0004, 0007, 0010, 0011, 0013, 0023, 0025]
 ---
-# ADR 0026: Step 5a: a guest's mmap of an image file gives the file's own pages in the image, read-only, with no copy; any other file mapping is a copy
+# ADR 0026: Step 5a: image file mappings with no copy
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -64,7 +64,3 @@ Tests: the random calls of `belljar-linux/tests/properties.rs` now include the m
 
 - **Page tables of 4 KiB pages for each mapping**, at an address the program chooses. It is what `MAP_FIXED` will need, but it charges a world 2 MiB of tables per 1000 MiB mapped, which is the criterion's whole budget. Deferred to the step that needs `MAP_FIXED`.
 - **Refusing a read-only copy, as ADR 0010 refuses a protection it does not enforce.** `git` maps small files read-only, so the refusal would stop it. Rejected; the difference is documented instead.
-
-## Open questions
-
-None. The footprint and the read time were measured (Results).

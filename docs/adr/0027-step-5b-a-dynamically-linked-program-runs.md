@@ -1,19 +1,19 @@
 ---
 number: 0027
-title: "Step 5b: a dynamically linked program runs: the loader places a position-independent program and its interpreter from the image, gives the full auxiliary vector, and the sentry answers the process, clock, device and file-control calls a C library makes at start"
+title: "Step 5b: a dynamically linked program runs"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0010, 0026]
 needs: [0001, 0007, 0010, 0011, 0023, 0026]
 ---
-# ADR 0027: Step 5b: a dynamically linked program runs: the loader places a position-independent program and its interpreter from the image, gives the full auxiliary vector, and the sentry answers the process, clock, device and file-control calls a C library makes at start
+# ADR 0027: Step 5b: a dynamically linked program runs
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
 ## Context
 
-Step 5 of [ADR 0001](0001-belljar-product.md) runs `git` and `cargo build` in a world. [ADR 0026](0026-step-5a-mmap-of-an-image-file.md) gave file mappings. Until now the loader took only a static aarch64 executable: it refused `PT_INTERP` and `ET_DYN`, and the test programs were written with raw system calls. Every real program a project uses (`git`, `sh`, `rustc`, `cargo`, `ld`) is dynamically linked against glibc or musl, and starts through the dynamic loader named by its `PT_INTERP`.
+Step 5 of [ADR 0001](0001-belljar-product.md) is set out in [ADR 0028](0028-what-step-5-and-6-still-need.md). [ADR 0026](0026-step-5a-mmap-of-an-image-file.md) gave file mappings. Until now the loader took only a static aarch64 executable: it refused `PT_INTERP` and `ET_DYN`, and the test programs were written with raw system calls. Every real program a project uses (`git`, `sh`, `rustc`, `cargo`, `ld`) is dynamically linked against glibc or musl, and starts through the dynamic loader named by its `PT_INTERP`.
 
 Facts checked on 2026-12-10, on this Mac, with a Debian 13 arm64 root (glibc 2.41) copied from the crosscheck Linux image by `measurements/belljar/step-5b/make-root.sh` in the organisation repository (28 entries, 7.6 MB image, carboy digest `c94fa645…815b`):
 
@@ -116,7 +116,3 @@ The rest, about 1 ns a call, is the two matches that now come first. It is kept:
 - **Refuse the signal calls.** Rejected: glibc and every shell install handlers at start and stop on a refusal. Accepting them and delivering nothing is what a single-threaded world with no other process can honestly do.
 - **Give `rseq` a registration.** Rejected: glibc goes on without it when it is `ENOSYS`, and a world has one thread.
 - **Read the interpreter from the host's file system.** Rejected: nothing outside the image is reachable ([ADR 0001](0001-belljar-product.md)).
-
-## Open questions
-
-None. What the step leaves (protections, signals, threads and processes, `AT_HWCAP`, the region's size) is listed above and in the plan.

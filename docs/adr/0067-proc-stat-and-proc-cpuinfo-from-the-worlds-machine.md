@@ -60,7 +60,3 @@ Not verified: Linux's and Windows' behaviour; a program that reads `/proc/cpuinf
 - **The host's own `/proc/cpuinfo` and times.** More detail, but the host shows through, against the machine definition, and macOS has no such files. Rejected.
 - **A buffer for the whole text at each read.** Simpler, but 64 processors' `/proc/cpuinfo` is about 9 KiB on the sentry's stack, where a call's frame is kept under 9 KiB ([ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md)). Rejected.
 - **Real processor times.** A world counts no time per processor; giving the host's would show the host. Rejected for now.
-
-## Open questions
-
-None.

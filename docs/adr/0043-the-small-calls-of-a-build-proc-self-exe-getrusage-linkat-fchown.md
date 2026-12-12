@@ -1,13 +1,13 @@
 ---
 number: 0043
-title: "The small calls of a build: /proc/self/exe, getrusage, linkat and fchown"
+title: "The small calls of a build"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0023, 0032]
 needs: [0023, 0032, 0034, 0042]
 ---
-# ADR 0043: The small calls of a build: /proc/self/exe, getrusage, linkat and fchown
+# ADR 0043: The small calls of a build
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -15,7 +15,7 @@ Approved by the owner's standing instruction of 2026-12-11 to approve belljar's 
 
 [ADR 0042](0042-a-working-folder-and-a-umask-for-each-process.md) left four calls of the gate's trace that the sentry still does not answer. Each is small, and `cargo` stops at the first it does not get.
 
-Facts, from `strace -f` of the toolchain's own `cargo build --release --offline` in a Linux container on 2026-12-11 (28,822 lines, the same trace as ADR 0040):
+Facts, from the trace of [ADR 0041](0041-socket-pairs-as-two-pipes.md):
 
 - `readlinkat(AT_FDCWD, "/proc/self/exe", buf, 4096 or 256)` 7 times, the first of them the first thing `cargo` does, each answered with the toolchain's own path (72 bytes). `cargo` and `rustc` find their sysroot and their sibling programs from it.
 - `linkat(AT_FDCWD, old, AT_FDCWD, new, 0)` twice, both of a file `rustc` made in `target/release/build/…/out/` to its place in `target/release/`.
@@ -71,7 +71,3 @@ Not verified: that `cargo`'s copy, after its `link` is `EPERM`, works in a world
 - **`EXDEV` for `linkat`.** Also makes a program copy, but names a cause that is not true: both names are in one filesystem. `EPERM` is what Linux says for one without links.
 - **`ENOSYS` for `fchown` and `getrusage`.** `cargo` does not start without them.
 - **A path of `/proc/self/exe` kept in the layer's pool.** The pool belongs to descriptions; 256 bytes in the process's own record is simpler and goes with `fork`.
-
-## Open questions
-
-None.

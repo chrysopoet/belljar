@@ -1,13 +1,13 @@
 ---
 number: 0047
-title: "A process ends after its threads have stopped: its memory goes, and its parent sees it end, then"
+title: "A process ends after its threads stop"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0034, 0039]
 needs: [0034, 0039, 0046]
 ---
-# ADR 0047: A process ends after its threads have stopped: its memory goes, and its parent sees it end, then
+# ADR 0047: A process ends after its threads stop
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -56,7 +56,3 @@ Not verified: that this race is what corrupts `rustc`'s arguments. The failure r
 - **Hold the lock across the stop.** A vCPU may wait for the lock inside the sentry, where it cannot be stopped, so the stop would wait for the lock the stopper holds.
 - **Keep the memory until the parent reaps.** The parent can reap between the end and the stop, so the thread would still run.
 - **Stop the threads before the call.** The host stops them only after the sentry has decided to end the process.
-
-## Open questions
-
-None.

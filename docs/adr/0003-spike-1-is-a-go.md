@@ -1,13 +1,13 @@
 ---
 number: 0003
-title: "Spike 1 is a go: a world with no guest kernel starts in half the time and holds a twenty-fifth of the memory of a microVM"
+title: "Spike 1 go: faster starts, less memory"
 type: decision
 status: Approved
 date: 2026-12-09
 amends: [0002]
 needs: [0001, 0002]
 ---
-# ADR 0003: Spike 1 is a go: a world with no guest kernel starts in half the time and holds a twenty-fifth of the memory of a microVM
+# ADR 0003: Spike 1 go: faster starts, less memory
 
 Approved by the owner on 2026-12-09.
 
@@ -67,7 +67,3 @@ Every run made exactly 100,002 exits: the 100,000 `getppid` calls, the `write` a
 ## Alternatives considered
 
 - **Record the result only in the pull request.** The result would live outside the ADRs. Rejected, as for carboy's spike 0.
-
-## Open questions
-
-None.

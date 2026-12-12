@@ -1,13 +1,13 @@
 ---
 number: 0019
-title: "The remap after a boundary call: a host read of guest memory is charged twice until the host's pages are remapped onto themselves, and the remap brings the footprint back"
+title: "The remap after a boundary call"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: []
 needs: [0001, 0004, 0013, 0014, 0016, 0017, 0018]
 ---
-# ADR 0019: The remap after a boundary call: a host read of guest memory is charged twice until the host's pages are remapped onto themselves, and the remap brings the footprint back
+# ADR 0019: The remap after a boundary call
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, for belljar's phase 3 (organisation ADR 0003).
 
@@ -58,7 +58,3 @@ A first run of the probe in release showed no charge at all. The compiler had re
 - **Keep the second charge.** It doubles a world's footprint for any large host read, against expectation 3 of organisation ADR 0003 (minimal RAM). Rejected.
 - **Copy the guest's data through a host buffer instead of reading the guest's pages.** The copy is charged in full, so it is worse than the remap. Rejected.
 - **Restate the gate as 0 bytes.** Not needed: the measured residual is 0 bytes, which meets the gate as stated for 56 MiB. The 1 MiB allowance stays.
-
-## Open questions
-
-None.

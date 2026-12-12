@@ -1,13 +1,13 @@
 ---
 number: 0024
-title: "Paths are filled in place, never moved, and a read looks its file up once: a read through a layer that holds a change costs under twice a sealed one"
+title: "Paths filled in place; reads look up once"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0023]
 needs: [0004, 0023]
 ---
-# ADR 0024: Paths are filled in place, never moved, and a read looks its file up once: a read through a layer that holds a change costs under twice a sealed one
+# ADR 0024: Paths filled in place; reads look up once
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -65,7 +65,3 @@ Tests: the layer tests and the random calls of [ADR 0023](0023-step-4c-a-world-w
 - **Keeping the path in the layer zone's buffers instead of on the stack.** The stack buffer costs nothing when it is not moved, and the zone's buffers belong to the descriptors. Rejected.
 - **A smaller path buffer.** `PATH_MAX` is Linux's, and a program may give a path that long. Rejected.
 - **Keeping the 20 ms criterion and not approving.** The rest of the gap is not belljar's code, and closing it would optimise a read that is already far under the host's. Rejected; the deferred ADR carries it.
-
-## Open questions
-
-None. Whether a read must look its file up once was answered by measurement: it saves 142,007 ticks on the whole walk (840,336 to 698,329), and is decision 3.

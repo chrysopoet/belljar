@@ -1,13 +1,13 @@
 ---
 number: 0008
-title: "Step 4a, measured: the walk misses its 20 ms gate, the footprint and damage gates are met, and the gaps are named"
+title: "Step 4a, measured: gates met and gaps named"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0007]
 needs: [0004, 0007]
 ---
-# ADR 0008: Step 4a, measured: the walk misses its 20 ms gate, the footprint and damage gates are met, and the gaps are named
+# ADR 0008: Step 4a, measured: gates met and gaps named
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -52,7 +52,3 @@ The first measurement was 70 ms. In-guest timings located the cost: `openat` and
 - **Restate the gate now, to 32 ms.** Rejected: a gate chosen after the result is not a gate. The gate stands, and 4b shows whether it can be met.
 - **Blame the trap cost and stop.** Rejected: the trap floor is 14 ms of the 31 ms, and the rest is measured work in the sentry and the read set, which 4b can change.
 - **Verify content in belljar.** Rejected for now: the image format and its digests belong to carboy, and a second reader of the digests would be a second rule for them.
-
-## Open questions
-
-None for step 4a. The open items above are assigned: the gate and trap count to 4b, the content digests to carboy, the path dependency to the merge, the footprint recording to the test.

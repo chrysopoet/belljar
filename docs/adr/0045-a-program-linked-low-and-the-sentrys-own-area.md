@@ -1,13 +1,13 @@
 ---
 number: 0045
-title: "A program linked low and the sentry's own area: a second program range below the sentry's block"
+title: "A program linked low, and the sentry's area"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0029, 0030, 0032, 0033, 0039]
 needs: [0029, 0030, 0032, 0033, 0039, 0044]
 ---
-# ADR 0045: A program linked low and the sentry's own area: a second program range below the sentry's block
+# ADR 0045: A program linked low, and the sentry's area
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -71,7 +71,3 @@ Not verified: a real compile of C in a world (`gcc a.c` ends at `waitid`, call 9
 - **Per-process range checks in `in_program` (from the heap), not constants.** One more load on every call that checks a pointer, and `in_program` has no heap.
 - **Refuse programs linked low and use a linker that does not need them.** `ld` runs, but `rustc` passes `cc`-style arguments and the C runtime's files, so it needs the driver; the driver is the program that cannot be changed without a different gcc, and Go's static programs would still not run.
 - **Out of line forms of the check.** Measured above: slower on `fstat`.
-
-## Open questions
-
-None.

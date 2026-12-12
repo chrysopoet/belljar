@@ -1,13 +1,13 @@
 ---
 number: 0063
-title: "127 pipes, their buffers backed a block at a time"
+title: "127 pipes, buffers backed by blocks"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0033]
 needs: [0033, 0040, 0041, 0046, 0061]
 ---
-# ADR 0063: 127 pipes, their buffers backed a block at a time
+# ADR 0063: 127 pipes, buffers backed by blocks
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -65,7 +65,3 @@ Not verified: Linux's and Windows' behaviour.
 - **Pipe buffers that grow, a page at a time.** A small pipe would cost less, but each write would have to check for and back pages, and the copy would cross a page edge. A whole block for 32 buffers needs no check after the first pipe. Rejected for now: no world measured needs it.
 - **255 pipes, eight blocks.** 256 descriptors cannot name more than 126 whole pipes, so the extra pipes could only be half-open. Rejected.
 - **Raise processes in the same step.** It touches other tables and their own tests, and the pipes alone take Node from 4 commands to 15. Kept for its own step.
-
-## Open questions
-
-None.

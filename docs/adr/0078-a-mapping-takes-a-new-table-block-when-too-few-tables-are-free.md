@@ -1,13 +1,13 @@
 ---
 number: 0078
-title: "A mapping takes a new table block when too few tables are free, even when some are"
+title: "A mapping takes a table block when needed"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0074]
 needs: [0074, 0075, 0077]
 ---
-# ADR 0078: A mapping takes a new table block when too few tables are free, even when some are
+# ADR 0078: A mapping takes a table block when needed
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -34,7 +34,7 @@ Approved by the owner on 2026-12-12, who approved these ADRs with the options th
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine quieter than for ADR 0077 (load average 3 to 6).
+Measured with ledgerbook on the machine of [ADR 0077](0077-a-move-between-address-spaces-copies-only-the-spans-in-use.md), the machine quieter than for ADR 0077 (load average 3 to 6).
 
 - **The test, met.** `a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block` exits 5 before the fix and passes after it. The other 9 tests of `map_shift` pass.
 - **Copies, met.** `belljar-step-6v-profile`, batch `20261212T110001-b16f`, 5 interleaved runs of each counts build: 175,800 bytes copied from the image in 36 copies, against 615,730,812 in 42 (the 6 fixed copies are gone). Table blocks: 2 against 1.
@@ -45,7 +45,7 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine quieter tha
 ### Not verified
 
 - The limit of 64 table blocks itself, still not reached by any build measured (ADR 0074).
-- Windows and Linux behaviour: the change is portable code, checked by `crosscheck` (the Linux tests pass in an arm64 container; the Windows build lints and its tests pass under Wine), not on Windows.
+- Windows and Linux behaviour: as in [ADR 0077](0077-a-move-between-address-spaces-copies-only-the-spans-in-use.md), not on Windows.
 
 ## Consequences
 
@@ -62,7 +62,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine quieter tha
 
 - **Have `take_l3` cut a block on request.** A flag on `take_l3` would do the same with a less clear call. Rejected for the separate function.
 - **Count the tables a mapping needs per block and fail early.** The count is already made, and the fix only makes its answer true. Rejected as more code for no gain.
-
-## Open questions
-
-None.

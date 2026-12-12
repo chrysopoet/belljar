@@ -1,13 +1,13 @@
 ---
 number: 0068
-title: "1,024 descriptors and descriptions, in the table apart from the sentry"
+title: "1,024 descriptors in their own table"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0046, 0064]
 needs: [0023, 0033, 0034, 0039, 0042, 0046, 0061, 0064, 0066]
 ---
-# ADR 0068: 1,024 descriptors and descriptions, in the table apart from the sentry
+# ADR 0068: 1,024 descriptors in their own table
 
 Approved by the owner on 2026-12-12.
 
@@ -73,7 +73,3 @@ Not verified: Linux's and Windows' behaviour; why a call is about 1 ns slower in
 - **More descriptions than descriptors, as two numbers.** Linux's own limit is per process, 1,024; one number keeps the tests and the schema simple. Rejected.
 - **Keep the running process's descriptors in the sentry.** Each call from another process would copy 4 KiB. Rejected.
 - **Look the bytes up at each read, with nothing kept.** Simplest, but `read_and_seek` was 9.4% slower and the walk 3.9% (Results). Rejected.
-
-## Open questions
-
-None.

@@ -1,13 +1,13 @@
 ---
 number: 0022
-title: "The remap in batches: the host remaps the pages its writes touched when they reach 256 KiB, and at the end of a world, never while the guest runs"
+title: "The remap in batches"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0019, 0021]
 needs: [0004, 0019, 0020, 0021]
 ---
-# ADR 0022: The remap in batches: the host remaps the pages its writes touched when they reach 256 KiB, and at the end of a world, never while the guest runs
+# ADR 0022: The remap in batches
 
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
@@ -65,7 +65,3 @@ The remap costs about 1.5 us a write, which is most of the burst's 300 ns gate a
 - **Remap at each park of the ring's thread.** The guest runs when the thread parks, so this is the same race. Rejected.
 - **No remap for the ring at all.** The ring's writes would keep their second charge, as the spike did, and a 56 MiB burst would leave its footprint. Rejected: ADR 0021 requires the remap.
 - **A larger batch, 1 MiB or more.** Fewer remaps, but a larger charge between them, which the footprint bound of decision 5 limits. Not measured; 256 KiB is the chosen batch, and the footprint bound of decision 5 is what limits its size.
-
-## Open questions
-
-None. The batch size is a recommendation of this ADR; the measures above record what it costs, and a different size is a new amending ADR.

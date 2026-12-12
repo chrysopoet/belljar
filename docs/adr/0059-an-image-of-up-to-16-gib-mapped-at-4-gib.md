@@ -1,13 +1,13 @@
 ---
 number: 0059
-title: "An image of up to 16 GiB, mapped at 4 GiB, with the program's mappings above it"
+title: "A 16 GiB image, mapped at 4 GiB"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0029, 0034]
 needs: [0026, 0029, 0034, 0045]
 ---
-# ADR 0059: An image of up to 16 GiB, mapped at 4 GiB, with the program's mappings above it
+# ADR 0059: A 16 GiB image, mapped at 4 GiB
 
 Approved by the owner on 2026-12-11.
 
@@ -52,7 +52,3 @@ The walk gate on main alone, on the same machine before this work: median 485,46
 - **Grow the image down from `0x8000_0000` and keep the window at 4 GiB.** Only 1 GiB more fits below the sentry's block. Rejected.
 - **Several images, one for each pack, mapped at their own places.** The right shape for packs shared between worlds, but the layer is over one image, and a second image is a carboy question first. Kept for the deferred ADR.
 - **Smaller packs** (no static libraries, no `lto-dump`). The pack would no longer be what the distribution installs, and a real userland would still pass 1 GiB soon. Rejected.
-
-## Open questions
-
-None.

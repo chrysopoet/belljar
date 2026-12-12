@@ -1,19 +1,19 @@
 ---
 number: 0013
-title: "A kept region and a kept image between worlds: the region is discarded whole before each world, so every page reads as zero, and the start's measured floor"
+title: "A kept region and image between worlds"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: []
 needs: [0004, 0010, 0011, 0012]
 ---
-# ADR 0013: A kept region and a kept image between worlds: the region is discarded whole before each world, so every page reads as zero, and the start's measured floor
+# ADR 0013: A kept region and image between worlds
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
 ## Context
 
-Decision 1 of [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) sets the target: a world is a reset of a kept VM, about 1.2 µs. [ADR 0012](0012-image-check-once-per-image.md) removed the image check from every world after the first, and measured the start at 0.169 ms median, with the floor named as "mapping and unmapping the 64 MiB region and the image, and loading the program, per world".
+Decision 1 of [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) sets the target, as in [ADR 0012](0012-image-check-once-per-image.md). [ADR 0012](0012-image-check-once-per-image.md) removed the image check from every world after the first, and measured the start at 0.169 ms median, with the floor named as "mapping and unmapping the 64 MiB region and the image, and loading the program, per world".
 
 The per-world work that remains is in `HvfPlatform::run` (`crates/belljar-hvf/src/mac.rs`), measured with a temporary timing that is not kept (batch of 3 runs of 101 worlds; medians across the runs):
 
@@ -84,7 +84,3 @@ Neither is built here. Each needs the sentry to report its watermarks, and that 
 - **Track each page a world wrote, from the guest's faults.** Exact, but the faults are not reported to the host, and the sentry would have to record its own writes. Rejected for this step; the watermark route above is the later one.
 - **Map a fresh region per world, as now.** Measured: 0.169 ms. Rejected as the way forward.
 - **Keep the VM's mapping and skip the discard.** Leaks one world's memory into the next. Rejected: decision 7's test would fail.
-
-## Open questions
-
-None.

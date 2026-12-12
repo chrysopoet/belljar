@@ -1,13 +1,13 @@
 ---
 number: 0011
-title: "Runtime guest memory as built: the arena on 2 MiB boundaries, mappings placed from the top, zeroing with dc zva, and the measured gates of step 4b-1"
+title: "Runtime guest memory as built"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0010]
 needs: [0004, 0009, 0010]
 ---
-# ADR 0011: Runtime guest memory as built: the arena on 2 MiB boundaries, mappings placed from the top, zeroing with dc zva, and the measured gates of step 4b-1
+# ADR 0011: Runtime guest memory as built
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -67,7 +67,3 @@ The measurements above were taken before decision 6's change. That change touche
 - **Keep the arena's ends as they are, and give back only whole blocks inside them.** A partial block at each end would never count, so up to 2 MiB of the arena would never be given back. Rejected: the 2 MiB boundary costs at most one block and is what the host can give back.
 - **Place mappings from the lowest address, and move the break's start.** The break would still meet a mapping as soon as a mapping was placed under it. Rejected: placing from the top is what Linux does, and it keeps the break free.
 - **Zero with a byte loop, or with vector registers.** The sentry is built without vector registers, and the byte loop took about 10 times as long as `dc zva` (3.2 ms against 0.33 ms for 56 MiB). Rejected.
-
-## Open questions
-
-None. The one change of behaviour that the owner should know is in Consequences: the default world gives memory back when it ends, not during its run.

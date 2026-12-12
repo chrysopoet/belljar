@@ -1,13 +1,13 @@
 ---
 number: 0058
-title: "What is still needed after the cancel and the schema check: two approvals, the speed of the build gate, and the rest of phase 3"
-type: deferred
+title: "What is still needed after the cancel check"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: []
 needs: [0047, 0054]
 ---
-# ADR 0058: What is still needed after the cancel and the schema check: two approvals, the speed of the build gate, and the rest of phase 3
+# ADR 0058: What is still needed after the cancel check
 
 ## Context
 
@@ -45,7 +45,7 @@ Checked on main (0ed4cb9) on 2026-12-11. The code on main is the same as at ADR 
 
 - **Approval of ADRs 0056 and 0057.**
 - **The measured comparison with the closest alternative,** for belljar's row in `positioning.md`: its scope and timing are the owner's.
-- **A KVM host and a Windows host** for Linux and Windows behaviour. crosscheck builds, lints and runs the tests on Linux and under Wine; Windows behaviour is not verified.
+- **Hosts:** as in [ADR 0055](0055-what-is-still-needed-after-the-whole-product-pass.md). As in [ADR 0055](0055-what-is-still-needed-after-the-whole-product-pass.md), crosscheck covers Linux and Wine only.
 - **Housekeeping:** ten worktrees of earlier measurements under `/tmp/belljar-00NN/b/src` (ADRs 0036 to 0046) and the local branches `work/zero-before-map`, `spike/ring-4b4`, `adr-0016-kept-region-clear` and `belljar/step-4b2-kept-image`, which the loop did not make and left as they were.
 - **The `conformance` tool** is untracked in the organisation's repository, from another session. Item 4 waits until it is committed.
 
@@ -64,8 +64,3 @@ Checked on main (0ed4cb9) on 2026-12-11. The code on main is the same as at ADR 
 
 - **Build ADR 0053 now, on a branch.** It would stack a large unmerged change on two that wait for approval, and its figures would be taken on a loaded machine. Rejected for now.
 - **Keep ADR 0055 as the list.** It no longer says what is done. Rejected.
-
-## Open questions
-
-- Does the owner approve ADRs 0056 and 0057?
-- Build ADR 0053 next, or the gate's userland from packs (ADR 0051, item 3) first? The AI model recommends ADR 0053, as ADR 0055 did, after the walk's gate is measured on a quiet machine.

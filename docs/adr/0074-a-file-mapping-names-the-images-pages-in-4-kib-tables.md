@@ -1,13 +1,13 @@
 ---
 number: 0074
-title: "A file mapping names the image's pages in 4 KiB tables, each page copied at its first write"
+title: "File mappings copied at each page's first write"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0026, 0029, 0038]
 needs: [0026, 0029, 0034, 0038, 0050, 0052]
 ---
-# ADR 0074: A file mapping names the image's pages in 4 KiB tables, each page copied at its first write
+# ADR 0074: File mappings copied at each page's first write
 
 Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -20,18 +20,18 @@ The program's memory is named in 2 MiB blocks ([ADR 0029](0029-program-memory-ba
 ## Decision
 
 1. **A private mapping of an image file names the image's pages, wherever it is placed.** When `file_mmap` would copy a file's bytes from the image, it asks the memory to name them instead (`Memory::map_image`). This covers a fixed mapping at another address, and a mapping longer than the file's last page. ADR 0026's conditions on the file stay: it starts on a 4 KiB boundary in the image, and the rest of its last page is zero. Pages of the mapping past the file's last page are anonymous and zero, as now. A mapping that fits in the file and is not fixed is still the image's own address (ADR 0026), which costs no table. A shared writable mapping, a file the layer wrote, and a memory that cannot name pages (the default of `Memory::map_image`) are copies, as now.
-2. **A 2 MiB slot of the program's memory is a block or a table.** A slot that holds a page of a file gets a level 3 table. The program's other pages in that slot come from one pool block, the slot's block, at their own offset in it. The slot's block is taken at the first touch of a page that is not a file's, and every page of the slot that names nothing then names the block's page. A slot that holds only file pages costs no block. A slot that was a block becomes a table whose entries name that block's pages, with no copy. Slots with no file page stay blocks, as now.
+2. **A 2 MiB slot is a block or a table,** as in [ADR 0053](0053-a-file-mapping-names-the-images-pages-in-4-kib-tables.md). A slot that holds a page of a file gets a level 3 table. The program's other pages in that slot come from one pool block, the slot's block, at their own offset in it. The slot's block is taken at the first touch of a page that is not a file's, and every page of the slot that names nothing then names the block's page. A slot that holds only file pages costs no block. A slot that was a block becomes a table whose entries name that block's pages, with no copy. Slots with no file page stay blocks, as now.
 3. **A page of the block under a file page is zero.** The heap zeroes the pages it hands out (`Memory::zero`), and a file page is named only over pages just handed out. `zero` of a file page names the block's page under it, or nothing when the slot has no block. So unmapping a file page, or mapping something over it, never shows old bytes.
-4. **A write to a file page copies that page.** File pages are read-only, with a software bit (`FILE`, bit 56) that says the page is the image's. The first write by the program or the sentry copies the 4 KiB page into the slot's block, at the same offset, and names it there, writable. The copy is made safe to run (`sync_code`). A loader's data segment and its relocations cost the pages they write, not the segment.
+4. **A write to a file page copies that page.** File pages are read-only, with a software bit (`FILE`, bit 56) that says the page is the image's. The first write by the program or the sentry copies the 4 KiB page into the slot's block, at the same offset, and names it there, writable. The copy is made safe to run (`sync_code`). As in [ADR 0053](0053-a-file-mapping-names-the-images-pages-in-4-kib-tables.md), a loader's data segment costs only the pages it writes.
 5. **Level 3 tables come from pool blocks.** A table block is a pool block cut into 512 tables, written through the physmap ([ADR 0034](0034-processes-vfork-wait4-and-an-address-space-each.md)). It is taken when no table is free, and recorded for the host's clear like any block. It is kept until the world ends: a compiler's libraries need about 130 tables, a quarter of one block. A table is given back when its slot is released whole, when a space is dropped, and at `execve`. A world has at most 64 table blocks (32,768 tables, the file pages of 64 GiB); past that, a mapping is a copy.
 6. **`munmap` of whole slots, `madvise(DONTNEED)` and a space's end give back the slot's table and its block,** and remove the stale translations of every page of the slot on every vCPU. A part of a slot is cleared by `zero` (decision 3).
 7. **`fork` copies a slot's table.** The child's table names the same image pages, which stay read-only. The pages of the slot's block are shared copy-on-write, through the block's share count, as [ADR 0038](0038-fork-copy-on-write-blocks.md) shares blocks. The first write to a page of the block by either side copies the whole block, as ADR 0038 does, and names the copy in the writer's table. A write to a file page that needs the block makes the block the writer's own first.
-8. **The host reads program memory through level 3 entries, and from the image.** The host's walk of the tables (`layout::translate`) follows a level 3 table in the pool, and answers with a piece of the image for a file page or for the image's own range, read-only. A `write` to a standard stream from a mapped file's page reads the image's bytes. The host never writes into the image: a piece of it is refused for a write.
+8. **The host reads program memory through level 3 entries, and from the image.** The host's walk of the tables (`layout::translate`) follows a level 3 table in the pool, and answers with a piece of the image for a file page or for the image's own range, read-only. A standard-stream `write` of a mapped file's page reads the image's bytes. The host never writes into the image: a piece of it is refused for a write.
 9. **The host maps the image to the guest readable and runnable.** A loader runs a library's code from the pages it names, so the image is mapped `HV_MEMORY_READ | HV_MEMORY_EXEC`. It was mapped readable only: code at the image's own address (ADR 0026) could not run either, a defect no test had shown, since a loader's copies ran from the pool. The test `code_mapped_from_a_file_runs_where_it_is_named_and_at_the_images_address` fails without it.
 10. **Stale translations are removed by page when there are few, and by address space otherwise.** Giving back or clearing up to 32 pages of a slot removes each page's translation (`tlbi vaae1is`). More than that removes the address space's translations at once (`tlbi aside1is`). Removing all 512 by page cost more than the copies saved: the first profile of the build (batch `20261212T093605-d085`) was no faster than main.
 11. **`zero` over a table slot clears in two passes.** It clears every file page of the range first, removes their translations once, and then names the block's pages under them. A translation is removed once per call, not once per page.
 12. **The host's walk answers page by page.** Adjacent pieces are not merged into one. Merging changed how the host grows what it reads into, and broke `tests/remap.rs`.
-13. **No setting.** The granule is decided per slot, by what is mapped in it.
+13. **No setting.** The granule is set as in [ADR 0053](0053-a-file-mapping-names-the-images-pages-in-4-kib-tables.md).
 
 ### Criteria
 
@@ -40,7 +40,7 @@ The program's memory is named in 2 MiB blocks ([ADR 0029](0029-program-memory-ba
 - **RAM:** the tree's peak footprint of carboy's build falls from main's.
 - **Reliability:** the gate's runs all end 0.
 - **No cost where nothing is file-mapped:** the walk and `heap_loop` within their noise, before and after.
-- **Tests:** a mapping at a shifted address shows the file's bytes and the zero tail and takes no pool block but its table block. A write copies one page and leaves the image unchanged. A partial `munmap` and a mapping over a file page read zero. `fork` with a file mapping, where each side sees only its own writes. A `write` to standard output from a mapped page. The host's walk through a level 3 table. Core tests with the slice memory.
+- **Tests:** a mapping at a shifted address shows the file's bytes and the zero tail and takes no pool block but its table block. A write copies one page, as in [ADR 0053](0053-a-file-mapping-names-the-images-pages-in-4-kib-tables.md). A partial `munmap` and a mapping over a file page read zero. `fork` with a file mapping, as in [ADR 0053](0053-a-file-mapping-names-the-images-pages-in-4-kib-tables.md). A `write` to standard output from a mapped page. The host's walk through a level 3 table. Core tests with the slice memory.
 
 ### Results
 
@@ -92,7 +92,3 @@ Measured on 2026-12-12 on an Apple M5 Pro with macOS 27.2, the machine not quiet
 - **Copy only the 4 KiB page at a write after a `fork`, not the whole slot block.** It saves memory after a `fork`, but it needs a block for each side and a count for each page. Rejected for now: ADR 0038's block copy is measured, and a `fork` followed by `execve`, the common case, writes few blocks.
 - **Level 3 tables from the tables of the sentry's block.** It has 232 tables for every space's level 1 and 2 tables. A compiler alone needs about 130. Rejected (ADR 0053, decision 4).
 - **Give a table block back to the pool once all its tables are free.** It saves at most a few blocks a world. Left for later: a table block is a small part of what a build uses.
-
-## Open questions
-
-None.

@@ -1,13 +1,13 @@
 ---
 number: 0042
-title: "A working folder and a umask for each process: chdir, fchdir, getcwd and umask"
+title: "A working folder and umask per process"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0023, 0027, 0034]
 needs: [0023, 0033, 0034, 0038]
 ---
-# ADR 0042: A working folder and a umask for each process: chdir, fchdir, getcwd and umask
+# ADR 0042: A working folder and umask per process
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -63,7 +63,3 @@ Not verified: a real `cargo` in a project folder (the build gate is later); a wo
 - **A path kept in the process and resolved at each relative call.** A string copy and a lookup on every relative call, which the walk makes 100,000 times; a description keeps the number and the path already resolved.
 - **A working folder that is a descriptor above the 64.** Every table is an array of 64 and the close-on-exec marks are one word; a 65th entry changes them all for the one place it is used.
 - **Leave `chdir` at `ENOSYS`.** `cargo` does not start `rustc` without it.
-
-## Open questions
-
-None.
