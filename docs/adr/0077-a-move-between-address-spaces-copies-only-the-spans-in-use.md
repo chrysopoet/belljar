@@ -2,12 +2,14 @@
 number: 0077
 title: "A move between address spaces copies only the spans in use, not the whole record"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: []
 needs: [0034, 0064, 0075]
 ---
 # ADR 0077: A move between address spaces copies only the spans in use, not the whole record
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 

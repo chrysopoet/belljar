@@ -2,12 +2,14 @@
 number: 0081
 title: "A block used before, backed at a program's fault, is zeroed after the sentry's lock is let go"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: [0050]
 needs: [0029, 0030, 0050, 0080]
 ---
 # ADR 0081: A block used before, backed at a program's fault, is zeroed after the sentry's lock is let go
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 
