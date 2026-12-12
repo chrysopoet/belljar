@@ -48,9 +48,12 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
         program[..11].copy_from_slice(b"/proc/stat\0");
         program[16..30].copy_from_slice(b"/proc/cpuinfo\0");
         let mut pipes = vec![0u8; PIPES * PIPE_SIZE];
+        let mut watches = vec![0u8; belljar_linux::inotify::INOTIFY_AREA];
         let mut s = Sentry::new(
             Image::open(&image).expect("image"),
-            SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image).with_pipes(&mut pipes),
+            SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, &image)
+                .with_pipes(&mut pipes)
+                .with_watch_area(&mut watches),
             ReadSet::new(&bits, &misses),
             &mut table,
         );
@@ -116,6 +119,10 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::GETPPID,
             // Locks between processes (ADR 0066), their `struct flock` random bytes.
             nr::FLOCK,
+            // Watches of entries (ADR 0072): `wd`s and masks random too.
+            nr::INOTIFY_INIT1,
+            nr::INOTIFY_ADD_WATCH,
+            nr::INOTIFY_RM_WATCH,
             999,
         ];
         for _ in 0..2_000 {

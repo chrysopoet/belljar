@@ -235,7 +235,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // Only what can change can be waited on: a file, a folder and a device are refused, as
         // Linux refuses a file with no poll. A set in a set is not carried.
         match self.desc_at(d).map(|desc| desc.slot) {
-            Some(Slot::Stream(_) | Slot::Pipe { .. } | Slot::Socket { .. } | Slot::Event(_)) => {}
+            Some(
+                Slot::Stream(_)
+                | Slot::Pipe { .. }
+                | Slot::Socket { .. }
+                | Slot::Event(_)
+                | Slot::Inotify(_),
+            ) => {}
             Some(Slot::Epoll(_)) => return -errno::EINVAL,
             _ => return -errno::EPERM,
         }
@@ -410,6 +416,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 true => read,
                 false => 0,
             },
+            Slot::Inotify(i) => match self.inotify_ready(i) {
+                true => read,
+                false => 0,
+            },
             // A file, a folder or a device reads and writes at once.
             _ => read | write,
         }
@@ -423,6 +433,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 .pipe_seq(usize::from(rx))
                 .wrapping_add(self.pipe_seq(usize::from(tx))),
             Slot::Event(c) => self.events.counters[usize::from(c)].seq,
+            Slot::Inotify(i) => self.inotify_seq(i),
             _ => 0,
         }
     }

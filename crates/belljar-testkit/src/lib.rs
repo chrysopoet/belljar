@@ -99,6 +99,10 @@ pub const PIPES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pipes.elf"));
 /// the case, `wait`, `cache` or `bench M` (listed in `programs/events.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EVENTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/events.elf"));
+/// inotify in a world with a layer (ADR 0072): its first argument is the case, `watch`,
+/// `bench M` or `plain M` (listed in `programs/inotify.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const INOTIFY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inotify.elf"));
 /// Processes (ADR 0034): `vfork` and `execve` of itself by its `argv[0]`, then `wait4`; its first
 /// argument is the case, `status N`, `shared`, `concurrent N`, `threads`, `futex` or `bench M`
 /// (listed in `programs/spawn.c`).
@@ -209,6 +213,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("args", ARGS),
     ("pipes", PIPES),
     ("events", EVENTS),
+    ("inotify", INOTIFY),
     ("spawn", SPAWN),
     ("fork", FORK),
     ("signals", SIGNALS),

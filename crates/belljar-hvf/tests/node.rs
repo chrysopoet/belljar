@@ -2,7 +2,7 @@
 //! the organisation's `measurements/belljar/step-6h/make-root.sh` builds, pinned by its carboy
 //! digest. A harness on Node uses an event loop (epoll and event counters), V8's code written at
 //! run time, the thread pool, worker threads, child processes over socket pairs, process groups
-//! (ADR 0062), git, and files in a layer. Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
+//! (ADR 0062), git, files in a layer, and `fs.watch` (ADR 0072). Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -57,6 +57,11 @@ fn node_runs_what_a_harness_needs() {
         (
             "const c = require('os').cpus(); console.log(c.length === require('os').availableParallelism(), c.length > 0, c[0].model)",
             "true true unknown\n",
+        ),
+        // `fs.watch` of a folder sees a file made and written in it (ADR 0072).
+        (
+            "const fs = require('fs'); fs.mkdirSync('/tmp/w'); const seen = []; const w = fs.watch('/tmp/w', (t, f) => { seen.push(t + ' ' + f); if (t === 'change') { w.close(); console.log(seen.join(',')) } }); fs.writeFileSync('/tmp/w/a', 'x')",
+            "rename a,change a\n",
         ),
         // A file written to the layer and read back.
         (

@@ -305,7 +305,8 @@ fn file_of(d: usize, slot: &Slot) -> u64 {
         | Slot::Device(_)
         | Slot::Proc { .. }
         | Slot::Event(_)
-        | Slot::Epoll(_) => 3 << 32 | d as u64,
+        | Slot::Epoll(_)
+        | Slot::Inotify(_) => 3 << 32 | d as u64,
     }
 }
 

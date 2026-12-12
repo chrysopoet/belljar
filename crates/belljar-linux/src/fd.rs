@@ -211,10 +211,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if self.locks.used != 0 {
                 self.desc_locks_closed(d);
             }
+            // The last close of a file opened to write (ADR 0072), while its path is still kept.
+            if self.watching()
+                && let Slot::Node {
+                    write: true,
+                    path,
+                    number,
+                    ..
+                } = slot
+            {
+                self.notify_closed_write(d, path, number);
+            }
             self.descs[d] = Desc::FREE;
             match slot {
                 Slot::Pipe { pipe, write } => self.pipe_end_closed(usize::from(pipe), write),
                 Slot::Socket { rx, tx, shut } => self.socket_closed(rx, tx, shut),
+                Slot::Inotify(i) => self.inotify_closed(i),
                 _ => {}
             }
             // Its entries leave every epoll set; a counter or a set is free again (ADR 0061). A
@@ -322,6 +334,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         self.on_counter(usize::from(c), nonblock, nr, a)
                     }
                     Slot::Epoll(_) => self.on_epoll(nr, a),
+                    Slot::Inotify(i) => {
+                        let nonblock = desc.nonblock;
+                        self.on_inotify(usize::from(i), nonblock, nr, a)
+                    }
                     _ => None,
                 };
             }
