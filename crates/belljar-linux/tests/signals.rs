@@ -730,7 +730,7 @@ fn sigsuspend_with_a_signal_its_mask_lets_through_ends_at_once() {
 #[test]
 fn a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal() {
     let mut rig = Rig::new();
-    let scratch = rig.put(&[0; 8]);
+    let scratch = rig.put(&[0; 32]);
     let own = rig.put(&bit(SIGUSR1).to_le_bytes());
     let during = rig.put(&bit(SIGTERM).to_le_bytes());
     let zero = rig.put(&[0; 16]);
@@ -754,6 +754,32 @@ fn a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal() 
     assert_eq!(
         s.syscall(nr::PPOLL, [0, 0, zero, during, 7, 0]),
         Step::Return(-errno::EINVAL)
+    );
+    assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
+    // pselect6 names its mask and its size in a pair (ADR 0073): the same, through it.
+    let pair = |s: &mut Sentry<'_, SliceMemory<'_>>, size: u64| {
+        let mut b = during.to_le_bytes().to_vec();
+        b.extend_from_slice(&size.to_le_bytes());
+        s.memory_mut()
+            .bytes_mut(scratch + 16, 16)
+            .unwrap()
+            .copy_from_slice(&b);
+        scratch + 16
+    };
+    let p = pair(&mut s, 8);
+    assert_eq!(
+        s.syscall(nr::PSELECT6, [0, 0, 0, 0, zero, p]),
+        Step::Return(0)
+    );
+    assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
+    let p = pair(&mut s, 7);
+    assert_eq!(
+        s.syscall(nr::PSELECT6, [0, 0, 0, 0, zero, p]),
+        Step::Return(-errno::EINVAL)
+    );
+    assert_eq!(
+        s.syscall(nr::PSELECT6, [0, 0, 0, 0, zero, 8]),
+        Step::Return(-errno::EFAULT)
     );
     assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
 }

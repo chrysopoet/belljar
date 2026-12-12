@@ -100,6 +100,8 @@ pub mod nr {
     pub const SCHED_YIELD: u64 = 124;
     /// `ppoll`.
     pub const PPOLL: u64 = 73;
+    /// `pselect6(nfds, readfds, writefds, exceptfds, timeout, sigmask)` (ADR 0073).
+    pub const PSELECT6: u64 = 72;
     /// `inotify_init1(flags)` (ADR 0072).
     pub const INOTIFY_INIT1: u64 = 26;
     /// `inotify_add_watch(fd, path, mask)`.
@@ -783,6 +785,7 @@ pub struct Sentry<'a, M: Memory> {
 /// kernel truncates to 32 bits and sign-extends. One bit for each call number, so a call pays a
 /// shift and a test (ADR 0044).
 const INT_FIRST: [u64; 7] = bits(&[
+    nr::PSELECT6,
     nr::CLOSE,
     nr::READ,
     nr::WRITE,
