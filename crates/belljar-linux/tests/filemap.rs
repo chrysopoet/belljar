@@ -320,3 +320,83 @@ fn a_loaders_fixed_and_runnable_mappings() {
     let noreplace = mmap_at(&mut s, at, 4096, PROT_READ, MAP_PRIVATE | 0x10_0000, fd, 0);
     assert_eq!(noreplace, -errno::EEXIST);
 }
+
+/// A private mapping of an image file away from the image's own address names the image's pages
+/// (ADR 0074): writable, longer than the file, or fixed in the arena. The slice memory copies
+/// them, so the bytes show what the program reads, and its count shows they were named.
+#[test]
+fn a_private_mapping_away_from_the_image_names_the_images_pages() {
+    let mut r = Rig::new(image());
+    let mut s = r.sentry();
+    let fd = open(&mut s, BIG, 0);
+    let w = mmap(&mut s, 40_000, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    assert_eq!(s.memory().bytes(w as u64, 40_000).unwrap(), &big()[..]);
+    assert_eq!(s.memory().image_maps(), 1, "writable and private: named");
+    let past = mmap(&mut s, 64 << 10, PROT_READ, MAP_PRIVATE, fd, 4096);
+    let bytes = s.memory().bytes(past as u64, 64 << 10).unwrap();
+    assert_eq!(&bytes[..40_000 - 4096], &big()[4096..]);
+    assert!(
+        bytes[40_000 - 4096..].iter().all(|&b| b == 0),
+        "zero past the end"
+    );
+    assert_eq!(s.memory().image_maps(), 2, "longer than the file: named");
+    let at = PROGRAM_BASE + (2 << 20) + 4096;
+    let fixed = mmap_at(
+        &mut s,
+        at,
+        8192,
+        PROT_READ,
+        MAP_PRIVATE | MAP_FIXED,
+        fd,
+        8192,
+    );
+    assert_eq!(fixed as u64, at);
+    assert_eq!(
+        s.memory().bytes(at, 8192).unwrap(),
+        &big()[8192..8192 + 8192]
+    );
+    assert_eq!(
+        s.memory().image_maps(),
+        3,
+        "fixed at a shifted address: named"
+    );
+    // Past the file's last page there is nothing to name: the pages are zero.
+    let beyond = mmap(&mut s, 4096, PROT_READ, MAP_PRIVATE, fd, 40_960);
+    assert!(
+        s.memory()
+            .bytes(beyond as u64, 4096)
+            .unwrap()
+            .iter()
+            .all(|&b| b == 0)
+    );
+    assert_eq!(s.memory().image_maps(), 3);
+}
+
+/// What cannot be named is copied, as before ADR 0074: a shared writable mapping, a small file
+/// packed with others, and a file whose last page is not zero.
+#[test]
+fn a_mapping_that_cannot_name_the_images_pages_is_a_copy() {
+    let mut r = Rig::new(image());
+    let mut s = r.sentry();
+    let fd = open(&mut s, BIG, 0);
+    let shared = mmap(&mut s, 40_000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    assert_eq!(s.memory().bytes(shared as u64, 40_000).unwrap(), &big()[..]);
+    let small = open(&mut s, SMALL, 0);
+    let m = mmap(&mut s, 10, PROT_READ | PROT_WRITE, MAP_PRIVATE, small, 0);
+    assert_eq!(s.memory().bytes(m as u64, 10).unwrap(), b"small file");
+    assert_eq!(s.memory().image_maps(), 0);
+
+    let mut bytes = image();
+    let img = Image::open(&bytes).unwrap();
+    let e = img.find(b"a/big.bin").unwrap().unwrap();
+    let (_, off, len) = img.data_range(&e).unwrap();
+    bytes[(off + len) as usize] = 0xee;
+    let mut r = Rig::new(bytes);
+    let mut s = r.sentry();
+    let fd = open(&mut s, BIG, 0);
+    let w = mmap(&mut s, 40_000, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    let mapped = s.memory().bytes(w as u64, 40_960).unwrap();
+    assert_eq!(&mapped[..40_000], &big()[..]);
+    assert!(mapped[40_000..].iter().all(|&b| b == 0));
+    assert_eq!(s.memory().image_maps(), 0);
+}

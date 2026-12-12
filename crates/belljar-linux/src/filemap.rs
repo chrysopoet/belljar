@@ -1,6 +1,7 @@
 //! `mmap` of a file (ADR 0026): a read-only mapping of an image file is the file's own bytes in the
-//! image, with no copy; any other mapping of a file is a copy in anonymous pages of the arena. A
-//! mapping at a fixed address, as a dynamic loader makes, is a copy at that address (ADR 0027).
+//! image, with no copy. A private mapping of an image file anywhere else, such as a dynamic
+//! loader's segment at a fixed address (ADR 0027), names the image's pages there, when the memory
+//! can (ADR 0074). Any other mapping of a file is a copy in anonymous pages of the arena.
 
 use carboy::layer::LayerView;
 
@@ -79,25 +80,48 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(errno::ENOSYS);
         }
         let place = fixed.then_some((addr, flags & map::FIXED != 0));
-        self.copy_mapping(fd, source, offset, len, place)
+        // A shared mapping that may be written is a copy: its writes would have to reach the file.
+        let named = flags & map::SHARED == 0 || prot_bits & prot::WRITE == 0;
+        self.copy_mapping(fd, source, offset, len, place, named)
     }
 
-    /// The address of the file's bytes from `offset`, `len` long, in the image, when the mapping
-    /// shows there what Linux shows: the file starts on a page, the mapping ends within its last
-    /// page, and the rest of that page is zero.
-    fn image_pages(&self, data: &[u8], offset: u64, len: u64) -> Option<u64> {
+    /// The file's start in the image and the end of its last page, when the image shows the file
+    /// as Linux maps it: the file starts on a page, and the rest of its last page is zero.
+    fn image_file(&self, data: &[u8]) -> Option<(u64, u64)> {
         let start = self.mem.image_address(data)?;
         let size = data.len() as u64;
         let last = size.checked_add(PAGE - 1)? / PAGE * PAGE;
-        if start % PAGE != 0 || offset.checked_add(len)? > last {
+        if start % PAGE != 0 {
             return None;
         }
         let tail = self.mem.bytes(start + size, (last - size) as usize)?;
-        tail.iter().all(|&b| b == 0).then_some(start + offset)
+        tail.iter().all(|&b| b == 0).then_some((start, last))
     }
 
-    /// A copy of the file's bytes from `offset` in fresh anonymous pages, `len` long; past the
-    /// file's end they read as zero, as the arena hands every page out zeroed. `place` is the
+    /// The address of the file's bytes from `offset`, `len` long, in the image, when the mapping
+    /// shows there what Linux shows: the image shows the file (`image_file`), and the mapping ends
+    /// within its last page.
+    fn image_pages(&self, data: &[u8], offset: u64, len: u64) -> Option<u64> {
+        let (start, last) = self.image_file(data)?;
+        (offset.checked_add(len)? <= last).then_some(start + offset)
+    }
+
+    /// Names the file's pages from `offset` at `addr`, whose `len` bytes the heap has just handed
+    /// out zeroed: the pages up to the file's last are the image's, and the rest stay zero
+    /// (ADR 0074). `None` when the image does not show the file, or the memory cannot name pages.
+    fn name_pages(&mut self, data: &[u8], addr: u64, offset: u64, len: u64) -> Option<()> {
+        let (start, last) = self.image_file(data)?;
+        let span = len.checked_add(PAGE - 1)? / PAGE * PAGE;
+        let n = last.saturating_sub(offset).min(span);
+        if n == 0 {
+            return Some(());
+        }
+        self.mem.map_image(addr, start.checked_add(offset)?, n)
+    }
+
+    /// The file's bytes from `offset` in fresh anonymous pages, `len` long; past the file's end
+    /// they read as zero, as the arena hands every page out zeroed. With `named`, an image file's
+    /// pages are named there when the memory can (ADR 0074), and copied otherwise. `place` is the
     /// fixed address and whether it replaces what is there, or `None` for any free pages.
     fn copy_mapping(
         &mut self,
@@ -106,6 +130,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         offset: u64,
         len: u64,
         place: Option<(u64, bool)>,
+        named: bool,
     ) -> Result<u64, i64> {
         let addr = match place {
             Some((at, replace)) => self.heap.take_at(&mut self.mem, at, len, replace)?,
@@ -118,6 +143,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             )?,
         };
         match source {
+            Source::Image(data) if named && self.name_pages(data, addr, offset, len).is_some() => {
+                return Ok(addr);
+            }
             Source::Image(data) => {
                 let from = usize::try_from(offset)
                     .unwrap_or(usize::MAX)

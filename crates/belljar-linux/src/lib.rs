@@ -482,6 +482,15 @@ pub trait Memory {
     fn image_span(&self) -> Option<(u64, u64)> {
         None
     }
+    /// Names the image's pages from `image_addr`, `len` bytes of whole pages, at the program's
+    /// `addr`, which the heap has just handed out zeroed: the program reads the image's bytes
+    /// there, and its first write to a page copies that page (ADR 0074). `None` when the memory
+    /// cannot name them, and nothing is changed: the caller copies the bytes. The default names
+    /// none.
+    fn map_image(&mut self, addr: u64, image_addr: u64, len: u64) -> Option<()> {
+        let _ = (addr, image_addr, len);
+        None
+    }
     /// The whole 2 MiB blocks at `[addr, addr + len)` are not needed: nothing maps them, or the
     /// program said so with `madvise`. They read as zero when next touched, and the memory may
     /// take back what backs them (ADR 0029). The default zeroes them.
@@ -1939,6 +1948,8 @@ pub struct SliceMemory<'m> {
     records_asked: u32,
     /// inotify's watches and queues, when the test gives them (ADR 0072).
     watches: Option<&'m mut [u8]>,
+    /// How many times `map_image` named the image's pages (ADR 0074).
+    image_maps: u32,
 }
 
 /// Where a [`SliceMemory`] says the wait words are: the address the guest keeps them at.
@@ -1967,7 +1978,13 @@ impl<'m> SliceMemory<'m> {
             records: None,
             records_asked: 0,
             watches: None,
+            image_maps: 0,
         }
+    }
+
+    /// How many times a file mapping named the image's pages rather than copying them (ADR 0074).
+    pub fn image_maps(&self) -> u32 {
+        self.image_maps
     }
 
     /// How many address spaces `fork_space` made (ADR 0038).
@@ -2056,6 +2073,19 @@ impl Memory for SliceMemory<'_> {
 
     fn image_span(&self) -> Option<(u64, u64)> {
         Some((self.image_base, self.image_base + self.image.len() as u64))
+    }
+
+    /// A slice cannot name pages, so the image's bytes are copied into the program's slice; the
+    /// count says the sentry asked (ADR 0074).
+    fn map_image(&mut self, addr: u64, image_addr: u64, len: u64) -> Option<()> {
+        let from = image_addr.checked_sub(self.image_base)? as usize;
+        let bytes = self.image.get(from..from.checked_add(len as usize)?)?;
+        let at = addr.checked_sub(self.program_base)? as usize;
+        self.program
+            .get_mut(at..at.checked_add(len as usize)?)?
+            .copy_from_slice(bytes);
+        self.image_maps += 1;
+        Some(())
     }
 
     /// The program's slice, all of it free: a slice keeps no count of its use.

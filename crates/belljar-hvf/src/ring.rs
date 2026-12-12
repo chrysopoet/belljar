@@ -200,12 +200,28 @@ pub struct Guest {
     pub pool: usize,
     /// The pool's length.
     pub pool_len: usize,
+    /// The host's address of the image's mapping, or 0 (ADR 0074).
+    pub image: usize,
+    /// The image mapping's length.
+    pub image_len: usize,
 }
 
 impl Guest {
-    fn block(&self) -> &[u8] {
-        // SAFETY: the block is mapped for the platform's life, and outlives the responder.
-        unsafe { std::slice::from_raw_parts(self.block as *const u8, REGION_SIZE as usize) }
+    /// The memories a write's bytes are read from.
+    fn memory(&self) -> layout::Guest<'_> {
+        // SAFETY: the block, the pool and the image are mapped for the platform's life, and
+        // outlive the responder; the image is read-only.
+        unsafe {
+            layout::Guest {
+                block: std::slice::from_raw_parts(self.block as *const u8, REGION_SIZE as usize),
+                pool: std::slice::from_raw_parts(self.pool as *const u8, self.pool_len),
+                image: if self.image == 0 {
+                    &[]
+                } else {
+                    std::slice::from_raw_parts(self.image as *const u8, self.image_len)
+                },
+            }
+        }
     }
 }
 
@@ -269,38 +285,31 @@ fn answer(
 ) {
     let (nr, fd, buf, len) = ring::request(&words);
     let call = ring::write_call(nr, fd, buf, len, (PROGRAM.0, STACK_END)).ok();
-    // The tables say where the bytes are in the pool (ADR 0029); a buffer not backed is refused.
+    // The tables say where the bytes are, in the pool or the image (ADR 0029, ADR 0074); a buffer
+    // not backed is refused.
+    let memory = region.memory();
     let pieces = call.and_then(|c| {
         // The sentry puts on the ring only the writes of the first address space (ADR 0034).
-        layout::pieces(
-            region.block(),
-            region.pool_len as u64,
-            layout::TABLES,
-            c.buf,
-            c.len,
-            false,
-        )
+        layout::pieces(&memory, layout::TABLES, c.buf, c.len, false)
     });
     let result = match (call, pieces) {
         (Some(call), Some(pieces)) => {
             let mut sink = out.lock().expect("the output lock");
-            for &(at, n) in &pieces {
-                let bytes = unsafe {
-                    // SAFETY: the tables put `[at, at + n)` inside the pool the responder was
-                    // started with; the vCPU does not write it while the request is claimed (the
-                    // sentry waits for `done`).
-                    std::slice::from_raw_parts((region.pool + at) as *const u8, n)
-                };
-                sink.extend_from_slice(bytes);
+            // The vCPU does not write the pieces while the request is claimed (the sentry waits
+            // for `done`).
+            for &piece in &pieces {
+                sink.extend_from_slice(memory.bytes(piece));
             }
             drop(sink);
             // The pages are remapped before `done`, while the guest waits (ADR 0022). A failed
-            // remap is not a silent charge: the write is answered as failed.
+            // remap is not a silent charge: the write is answered as failed. The image is the
+            // host's file, not memory the world charged (ADR 0074).
             let remapped = !remap || {
                 let mut b = batch.lock().expect("the batch lock");
                 pieces
                     .iter()
-                    .all(|&(at, n)| match b.touch(at, n, region.pool_len) {
+                    .filter(|p| p.source == layout::Source::Pool)
+                    .all(|p| match b.touch(p.at, p.len, region.pool_len) {
                         Some(span) => {
                             remap_span(region.pool as *mut u8, region.pool_len, span).is_ok()
                         }
