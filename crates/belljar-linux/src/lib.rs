@@ -15,7 +15,8 @@
 //! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
 //! `faccessat`, `statx`, `statfs`, `fcntl`, `fadvise64` and the xattr calls; `flock` and
 //! `fcntl`'s locks keep processes apart (ADR 0066, the `lock` module); `/proc/stat` and
-//! `/proc/cpuinfo` are made from the world's machine (ADR 0067, the `procfs` module). Descriptors
+//! `/proc/cpuinfo` are made from the world's machine (ADR 0067, the `procfs` module); inotify watches
+//! entries and hears the layer's changes (ADR 0072, the `inotify` module). Descriptors
 //! name open-file descriptions, which `dup`, `dup3` and `fcntl` share, and `pipe2` makes pipes
 //! (ADR 0033, the `fd` and `pipe` modules). A `write` or `writev` to a standard output stream,
 //! `getrandom` and `exit_group` (and the last thread's `exit`) are forwarded to the host. The threads (ADR 0030, the `thread` module) are decided here, and
@@ -54,6 +55,7 @@ mod fd;
 mod filemap;
 mod group;
 pub mod heap;
+pub mod inotify;
 pub mod layer;
 mod lock;
 mod pipe;
@@ -69,6 +71,7 @@ pub use device::Device;
 pub use event::{EPOLL_ENTRIES, EPOLL_SETS, EVENTFDS};
 pub use exec::ExecStart;
 pub use heap::Heap;
+pub use inotify::{INOTIFY_AREA, INOTIFY_INSTANCES, INOTIFY_QUEUE, INOTIFY_WATCHES};
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
 pub use lock::LOCKS;
@@ -97,6 +100,12 @@ pub mod nr {
     pub const SCHED_YIELD: u64 = 124;
     /// `ppoll`.
     pub const PPOLL: u64 = 73;
+    /// `inotify_init1(flags)` (ADR 0072).
+    pub const INOTIFY_INIT1: u64 = 26;
+    /// `inotify_add_watch(fd, path, mask)`.
+    pub const INOTIFY_ADD_WATCH: u64 = 27;
+    /// `inotify_rm_watch(fd, wd)`.
+    pub const INOTIFY_RM_WATCH: u64 = 28;
     /// `eventfd2(initval, flags)` (ADR 0061).
     pub const EVENTFD2: u64 = 19;
     /// `epoll_create1(flags)`.
@@ -549,6 +558,13 @@ pub trait Memory {
     fn space_records(&mut self) -> Option<&mut [Heap]> {
         None
     }
+    /// The bytes of inotify's watches and queues, [`INOTIFY_AREA`] of them, in memory the program
+    /// cannot reach (ADR 0072). Asked for at each inotify call, so an implementation may make
+    /// room for them at the first ask; every byte pattern is valid and the first ask finds
+    /// zeroes. `None`: `inotify_init1` is `ENOMEM`. The default has none.
+    fn watch_area(&mut self) -> Option<&mut [u8]> {
+        None
+    }
     /// Makes an address space for a `fork` (ADR 0038): a copy of the one the calling processor
     /// runs, as it is now, sharing every block with it until either writes one, and gives the
     /// memory's name for it. `None` when no table or name is left, and nothing changed. The
@@ -702,6 +718,8 @@ enum Slot {
     Event(u8),
     /// An epoll set, by its index (ADR 0061).
     Epoll(u8),
+    /// An inotify instance, by its index (ADR 0072).
+    Inotify(u8),
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -723,6 +741,8 @@ pub struct Sentry<'a, M: Memory> {
     locks: lock::Locks<'a>,
     /// The event counters and epoll sets (ADR 0061).
     events: event::Events,
+    /// The inotify instances and what they watch (ADR 0072).
+    inotify: inotify::Inotify,
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -907,6 +927,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             pipes,
             locks: lock::Locks::new(locks),
             events: event::Events::new(),
+            inotify: inotify::Inotify::new(),
             root,
             heap: Heap::EMPTY,
             now: 0,
@@ -1141,6 +1162,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     .event_call(nr, args)
                     .unwrap_or(Step::Forward { nr, args });
             }
+            // inotify (ADR 0072).
+            nr::INOTIFY_INIT1 | nr::INOTIFY_ADD_WATCH | nr::INOTIFY_RM_WATCH => {
+                return self
+                    .inotify_call(nr, args)
+                    .unwrap_or(Step::Forward { nr, args });
+            }
             _ => return Step::Forward { nr, args },
         };
         Step::Return(value)
@@ -1353,7 +1380,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Pipe { .. }
             | Slot::Socket { .. }
             | Slot::Event(_)
-            | Slot::Epoll(_) => Err(errno::ENOTDIR),
+            | Slot::Epoll(_)
+            | Slot::Inotify(_) => Err(errno::ENOTDIR),
         }
     }
 
@@ -1666,7 +1694,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 | Slot::Pipe { .. }
                 | Slot::Socket { .. }
                 | Slot::Event(_)
-                | Slot::Epoll(_),
+                | Slot::Epoll(_)
+                | Slot::Inotify(_),
             ) => {
                 return -errno::EBADF;
             }
@@ -1796,6 +1825,7 @@ pub(crate) fn access_mode(slot: &Slot) -> u64 {
         Slot::Stream(n) => u64::from(n != 0),
         Slot::Pipe { write, .. } => u64::from(write),
         Slot::Socket { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
+        Slot::Inotify(_) => 0,
         Slot::Node {
             read,
             write,
@@ -1904,6 +1934,8 @@ pub struct SliceMemory<'m> {
     records: Option<&'m mut [Heap]>,
     /// How many times the sentry asked for them.
     records_asked: u32,
+    /// inotify's watches and queues, when the test gives them (ADR 0072).
+    watches: Option<&'m mut [u8]>,
 }
 
 /// Where a [`SliceMemory`] says the wait words are: the address the guest keeps them at.
@@ -1931,6 +1963,7 @@ impl<'m> SliceMemory<'m> {
             pipe_blocks: 0,
             records: None,
             records_asked: 0,
+            watches: None,
         }
     }
 
@@ -1970,6 +2003,12 @@ impl<'m> SliceMemory<'m> {
     /// world has one space (ADR 0064).
     pub fn with_records(mut self, records: &'m mut [Heap]) -> SliceMemory<'m> {
         self.records = Some(records);
+        self
+    }
+
+    /// Gives inotify's watches and queues, [`INOTIFY_AREA`] zeroed bytes or more (ADR 0072).
+    pub fn with_watch_area(mut self, area: &'m mut [u8]) -> SliceMemory<'m> {
+        self.watches = Some(area);
         self
     }
 
@@ -2070,6 +2109,13 @@ impl Memory for SliceMemory<'_> {
     fn space_records(&mut self) -> Option<&mut [Heap]> {
         self.records_asked += 1;
         self.records.as_deref_mut()
+    }
+
+    fn watch_area(&mut self) -> Option<&mut [u8]> {
+        self.watches
+            .as_deref_mut()
+            .filter(|a| a.len() >= INOTIFY_AREA)
+            .map(|a| &mut a[..INOTIFY_AREA])
     }
 
     fn fork_space(&mut self) -> Option<u32> {

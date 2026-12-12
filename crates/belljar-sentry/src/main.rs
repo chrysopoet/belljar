@@ -20,7 +20,7 @@ use core::mem::MaybeUninit;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, MAX_PROCS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
+use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, INOTIFY_AREA, MAX_PROCS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES};
 
@@ -71,6 +71,11 @@ const PIPES_VA: u64 = SENTRY_AREA + 64 * BLOCK;
 /// the pipes' blocks, backed when a process first needs a space of its own (ADR 0064).
 const RECORDS_VA: u64 = PIPES_VA + PIPES.div_ceil(PIPES_PER_BLOCK) as u64 * BLOCK;
 const _: () = assert!(MAX_PROCS * core::mem::size_of::<Heap>() <= BLOCK as usize);
+/// inotify's watches and queues (`Memory::watch_area`): a block only EL1 reaches, after the
+/// records, backed at the first `inotify_init1` (ADR 0072).
+const WATCHES_VA: u64 = RECORDS_VA + BLOCK;
+const _: () = assert!(INOTIFY_AREA <= BLOCK as usize);
+const _: () = assert!(WATCHES_VA + BLOCK <= SENTRY_AREA + (1 << 30), "in the area's level 1 entry");
 const _: () = assert!(WAIT_WORDS_AT + 4 * WAIT_WORDS as u64 <= TABLES && TABLES < TABLES_END);
 /// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
 const CONTROL_CPUS: u64 = CONTROL + 120;
@@ -476,6 +481,8 @@ struct GuestMemory {
     spaces: [u64; MAX_PROCS + 1],
     /// Whether the block of the spaces' records is backed (ADR 0064).
     records: bool,
+    /// Whether the block of inotify's watches is backed (ADR 0072).
+    watches: bool,
 }
 
 impl GuestMemory {
@@ -597,7 +604,8 @@ impl Memory for GuestMemory {
         Some(Ram { total, free: total - pool.count_used() as u64 * BLOCK })
     }
 
-    /// The pipes' block, backed for EL1 only when the first pipe is made (ADR 0033).
+    /// The records' block, backed for EL1 only when a process first needs a space of its own
+    /// (ADR 0064).
     fn space_records(&mut self) -> Option<&mut [Heap]> {
         if !self.records {
             back_as(RECORDS_VA, STACK_ATTRS)?;
@@ -608,6 +616,18 @@ impl Memory for GuestMemory {
         // and every byte pattern is a `Heap`, whose fields are integers. The sentry reads a record
         // only after it wrote it, and holds the slice for one call, under the lock.
         Some(unsafe { core::slice::from_raw_parts_mut(RECORDS_VA as *mut Heap, MAX_PROCS) })
+    }
+
+    /// inotify's block, backed for EL1 only at the first ask (ADR 0072).
+    fn watch_area(&mut self) -> Option<&mut [u8]> {
+        if !self.watches {
+            back_as(WATCHES_VA, STACK_ATTRS)?;
+            self.watches = true;
+        }
+        // SAFETY: the block is backed above, for EL1 alone, by the level 1 entry every space
+        // shares, and nothing else lies in it. It is zeroes when first backed, and bytes have no
+        // invalid pattern. The sentry holds the slice for one step of one call, under the lock.
+        Some(unsafe { core::slice::from_raw_parts_mut(WATCHES_VA as *mut u8, INOTIFY_AREA) })
     }
 
     fn back_pipe(&mut self, pipe: usize) -> bool {
@@ -961,7 +981,7 @@ extern "C" fn sentry_start() {
     // SAFETY: under the lock (see `Cell`); the table of processes is handed over once, here,
     // before any other thread runs.
     unsafe {
-        let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false };
+        let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *PROCESSES.0.get();
         let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_clock(clock);
         (*state).sentry.write(match layer {

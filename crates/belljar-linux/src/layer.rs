@@ -10,6 +10,10 @@
 use carboy::layer::{Layer, LayerError, LayerView, Stat};
 use carboy::{Access, Kind};
 
+use crate::inotify::{
+    IN_ATTRIB, IN_CLOSE_WRITE, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MODIFY, IN_MOVE_SELF,
+    IN_MOVED_FROM, IN_MOVED_TO,
+};
 use crate::{FDS, Memory, PATH_MAX, STAT_SIZE, Sentry, Slot, errno, flags, put_u32, put_u64};
 
 /// The most bytes one `write` or `pwrite64` takes. A larger request writes this much and says so,
@@ -245,6 +249,31 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.view()?.find_image_bytes(path).map_err(layer_errno)
     }
 
+    /// What `path` is through the layer, if it is anything (ADR 0072).
+    pub(crate) fn layer_stat(&self, path: &[u8]) -> Option<Stat> {
+        self.view().ok()?.stat(path).ok()
+    }
+
+    /// A change of `path` for inotify (ADR 0072), its number and kind read from the layer now.
+    fn notify_path(&mut self, path: &[u8], child: u32, own: u32) {
+        if !self.watching() {
+            return;
+        }
+        if let Some(st) = self.layer_stat(path) {
+            self.notify(path, st.number, st.kind == Kind::Folder, child, own, 0);
+        }
+    }
+
+    /// The last close of description `d`, opened to write, of the file `number` at a path of
+    /// `len` bytes (ADR 0072).
+    pub(crate) fn notify_closed_write(&mut self, d: usize, len: u16, number: carboy::Number) {
+        let mut path = PathBuf::root();
+        if len != PATH_UNKNOWN && self.desc_path(d, len, &mut path).is_ok() {
+            let p = path.as_bytes();
+            self.notify(p, number, false, IN_CLOSE_WRITE, IN_CLOSE_WRITE, 0);
+        }
+    }
+
     /// Runs `f` on the layer, as carboy's `Layer` over the zone's memory, and counts a change.
     fn change<R>(
         &mut self,
@@ -436,6 +465,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 if write && st.kind == Kind::File && oflags & flags::TRUNC != 0 && st.size != 0 {
                     let p = path.as_bytes();
                     self.change(|l| l.truncate(p, 0, now))?;
+                    self.notify(p, st.number, false, IN_MODIFY, IN_MODIFY, 0);
                     self.view()?.stat(p).map_err(layer_errno)?
                 } else {
                     st
@@ -451,7 +481,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 let p = path.as_bytes();
                 let perm = (mode as u32) & 0o7777 & !self.umask;
                 self.change(|l| l.create_file(p, perm, now))?;
-                self.view()?.stat(p).map_err(layer_errno)?
+                let st = self.view()?.stat(p).map_err(layer_errno)?;
+                self.notify(p, st.number, false, IN_CREATE, 0, 0);
+                st
             }
         };
         self.record(Access::Open, &stat);
@@ -586,6 +618,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             write,
             append,
             offset,
+            number,
             ..
         } = slot
         else {
@@ -618,6 +651,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Layer::reopen(zone.mem, &self.image, zone.budget).map_err(|_| Flow::Err(errno::EIO))?;
         layer.write(path.as_bytes(), from, data, now)?;
         self.changes += 1;
+        self.notify(path.as_bytes(), number, false, IN_MODIFY, IN_MODIFY, 0);
         if at.is_none() {
             if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
                 *offset = from + n as u64;
@@ -832,6 +866,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let p = path.as_bytes();
         let perm = (mode as u32) & 0o7777 & !self.umask;
         self.change(|l| l.mkdir(p, perm, now))?;
+        self.notify_path(p, IN_CREATE, 0);
         Ok(0)
     }
 
@@ -852,6 +887,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let p = path.as_bytes();
         self.change(|l| l.remove(p))?;
+        self.notify(p, st.number, folder, IN_DELETE, IN_DELETE_SELF, 0);
         Ok(0)
     }
 
@@ -882,6 +918,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let (f, t) = (from_path.as_bytes(), to_path.as_bytes());
         self.change(|l| l.rename(f, t))?;
+        if self.watching() && f != t {
+            let folder = src.kind == Kind::Folder;
+            if let Some(dst) = to.stat {
+                self.notify(t, dst.number, folder, 0, IN_DELETE_SELF, 0);
+            }
+            let cookie = self.next_cookie();
+            self.notify(f, src.number, folder, IN_MOVED_FROM, 0, cookie);
+            self.notify(t, src.number, folder, IN_MOVED_TO, IN_MOVE_SELF, cookie);
+        }
         Ok(0)
     }
 
@@ -899,6 +944,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let now = self.clock_ns();
         let p = path.as_bytes();
         self.change(|l| l.symlink(p, t.as_bytes(), now))?;
+        self.notify_path(p, IN_CREATE, 0);
         Ok(0)
     }
 
@@ -948,6 +994,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let now = self.clock_ns();
         let p = path.as_bytes();
         self.change(|l| l.truncate(p, len, now))?;
+        self.notify_path(p, IN_MODIFY, IN_MODIFY);
         Ok(0)
     }
 
@@ -957,6 +1004,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let now = self.clock_ns();
         let p = path.as_bytes();
         self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }
 
@@ -969,6 +1017,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let now = self.clock_ns();
         let p = path.as_bytes();
         self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }
 
@@ -1052,6 +1101,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         let p = path.as_bytes();
         self.change(|l| l.set_time(p, time))?;
+        self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }
 }
