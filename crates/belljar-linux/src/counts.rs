@@ -71,9 +71,16 @@ pub const ZERO_PAGES_TICKS: usize = 26;
 pub const PAGE_COPY_TICKS: usize = 27;
 /// Ticks mapping an image took.
 pub const MAP_IMAGE_TICKS: usize = 28;
+/// Calls answered in another address space than the call before, whose record of the memory the
+/// sentry moved in.
+pub const SPACE_SWITCHES: usize = 29;
+/// Ticks those moves took.
+pub const SPACE_SWITCH_TICKS: usize = 30;
+/// Times the lock was taken only to ask whether a signal is due.
+pub const SIGNAL_CHECKS: usize = 31;
 
 /// Every count, in index order.
-pub const COUNTERS: [Counter; 29] = [
+pub const COUNTERS: [Counter; 32] = [
     Counter {
         name: "locks",
         unit: "count",
@@ -189,6 +196,18 @@ pub const COUNTERS: [Counter; 29] = [
     Counter {
         name: "map_image_ticks",
         unit: "ticks",
+    },
+    Counter {
+        name: "space_switches",
+        unit: "count",
+    },
+    Counter {
+        name: "space_switch_ticks",
+        unit: "ticks",
+    },
+    Counter {
+        name: "signal_checks",
+        unit: "count",
     },
 ];
 
