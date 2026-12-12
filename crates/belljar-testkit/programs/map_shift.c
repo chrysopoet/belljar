@@ -25,6 +25,10 @@
                table block's 512 tables; then the shifted mapping of `shift`, which needs 7, takes a
                new table block and is named, not copied: it shows the file, and the free memory
                falls by at most two blocks (ADR 0078); prints "tables ok"
+     copy      with a second thread running, a shared writable mapping of the file (a copy) made
+               over a hole in a written mapping shows the file's bytes, not zeros: the zeroing the
+               mapping asks for is done before the copy, not after the lock (ADR 0080); prints
+               "copy ok"
      exec      /d/code.bin holds `mov w0, #42; ret` at CODE_AT: mapped to run at a shifted address,
                and at the image's own address, the program calls it and it gives 42 both times;
                prints "exec ok"
@@ -38,6 +42,7 @@
 #define SYS_sysinfo 179
 #define SIGCHLD 17
 #define MAP_FIXED 0x10
+#define MAP_SHARED 0x01
 #define BLOCK (2UL << 20)
 #define PAGE 4096UL
 #define BIG_LEN ((12UL << 20) + 100)
@@ -263,6 +268,32 @@ static void tables_case(void) {
     put("tables ok\n");
 }
 
+/* ADR 0080: a second thread makes the sentry take its lock, so a zeroing may be kept for later. */
+static volatile int copy_done;
+static void copy_waiter(struct thread *t) {
+    (void)t;
+    while (!copy_done) futex(&copy_done, FUTEX_WAIT, 0);
+}
+
+static void copy_case(void) {
+    if (spawn(0, copy_waiter) <= 0) xexit(1);
+    i64 fd = open_big();
+    /* 4 MiB written, then a 1 MiB hole in its first block, so the hole's block stays backed. */
+    i64 w = xmmap(4UL << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+    if (w < 0 && w > -4096) xexit(2);
+    for (u64 i = 0; i < (4UL << 20); i += PAGE) ((char *)w)[i] = 'Q';
+    i64 hole = (w + (i64)BLOCK - 1) / (i64)BLOCK * (i64)BLOCK + (i64)(256UL << 10);
+    if (xmunmap((void *)hole, 1UL << 20) != 0) xexit(3);
+    i64 at = sc(SYS_mmap, hole, 1L << 20, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+    if (at != hole) xexit(4);
+    for (u64 i = 0; i < (1UL << 20); i += 997)
+        if (((char *)at)[i] != pat(i)) xexit(5);
+    copy_done = 1;
+    futex(&copy_done, FUTEX_WAKE, 1);
+    join(0);
+    put("copy ok\n");
+}
+
 static void exec_case(void) {
     i64 fd = xopen(AT_FDCWD, "/d/code.bin", O_RDONLY);
     if (fd < 0) xexit(1);
@@ -291,6 +322,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(c, "reuse")) reuse();
     else if (same(c, "exec")) exec_case();
     else if (same(c, "tables")) tables_case();
+    else if (same(c, "copy")) copy_case();
     else xexit(101);
     xexit(0);
 }

@@ -83,9 +83,11 @@ pub const SIGNAL_CHECKS: usize = 31;
 pub const RANGE_ZERO_TICKS: usize = 32;
 /// Bytes zeroed that way.
 pub const RANGE_ZERO_BYTES: usize = 33;
+/// Bytes of those zeroed after the sentry's lock was let go (ADR 0080).
+pub const ZERO_OUTSIDE_BYTES: usize = 34;
 
 /// Every count, in index order.
-pub const COUNTERS: [Counter; 34] = [
+pub const COUNTERS: [Counter; 35] = [
     Counter {
         name: "locks",
         unit: "count",
@@ -220,6 +222,10 @@ pub const COUNTERS: [Counter; 34] = [
     },
     Counter {
         name: "range_zero_bytes",
+        unit: "bytes",
+    },
+    Counter {
+        name: "zero_outside_bytes",
         unit: "bytes",
     },
 ];

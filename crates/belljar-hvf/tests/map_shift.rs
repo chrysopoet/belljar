@@ -162,3 +162,10 @@ fn code_mapped_from_a_file_runs_where_it_is_named_and_at_the_images_address() {
 fn a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block() {
     assert_eq!(run("tables"), (0, "tables ok\n".to_string()));
 }
+
+/// ADR 0080: with the sentry's lock taken, a copy of a file mapped over a written range shows the
+/// file: the range's zeroing, kept for after the lock, is done before the copy, not after it.
+#[test]
+fn a_copy_mapped_over_written_memory_shows_the_file_with_threads() {
+    assert_eq!(run("copy"), (0, "copy ok\n".to_string()));
+}
