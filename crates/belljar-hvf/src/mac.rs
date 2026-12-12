@@ -21,7 +21,7 @@ use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
     PROGRAM_LOW, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START,
-    STACK_END, TABLES, Tables,
+    SPARSE, STACK_END, TABLES, Tables,
 };
 use crate::spares::Spares;
 
@@ -64,6 +64,7 @@ unsafe extern "C" {
     -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
     fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+    fn mincore(addr: *const c_void, len: usize, vec: *mut u8) -> i32;
     fn getentropy(buf: *mut c_void, len: usize) -> i32;
     fn sys_icache_invalidate(start: *mut c_void, len: usize);
     fn sysctlbyname(
@@ -419,7 +420,14 @@ fn clear(mut region: Region) -> Result<Region, Error> {
     let blocks = dirty_blocks(region.block.bytes(), region.pool_blocks());
     for b in blocks {
         let at = (b * BLOCK) as usize;
-        region.pool.bytes_mut()[at..at + BLOCK as usize].fill(0);
+        let block = &mut region.pool.bytes_mut()[at..at + BLOCK as usize];
+        // The sentry's own blocks hold little: only the pages that hold bytes are written, and
+        // the program's blocks, mostly written, are zeroed whole, which is cheaper (ADR 0084).
+        if is_sparse(region.block.bytes(), b) {
+            zero_held(block)?;
+        } else {
+            block.fill(0);
+        }
         // SAFETY: the block lies in the pool mapping, which the VM does not run against now.
         if unsafe {
             madvise(
@@ -432,7 +440,7 @@ fn clear(mut region: Region) -> Result<Region, Error> {
             return Err(Error::Host { call: "madvise" });
         }
     }
-    region.block.bytes_mut().fill(0);
+    zero_held(region.block.bytes_mut())?;
     // SAFETY: the range is this mapping, which the VM does not run against now.
     if unsafe {
         madvise(
@@ -445,6 +453,40 @@ fn clear(mut region: Region) -> Result<Region, Error> {
         return Err(Error::Host { call: "madvise" });
     }
     Ok(region)
+}
+
+/// Whether the sparse set in the sentry's block `block` names pool block `b` (ADR 0084).
+fn is_sparse(block: &[u8], b: u64) -> bool {
+    let i = (SPARSE - REGION_BASE) as usize + (b / 64) as usize * 8;
+    block
+        .get(i..i + 8)
+        .is_some_and(|w| u64::from_le_bytes(w.try_into().unwrap()) & 1 << (b % 64) != 0)
+}
+
+/// `mincore`'s marks of a page that may hold bytes: in memory, or paged out to the compressor.
+const MINCORE_HELD: u8 = 0x1 | 0x20;
+
+/// Zeroes the host pages of `bytes`, an anonymous mapping, that may hold bytes: those `mincore`
+/// marks in memory or paged out (ADR 0084). Any other page of an anonymous mapping is the zero
+/// page at its next touch, so writing it would only fault it in. `mincore` costs about as much as
+/// writing a block that is all in memory, so this is for blocks mostly untouched. `bytes` starts on
+/// a host page.
+fn zero_held(bytes: &mut [u8]) -> Result<(), Error> {
+    const CHUNK: usize = 128;
+    let page = HOST_PAGE as usize;
+    let mut marks = [0u8; CHUNK];
+    for chunk in bytes.chunks_mut(CHUNK * page) {
+        // SAFETY: the chunk is mapped and `marks` holds a byte for each of its pages.
+        if unsafe { mincore(chunk.as_ptr().cast(), chunk.len(), marks.as_mut_ptr()) } != 0 {
+            return Err(Error::Host { call: "mincore" });
+        }
+        for (bytes, mark) in chunk.chunks_mut(page).zip(marks) {
+            if mark & MINCORE_HELD != 0 {
+                bytes.fill(0);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Waits for a clearing thread. A thread that failed leaves the region's pages in the VM with no
@@ -2212,6 +2254,9 @@ mod clear_tests {
         region.block.bytes_mut().fill(0xAA);
         let dirty = (DIRTY - REGION_BASE) as usize;
         region.block.bytes_mut()[dirty..dirty + 8].copy_from_slice(&0b0101u64.to_le_bytes());
+        // Block 2 is the sentry's own (ADR 0084): zeroed page by page where pages hold bytes.
+        let sparse = (SPARSE - REGION_BASE) as usize;
+        region.block.bytes_mut()[sparse..sparse + 8].copy_from_slice(&0b0100u64.to_le_bytes());
         region.pool.bytes_mut().fill(0x55);
         let region = clear(region).expect("the clear");
         assert!(region.block.bytes().iter().all(|&b| b == 0));
@@ -2226,6 +2271,32 @@ mod clear_tests {
             dirty_blocks(&[0u8; REGION_SIZE as usize], 4),
             Vec::<u64>::new()
         );
+        let mut set = vec![0u8; REGION_SIZE as usize];
+        set[sparse..sparse + 8].copy_from_slice(&0b0100u64.to_le_bytes());
+        assert!(is_sparse(&set, 2) && !is_sparse(&set, 0) && !is_sparse(&set, 70));
+    }
+
+    /// ADR 0084: the clear zeroes every page that holds bytes, and does not fault in a page the
+    /// world never touched.
+    #[test]
+    fn a_clear_zeroes_the_held_pages_and_faults_in_no_other() {
+        let page = HOST_PAGE as usize;
+        let mut map = Mapping::anonymous(256 * page).expect("a mapping");
+        for k in [0usize, 5, 127, 128, 255] {
+            map.bytes_mut()[k * page + 7] = 0xAA;
+        }
+        zero_held(map.bytes_mut()).expect("the zeroing");
+        assert!(map.bytes().iter().all(|&b| b == 0), "every byte reads zero");
+        // A fresh mapping has nothing in memory, and zeroing it brings nothing in.
+        let mut fresh = Mapping::anonymous(64 * page).expect("a mapping");
+        zero_held(fresh.bytes_mut()).expect("the zeroing");
+        let mut marks = [0u8; 64];
+        // SAFETY: the mapping is 64 pages and `marks` holds a byte for each.
+        assert_eq!(
+            unsafe { mincore(fresh.ptr.cast(), 64 * page, marks.as_mut_ptr()) },
+            0
+        );
+        assert!(marks.iter().all(|&m| m & MINCORE_HELD == 0), "{marks:?}");
     }
 
     /// ADR 0016, decision 4: a clearing thread that fails is an error the caller sees, with its

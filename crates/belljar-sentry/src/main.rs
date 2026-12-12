@@ -52,6 +52,10 @@ const TABLES: u64 = 0x4010_8000;
 const TABLES_END: u64 = 0x401F_0000;
 /// The dirty set the host reads after the world: one bit for each pool block handed out.
 const DIRTY: u64 = 0x4010_1000;
+/// The sparse set, after the dirty set: the pool blocks backed for the sentry's own memory, which
+/// the host's clear zeroes only where a page holds bytes (ADR 0084).
+const SPARSE: u64 = DIRTY + belljar_linux::pool::MAX_BLOCKS as u64 / 8;
+const _: () = assert!(SPARSE + belljar_linux::pool::MAX_BLOCKS as u64 / 8 <= CLONE_FRAMES);
 /// Where the host maps the image, read-only (ADR 0059).
 const IMAGE_BASE: u64 = 0x1_0000_0000;
 /// The most the image takes: 16 level 1 entries (ADR 0059).
@@ -78,7 +82,12 @@ const _: () = assert!(MAX_PROCS * core::mem::size_of::<Heap>() <= BLOCK as usize
 /// records, backed at the first `inotify_init1` (ADR 0072).
 const WATCHES_VA: u64 = RECORDS_VA + BLOCK;
 const _: () = assert!(INOTIFY_AREA <= BLOCK as usize);
-const _: () = assert!(WATCHES_VA + BLOCK <= SENTRY_AREA + (1 << 30), "in the area's level 1 entry");
+/// The table of the world's processes (ADR 0064, ADR 0084): a block only EL1 reaches, after
+/// inotify's, backed when the sentry starts. A block the world has not used is zeroes, which is
+/// `Processes::NEW`, and making the sentry writes PID 1's entry alone.
+const PROCESSES_VA: u64 = WATCHES_VA + BLOCK;
+const _: () = assert!(core::mem::size_of::<Processes>() <= BLOCK as usize);
+const _: () = assert!(PROCESSES_VA + BLOCK <= SENTRY_AREA + (1 << 30), "in the area's level 1 entry");
 const _: () = assert!(WAIT_WORDS_AT + 4 * WAIT_WORDS as u64 <= TABLES && TABLES < TABLES_END);
 /// The CPUs the host has, for `sched_getaffinity` (ADR 0030).
 const CONTROL_CPUS: u64 = CONTROL + 120;
@@ -346,13 +355,6 @@ static L3_FREE: [AtomicU64; L3_BLOCKS * L3_PER_BLOCK / 64] = [const { AtomicU64:
 /// no file away from the image pays nothing for them (ADR 0074).
 static L3_LIVE: AtomicBool = AtomicBool::new(false);
 
-/// The table of the world's processes (ADR 0064): `Processes::NEW` is zeroes, so it lies in
-/// `.bss`, which the host zeroes for each world, and making the sentry writes PID 1's entry alone.
-struct ProcessesCell(UnsafeCell<Processes>);
-// SAFETY: handed to the sentry once, at the start, before any other thread; touched by it alone.
-unsafe impl Sync for ProcessesCell {}
-static PROCESSES: ProcessesCell = ProcessesCell(UnsafeCell::new(Processes::NEW));
-
 /// The calling vCPU's `TTBR0_EL1`: its address space's level 1 table, and its ASID.
 fn ttbr0() -> u64 {
     let v: u64;
@@ -517,6 +519,9 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     let taken = pool().take()?;
     let block = u64::from(taken.block);
     mark_dirty(block);
+    if attrs == STACK_ATTRS {
+        mark_sparse(block);
+    }
     // A block used before is zeroed through the physmap before the entry names it: once it does,
     // another thread of the space writes the block without a fault, and a zeroing after would
     // wipe what it wrote (ADR 0050).
@@ -662,6 +667,13 @@ fn mark_dirty(block: u64) {
     let dirty = (DIRTY + block / 64 * 8) as *mut u64;
     // SAFETY: the dirty set lies in the sentry's block.
     unsafe { core::ptr::write_volatile(dirty, core::ptr::read_volatile(dirty) | 1 << (block % 64)) };
+}
+
+/// Records that pool block `block` is the sentry's own memory, for the host's clear (ADR 0084).
+fn mark_sparse(block: u64) {
+    let sparse = (SPARSE + block / 64 * 8) as *mut u64;
+    // SAFETY: the sparse set lies in the sentry's block.
+    unsafe { core::ptr::write_volatile(sparse, core::ptr::read_volatile(sparse) | 1 << (block % 64)) };
 }
 
 /// Makes the block of `va`, which is backed, one the calling space may write (ADR 0038). A block
@@ -1793,8 +1805,8 @@ extern "C" fn sentry_start() {
         fault();
     }
     // This frame holds the sentry while it is made, the deepest the stack goes: it must stay in
-    // the stack's 64 KiB, above the tables (ADR 0064). The table of processes is a static for
-    // that, not a part of the sentry.
+    // the stack's 64 KiB, above the tables (ADR 0064). The table of processes is a block of the
+    // sentry's area for that, not a part of the sentry (ADR 0084).
     let sp: u64;
     // SAFETY: reading the stack pointer has no effect.
     unsafe { asm!("mov {}, sp", out(reg) sp, options(nomem, nostack)) };
@@ -1803,6 +1815,10 @@ extern "C" fn sentry_start() {
     }
     TABLES_USED.store(tables, Ordering::Relaxed);
     if pool().reset(pool_blocks as usize, loaded as usize, reserve, hold).is_none() {
+        fault();
+    }
+    // The table of processes, in a block of its own (ADR 0084).
+    if back_as(PROCESSES_VA, STACK_ATTRS).is_none() {
         fault();
     }
     // The program's segments lie below the break, from the program memory's start (ADR 0027).
@@ -1862,10 +1878,12 @@ extern "C" fn sentry_start() {
     let state = STATE.0.get();
     let _guard = lock();
     // SAFETY: under the lock (see `Cell`); the table of processes is handed over once, here,
-    // before any other thread runs.
+    // before any other thread runs. Its block is backed above, for EL1 alone, by the level 1 entry
+    // every space shares, and nothing else lies in it. It is zeroes when first backed, which is
+    // `Processes::NEW` (ADR 0064), and the sentry alone touches it from here on.
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
-        let table = &mut *PROCESSES.0.get();
+        let table = &mut *(PROCESSES_VA as *mut Processes);
         let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_clock(clock).with_signal_word(&SIGNAL_SLOTS);
         (*state).sentry.write(match layer {
             Some(zone) => made().with_layer(zone),
