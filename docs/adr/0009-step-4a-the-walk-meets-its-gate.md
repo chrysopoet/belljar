@@ -1,13 +1,13 @@
 ---
 number: 0009
-title: "Step 4a: the walk meets its 20 ms gate: a system call that does not synchronize context, a sentry of general registers with unaligned loads, small descriptors, and carboy's lookup of one name; two bugs fixed, and the test programs built for the Mac only"
+title: "Step 4a: the walk meets its gate"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0007, 0008]
 needs: [0004, 0006, 0007, 0008]
 ---
-# ADR 0009: Step 4a: the walk meets its 20 ms gate: a system call that does not synchronize context, a sentry of general registers with unaligned loads, small descriptors, and carboy's lookup of one name; two bugs fixed, and the test programs built for the Mac only
+# ADR 0009: Step 4a: the walk meets its gate
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -79,7 +79,3 @@ How each change was found, in development runs before the specs (not in ledgerbo
 - **A fast path in the sentry for a name with no `/`.** Rejected: resolution is carboy's (carboy ADR 0012 puts it there).
 - **Batch the traps through the ring (ADR 0008, decision 2).** Rejected: the walk exits 12 times; the cost is the traps inside the guest, which a ring does not touch.
 - **Add `clang` to the crosscheck image.** Rejected by the owner for now: a tool change, and the programs run only on the Mac's platform today.
-
-## Open questions
-
-None. The conformance oracle on a real Linux kernel waits for the owner's decision on the crosscheck image, and is in the loop's deferred ADR.

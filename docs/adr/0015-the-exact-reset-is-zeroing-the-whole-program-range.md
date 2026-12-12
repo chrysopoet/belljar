@@ -1,13 +1,13 @@
 ---
 number: 0015
-title: "An exact reset of a kept region cannot reach 1.2 us: the program may write its whole range, zeroing it costs about 4 ms, and the fresh region stays"
+title: "Why an exact reset cannot reach 1.2 us"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0014]
 needs: [0004, 0010, 0012, 0013, 0014]
 ---
-# ADR 0015: An exact reset of a kept region cannot reach 1.2 us: the program may write its whole range, zeroing it costs about 4 ms, and the fresh region stays
+# ADR 0015: Why an exact reset cannot reach 1.2 us
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -54,7 +54,3 @@ Before building the watermark reset, this ADR asks two questions with measuremen
 - **Zeroing the whole range.** Measured above: about 240 ms a world. Rejected.
 - **Fault on each first write to find the pages a world touched.** Not measured; not built, as decision 1 says.
 - **Shrink the region now.** Not built: it changes the machine definition, which is the owner's decision (decision 4).
-
-## Open questions
-
-None.

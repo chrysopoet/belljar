@@ -1,13 +1,13 @@
 ---
 number: 0017
-title: "The start gate amended: a world's start on the critical path is 71 us with the kept region and released pages, not 1.2 us"
+title: "The start gate amended to 71 us"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0004]
 needs: [0004, 0014, 0015, 0016]
 ---
-# ADR 0017: The start gate amended: a world's start on the critical path is 71 us with the kept region and released pages, not 1.2 us
+# ADR 0017: The start gate amended to 71 us
 
 Approved by the owner on 2026-12-10, with the choice of released pages in [ADR 0016](0016-kept-region-start-and-the-corrected-clear-cost.md).
 
@@ -36,7 +36,3 @@ Approved by the owner on 2026-12-10, with the choice of released pages in [ADR 0
 - **Keep the original 1.2 us gate and record it as missed.** Accurate, but leaves the design without a gate it can meet.
 - **The resident variant (13 us, 64 MiB idle).** Rejected: see ADR 0016.
 - **A smaller region.** [ADR 0015](0015-the-exact-reset-is-zeroing-the-whole-program-range.md), decision 4. It changes the machine definition, which is a separate decision.
-
-## Open questions
-
-None.

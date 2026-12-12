@@ -52,7 +52,3 @@ Measured with ledgerbook on 2026-12-11, belljar release at the branch of ADR 005
 
 - **Keep the root copied from a Linux container.** It met the speed part, but not "from packs". Rejected: the gate names packs.
 - **Several images in a world, one for each pack.** No copy, and the right shape later, but it needs a layer over several images in carboy first. Kept for the deferred ADR.
-
-## Open questions
-
-None.

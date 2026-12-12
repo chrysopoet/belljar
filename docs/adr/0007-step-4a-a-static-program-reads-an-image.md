@@ -1,13 +1,13 @@
 ---
 number: 0007
-title: "Step 4a: a static program reads a carboy image in a world: the sentry answers the file calls in the guest, the image is mapped from its file, and the crates of the process VM"
+title: "Step 4a: a static program reads an image"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: []
 needs: [0001, 0004, 0006]
 ---
-# ADR 0007: Step 4a: a static program reads a carboy image in a world: the sentry answers the file calls in the guest, the image is mapped from its file, and the crates of the process VM
+# ADR 0007: Step 4a: a static program reads an image
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -135,7 +135,3 @@ Every test in the Tests section passes; the local 5-minute group runs the Mac's 
 - **Answer unknown calls with `ENOSYS`.** Programs would run and fail later with a wrong result, which is a silent failure. Rejected: the run fails loudly with `UnknownCall`.
 - **Put the image in the region's memory.** It would be copied per world and charged twice, against ADR 0004, decision 3. Rejected.
 - **Build `belljar-sentry` in the workspace with a host-only default.** Works, but `cargo test --workspace` would then depend on a target's linker. Rejected: a separate manifest, built by the adapter's `build.rs`.
-
-## Open questions
-
-None. Each question this step raised is decided above: the sentry's language and build (Decision, the crates), the calls answered in the guest and the rule for an unknown call (the table), the symlink that leaves the image (`ENOENT` until a zone exists), and the read set's shape (carboy's `ReadSet`).

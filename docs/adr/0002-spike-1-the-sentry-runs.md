@@ -1,13 +1,13 @@
 ---
 number: 0002
-title: "Spike 1: a sentry at the guest's kernel privilege on Hypervisor.framework, against a microVM"
+title: "Spike 1: a sentry on Hypervisor.framework"
 type: decision
 status: Approved
 date: 2026-12-09
 amends: []
 needs: [0001]
 ---
-# ADR 0002: Spike 1: a sentry at the guest's kernel privilege on Hypervisor.framework, against a microVM
+# ADR 0002: Spike 1: a sentry on Hypervisor.framework
 
 Approved by the owner on 2026-12-09.
 
@@ -104,7 +104,3 @@ Recorded with ledgerbook in belljar's workspace. Every spec runs 10 times per ce
 - **A Rust guest built for musl.** More realistic, but musl's start-up makes calls the sentry would have to answer first. Rejected by the owner.
 - **A Rust sentry, `no_std`, at EL1.** Closer to the product, but a runtime must be set up before anything is measured. Rejected by the owner, for step 4.
 - **A crate for Hypervisor.framework** (such as `applevisor`). It saves a few declarations and adds a dependency. Rejected.
-
-## Open questions
-
-None. The machine definition's rows are spike 3's, and the approach for Linux is spike 2's.

@@ -1,13 +1,13 @@
 ---
 number: 0040
-title: "A poll that waits: ppoll waits for a change of a pipe and for its limit"
+title: "A poll that waits: ppoll"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0030, 0033]
 needs: [0030, 0033, 0039]
 ---
-# ADR 0040: A poll that waits: ppoll waits for a change of a pipe and for its limit
+# ADR 0040: A poll that waits: ppoll
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -66,7 +66,3 @@ Not verified: a poll of many descriptors under load (the cost of a spurious wake
 - **A wait word per polled descriptor.** A futex waits on one word; waiting on several needs the host to wait on a set, a new host call. One word that every change moves needs none.
 - **Poll by sleeping in short steps and looking again.** Wastes the machine, and adds the step to every wake. Rejected.
 - **Build `epoll` first.** The toolchain's `cargo` does not use it; only a proxy and Node do. It waits for the Node step.
-
-## Open questions
-
-None.

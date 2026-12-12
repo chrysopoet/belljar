@@ -1,13 +1,13 @@
 ---
 number: 0010
-title: "Runtime guest memory: a heap and anonymous mappings inside the sentry's region, zeroed on hand-out, and whole 2 MiB blocks given back to the host above a warm reserve"
+title: "Runtime guest memory: a heap and mappings"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0004]
 needs: [0001, 0004, 0006, 0007, 0008, 0009]
 ---
-# ADR 0010: Runtime guest memory: a heap and anonymous mappings inside the sentry's region, zeroed on hand-out, and whole 2 MiB blocks given back to the host above a warm reserve
+# ADR 0010: Runtime guest memory: a heap and mappings
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -57,7 +57,3 @@ Measured on 2026-12-10 (this Mac, Apple M5 Pro): a whole read of `ws-100000` tak
 - **A guest allocator with a free list of ranges instead of a bitmap.** Faster for large ranges, but it has a variable size and needs a bounded table, which the sentry does not have. The bitmap is fixed in size and simple to check. Revisit when a measured program's allocation is slow.
 - **Release every freed block at once.** Gives the memory back sooner, but makes the 64 MiB loop pay the host's remap each time: 4.09 ms per 64 MiB against 0.33 ms kept warm (ADR 0004, decision 5). Rejected.
 - **Enforce `mprotect`.** Needs per-page permissions in the guest tables, which are 2 MiB blocks. Refused for now (decision 2), not silently ignored.
-
-## Open questions
-
-None. The decisions above answer the questions raised by ADR 0004's step 4 row for memory: the hold is its 250 ms (decision 4), the reserve its 64 MiB, and image mapping moves to step 4b-1b (decision 6).

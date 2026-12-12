@@ -1,13 +1,13 @@
 ---
 number: 0014
-title: "A fresh zeroed region for each world and a kept image: macOS does not zero a discarded page, so the region is not kept, and the start's measured floor"
+title: "A fresh zeroed region per world, kept image"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0013]
 needs: [0004, 0010, 0012, 0013]
 ---
-# ADR 0014: A fresh zeroed region for each world and a kept image: macOS does not zero a discarded page, so the region is not kept, and the start's measured floor
+# ADR 0014: A fresh zeroed region per world, kept image
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
 
@@ -62,7 +62,3 @@ ADR 0004, decision 1, sets a world's reset of a kept VM at about 1.2 µs. **It i
 - **Keep the region and fill it with zeros before each world.** Exact, and the fill is proportional to the region: 64 MiB of writes, about a millisecond or more a world. Rejected for now. A fill of only the ranges a world could have written is the later step (decision 4).
 - **Keep the region and rely on the sentry's zeroing of what it hands out.** The arena zeroes the memory it hands out (ADR 0010), but the program's segments, its bss and the stack are not handed out by the arena. So residue would remain in them. Rejected.
 - **Map a fresh region and the image each world, as ADR 0012 did.** Measured at 169 µs. Rejected: keeping the image is free of the zero guarantee's cost and saves 40 µs.
-
-## Open questions
-
-None.

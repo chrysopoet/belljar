@@ -1,13 +1,13 @@
 ---
 number: 0031
-title: "What steps 5 and 6 still need after threads: processes, signals, poll and /proc, a cheaper lock, then the cargo build gate and Node"
-type: deferred
+title: "What steps 5 and 6 need after threads"
+type: decision
 status: Proposed
 date: 2026-12-10
 amends: []
 needs: [0001, 0027, 0029, 0030]
 ---
-# ADR 0031: What steps 5 and 6 still need after threads: processes, signals, poll and /proc, a cheaper lock, then the cargo build gate and Node
+# ADR 0031: What steps 5 and 6 need after threads
 
 ## Context
 
@@ -51,7 +51,3 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 ## Alternatives considered
 
 - **A Linux guest kernel in a microVM for the programs that need processes.** Rejected for belljar: no guest kernel is ADR 0001's reason to exist. Another product supplies that sandbox.
-
-## Open questions
-
-- Does the owner accept this order, processes first?

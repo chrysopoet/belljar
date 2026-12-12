@@ -1,13 +1,13 @@
 ---
 number: 0080
-title: "The zeroing a call asks for is done after the sentry's lock is let go, and a whole block is given back instead"
+title: "Zeroing runs after the sentry's lock"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0029, 0038]
 needs: [0029, 0030, 0038, 0050, 0075, 0079]
 ---
-# ADR 0080: The zeroing a call asks for is done after the sentry's lock is let go, and a whole block is given back instead
+# ADR 0080: Zeroing runs after the sentry's lock
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -70,7 +70,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not qui
 - **Zero lazily, a page at a time on first touch, through a level 3 table** ([ADR 0074](0074-a-file-mapping-names-the-images-pages-in-4-kib-tables.md)), as Linux does. Rejected: a fault and its take of the lock cost about 20 times the zeroing of a 4 KiB page, so lazy zeroing wins only where fewer than one page in twenty is touched again. An allocator maps a range to use it.
 - **Unlock and lock again inside the call to zero.** Rejected: the call's state, borrowed from the sentry under the lock, would have to be given up and taken again in the middle of every memory call.
 - **Skip a zeroing when the range is known to be zero already,** such as a range mapped with no access and mapped again. Rejected: protections are not enforced ([ADR 0027](0027-step-5b-a-dynamically-linked-program-runs.md)), so the sentry cannot know that nothing wrote it.
-
-## Open questions
-
-None.

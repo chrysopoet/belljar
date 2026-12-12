@@ -1,13 +1,13 @@
 ---
 number: 0038
-title: "fork: a child in a copy of its parent's address space, whose 2 MiB blocks are shared until one of them is written"
+title: "fork: a child in a copy-on-write space"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0029, 0034]
 needs: [0029, 0030, 0032, 0034, 0036]
 ---
-# ADR 0038: fork: a child in a copy of its parent's address space, whose 2 MiB blocks are shared until one of them is written
+# ADR 0038: fork: a child in a copy-on-write space
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -81,7 +81,3 @@ Measured with ledgerbook, specs in `measurements/belljar/step-5i/` of the organi
 - **A reference count in the entry.** Rejected: the entries are the walker's; the count is the pool's, with the block, and is not touched by the hardware.
 - **Share the page tables' level 2 tables until a write.** Rejected: a table that names blocks read-only for one space and writable for another would have to be split at the first write, with the same copy and more state.
 - **`vfork` semantics for every `fork`.** Rejected: a child that writes before its `execve` would change its parent's memory, and a shell's `fork` runs builtins in the child.
-
-## Open questions
-
-None. What the first draft left open is answered in Results: the copy's price, whether the clean for code after a copy is worth its cost (it costs nothing measurable, and the architecture needs it where `CTR_EL0` says so, so it stays), and the table limit (tested at 90 spread GiB, refused with `ENOMEM`).

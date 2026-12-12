@@ -73,7 +73,3 @@ Not verified:
 - **Answer `pselect6` with `ENOSYS`.** bash's `read -t` then fails with an error rather than waiting. Rejected: a script that reads with a time limit would break.
 - **Leave the limit unwritten,** as `ppoll` did. glibc's `select` would then report the whole time as left after a wait, which differs from Linux. Rejected: the same behaviour as Linux costs one write.
 - **A set larger than 1,024.** A process has 1,024 descriptors, so a larger `nfds` names none it could have open. Linux reads it as its table too. Rejected.
-
-## Open questions
-
-None.

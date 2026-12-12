@@ -1,13 +1,13 @@
 ---
 number: 0037
-title: "What steps 5 and 6 still need after kept vCPUs: fork, signals, conformance, a cheaper lock and the clocks, then the gate"
-type: deferred
+title: "What steps 5 and 6 need after vCPUs"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: []
 needs: [0034, 0036]
 ---
-# ADR 0037: What steps 5 and 6 still need after kept vCPUs: fork, signals, conformance, a cheaper lock and the clocks, then the gate
+# ADR 0037: What steps 5 and 6 need after vCPUs
 
 ## Context
 
@@ -49,7 +49,3 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 ## Alternatives considered
 
 - **Conformance before `fork`.** Not recommended: most of gVisor's tests call `fork`, so few would run.
-
-## Open questions
-
-- Which order does the owner choose, and how are gVisor's tests to be built and packed?

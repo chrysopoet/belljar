@@ -1,13 +1,13 @@
 ---
 number: 0020
-title: "The remap is an adapter behaviour, not a port call: the Platform contract is unchanged, and a measurement seam shows the remap's effect"
+title: "The remap is an adapter behaviour"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: []
 needs: [0001, 0019]
 ---
-# ADR 0020: The remap is an adapter behaviour, not a port call: the Platform contract is unchanged, and a measurement seam shows the remap's effect
+# ADR 0020: The remap is an adapter behaviour
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, for belljar's phase 3 (organisation ADR 0003).
 
@@ -32,7 +32,3 @@ Approved by the owner's standing instruction of 2026-12-10 to approve belljar's 
 
 - **A `remap` method on the `Platform` port.** It would make every platform, the KVM and WHP ones too, carry a call that means something only for Hypervisor.framework. Rejected: the remedy is a Mach behaviour of this adapter, and the core must not know it (ADR 0001).
 - **The remap always on, with no seam.** Then the effect could be shown only by a footprint reading before and after, which the test cannot separate from the guest's own charge. Rejected: the control is needed to show the charge exists.
-
-## Open questions
-
-None.

@@ -1,13 +1,13 @@
 ---
 number: 0051
-title: "What phase 3 still needs after the zeroing fix: the speed of the build gate, its userland from packs, conformance and Node"
-type: deferred
+title: "What phase 3 needs after the zeroing fix"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: []
 needs: [0050]
 ---
-# ADR 0051: What phase 3 still needs after the zeroing fix: the speed of the build gate, its userland from packs, conformance and Node
+# ADR 0051: What phase 3 needs after the zeroing fix
 
 ## Context
 
@@ -49,7 +49,3 @@ Recommended, in this order. Each item is one ADR, measured as before.
 
 - **Speed first, before measuring the gate again.** Rejected: the target (within 25 % of the host) is a number that needs the current measurement to be meaningful.
 - **Userland from packs before speed.** Rejected for now: a pack changes the measured world, so it should follow a measurement that the speed work is judged by, or the two would be mixed in one figure.
-
-## Open questions
-
-- Which order does the owner choose, and is item 2 to go ahead on its carboy ADR, which is for carboy's owner?

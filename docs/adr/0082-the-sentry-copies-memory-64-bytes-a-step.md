@@ -1,13 +1,13 @@
 ---
 number: 0082
-title: "The sentry copies memory 64 bytes a step, with a memcpy of its own"
+title: "The sentry copies memory 64 bytes a step"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: []
 needs: [0009, 0038, 0070, 0074, 0075]
 ---
-# ADR 0082: The sentry copies memory 64 bytes a step, with a memcpy of its own
+# ADR 0082: The sentry copies memory 64 bytes a step
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -84,7 +84,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2.
 - **Copy with SIMD registers (`ldp q`).** Rejected: the sentry is built soft-float so that a call never touches the program's SIMD registers ([ADR 0009](0009-step-4a-the-walk-meets-its-gate.md)). Using them would mean saving and restoring them around each copy.
 - **Rebuild the standard library for the sentry (`-Zbuild-std`) without strict alignment.** Rejected: it needs a nightly toolchain, and the portable Rust `memcpy` it would build is still a loop of 8 bytes a step.
 - **Make a fork's block copy after the lock,** as [ADR 0081](0081-a-block-backed-at-a-fault-is-zeroed-after-the-lock.md) does for a block's zeroing. Not rejected, and not this ADR: the source block is shared, so it must stay unwritten while it is copied, which needs a pin on it and a rule for the space that takes it over. Left as a next step, measured from this ADR's results.
-
-## Open questions
-
-None.

@@ -82,7 +82,3 @@ Not verified: Linux's and Windows' behaviour on their own machines (crosscheck r
 - **The watches in the sentry's block.** 8,192 watches and 32 queues do not fit in the 68 KiB left. Rejected.
 - **Answer `inotify_init1` with `ENOSYS`.** libuv then fails `fs.watch`, and chokidar falls back to polling every file with `stat`. Rejected: the harness's watchers would see changes late, at a cost for each file.
 - **Events from the host's changes too.** No refresh exists yet; it is phase 4's, and its events come with it. Rejected for now.
-
-## Open questions
-
-None.

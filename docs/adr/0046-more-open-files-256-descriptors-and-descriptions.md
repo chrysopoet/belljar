@@ -1,13 +1,13 @@
 ---
 number: 0046
-title: "More open files: 256 descriptors and descriptions in place of 64"
+title: "More open files: 256 descriptors"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0033, 0042]
 needs: [0033, 0042, 0045]
 ---
-# ADR 0046: More open files: 256 descriptors and descriptions in place of 64
+# ADR 0046: More open files: 256 descriptors
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -58,7 +58,3 @@ Not verified: the intermittent `rustc` failure; the gate's timing (below).
 - **Descriptions apart from descriptors** (more descriptions than descriptors, or the reverse). Two constants and a table of indexes of 16 bits; 256 of each is enough for the gate and keeps one number.
 - **1,024, as Linux's default.** Four times the paths zone again (4 MiB) and the tables for each of the 16 processes; no measurement needs it.
 - **Run the build with `-j1`.** The gate is a build as a developer runs it; the host uses every processor.
-
-## Open questions
-
-None.

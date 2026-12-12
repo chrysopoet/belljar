@@ -1,13 +1,13 @@
 ---
 number: 0066
-title: "Locks that keep a world's processes apart: flock, record locks and open-file-description locks"
+title: "Locks that keep a world's processes apart"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0027, 0039]
 needs: [0027, 0033, 0034, 0039, 0040, 0064]
 ---
-# ADR 0066: Locks that keep a world's processes apart: flock, record locks and open-file-description locks
+# ADR 0066: Locks that keep a world's processes apart
 
 Approved by the owner on 2026-12-11.
 
@@ -84,7 +84,3 @@ Not verified: Linux's and Windows' behaviour; cargo, SQLite or another real prog
 - **The lock table in the sentry.** One fewer borrow, but 4 KiB more in the sentry's value, which every world's start builds: the cost ADR 0064 took the processes out for. Rejected.
 - **`flock` only.** It is what cargo needs, but SQLite's record locks would still all succeed. Rejected.
 - **No deadlock check.** Simpler, but a cycle that Linux refuses would hang a world. Rejected.
-
-## Open questions
-
-None.

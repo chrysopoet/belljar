@@ -1,13 +1,13 @@
 ---
 number: 0079
-title: "A thread learns that no signal is due without the sentry's lock"
+title: "A thread learns of signals without the lock"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: []
 needs: [0030, 0039, 0075, 0078]
 ---
-# ADR 0079: A thread learns that no signal is due without the sentry's lock
+# ADR 0079: A thread learns of signals without the lock
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -59,7 +59,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet (
 - **Read `sig_check` in the sentry's state without the lock.** No second copy. Rejected: the state is borrowed mutably by the thread that holds the lock, so a read from another thread would be a data race in Rust's model.
 - **One flag for "any signal work" instead of a bit for each slot.** Rejected: a signal sent to one thread would send every other thread through the lock until it was delivered.
 - **Ask about signals in the same take as the call's answer.** For a call the host answered, the host's answer comes after the lock was let go, so a second take, or this word, is needed.
-
-## Open questions
-
-None.

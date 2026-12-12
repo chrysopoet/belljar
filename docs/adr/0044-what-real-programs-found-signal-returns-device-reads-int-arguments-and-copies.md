@@ -1,13 +1,13 @@
 ---
 number: 0044
-title: "What real programs found: a handler's return, device reads through the forward, int arguments, ioctls on pipes and kernel-side copies"
+title: "What real programs found"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0027, 0033, 0039]
 needs: [0027, 0033, 0039, 0043]
 ---
-# ADR 0044: What real programs found: a handler's return, device reads through the forward, int arguments, ioctls on pipes and kernel-side copies
+# ADR 0044: What real programs found
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -69,7 +69,3 @@ Not verified: the whole `cargo build` in a world, `rt_sigsuspend` (dash's `wait`
 - **Truncate in each place a descriptor is read** (`slot`, `desc_index`, `base`, `base_path`, and the comparisons with `AT_FDCWD`). Cheaper on the walk, and about thirty places to keep right. The table is one place.
 - **`EXDEV` for `copy_file_range`.** `ENOSYS` is what the call is: not carried.
 - **`ENOSYS` for every unknown call.** It makes a refusal quiet; whether to is a decision about deny by default, which is the owner's.
-
-## Open questions
-
-None.

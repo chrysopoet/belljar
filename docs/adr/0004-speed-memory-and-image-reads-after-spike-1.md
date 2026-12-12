@@ -1,13 +1,13 @@
 ---
 number: 0004
-title: "Speed, memory and image reads after spike 1: a kept VM, a ring to the host, images and clones mapped from files, and file calls through carboy's crate"
+title: "Speed, memory and image reads after spike 1"
 type: decision
 status: Approved
 date: 2026-12-09
 amends: [0001]
 needs: [0001, 0003]
 ---
-# ADR 0004: Speed, memory and image reads after spike 1: a kept VM, a ring to the host, images and clones mapped from files, and file calls through carboy's crate
+# ADR 0004: Speed, memory and image reads after spike 1
 
 Decisions 1 to 7 were approved by the owner on 2026-12-09. Decisions 8 to 16, on reading an image in a world, were added later the same day from carboy's ADR 0004 and a review of the two ADRs together. The owner chose to keep them in this ADR rather than a new one, which sets aside the rule that an approved ADR is not edited (general principle 0007), so the whole ADR was Proposed again; the owner approved it, with decisions 8 to 16, on 2026-12-09.
 
@@ -576,15 +576,3 @@ The format of a world's memory snapshot (decision 6) is belljar's. If carboy off
 - **For 14, an inode number derived from the path's hash.** Stable without carboy's help, but two paths can share it, which a program cannot tell from a hard link. Rejected.
 - **For 15, keeping a spilled range in guest memory.** Simpler, but the world pays twice for it after the spill. Rejected, if step 4 shows decision 15 works.
 - **For 16, no read-ahead.** Nothing to build, and every pooled world's first cold read pays the disk. Kept if step 7 shows the gain under 5 ms.
-
-## Open questions
-
-- **Resolved:** a process alone holds 0.5 MiB of the framework (footprint), and a VM alive 0.6 MiB more. So a pool of processes costs about 1.8 MiB of footprint per process, not 5.6 MiB.
-- **Resolved:** the hardware's `svc` and `eret` are 30.0 ns of a 31.3 ns call the sentry answers (second sitting). Decision 8's fast path gains little, and costs nothing.
-- **Resolved:** a pool's processes can be started ahead of a world. A world in a waiting process takes 5.8 µs, the first 34 µs (third sitting).
-- **Resolved:** many worlds as processes mapping one image are charged 0.47 MiB each for it, however many there are (third sitting). The sharing of the physical pages follows from the page cache and is not measured itself.
-- **Resolved:** a guest that maps part of a file gains no more than one that maps it whole (third sitting).
-- **Resolved:** several worlds never share one VM. A pool costs about 2 MiB of footprint a world (third sitting), and the owner closed the question on 2026-12-10.
-- **Resolved:** the warm reserve is 64 MiB, chosen by the owner on 2026-12-10, and a block above it is given back after 250 ms free, from how soon real programs take memory back (fourth sitting; decision 5).
-- **Resolved:** a shim for fused calls is not worth it. It saves under 1% of a real program's time (fourth sitting; decision 10).
-- **Resolved:** carboy keeps a world's memory snapshot in its file of extents, with a digest, and belljar owns its content (the owner, 2026-12-10; decision 6). carboy's ADR 0004 still lists the same question as open; carboy records its side in an ADR of its own.

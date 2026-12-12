@@ -1,13 +1,13 @@
 ---
 number: 0036
-title: "A clean start, kept vCPUs, and the rules for host memory and code, from a study of another Hypervisor.framework sandbox"
+title: "A clean start and kept vCPUs"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0013, 0030, 0034]
 needs: [0013, 0016, 0029, 0030, 0032, 0034]
 ---
-# ADR 0036: A clean start, kept vCPUs, and the rules for host memory and code, from a study of another Hypervisor.framework sandbox
+# ADR 0036: A clean start and kept vCPUs
 
 Approved by the owner on 2026-12-11, after it was built and verified.
 
@@ -96,7 +96,3 @@ What else the study gives is for the work it serves, and is not built here:
 - **Zero a thread's SIMD registers instead of copying the parent's.** Rejected: Linux copies them, and the copy removes the residue as well.
 - **Invalidate only in the guest.** Rejected: the guest's invalidation cannot clean a line the host core holds dirty, which the architecture needs when `CTR_EL0.IDC` is 0.
 - **Unmap the pool before the clear's advice.** Not needed: the clear gives the memory back as it is (Context).
-
-## Open questions
-
-None.

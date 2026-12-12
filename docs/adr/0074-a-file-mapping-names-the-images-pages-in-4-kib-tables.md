@@ -1,13 +1,13 @@
 ---
 number: 0074
-title: "A file mapping names the image's pages in 4 KiB tables, each page copied at its first write"
+title: "File mappings copied at each page's first write"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0026, 0029, 0038]
 needs: [0026, 0029, 0034, 0038, 0050, 0052]
 ---
-# ADR 0074: A file mapping names the image's pages in 4 KiB tables, each page copied at its first write
+# ADR 0074: File mappings copied at each page's first write
 
 Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -92,7 +92,3 @@ Measured on 2026-12-12 on an Apple M5 Pro with macOS 27.2, the machine not quiet
 - **Copy only the 4 KiB page at a write after a `fork`, not the whole slot block.** It saves memory after a `fork`, but it needs a block for each side and a count for each page. Rejected for now: ADR 0038's block copy is measured, and a `fork` followed by `execve`, the common case, writes few blocks.
 - **Level 3 tables from the tables of the sentry's block.** It has 232 tables for every space's level 1 and 2 tables. A compiler alone needs about 130. Rejected (ADR 0053, decision 4).
 - **Give a table block back to the pool once all its tables are free.** It saves at most a few blocks a world. Left for later: a table block is a small part of what a build uses.
-
-## Open questions
-
-None.

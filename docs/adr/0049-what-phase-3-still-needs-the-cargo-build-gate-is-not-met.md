@@ -1,13 +1,13 @@
 ---
 number: 0049
-title: "What phase 3 still needs: the cargo build gate is not met, a build fails one run in ten"
-type: deferred
+title: "What phase 3 still needs: the build gate"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: []
 needs: [0046, 0047, 0048]
 ---
-# ADR 0049: What phase 3 still needs: the cargo build gate is not met, a build fails one run in ten
+# ADR 0049: What phase 3 still needs: the build gate
 
 ## Context
 
@@ -52,7 +52,3 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 - **Speed first.** Not recommended: a build that fails one run in ten gives a time that cannot be trusted, and the failure may be a defect in what the speed work would change.
 - **Hide the failure with a retry in the gate's script.** Rejected: it would report a gate met while a program of the world is given a wrong command line.
-
-## Open questions
-
-- Which order does the owner choose?

@@ -1,13 +1,13 @@
 ---
 number: 0077
-title: "A move between address spaces copies only the spans in use, not the whole record"
+title: "A move copies only the spans in use"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: []
 needs: [0034, 0064, 0075]
 ---
-# ADR 0077: A move between address spaces copies only the spans in use, not the whole record
+# ADR 0077: A move copies only the spans in use
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -64,7 +64,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not qui
 - **Keep each record in place, and have the sentry name the loaded one by its index.** No copy at all. Rejected for now: a `Heap`'s methods take the memory (`&mut M`) alongside the record, and the records live in that memory's block, so the record and the memory would be borrowed at once. The memory trait's records would have to move out of `Memory` into the sentry's own state. With 137 k ticks left, against 10.7 M held, that change saves too little.
 - **A dirty flag, so a record that no call changed is not copied back.** It saves the copy out on most moves, since most calls (`read`, `openat`, `write`) change no mapping. Rejected for now for the same reason: what remains is about 1 % of the held time.
 - **Swap only the spans in use.** It does the same work as two copies, with more code.
-
-## Open questions
-
-None.

@@ -63,7 +63,3 @@ Not verified: Linux's and Windows' behaviour. The sampler is part of the macOS p
 - **Read the vCPU's registers from the sampler's thread.** Hypervisor.framework allows it only on the vCPU's own thread. Not possible.
 - **A host profiler (Instruments, `sample`).** It sees the vCPU's thread in `hv_vcpu_run`, not the guest's code. Not possible.
 - **Name the functions in belljar.** A map's format and a profile's comparison are the tool's job, and fit any program linked by `ld.lld`. The owner decided on a tool in the organisation. Rejected.
-
-## Open questions
-
-None.

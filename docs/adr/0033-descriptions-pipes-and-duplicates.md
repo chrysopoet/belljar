@@ -1,13 +1,13 @@
 ---
 number: 0033
-title: "Open-file descriptions shared by descriptors, the standard streams among them, and pipes whose waits the host carries out"
+title: "Open-file descriptions and pipes"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0027, 0030, 0032]
 needs: [0021, 0023, 0027, 0029, 0030, 0032]
 ---
-# ADR 0033: Open-file descriptions shared by descriptors, the standard streams among them, and pipes whose waits the host carries out
+# ADR 0033: Open-file descriptions and pipes
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -88,7 +88,3 @@ Measured with ledgerbook, specs in `measurements/belljar/step-5f/` of the organi
 - **A buffer of 4 KiB per pipe in the sentry's block.** Rejected: 31 of them would take 124 KiB of the roughly 500 KiB free in the block, and a writer of more than 4 KiB would wait on every page, where Linux takes 64 KiB at once.
 - **A counter the host keeps per pipe, changed by a call from the sentry.** Rejected: each change would cost a crossing, and a counter that the host keeps apart from the sentry's state needs a protocol to stay equal to it. A word in the sentry's block, read by the host, is a futex as it already is.
 - **A blocking write answers the part that fits, as a short count.** Rejected: `pipe(7)` says it waits until every byte is written, and a program may rely on it.
-
-## Open questions
-
-None. The cost of a pipe, the question this ADR was proposed with, is answered in Results.

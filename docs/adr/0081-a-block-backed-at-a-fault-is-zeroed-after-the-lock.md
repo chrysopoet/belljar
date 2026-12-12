@@ -1,13 +1,13 @@
 ---
 number: 0081
-title: "A block used before, backed at a program's fault, is zeroed after the sentry's lock is let go"
+title: "A used block is zeroed after the lock"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0050]
 needs: [0029, 0030, 0050, 0080]
 ---
-# ADR 0081: A block used before, backed at a program's fault, is zeroed after the sentry's lock is let go
+# ADR 0081: A used block is zeroed after the lock
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -59,7 +59,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. Another session loaded 
 
 - **Keep zeroed blocks ready, zeroed by a vCPU that waits for the lock.** Rejected: a waiter does not know which block will be taken, and a pool of ready blocks costs memory that the world does not use.
 - **Give blocks back to the host and take fresh, zero ones.** Rejected: the host backs a fresh block page by page, through faults of its own, which cost more than `dc zva` over 2 MiB.
-
-## Open questions
-
-None.

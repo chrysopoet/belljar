@@ -1,13 +1,13 @@
 ---
 number: 0039
-title: "Signals: kill, tgkill and a handler's frame delivered when a call returns, and a wait cut short"
+title: "Signals: kill, tgkill and handler frames"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0009, 0027, 0030, 0033, 0034]
 needs: [0027, 0030, 0033, 0034, 0038]
 ---
-# ADR 0039: Signals: kill, tgkill and a handler's frame delivered when a call returns, and a wait cut short
+# ADR 0039: Signals: kill, tgkill and handler frames
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -73,7 +73,3 @@ Not verified: a handler on a signal that interrupts code that computes (not carr
 - **Deliver at any time, with a timer interrupt to the sentry.** Needs the sentry's EL1 to take an IRQ from the program, with the virtual timer, and a SIMD record in every frame. Not needed for a program that makes calls; left for a program that does not, as the next ADR on signals if one needs it.
 - **Wake a waiter through its futex word.** Wakes the other waiters of the word, and has no word for a sleep. A flag per slot reaches exactly the thread.
 - **Keep every pending signal with its own `siginfo`.** A standard signal does not queue, so the last send's is all a program can see.
-
-## Open questions
-
-None.

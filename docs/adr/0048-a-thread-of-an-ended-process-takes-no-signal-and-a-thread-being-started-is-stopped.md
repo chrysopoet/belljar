@@ -1,13 +1,13 @@
 ---
 number: 0048
-title: "A thread of an ended process takes no signal, and a thread being started when its process ends is stopped"
+title: "Threads of an ended process take no signal"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0034, 0039, 0047]
 needs: [0034, 0039, 0047]
 ---
-# ADR 0048: A thread of an ended process takes no signal, and a thread being started when its process ends is stopped
+# ADR 0048: Threads of an ended process take no signal
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -62,7 +62,3 @@ Not verified: Windows behaviour (crosscheck only builds and lints); that the hos
 - **Have the host remember a stop for a slot it has not joined.** The host cannot tell a stop of this thread from one left by an earlier thread in the same slot; the sentry knows which.
 - **Free the slot at once and refuse the join.** The host's join would have to ask the sentry, which it must not call.
 - **Deliver the signal in the right process.** The thread is ending; delivering anything to it is work for nothing.
-
-## Open questions
-
-None.

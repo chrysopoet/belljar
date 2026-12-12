@@ -1,13 +1,13 @@
 ---
 number: 0034
-title: "Processes: vfork, wait4 and exit, each process with descriptors of its own and, after execve, an address space of its own"
+title: "Processes: vfork, wait4 and exit"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0029, 0030, 0032]
 needs: [0029, 0030, 0032, 0033]
 ---
-# ADR 0034: Processes: vfork, wait4 and exit, each process with descriptors of its own and, after execve, an address space of its own
+# ADR 0034: Processes: vfork, wait4 and exit
 
 Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -94,7 +94,3 @@ Measured with ledgerbook, specs in `measurements/belljar/step-5g/` of the organi
 - **Stop a process's other threads wherever they are.** Rejected: a thread stopped inside the sentry may hold its lock, and every other thread of the world would then wait for ever.
 - **Free a stopped thread's slot at once.** Rejected: a new thread could take the slot while the old vCPU still runs on its sentry stack.
 - **A copy of the parent's memory on `vfork`.** Rejected: `vfork` promises the child the parent's memory, and the copy is what `fork` will pay, not `vfork`.
-
-## Open questions
-
-None. The cost of a `posix_spawn` and its `wait4`, the question this ADR was proposed with, is answered in Results.

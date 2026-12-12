@@ -1,13 +1,13 @@
 ---
 number: 0065
-title: "A call that waits with a signal mask of its own"
+title: "A call that waits with its own mask"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0039, 0040, 0061]
 needs: [0039, 0040, 0061, 0064]
 ---
-# ADR 0065: A call that waits with a signal mask of its own
+# ADR 0065: A call that waits with its own mask
 
 Approved by the owner on 2026-12-11.
 
@@ -57,7 +57,3 @@ Not verified: Linux's and Windows' behaviour.
 - **`rt_sigsuspend` alone.** It is what the shell needs, but `ppoll` and `epoll_pwait` would still wait with the wrong mask, and the same kept mask serves all three. Rejected.
 - **Wait on a word of its own.** No pipe's change would wake the wait, but a new wait word changes the sentry's block and the host's layout for a wake that is cheap to repeat. Rejected for now.
 - **Give the mask back in the host, at every call's return.** It would cost every call a test; only these three calls set a mask, so they give it back themselves. Rejected.
-
-## Open questions
-
-None.

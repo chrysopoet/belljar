@@ -1,13 +1,13 @@
 ---
 number: 0018
-title: "The ring for host crossings: a host thread answers in a burst, parks after 5 us, and a call that finds it parked is an ordinary write"
+title: "The ring for host crossings"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: []
 needs: [0001, 0004, 0008, 0012, 0016, 0017]
 ---
-# ADR 0018: The ring for host crossings: a host thread answers in a burst, parks after 5 us, and a call that finds it parked is an ordinary write
+# ADR 0018: The ring for host crossings
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, for belljar's phase 3 (organisation ADR 0003).
 
@@ -67,8 +67,3 @@ The 64 MiB of the gate cannot be touched by the program: the program's range is 
 - **Waking the thread on every call.** 5 to 9 us a call (ADR 0004, second sitting). Rejected.
 - **A guest-side fused call.** It saves under 1% of a real program's time (ADR 0004, decision 10). Rejected.
 - **A hypercall for each parked call, not an ordinary write.** The sentry would need a second path to the host. Rejected: the write path already exists and is measured at 750 ns.
-
-## Open questions
-
-- **The footprint remap (decision 5).** The spike's footprint does not respond to the guest's writes, so it cannot show the second charge. The next measure reads the footprint of the VM's pages (or of the host's mapping of them) directly, and is recorded with ledgerbook. Until then the remap is not built.
-- **Implementation.** The spike is not product code. The product needs the ring as a port with a contract (the platform contract, and fakes that fail on demand), tests of the claim rule and of the park and wake rule, and a check that the layout table is the one the sentry uses. Those are the next PR.

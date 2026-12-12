@@ -1,13 +1,13 @@
 ---
 number: 0056
-title: "A run can be cancelled: Ctrl-C is exit 130 and leaves no layer"
+title: "A run can be cancelled with Ctrl-C"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: []
 needs: [0023, 0054]
 ---
-# ADR 0056: A run can be cancelled: Ctrl-C is exit 130 and leaves no layer
+# ADR 0056: A run can be cancelled with Ctrl-C
 
 Approved by the owner on 2026-12-11, after it was built and verified.
 
@@ -67,7 +67,3 @@ A caller makes a `Cancel`, gives it to the world, and cancels it from any thread
 - **Remove the layer file in the handler and `_exit(130)`.** No library change, but the rule that a cancelled run leaves no file would sit in the command, where another caller cannot reach it. A signal that arrived during the refusal of an existing layer path would also delete a file the run never made. Rejected.
 - **A cancel the platform polls.** No watcher, but a thread that wakes every few milliseconds for each world, or a check on a call's path. Rejected for the watcher, which costs nothing until a cancel.
 - **A time limit as a `World` setting.** One use of a cancel built in. A caller makes it with a thread and a cancel, as the consumer test does, so a setting would be a second way to do one job. Rejected.
-
-## Open questions
-
-None.

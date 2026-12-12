@@ -1,13 +1,13 @@
 ---
 number: 0053
-title: "A file mapping names the image's pages in 4 KiB tables, with a copy on write of each page; the options for a build faster than the host's"
-type: deferred
+title: "A file mapping names the image's pages"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: [0026, 0029, 0038]
 needs: [0026, 0029, 0034, 0038, 0050, 0052]
 ---
-# ADR 0053: A file mapping names the image's pages in 4 KiB tables, with a copy on write of each page; the options for a build faster than the host's
+# ADR 0053: A file mapping names the image's pages
 
 ## Context
 
@@ -75,7 +75,3 @@ The options for a build faster than the host's, with the least RAM and disk, in 
 6. **Map the image a second time, 64 KiB further, so that a 2 MiB block can show a shifted segment.** It works only for segments whose shift is the same, needs one mapping of the image for each shift, and still needs a table where a segment ends inside a block. Rejected.
 7. **A faster linker in the world** (`lld` instead of GNU `ld`). It changes the toolchain being measured, not belljar. The gate compares the toolchain as it comes. Rejected for the gate.
 8. **Copy each library once and share the copy between processes.** It costs memory for bytes the image already holds, and needs a rule for when a copy goes stale. Rejected.
-
-## Open questions
-
-- Build ADR 0053 now, as a piece, to meet the speed criterion of the faster-than-host goal and the RAM and disk limits it sets (option 1)? Or first measure what remains after ADR 0052 with the profile (option 2 to 5's order is set by that measurement)? The AI model recommends building option 1 next, as proposed, with its own tests and criteria measured before approval.

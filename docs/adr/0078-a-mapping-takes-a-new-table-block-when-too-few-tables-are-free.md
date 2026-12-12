@@ -1,13 +1,13 @@
 ---
 number: 0078
-title: "A mapping takes a new table block when too few tables are free, even when some are"
+title: "A mapping takes a table block when needed"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0074]
 needs: [0074, 0075, 0077]
 ---
-# ADR 0078: A mapping takes a new table block when too few tables are free, even when some are
+# ADR 0078: A mapping takes a table block when needed
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -62,7 +62,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine quieter tha
 
 - **Have `take_l3` cut a block on request.** A flag on `take_l3` would do the same with a less clear call. Rejected for the separate function.
 - **Count the tables a mapping needs per block and fail early.** The count is already made, and the fix only makes its answer true. Rejected as more code for no gain.
-
-## Open questions
-
-None.

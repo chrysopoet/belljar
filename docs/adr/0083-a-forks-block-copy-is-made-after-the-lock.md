@@ -1,13 +1,13 @@
 ---
 number: 0083
-title: "A fork's copy of a shared block, at a program's write, is made after the sentry's lock is let go"
+title: "A fork's copy is made after the lock"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0038]
 needs: [0030, 0038, 0075, 0080, 0081, 0082]
 ---
-# ADR 0083: A fork's copy of a shared block, at a program's write, is made after the sentry's lock is let go
+# ADR 0083: A fork's copy is made after the lock
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -75,7 +75,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace.
 - **A count of lets-go per block, checked in place of `freed_at` and the `fork`s.** Rejected: 16,384 blocks need 32 KiB of statics, more than the sentry's block has left. A count per block number modulo 256 (512 bytes) still left the counts build 640 bytes over.
 - **Copy after the lock for the sentry's own writes too.** Rejected for now: those writes come inside a call that holds the sentry's state under the lock, and letting the lock go in the middle of a call is what [ADR 0080](0080-the-zeroing-a-call-asks-for-is-done-after-the-lock.md) rejected.
 - **Make room by moving the table of processes (381 KiB) out of the sentry's block.** Not this ADR: it changes [ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md)'s decision, and a world's start would back and zero a block for it. It is a next step, with the start time measured.
-
-## Open questions
-
-None.

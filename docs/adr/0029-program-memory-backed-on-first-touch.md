@@ -1,13 +1,13 @@
 ---
 number: 0029
-title: "Program memory backed on first touch: a pool of 2 MiB blocks behind a large address space, cleared by what a world used"
+title: "Program memory backed on first touch"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0010, 0016, 0017]
 needs: [0001, 0010, 0016, 0017, 0027]
 ---
-# ADR 0029: Program memory backed on first touch: a pool of 2 MiB blocks behind a large address space, cleared by what a world used
+# ADR 0029: Program memory backed on first touch
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified. Written after most of its code, not before; it stayed Proposed until it was verified.
 
@@ -66,7 +66,3 @@ Measured with ledgerbook from belljar's workspace; specs in the organisation's `
 - **Keep addresses equal to physical ones, with a larger region.** Rejected: processes need different blocks at the same addresses, and a reservation would still cost its size.
 - **4 KiB pages (level 3 tables).** Rejected for now: 2 MiB blocks are the give-back unit and need no level 3 tables; a sparse program costs up to 2 MiB a touched block. Enforcing protections or copy-on-write may need them later.
 - **Zero the whole pool after a world.** Rejected: its cost grows with the pool, not with what a world used.
-
-## Open questions
-
-None. Deferred to the closing ADR: the rest of the quiet start's rise; a distinct error when the pool is exhausted (now a `GuestFault`); the glossary term "pool".

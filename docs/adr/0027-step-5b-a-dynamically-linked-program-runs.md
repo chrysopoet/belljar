@@ -1,13 +1,13 @@
 ---
 number: 0027
-title: "Step 5b: a dynamically linked program runs: the loader places a position-independent program and its interpreter from the image, gives the full auxiliary vector, and the sentry answers the process, clock, device and file-control calls a C library makes at start"
+title: "Step 5b: a dynamically linked program runs"
 type: piece
 status: Approved
 date: 2026-12-10
 amends: [0010, 0026]
 needs: [0001, 0007, 0010, 0011, 0023, 0026]
 ---
-# ADR 0027: Step 5b: a dynamically linked program runs: the loader places a position-independent program and its interpreter from the image, gives the full auxiliary vector, and the sentry answers the process, clock, device and file-control calls a C library makes at start
+# ADR 0027: Step 5b: a dynamically linked program runs
 
 Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -116,7 +116,3 @@ The rest, about 1 ns a call, is the two matches that now come first. It is kept:
 - **Refuse the signal calls.** Rejected: glibc and every shell install handlers at start and stop on a refusal. Accepting them and delivering nothing is what a single-threaded world with no other process can honestly do.
 - **Give `rseq` a registration.** Rejected: glibc goes on without it when it is `ENOSYS`, and a world has one thread.
 - **Read the interpreter from the host's file system.** Rejected: nothing outside the image is reachable ([ADR 0001](0001-belljar-product.md)).
-
-## Open questions
-
-None. What the step leaves (protections, signals, threads and processes, `AT_HWCAP`, the region's size) is listed above and in the plan.

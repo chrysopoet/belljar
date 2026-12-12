@@ -1,13 +1,13 @@
 ---
 number: 0050
-title: "A block used before is zeroed before its entry names it"
+title: "A block used before is zeroed first"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0029]
 needs: [0029, 0030, 0034]
 ---
-# ADR 0050: A block used before is zeroed before its entry names it
+# ADR 0050: A block used before is zeroed first
 
 Approved by the owner on 2026-12-11, after it was built and verified.
 
@@ -55,7 +55,3 @@ Not verified: Windows behaviour (the Wine run does not run the sentry, which nee
 - **Zero through the program's address with the entry not yet valid.** The sentry has no mapping of the program's address without the entry; it would need a second, temporary one.
 - **Make the other threads wait while a block is backed.** Every thread of the space would have to stop on each first touch, for no gain over zeroing before the entry.
 - **Hand out only blocks never used, or zeroed by the host.** Shown to hide the failure (ADR 0049), at the cost of the memory a world gives back and takes again.
-
-## Open questions
-
-None.

@@ -1,13 +1,13 @@
 ---
 number: 0005
-title: "Spike 2: gvx against ampoule's microVM on start, RAM, a 100,000-file read and a cargo build, on first, equal and as-designed terms, recorded and not adopted"
+title: "Spike 2: gvx against ampoule's microVM"
 type: decision
 status: Approved
 date: 2026-12-09
 amends: []
 needs: [0001, 0003]
 ---
-# ADR 0005: Spike 2: gvx against ampoule's microVM on start, RAM, a 100,000-file read and a cargo build, on first, equal and as-designed terms, recorded and not adopted
+# ADR 0005: Spike 2: gvx against ampoule's microVM
 
 Approved by the owner on 2026-12-10, once its open questions were closed. Proposed on 2026-12-09. On 2026-12-10 the owner merged into it the ADR that reran the read and the build on equal terms (the second sitting), and a third sitting answered that ADR's open questions: the build with the same libc on both sides, and the read in place against the read after a copy. The owner chose the terms of the comparison on 2026-12-10 (decision 2).
 
@@ -112,7 +112,3 @@ With the copy on both sides, the read is no longer faster on gvx: the first sitt
 - **Change ampoule so that a run does not copy the workspace.** Rejected: the copy is ampoule's design (its ADR 0048 and the VM run's `--apply`), and changing it is ampoule's decision.
 - **Use the host's Rust for both.** Rejected: gvx runs its command in a container, so the host's toolchain is not available to it.
 - **Skip the spike and decide on spike 1 alone.** Rejected: [ADR 0001](0001-belljar-product.md) names step 2 as a recorded measurement, and the reference it gives is what belljar is judged against.
-
-## Open questions
-
-None.

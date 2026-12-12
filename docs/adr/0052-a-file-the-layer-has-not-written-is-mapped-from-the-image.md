@@ -1,13 +1,13 @@
 ---
 number: 0052
-title: "A file the layer has not written is mapped from the image, whatever else the layer holds; the build gate measured again"
+title: "A file the layer has not written"
 type: piece
 status: Approved
 date: 2026-12-11
 amends: [0026]
 needs: [0026, 0046, 0050]
 ---
-# ADR 0052: A file the layer has not written is mapped from the image, whatever else the layer holds; the build gate measured again
+# ADR 0052: A file the layer has not written
 
 Approved by the owner on 2026-12-11, after it was built and verified.
 
@@ -73,7 +73,3 @@ All with ledgerbook, from `measurements/belljar/step-6d` in the organisation's r
 - **Keep the answer on the descriptor, worked out at open.** That saves the lookup per mapping, but a write after the open would have to clear it on every descriptor of the file. The lookup per mapping costs no more than the size read a copy already did. Rejected.
 - **Copy once and share the copy between processes.** That needs a cache and a rule for when it goes stale, for bytes the image already holds. Rejected.
 - **Map every page of a library from the image, including the segments a loader places at addresses that the image's single mapping cannot show.** That is the copy that remains: a loader maps each segment at its own address, at a distance from the file's offset that differs between segments. It needs page tables of 4 KiB pages for file mappings, which is a change of the memory's shape, and is its own ADR.
-
-## Open questions
-
-None.

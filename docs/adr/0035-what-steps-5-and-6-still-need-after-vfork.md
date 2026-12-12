@@ -1,13 +1,13 @@
 ---
 number: 0035
-title: "What steps 5 and 6 still need after vfork: fork, signals, poll and /proc, a cheaper lock, then the cargo build gate"
-type: deferred
+title: "What steps 5 and 6 need after vfork"
+type: decision
 status: Proposed
 date: 2026-12-11
 amends: []
 needs: [0030, 0032, 0033, 0034]
 ---
-# ADR 0035: What steps 5 and 6 still need after vfork: fork, signals, poll and /proc, a cheaper lock, then the cargo build gate
+# ADR 0035: What steps 5 and 6 need after vfork
 
 ## Context
 
@@ -49,7 +49,3 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 ## Alternatives considered
 
 - **Signals before `fork`.** Not recommended: a shell's pipeline needs `fork` first, and `SIGCHLD` has little use without it.
-
-## Open questions
-
-- Which order does the owner choose?

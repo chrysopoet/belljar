@@ -1,13 +1,13 @@
 ---
 number: 0084
-title: "The table of processes moves to a block of the sentry's area, and the clear zeroes the sentry's blocks only where pages hold bytes"
+title: "The table of processes moves to a block"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0016, 0029, 0064]
 needs: [0016, 0029, 0064, 0072, 0083]
 ---
-# ADR 0084: The table of processes moves to a block of the sentry's area, and the clear zeroes the sentry's blocks only where pages hold bytes
+# ADR 0084: The table of processes moves to a block
 
 Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
@@ -71,7 +71,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace.
 - **Choose by the number of dirty blocks,** `mincore` for a small world. Rejected: a threshold is a setting with no measurement behind it, and a small world can still write whole blocks.
 - **Skip the clear of the table's block,** since `Sentry::new` marks every entry free. Rejected: the block would carry the last world's records into the next, against [ADR 0016](0016-kept-region-start-and-the-corrected-clear-cost.md)'s guarantee, even if only EL1 reads them.
 - **Release each dirty block with no zeroing, and rely on the release.** Rejected: `MADV_FREE_REUSABLE` lets the kernel keep a page's bytes until it reclaims it. Only a page that was written and then zeroed is known to read zero.
-
-## Open questions
-
-None.

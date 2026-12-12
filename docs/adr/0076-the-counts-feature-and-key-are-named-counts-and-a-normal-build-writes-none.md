@@ -1,13 +1,13 @@
 ---
 number: 0076
-title: "The sentry's counts are named counts, not profile: the feature, the key and the table, and a normal build writes none"
+title: "The sentry's counts are named counts"
 type: piece
 status: Approved
 date: 2026-12-12
 amends: [0075]
 needs: [0075]
 ---
-# ADR 0076: The sentry's counts are named counts, not profile: the feature, the key and the table, and a normal build writes none
+# ADR 0076: The sentry's counts are named counts
 
 Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
 
@@ -58,7 +58,3 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet. 
 
 - **Keep `profile` and add a belljar glossary term for it.** Rejected: the word would still have two meanings in the same repository, and the sampler of ADR 0070 uses it in its own sense.
 - **Name the feature after the sampler's word, `sample`.** Rejected: the counts are not samples; they are event counts and their ticks.
-
-## Open questions
-
-None.
