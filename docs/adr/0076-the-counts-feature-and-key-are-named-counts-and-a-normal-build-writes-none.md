@@ -31,7 +31,7 @@ Approved by the owner's standing instruction of 2026-12-12 to approve belljar's 
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet. All runs passed.
+Measured with ledgerbook on the machine of [ADR 0075](0075-the-sentrys-counts-of-a-run-kept-by-a-profile-build.md), the machine not quiet. All runs passed.
 
 - **Tests and lint, met.** Clippy is clean with warnings as errors, in both feature states. `cargo test --workspace` passes: 479 tests without the feature, 480 with `--features counts`. The schema snapshot's diff is only the key and its description.
 - **Counts unchanged, met.** The renamed counts build, `belljar-step-6u-profile`, batch `20261212T102810-765b`, 5 runs: 41 image copies, 167 layer copies, 633 named mappings, 22,980 faults, 131,968 lock takes. These are ADR 0074's record.

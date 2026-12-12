@@ -37,7 +37,7 @@ A second build zeroed every dirty block and the sentry's block only in the pages
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace. `head` is belljar's last commit (ADR 0083) and `work` this change, release builds.
+Measured with ledgerbook on the machine of [ADR 0083](0083-a-forks-block-copy-is-made-after-the-lock.md), in belljar's workspace. `head` is belljar's last commit (ADR 0083) and `work` this change, release builds.
 
 - **Room, met.** The statics end at `0x4009_FE90` in a normal build and `0x4009_FFA8` in a counts build (`sentry.map`): about 384 KiB of room in each, from 3,168 and about 2,900 bytes.
 - **The start back to back, not met for the median; the spreads overlap.** `belljar-step-6w-start`, 10 interleaved runs of 101 worlds each: 381 µs (360–421) against 346 µs (315–379), batch `20261212T134831-9c32`; 384 µs (367–466) against 351 µs (334–435), batch `20261212T135205-0153`. That is +33 to +35 µs, about +10 %, in each batch. The first start is within the noise: 5.46 against 5.57 ms, and 5.42 against 5.50 ms.

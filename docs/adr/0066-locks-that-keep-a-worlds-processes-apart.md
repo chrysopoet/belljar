@@ -49,7 +49,7 @@ Linux has three kinds of lock, and a program may use any:
 
 ### Results
 
-Measured with ledgerbook on 2026-12-11 on the Apple M5 Pro, load average 2.5 to 3.2. The specs are in the organisation's `measurements/belljar/step-6m`. The before is ADR 0065's code (`6bbe401`), built in a worktree.
+Measured with ledgerbook on 2026-12-11 on the machine of [ADR 0065](0065-a-call-that-waits-with-a-signal-mask-of-its-own.md), load average 2.5 to 3.2. The specs are in the organisation's `measurements/belljar/step-6m`. The before is ADR 0065's code (`6bbe401`), built in a worktree.
 
 | Measure | Result | Batch |
 |---|---|---|

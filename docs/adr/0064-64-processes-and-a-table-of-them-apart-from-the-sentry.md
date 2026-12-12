@@ -39,7 +39,7 @@ Facts, checked on 2026-12-11 on the after's code unless said:
 
 ### Results
 
-Measured with ledgerbook on 2026-12-11 on the Apple M5 Pro, load average 2.6 to 3.2. The specs are in the organisation's `measurements/belljar/step-6k`. The before is ADR 0063's code (`e4ffd51`), built in a worktree and run interleaved with the after.
+Measured with ledgerbook on 2026-12-11 on the machine of [ADR 0062](0062-process-groups-and-sessions.md), load average 2.6 to 3.2. The specs are in the organisation's `measurements/belljar/step-6k`. The before is ADR 0063's code (`e4ffd51`), built in a worktree and run interleaved with the after.
 
 | Measure | Result | Batch |
 |---|---|---|

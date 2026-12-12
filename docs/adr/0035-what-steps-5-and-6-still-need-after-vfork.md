@@ -21,7 +21,7 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 2. **Signals delivered:** `kill`, `tgkill`, `SIGCHLD` to a parent, `SIGPIPE`, a handler's frame, per-thread masks, a wait cut short. Start with why coreutils `sort` stops on `tgkill`.
 3. **`poll` on pipes, `epoll`, `eventfd`, timers,** and a `/proc` with what the toolchain reads.
 4. **A cheaper lock,** then a vDSO for the clocks ([ADR 0031](0031-what-steps-5-and-6-still-need-after-threads.md), item 4).
-5. **`AT_HWCAP` from the vCPU,** with the speed it gives measured.
+5. **`AT_HWCAP` from the vCPU,** as in [ADR 0031](0031-what-steps-5-and-6-still-need-after-threads.md).
 6. **The gate:** `cargo build` of a pinned project in a world within 25 % of the host.
 7. **Step 6:** Node, once 1 to 4 hold.
 
@@ -38,7 +38,7 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 ### What needs the owner or another machine
 
-- **Linux and Windows platforms:** a KVM host and a Windows host. Windows behaviour is not verified; crosscheck runs the tests under Wine only.
+- **Linux and Windows platforms:** a KVM host and a Windows host. Windows behaviour is not verified; see [ADR 0031](0031-what-steps-5-and-6-still-need-after-threads.md).
 - **The glossary terms** "pool", "slot", "process" and "address space" in a world, in the organisation's glossary, which has another session's uncommitted edits.
 
 ## Consequences

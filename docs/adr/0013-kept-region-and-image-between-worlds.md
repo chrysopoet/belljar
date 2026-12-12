@@ -13,7 +13,7 @@ Approved by the owner's standing instruction of 2026-12-10 to approve belljar's 
 
 ## Context
 
-Decision 1 of [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) sets the target: a world is a reset of a kept VM, about 1.2 µs. [ADR 0012](0012-image-check-once-per-image.md) removed the image check from every world after the first, and measured the start at 0.169 ms median, with the floor named as "mapping and unmapping the 64 MiB region and the image, and loading the program, per world".
+Decision 1 of [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) sets the target, as in [ADR 0012](0012-image-check-once-per-image.md). [ADR 0012](0012-image-check-once-per-image.md) removed the image check from every world after the first, and measured the start at 0.169 ms median, with the floor named as "mapping and unmapping the 64 MiB region and the image, and loading the program, per world".
 
 The per-world work that remains is in `HvfPlatform::run` (`crates/belljar-hvf/src/mac.rs`), measured with a temporary timing that is not kept (batch of 3 runs of 101 worlds; medians across the runs):
 

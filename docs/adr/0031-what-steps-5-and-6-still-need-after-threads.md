@@ -23,7 +23,7 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 2. **Signals delivered:** `kill`, `tgkill`, `SIGCHLD`, `SIGPIPE`, a handler's frame on the stack, per-thread masks, and a sleep or wait cut short. Start with why coreutils `sort` stops on `tgkill`. It does so before threads too, even on `sort /etc/passwd`, and is probably an `abort()` after an earlier failure.
 3. **`poll` on pipes, `epoll`, `eventfd`, timers,** and a `/proc` with what the toolchain reads (`self/exe`, `self/maps`, `cpuinfo`, `meminfo`).
 4. **A cheaper lock.** With 8 threads making only calls, a call costs 288 ns against 33 ns alone (ADR 0030). First, calls that touch no shared state (`getpid`, `gettid`, the clocks) skip the lock. Then a vDSO for the clocks. A finer split of the state only if the gate's measurement asks for it.
-5. **`AT_HWCAP` from the vCPU,** with the speed it gives measured.
+5. **`AT_HWCAP` from the vCPU,** as in [ADR 0028](0028-what-step-5-and-6-still-need.md).
 6. **The gate:** `cargo build` of a pinned project in a world against the host, with the toolchain and userland from potion's packs.
 7. **Step 6:** Node, once 1 to 4 hold.
 8. **Protections enforced,** if a caller needs them (a thread's guard page among them), with their cost measured.
@@ -33,9 +33,9 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 - Pool exhaustion shows as `GuestFault`. It should have its own error, so a caller can tell "out of memory" from a fault.
 - The quiet start rose from 85 to 152 µs with ADR 0029. About 40 µs is explained; the rest is not.
 - A thread's start costs 35 µs, mostly making the vCPU. A pool of kept vCPUs would cut it, if a caller needs it.
-- Ctrl-C during a run with a layer leaves a layer file with no header ([ADR 0023](0023-step-4c-a-world-writes-a-layer-and-spills.md)).
-- The read speed of a spilled range is not measured.
-- Each file call costs about 1 ns more since ADR 0027's dispatch. Folding the device check into the descriptor lookup would remove it.
+- Ctrl-C during a run with a layer, as in [ADR 0028](0028-what-step-5-and-6-still-need.md).
+- The read speed of a spilled range is not measured, as in [ADR 0028](0028-what-step-5-and-6-still-need.md).
+- Each file call costs about 1 ns more since ADR 0027's dispatch. Folding the device check into the descriptor lookup would remove it, as in [ADR 0028](0028-what-step-5-and-6-still-need.md).
 - A program's `GuestFault` now carries `ESR_EL1`. A fault of the sentry itself (`hvc #2`) still carries the `hvc` syndrome.
 
 ### What needs the owner or another machine
@@ -50,4 +50,4 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 ## Alternatives considered
 
-- **A Linux guest kernel in a microVM for the programs that need processes.** Rejected for belljar: no guest kernel is ADR 0001's reason to exist. Another product supplies that sandbox.
+- **The Linux guest kernel in a microVM, for the programs that need processes.** Rejected, as in [ADR 0028](0028-what-step-5-and-6-still-need.md). Another product supplies that sandbox.

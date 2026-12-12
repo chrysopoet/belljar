@@ -15,7 +15,7 @@ Approved by the owner's standing instruction of 2026-12-10 to approve belljar's 
 
 [ADR 0028](0028-what-step-5-and-6-still-need.md) puts threads second, after a larger region ([ADR 0029](0029-program-memory-backed-on-first-touch.md)). `cargo`, `rustc` and Node start threads with `clone` and `CLONE_THREAD`, join and wait on them with the futex, and size their pools by the CPUs `sched_getaffinity` reports. A world ran one thread on one vCPU. The sentry kept its state in a static with no lock, the vectors saved the registers a call may change, `gettid` was the process's ID, and the program was told of one CPU.
 
-Facts checked on 2026-12-10, on an Apple M5 Pro with macOS 27.2:
+Facts checked on 2026-12-10, on the machine of [ADR 0029](0029-program-memory-backed-on-first-touch.md):
 
 - A VM has at most 64 vCPUs (`hv_vm_get_max_vcpu_count`, [ADR 0029](0029-program-memory-backed-on-first-touch.md)). A vCPU is made, run and destroyed on one host thread, and `hv_vcpus_exit` stops a vCPU's run from any thread.
 - The sentry's own stack reaches 27.8 KiB on the calls of the tests, a write through a layer the deepest (a one-off probe: the stack area, zero at the start, scanned after each world of the hypervisor's tests). A thread's sentry stack cannot be carved out of the sentry's 2 MiB block, which has about 500 KiB free.

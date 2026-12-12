@@ -17,7 +17,7 @@ The gate of step 3 of the sandbox design is a `cargo build` in belljar within 25
 
 On 2026-12-11 potion's userland gained `gcc`, `binutils` and the C library's headers (potion's ADR 0009, set `2026.12.11`, digest `dfe1e28c…71b4`), and potion's Rust pack is `1.100.1`, digest `b1bc621b…27d7` (potion's ADR 0003). Together with the gate's three projects they make an image of 1.22 GB, which [ADR 0059](0059-an-image-of-up-to-16-gib-mapped-at-4-gib.md) lets a world map.
 
-**Order.** The code of this ADR was written before the ADR, which breaks the principle that an ADR is written first (general documentation rules). Found by `principles-check` on 2026-12-11; the decision is the one the code has, and the ADR is kept as the record of it.
+**Order.** As in [ADR 0059](0059-an-image-of-up-to-16-gib-mapped-at-4-gib.md), the code was written before the ADR (general documentation rules). Found by `principles-check` on 2026-12-11, as in [ADR 0059](0059-an-image-of-up-to-16-gib-mapped-at-4-gib.md).
 
 ## Decision
 

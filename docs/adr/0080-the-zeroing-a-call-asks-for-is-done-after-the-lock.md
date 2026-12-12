@@ -37,7 +37,7 @@ Making the zero lazy, a page at a time on its first touch as Linux does, was wei
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not quiet (load average 4 to 8).
+Measured with ledgerbook on the machine of [ADR 0079](0079-a-thread-learns-that-no-signal-is-due-without-the-lock.md). The machine was not quiet (load average 4 to 8).
 
 - **The lock, met, with the spreads apart.** `belljar-step-6v-profile`, batch `20261212T112746-e849`, 5 interleaved runs of each counts build, every build's status 0. Held: 4.73 M ticks (4.52–5.21 M) against 7.08 M (6.49–7.97 M), 33 % less. Waited: 12.5 M (9.26–13.4 M) against 19.2 M (18.2–22.5 M), 35 % less.
 - **Bytes zeroed after the lock, met.** `belljar-step-6v-outside`, batch `20261212T112822-2cfe`, 3 runs: 3.66–3.68 GB of 3.90–3.92 GB, 94 %. The bytes zeroed in all fell from 4.65 GB to 3.91 GB, the whole blocks that are now given back. The held ticks of that batch, 7.76–10.3 M, came while another session loaded the machine, and are not this ADR's comparison.
@@ -50,7 +50,7 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not qui
 
 - Less time for the build: on this machine and at this load, the lock's 33 % shows in no build time beyond the noise.
 - A wait for a pin under real contention. No count records one, and no test makes one happen on purpose.
-- Windows and Linux behaviour: the change is portable code, checked by `crosscheck` (the Linux tests pass in an arm64 container; the Windows build lints and its tests pass under Wine), not on Windows.
+- Windows and Linux behaviour: as in [ADR 0079](0079-a-thread-learns-that-no-signal-is-due-without-the-lock.md), not on Windows.
 
 ## Consequences
 

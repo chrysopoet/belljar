@@ -11,7 +11,7 @@ needs: [0034, 0036]
 
 ## Context
 
-The loop of 2026-12-11 built [ADR 0036](0036-a-clean-start-kept-vcpus-and-rules-for-host-memory.md): a clean start for every program, a thread's SIMD registers from its parent, kept vCPUs, and rules for host memory the VM maps. The owner approved it and closed the loop. This ADR takes over the list of [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md), which stays as it is, and adds what ADR 0036 left to later work. It is for the owner to decide; nothing in it is approved.
+The loop of 2026-12-11 built [ADR 0036](0036-a-clean-start-kept-vcpus-and-rules-for-host-memory.md): a clean start for every program, a thread's SIMD registers from its parent, kept vCPUs, and rules for host memory the VM maps. The owner approved it and closed the loop. This ADR takes over the list of [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md), which stays as it is, and adds what ADR 0036 left to later work. It is for the owner to decide, as in [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md).
 
 A check of the product against the principles on 2026-12-11 found every principle met for the work so far, with these exceptions, carried below: Windows behaviour is not verified, and the debug walk's gate was not measured on a quiet machine.
 
@@ -25,7 +25,7 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 4. **`poll` on pipes, `epoll`, `eventfd`, timers, and `/proc`** with what the toolchain reads, with gVisor's sentry as the same kind of reference.
 5. **A cheaper lock, then a vDSO for the clocks,** with the guest's counter and its virtual timer's offset measured against the host's.
 6. **`AT_HWCAP` from the vCPU.**
-7. **The gate:** `cargo build` of a pinned project in a world within 25 % of the host.
+7. **The gate:** as in [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md).
 8. **Step 6:** Node, once 1 to 5 hold.
 9. **Clone (step 7):** after a probe of sharing host memory between two machines without stale pages, designed for the cost per branch and for hard limits.
 
@@ -38,12 +38,12 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 ### What needs the owner or another machine
 
 - **How gVisor's tests are built and packed,** and whether the conformance runner in the organisation's tools is committed (it is uncommitted there).
-- **Linux and Windows platforms:** a KVM host and a Windows host. Windows behaviour is not verified; crosscheck runs the tests under Wine only.
+- **Linux and Windows platforms:** as in [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md). Windows behaviour is not verified; see [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md).
 - **The glossary terms** "pool", "slot", "process" and "address space" in a world.
 
 ## Consequences
 
-- The next loop starts from item 1, unless the owner reorders the list.
+- The next loop starts from item 1, as in [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md).
 - [ADR 0035](0035-what-steps-5-and-6-still-need-after-vfork.md) stays Proposed as the record of the list before ADR 0036.
 
 ## Alternatives considered

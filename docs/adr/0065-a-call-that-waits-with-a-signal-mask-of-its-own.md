@@ -30,7 +30,7 @@ On Linux each of these puts the mask in place of the thread's for the wait. When
 
 ### Results
 
-Measured with ledgerbook on 2026-12-11 on the Apple M5 Pro, load average 2.0 to 2.8. The specs are in the organisation's `measurements/belljar/step-6l`. The before is ADR 0064's code (`2c0144b`), built in a worktree.
+Measured with ledgerbook on 2026-12-11 on the machine of [ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md), load average 2.0 to 2.8. The specs are in the organisation's `measurements/belljar/step-6l`. The before is ADR 0064's code (`2c0144b`), built in a worktree.
 
 | Measure | Result | Batch |
 |---|---|---|

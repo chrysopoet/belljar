@@ -32,7 +32,7 @@ On carboy's cold build in a world, measured on 2026-12-12 with the counts of [AD
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet (load average 6 to 11).
+Measured with ledgerbook on the machine of [ADR 0078](0078-a-mapping-takes-a-new-table-block-when-too-few-tables-are-free.md), the machine not quiet (load average 6 to 11).
 
 - **Takes, met, with the spreads apart.** `belljar-step-6v-profile`, batch `20261212T110842-1de5`, 5 interleaved runs of each counts build: 69 takes only to ask about a signal (64–72), against 13,245 (13,220–13,267), 99.5 % less. All takes: 118,805 against 131,961, 10 % less.
 - **Held and waited ticks, within the noise.** Held: 8.30 M ticks (7.56–10.3 M) against 8.23 M (6.74–8.95 M). Waited: 24.7 M (20.3–45.0 M) against 25.3 M (18.6–26.7 M). A take for this question held the lock briefly, so the held time was not expected to fall. Less waiting was expected but is not shown on this machine.
@@ -42,7 +42,7 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet (
 ### Not verified
 
 - Whether fewer takes lower the wait on a quiet machine.
-- Windows and Linux behaviour: the change is portable code, checked by `crosscheck` (the Linux tests pass in an arm64 container; the Windows build lints and its tests pass under Wine), not on Windows.
+- Windows and Linux behaviour: as in [ADR 0078](0078-a-mapping-takes-a-new-table-block-when-too-few-tables-are-free.md), not on Windows.
 
 ## Consequences
 

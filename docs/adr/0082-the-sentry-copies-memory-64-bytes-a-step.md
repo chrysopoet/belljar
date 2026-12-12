@@ -41,7 +41,7 @@ Each of these runs under the sentry's lock, so every copy adds to the time the l
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2.
+Measured with ledgerbook on the machine of [ADR 0081](0081-a-block-backed-at-a-fault-is-zeroed-after-the-lock.md).
 
 - **The loop, met.** `belljar-step-6w-copy` (the organisation's workspace), batch `20261212T131317-0765`, 10 interleaved runs a cell, at EL0 on the host's cores, the same cores the vCPUs run on. The time of one copy, median (min–max), from memory past the caches; the source is anonymous memory, or a read-only mapping of a file read once before, as the image is:
 

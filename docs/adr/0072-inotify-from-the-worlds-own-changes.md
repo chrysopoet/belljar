@@ -15,7 +15,7 @@ Approved by the owner's standing instruction of 2026-12-12 to approve belljar's 
 
 A harness's tools watch files: Node's `fs.watch` (and chokidar, vite and `tsc --watch` above it), `cargo watch`, test runners in watch mode. On Linux they use `inotify_init1` (call 26), `inotify_add_watch` (27) and `inotify_rm_watch` (28). In a world, call 26 ends the run as an unknown call ([ADR 0061](0061-node-runs-epoll-event-counters-and-a-jits-cache-instructions.md), decision 9).
 
-Facts, read from the code and checked on 2026-12-12:
+Facts, read from the code and checked on 2026-12-12, as in [ADR 0070](0070-a-worlds-program-counters-sampled-for-a-profile.md):
 
 - Every change a world makes goes through its layer ([ADR 0023](0023-step-4c-a-world-writes-a-layer-and-spills.md)): `openat` with `O_CREAT` or `O_TRUNC`, `write`, `pwrite64`, `ftruncate`, `mkdirat`, `unlinkat`, `renameat2`, `symlinkat`, `fchmod`, `fchmodat`, `utimensat`. A world without a layer changes nothing. Nothing outside the world changes its files while it runs: a refresh from the host is phase 4's.
 - carboy gives each entry a number, the image's or a new one beyond the image's, and keeps it when the entry is renamed, with everything under a renamed folder. A number names an entry as Linux's inode does.

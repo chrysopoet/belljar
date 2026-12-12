@@ -32,7 +32,7 @@ After [ADR 0080](0080-the-zeroing-a-call-asks-for-is-done-after-the-lock.md) mov
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. Another session loaded the machine (load average 5 to 10). A first batch at load 10 (`20261212T113718-152a`) is not used: the builds took twice their time.
+Measured with ledgerbook on the machine of [ADR 0080](0080-the-zeroing-a-call-asks-for-is-done-after-the-lock.md). Another session loaded the machine (load average 5 to 10). A first batch at load 10 (`20261212T113718-152a`) is not used: the builds took twice their time.
 
 - **Faults and the lock, met, with the spreads apart.** `belljar-step-6v-profile`, batch `20261212T113913-0972`, 5 interleaved runs of each counts build, every build's status 0. The faults' ticks: 2.06 M (1.93–2.18 M) against 3.45 M (2.99–4.84 M), 40 % less. Held: 5.69 M ticks (5.30–6.22 M) against 6.89 M (6.28–8.45 M), 17 % less. Waited: 12.4 M (9.99–17.9 M) against 17.9 M (14.4–22.3 M), within the noise.
 - **The build, met in the median.** `belljar-step-6v-gate`, batch `20261212T113947-b1cb`, all 30 builds passed: 1,539 ms (1,324–1,981) against 1,850 ms (1,640–2,010) before, within the noise, and 2,569 ms (2,282–3,254) on the host, with the spreads apart.
@@ -42,7 +42,7 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. Another session loaded 
 
 - The path where another thread backs the slot, or unmaps it, while the block is zeroed. The race test can reach it, but no count shows that it did.
 - Less time for the build on a quiet machine.
-- Windows and Linux behaviour: the change is portable code, checked by `crosscheck` (the Linux tests pass in an arm64 container; the Windows build lints and its tests pass under Wine), not on Windows.
+- Windows and Linux behaviour: as in [ADR 0080](0080-the-zeroing-a-call-asks-for-is-done-after-the-lock.md), not on Windows.
 
 ## Consequences
 

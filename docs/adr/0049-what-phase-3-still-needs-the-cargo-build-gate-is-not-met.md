@@ -35,7 +35,7 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 ### What needs the owner or another machine
 
-- **Linux and Windows platforms:** a KVM host and a Windows host. Windows behaviour is not verified; crosscheck builds and lints for Windows, and runs the tests under Wine.
+- **Linux and Windows platforms:** as in [ADR 0037](0037-what-steps-5-and-6-still-need-after-kept-vcpus.md). Windows behaviour is not verified; crosscheck builds and lints for Windows, and runs the tests under Wine.
 - **The potion steps 2 to 4 of phase 3** belong to potion's own loop and were not touched in this one.
 
 ### Not verified
@@ -45,7 +45,7 @@ Recommended, in this order. Each is one ADR, measured and built as before:
 
 ## Consequences
 
-- The next loop starts from item 1, unless the owner reorders the list.
+- The next loop starts from item 1, as in [ADR 0037](0037-what-steps-5-and-6-still-need-after-kept-vcpus.md).
 - ADR 0035 stays Proposed as the record of the earlier list.
 
 ## Alternatives considered

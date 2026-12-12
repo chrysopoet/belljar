@@ -62,7 +62,7 @@ The 64 MiB of the gate cannot be touched by the program: the program's range is 
 
 ## Alternatives considered
 
-- **A host thread that always spins.** A whole core for each world, however rarely it calls. Rejected: the gate of the idle thread.
+- **A host thread that always spins.** The cost is as in [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md). Rejected: the gate of the idle thread.
 - **Spinning for 50 us.** It saves a guest that calls every 5 to 50 us, at most 11% of a core. Rejected: the gate of 1%, and ADR 0004's measurement of the same trade.
 - **Waking the thread on every call.** 5 to 9 us a call (ADR 0004, second sitting). Rejected.
 - **A guest-side fused call.** It saves under 1% of a real program's time (ADR 0004, decision 10). Rejected.

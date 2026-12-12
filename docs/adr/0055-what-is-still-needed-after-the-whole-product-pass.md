@@ -26,7 +26,7 @@ Recommended, in this order.
 ### Needs the owner or another machine
 
 - **A dependency for items 1 and 2.**
-- **A KVM host and a Windows host** for Linux and Windows behaviour. crosscheck builds, lints and runs the tests on Linux and under Wine; Windows behaviour is not verified.
+- **Hosts:** as in [ADR 0051](0051-what-phase-3-still-needs-after-the-zeroing-fix.md). crosscheck builds, lints and runs the tests on Linux and under Wine; Windows behaviour is not verified.
 
 ### Not verified
 

@@ -41,7 +41,7 @@ Two new counts, `block_copies` and `block_copy_ticks`, measured it on carboy's c
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace. `head` is belljar's last commit (ADR 0082) and `work` this change, each a counts build. Every build's status was 0.
+Measured with ledgerbook on the machine of [ADR 0082](0082-the-sentry-copies-memory-64-bytes-a-step.md), in belljar's workspace. `head` is belljar's last commit (ADR 0082) and `work` this change, each a counts build. Every build's status was 0.
 
 - **Faults, met, with the spreads apart.** `belljar-step-6w-profile`, batch `20261212T132832-642d`, 10 interleaved runs a cell: 599 k ticks (570–614 k) against 1.07 M (1.05–1.13 M), −44 %. Batch `20261212T132956-dfe8`: 598 k (586–610 k) against 1.09 M (1.07–1.13 M), −45 %.
 - **The lock's held ticks, met for the median; the spreads overlap by a run.** First batch: 2.83 M (2.75–5.03 M) against 3.17 M (3.13–4.82 M), −11 %. Second batch: 2.78 M (2.74–3.33 M) against 3.22 M (3.12–3.54 M), −14 %. The waits fell from 7.9–8.0 M to 5.6–6.1 M (medians), within the noise.
@@ -54,7 +54,7 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, in belljar's workspace.
 
 - A copy that goes back because a `fork` or a free happened in between. The drops counted in carboy's build show that it happens; no test forces each of the three reasons on purpose.
 - That `freed_at` cannot repeat a value. It is the counter tick of the last free, and the pool does not clear it between worlds. A block in use carries the tick of its last free, from this world or an earlier one, and a later free writes a later tick. Equality across worlds would need the virtual counter to go back. That is not checked.
-- Windows and Linux behaviour: the sentry runs only on Hypervisor.framework today. `crosscheck` builds and lints the change for Linux and Windows and runs their tests.
+- Windows and Linux behaviour: as in [ADR 0082](0082-the-sentry-copies-memory-64-bytes-a-step.md), the sentry runs only on Hypervisor.framework. `crosscheck` builds and lints the change for Linux and Windows and runs their tests.
 
 ## Consequences
 

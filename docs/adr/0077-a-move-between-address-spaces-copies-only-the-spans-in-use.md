@@ -36,7 +36,7 @@ ADR 0053's alternative 2 asks for the lock to be held for less. Measured on 2026
 
 ### Results
 
-Measured with ledgerbook on an Apple M5 Pro, macOS 27.2. The machine was not quiet: another session's builds ran at times (load average 5 to 12).
+Measured with ledgerbook on the machine of [ADR 0076](0076-the-counts-feature-and-key-are-named-counts-and-a-normal-build-writes-none.md). The machine was not quiet: another session's builds ran at times (load average 5 to 12).
 
 - **The moves, met.** `belljar-step-6v-profile`, batch `20261212T104925-a8fb`, 5 interleaved runs of each counts build: 137,457 ticks (122,725–179,137) against 3,962,435 (3,306,417–4,088,417). That is 96.5 % less, and `ledgerbook compare` gives the spreads apart. The moves themselves are 55,867 against 62,507: a count that follows the build's scheduling.
 - **The lock's held ticks, met in the median, within the noise.** 10.7 M ticks (8.75–17.3 M) against 14.0 M (12.8–15.2 M), 24 % less. The time waited for it is 40.7 M (25.4–91.2 M) against 49.3 M (43.3–63.8 M). Both spreads overlap. Lock takes (132,014 against 131,975), faults (22,978 against 22,979), layer copies (167) and page copies (21,064) are unchanged.
