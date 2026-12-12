@@ -78,9 +78,14 @@ pub const SPACE_SWITCHES: usize = 29;
 pub const SPACE_SWITCH_TICKS: usize = 30;
 /// Times the lock was taken only to ask whether a signal is due.
 pub const SIGNAL_CHECKS: usize = 31;
+/// Ticks spent zeroing the backed parts of a range that a mapping, the break or `madvise` makes
+/// read as zero, as a call asks (not a block zeroed when it is backed).
+pub const RANGE_ZERO_TICKS: usize = 32;
+/// Bytes zeroed that way.
+pub const RANGE_ZERO_BYTES: usize = 33;
 
 /// Every count, in index order.
-pub const COUNTERS: [Counter; 32] = [
+pub const COUNTERS: [Counter; 34] = [
     Counter {
         name: "locks",
         unit: "count",
@@ -208,6 +213,14 @@ pub const COUNTERS: [Counter; 32] = [
     Counter {
         name: "signal_checks",
         unit: "count",
+    },
+    Counter {
+        name: "range_zero_ticks",
+        unit: "ticks",
+    },
+    Counter {
+        name: "range_zero_bytes",
+        unit: "bytes",
     },
 ];
 
