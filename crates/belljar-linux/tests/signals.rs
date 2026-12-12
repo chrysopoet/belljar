@@ -783,3 +783,34 @@ fn a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal() 
     );
     assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
 }
+
+/// ADR 0079: the caller's word follows the slots that may have a signal due: it starts as the
+/// sentry's, a signal sent to a thread sets its bit, and the check that finds nothing due once the
+/// signal is delivered clears it.
+#[test]
+fn the_signal_word_follows_the_slots_that_may_have_a_signal_due() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let word = AtomicU64::new(u64::MAX);
+    let mut rig = Rig::new();
+    let at = rig.put(&[0; 32]);
+    let mut s = rig.sentry().with_signal_word(&word);
+    assert_eq!(word.load(Ordering::Acquire), 0);
+    assert_eq!(handle(&mut s, at, SIGUSR1, HANDLER, 0, 0), 0);
+    s.on_thread(0);
+    assert!(!s.signal_due());
+    assert_eq!(tgkill(&mut s, 1, SIGUSR1), Step::Return(0));
+    assert_eq!(
+        word.load(Ordering::Acquire) & 1,
+        1,
+        "the thread's bit is set"
+    );
+    assert!(s.signal_due());
+    let mut r = regs();
+    assert_eq!(s.deliver(&mut r, nr::TGKILL, 1), Delivery::Handled);
+    assert!(!s.signal_due());
+    assert_eq!(
+        word.load(Ordering::Acquire),
+        0,
+        "and cleared once nothing is due"
+    );
+}

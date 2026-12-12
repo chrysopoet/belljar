@@ -68,6 +68,7 @@ mod selfinfo;
 pub mod signal;
 mod socket;
 pub mod thread;
+use core::sync::atomic::{AtomicU64, Ordering};
 pub use device::Device;
 pub use event::{EPOLL_ENTRIES, EPOLL_SETS, EVENTFDS};
 pub use exec::ExecStart;
@@ -774,6 +775,8 @@ pub struct Sentry<'a, M: Memory> {
     /// The thread slots that may have a signal due, a bit each: a call of any other asks nothing
     /// more (ADR 0039).
     sig_check: u64,
+    /// A word the caller reads without the sentry's lock, kept equal to `sig_check` (ADR 0079).
+    sig_word: Option<&'a AtomicU64>,
     /// The thread slots whose calls wait on the host, a bit each.
     waiting: u64,
     /// The signal actions and pending signals of each process, apart from the process table so
@@ -951,6 +954,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             cpus: 1,
             interrupts: 0,
             sig_check: 0,
+            sig_word: None,
             waiting: 0,
             active: false,
             cwd: None,
@@ -970,6 +974,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// the host's, so a program sizes its threads to the machine.
     pub fn with_cpus(mut self, cpus: u32) -> Sentry<'a, M> {
         self.cpus = cpus.clamp(1, 64);
+        self
+    }
+
+    /// Keeps the thread slots that may have a signal due in `word` as well, a bit each, stored
+    /// with release ordering each time they change (ADR 0079). A caller that runs the sentry under
+    /// a lock reads it, with acquire ordering, without the lock: a slot whose bit is clear has no
+    /// signal due, and [`Sentry::signal_due`] would answer `false` for it.
+    pub fn with_signal_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
+        word.store(self.sig_check, Ordering::Release);
+        self.sig_word = Some(word);
         self
     }
 
