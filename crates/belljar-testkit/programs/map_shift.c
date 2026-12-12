@@ -21,6 +21,10 @@
                same slot; each sees the file's bytes and its own write; prints "threads ok"
      reuse     three children in turn map, touch and write the file and end; the free memory after
                the second and the third is what it was after the first; prints "reuse ok"
+     tables    508 one-page mappings of the file, each in a slot of its own, take 508 of the first
+               table block's 512 tables; then the shifted mapping of `shift`, which needs 7, takes a
+               new table block and is named, not copied: it shows the file, and the free memory
+               falls by at most two blocks (ADR 0078); prints "tables ok"
      exec      /d/code.bin holds `mov w0, #42; ret` at CODE_AT: mapped to run at a shifted address,
                and at the image's own address, the program calls it and it gives 42 both times;
                prints "exec ok"
@@ -239,6 +243,26 @@ static void reuse(void) {
     put("reuse ok\n");
 }
 
+/* ADR 0078: a mapping that needs more tables than are free, while some are, takes a new table
+   block. The first block's 512 tables are all this program's: it maps no file but these. */
+#define SMALL_MAPS 508UL
+static void tables_case(void) {
+    i64 fd = open_big();
+    i64 reserve = xmmap(SMALL_MAPS * BLOCK, 0, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+    if (reserve < 0 && reserve > -4096) xexit(1);
+    for (u64 i = 0; i < SMALL_MAPS; i++) {
+        i64 want = reserve + (i64)(i * BLOCK + SHIFT);
+        i64 at = sc(SYS_mmap, want, (i64)PAGE, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0);
+        if (at != want) xexit(2);
+    }
+    if (((char *)reserve)[(SMALL_MAPS - 1) * BLOCK + SHIFT + 3] != pat(3)) xexit(3);
+    u64 before = free_ram();
+    char *m = map_shifted(fd, PROT_READ);
+    if (!shows_file(m)) xexit(4);
+    if (before - free_ram() > 2 * BLOCK) xexit(5);
+    put("tables ok\n");
+}
+
 static void exec_case(void) {
     i64 fd = xopen(AT_FDCWD, "/d/code.bin", O_RDONLY);
     if (fd < 0) xexit(1);
@@ -266,6 +290,7 @@ void c_main(i64 argc, char **argv) {
     else if (same(c, "threads")) threads_case();
     else if (same(c, "reuse")) reuse();
     else if (same(c, "exec")) exec_case();
+    else if (same(c, "tables")) tables_case();
     else xexit(101);
     xexit(0);
 }

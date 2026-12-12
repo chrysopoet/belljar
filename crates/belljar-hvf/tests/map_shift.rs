@@ -155,3 +155,10 @@ fn a_process_that_ends_gives_its_tables_and_blocks_back() {
 fn code_mapped_from_a_file_runs_where_it_is_named_and_at_the_images_address() {
     assert_eq!(run("exec"), (0, "exec ok\n".to_string()));
 }
+
+/// ADR 0078: a mapping that needs more level 3 tables than are free, while some are, takes a new
+/// table block and is named; before, it fell back to a copy of the whole mapping.
+#[test]
+fn a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block() {
+    assert_eq!(run("tables"), (0, "tables ok\n".to_string()));
+}
