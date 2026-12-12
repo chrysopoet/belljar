@@ -9,8 +9,6 @@ needs: [0030, 0045, 0064, 0068, 0069, 0070]
 ---
 # ADR 0071: The sentry's stacks start at 16 KiB
 
-Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 Since [ADR 0068](0068-1024-descriptions-in-the-table-apart-from-the-sentry.md) and [ADR 0069](0069-511-pipes-in-the-table-apart-from-the-sentry.md), an open and a close cost more in a world, but not on the host. ADR 0069 lists ten probes that did not explain it, and [ADR 0070](0070-a-worlds-program-counters-sampled-for-a-profile.md)'s profile put the added samples in `Sentry::lookup`, `Sentry::openat` and `wake_waiters`. That code is the same before and after.

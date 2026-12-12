@@ -9,8 +9,6 @@ needs: [0023, 0033, 0040, 0061, 0064, 0068]
 ---
 # ADR 0072: inotify, from the world's own changes
 
-Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 A harness's tools watch files: Node's `fs.watch` (and chokidar, vite and `tsc --watch` above it), `cargo watch`, test runners in watch mode. On Linux they use `inotify_init1` (call 26), `inotify_add_watch` (27) and `inotify_rm_watch` (28). In a world, call 26 ends the run as an unknown call ([ADR 0061](0061-node-runs-epoll-event-counters-and-a-jits-cache-instructions.md), decision 9).

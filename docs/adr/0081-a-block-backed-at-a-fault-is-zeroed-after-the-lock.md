@@ -9,8 +9,6 @@ needs: [0029, 0030, 0050, 0080]
 ---
 # ADR 0081: A used block is zeroed after the lock
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 A program's first touch of a 2 MiB slot is a fault, and the sentry backs the slot with a pool block ([ADR 0029](0029-program-memory-backed-on-first-touch.md)). A block used before is zeroed through the physmap before the entry names it, so no other thread can write it before the zeroing ([ADR 0050](0050-a-block-used-before-is-zeroed-before-its-entry-names-it.md)). That zeroing was done under the sentry's lock.

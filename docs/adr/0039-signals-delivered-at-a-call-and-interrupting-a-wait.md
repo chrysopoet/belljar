@@ -9,8 +9,6 @@ needs: [0027, 0030, 0033, 0034, 0038]
 ---
 # ADR 0039: Signals: kill, tgkill and handler frames
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0037](0037-what-steps-5-and-6-still-need-after-kept-vcpus.md) puts signals third, after `fork`. Until now a signal never reaches a world: `rt_sigaction`, `rt_sigprocmask` and `sigaltstack` are accepted and kept by nobody ([ADR 0027](0027-step-5b-a-dynamically-linked-program-runs.md)), a write to a pipe with no reader is `EPIPE` with no `SIGPIPE` ([ADR 0033](0033-descriptions-pipes-and-duplicates.md)), a sleep is never cut short ([ADR 0030](0030-threads-each-on-a-vcpu-of-its-own.md)), and a child's end raises no `SIGCHLD` ([ADR 0034](0034-processes-vfork-wait4-and-an-address-space-each.md)).

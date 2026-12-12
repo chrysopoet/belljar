@@ -9,8 +9,6 @@ needs: [0030, 0038, 0075, 0080, 0081, 0082]
 ---
 # ADR 0083: A fork's copy is made after the lock
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 After a `fork`, each block the two spaces share is read-only in both. The first write gets the writer a copy in a block of its own, or the block itself once no other space holds it ([ADR 0038](0038-fork-copy-on-write-blocks.md)). That 2 MiB copy was made under the sentry's lock ([ADR 0030](0030-threads-each-on-a-vcpu-of-its-own.md)). After [ADR 0082](0082-the-sentry-copies-memory-64-bytes-a-step.md), it was still the largest part of the time the lock was held.

@@ -9,8 +9,6 @@ needs: [0004, 0007, 0010, 0011, 0013, 0023, 0025]
 ---
 # ADR 0026: Step 5a: image file mappings with no copy
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md), decision 9, asks that a guest's `mmap` of an image file points at the image's pages, with no copy. Its row for step 5 sets the criterion: mapping 1000 MiB of image files adds under 2 MiB of footprint, and a warm read of them takes no longer than with `read`. [ADR 0010](0010-runtime-guest-memory.md) refuses every file mapping with `ENODEV`. `git` maps its packs and its index, and `rustc` its libraries, so step 5 needs it.

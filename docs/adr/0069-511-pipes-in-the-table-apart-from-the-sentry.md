@@ -9,8 +9,6 @@ needs: [0033, 0040, 0041, 0063, 0064, 0066, 0068]
 ---
 # ADR 0069: 511 pipes in a table of their own
 
-Approved by the owner on 2026-12-12.
-
 ## Context
 
 [ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md) left pipes as a world's limit: Node runs 20 commands at once, and the 21st is `ENFILE`, as each command through `exec` takes six of the 127 pipes. [ADR 0068](0068-1024-descriptions-in-the-table-apart-from-the-sentry.md) gave a world 1,024 descriptions, so pipes alone stood in the way.

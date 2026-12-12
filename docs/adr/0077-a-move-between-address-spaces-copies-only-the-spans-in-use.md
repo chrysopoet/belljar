@@ -9,8 +9,6 @@ needs: [0034, 0064, 0075]
 ---
 # ADR 0077: A move copies only the spans in use
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 The sentry answers a call in the address space of the calling process ([ADR 0034](0034-processes-vfork-wait4-and-an-address-space-each.md)). Only one space's record of the program's memory, its `Heap`, is loaded in the sentry at a time. The others are kept in the records' block ([ADR 0064](0064-64-processes-and-a-table-of-them-apart-from-the-sentry.md)). When a call comes from another space than the call before, `enter_process` swapped the loaded record with its place in the block, then swapped the record of the new space in. A `Heap` is 8,272 bytes, mostly its 512 spans, so each move read and wrote about 33 KB under the sentry's lock.

@@ -9,7 +9,7 @@ needs: [0001, 0003, 0005]
 ---
 # ADR 0006: Spike 3: the machine definition on Hypervisor.framework
 
-Approved by the owner on 2026-12-10, once its open questions were closed. Proposed on 2026-12-09. A second sitting on 2026-12-10 measured its open questions: the guest's and the hypervisor's page granules, SME in the guest, and the memory of a run shorter than the process-tree footprint's sample. The owner chose the stage-2 granule and what the definition presents for SVE and SME on 2026-12-10 (decisions 1 and 2).
+Proposed on 2026-12-09. A second sitting on 2026-12-10 measured its open questions: the guest's and the hypervisor's page granules, SME in the guest, and the memory of a run shorter than the process-tree footprint's sample. The owner chose the stage-2 granule and what the definition presents for SVE and SME on 2026-12-10 (decisions 1 and 2).
 
 ## Context
 

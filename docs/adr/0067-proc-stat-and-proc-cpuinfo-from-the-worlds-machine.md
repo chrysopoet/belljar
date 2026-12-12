@@ -9,8 +9,6 @@ needs: [0027, 0030, 0061]
 ---
 # ADR 0067: /proc/stat and /proc/cpuinfo, made from the world's machine
 
-Approved by the owner on 2026-12-11.
-
 ## Context
 
 [ADR 0061](0061-node-runs-epoll-event-counters-and-a-jits-cache-instructions.md), decision 9, found that Node's `os.cpus()` was an empty list in a world. A harness, a test runner or a build tool on Node sizes its work by it: `os.cpus().length` is the usual count of workers.

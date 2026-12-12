@@ -9,8 +9,6 @@ needs: [0004, 0009, 0010]
 ---
 # ADR 0011: Runtime guest memory as built
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 [ADR 0010](0010-runtime-guest-memory.md) decided the design of runtime guest memory. Building it showed four things the design did not say, and measuring it gave the numbers its gates need.

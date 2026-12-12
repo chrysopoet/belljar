@@ -9,8 +9,6 @@ needs: [0075]
 ---
 # ADR 0076: The sentry's counts are named counts
 
-Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0075](0075-the-sentrys-counts-of-a-run-kept-by-a-profile-build.md) named the sentry's counts `profile`: the Cargo feature, the `profile` object in `run --json`, and the module. The word has one meaning in the glossary, recipebook's recommended profile, and another in belljar, where [ADR 0070](0070-a-worlds-program-counters-sampled-for-a-profile.md) uses it for the sampler's profile of where time goes. Two meanings for one word break the glossary's rule that a term has one meaning everywhere. Review of ADR 0075 found it, and it also found that a normal build wrote the counts' zeroes to the result block on every run.

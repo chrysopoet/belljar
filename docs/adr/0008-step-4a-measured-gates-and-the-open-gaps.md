@@ -9,8 +9,6 @@ needs: [0004, 0007]
 ---
 # ADR 0008: Step 4a, measured: gates met and gaps named
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 [ADR 0007](0007-step-4a-a-static-program-reads-an-image.md) built step 4a and set three gates:

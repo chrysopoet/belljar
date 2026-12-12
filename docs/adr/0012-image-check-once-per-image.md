@@ -9,8 +9,6 @@ needs: [0004, 0007, 0011]
 ---
 # ADR 0012: The image check once per image
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 Decision 1 of [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md) sets the target: a world is a reset of a kept VM, about 1.2 µs, against 72 µs for a new VM. Measured on the kept platform after step 4b-1 (ledgerbook, release build, the smallest program, a 22 MB image, 101 worlds):

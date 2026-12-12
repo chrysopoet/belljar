@@ -9,8 +9,6 @@ needs: [0023, 0033, 0034, 0038]
 ---
 # ADR 0042: A working folder and umask per process
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 Every program of a world starts in the root, and nothing moves it: `getcwd` answers `/` whatever the program did ([ADR 0027](0027-step-5b-a-dynamically-linked-program-runs.md)), `chdir` is `ENOSYS`, and `umask` is `ENOSYS` while a new file or folder always has the mask `022` fixed in the layer's code ([ADR 0023](0023-step-4c-a-world-writes-a-layer-and-spills.md)). A build runs in a project's folder and finds its files by relative paths.

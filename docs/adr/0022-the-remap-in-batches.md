@@ -9,9 +9,6 @@ needs: [0004, 0019, 0020, 0021]
 ---
 # ADR 0022: The remap in batches
 
-
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0019](0019-the-remap-after-a-boundary-call.md), decision 1, remaps the host pages of each boundary write, after the write. [ADR 0021](0021-the-ring-in-the-sentrys-block.md), decision 7, applies that to the ring's writes too. [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md), decision 4, already said the remap is done "in batches".

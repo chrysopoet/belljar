@@ -9,8 +9,6 @@ needs: [0034, 0039, 0047]
 ---
 # ADR 0048: Threads of an ended process take no signal
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0047](0047-a-process-ends-after-its-threads-have-stopped.md) made a process end only after the host has stopped its threads. A test written to show it (a parent that forks a child, which starts a thread, and kills it with `SIGKILL`, 400 times, while another process checks its memory) ended the whole world with status 137 in the fourth round, with and without ADR 0047. The cargo gate's build of carboy also fails in about one run of ten (ADR 0047 left it at 18 of 20); this ADR was looked for as its cause, and is not it (see Results).

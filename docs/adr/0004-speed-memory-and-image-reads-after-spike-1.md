@@ -115,7 +115,6 @@ The wall times of the earlier runs stepped at 6 and 12 ms, the supervisor's 5 ms
 
 So the process is most of a world's start: a process that links the framework costs 4.7 ms, and a world adds 1.1 to 1.3 ms to that. Linking the framework costs about 1 ms of start-up, once per process.
 
-
 **A world when the process is kept** (`belljar-tuning-1-reuse`, batch `20261209T143813-1e1e`, 10 runs of 50 worlds):
 
 | | Per world |

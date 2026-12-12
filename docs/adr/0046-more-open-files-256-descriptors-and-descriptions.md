@@ -9,8 +9,6 @@ needs: [0033, 0042, 0045]
 ---
 # ADR 0046: More open files: 256 descriptors
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 With [ADR 0045](0045-a-program-linked-low-and-the-sentrys-own-area.md) the build gate's `cargo build` of two small projects runs in a world. A third project, carboy's workspace with 17 vendored crates (`measurements/belljar/step-6b`), stopped at the link of a build script: `ld: cannot find …: Too many open files`, `collect2: error: ld returned 1 exit status`.

@@ -9,8 +9,6 @@ needs: [0001]
 ---
 # ADR 0002: Spike 1: a sentry on Hypervisor.framework
 
-Approved by the owner on 2026-12-09.
-
 ## Context
 
 [ADR 0001](0001-belljar-product.md) makes spike 1 the first step. A static aarch64 program makes a null system call, under a sentry of a few hundred lines, on Hypervisor.framework. The spike records the cost of a system call against the host's, and the start time and RAM against a microVM. It is a go if start and RAM both beat the microVM; otherwise the product stops.

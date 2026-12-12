@@ -9,8 +9,6 @@ needs: [0030, 0056, 0068, 0069]
 ---
 # ADR 0070: A world's program counters sampled for a profile
 
-Approved by the owner on 2026-12-12.
-
 ## Context
 
 [ADR 0068](0068-1024-descriptions-in-the-table-apart-from-the-sentry.md) and [ADR 0069](0069-511-pipes-in-the-table-apart-from-the-sentry.md) made an open and a close slower in a world, but not on the host. Ten probes measured with ledgerbook did not find the cause, because nothing showed where the sentry spends its time in a world. On 2026-12-12 the owner decided to build a profiler, with the naming of functions in a tool of the organisation.

@@ -9,8 +9,6 @@ needs: []
 ---
 # ADR 0001: belljar: a process VM with no guest kernel
 
-Approved by the owner on 2026-12-09.
-
 ## Context
 
 A program that is not trusted, such as code written by a model, a benchmark that runs generated code, or an agent's tools, needs a boundary that holds even when the program attacks it. Today that boundary is one of two kinds:

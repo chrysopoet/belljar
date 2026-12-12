@@ -9,8 +9,6 @@ needs: [0004, 0010, 0012, 0013, 0014]
 ---
 # ADR 0015: Why an exact reset cannot reach 1.2 us
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options.
-
 ## Context
 
 [ADR 0014](0014-fresh-region-kept-image-the-discard-does-not-zero.md) left one option for the kept-VM gate of [ADR 0004](0004-speed-memory-and-image-reads-after-spike-1.md), decision 1 (a world's reset at about 1.2 us): an exact reset that zeroes only what the previous world could have written, found from the sentry's watermarks, or a remap. ADR 0014 measured the remap at a world's start of 104 us, and the gate missed by about 90 times.

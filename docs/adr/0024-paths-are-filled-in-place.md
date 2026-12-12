@@ -9,8 +9,6 @@ needs: [0004, 0023]
 ---
 # ADR 0024: Paths filled in place; reads look up once
 
-Approved by the owner's standing instruction of 2026-12-10 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0023](0023-step-4c-a-world-writes-a-layer-and-spills.md) measured the whole read of `ws-100000` at 16.2 ms sealed and 199.7 ms through a layer that holds one change, and named carboy's merged view as the cause. That cause was a guess, and it is wrong.

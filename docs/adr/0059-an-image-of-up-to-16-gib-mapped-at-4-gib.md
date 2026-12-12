@@ -9,8 +9,6 @@ needs: [0026, 0029, 0034, 0045]
 ---
 # ADR 0059: A 16 GiB image, mapped at 4 GiB
 
-Approved by the owner on 2026-12-11.
-
 ## Context
 
 The build gate of the sandbox design is a `cargo build` with its toolchain and userland from potion's packs. The userland now holds a C compiler and linker (potion's ADR 0009), and the root that holds it, the Rust pack and three projects is a carboy image of 1.22 GB (1,219,901,322 bytes). A world maps at most 1 GiB of image: the image is at `0x8000_0000`, in level 1 entry 2 alone, with the layer in entry 3 and the program's mappings from `0x1_0000_0000` ([ADR 0029](0029-program-memory-backed-on-first-touch.md), [ADR 0034](0034-processes-vfork-wait4-and-an-address-space-each.md)). [ADR 0044](0044-what-real-programs-found-signal-returns-device-reads-int-arguments-and-copies.md) already named an image over 1 GiB as something that stops the gate. A toolchain and a userland together pass 1 GiB as soon as either is a real one.

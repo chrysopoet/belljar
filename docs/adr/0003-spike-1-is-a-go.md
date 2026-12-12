@@ -9,8 +9,6 @@ needs: [0001, 0002]
 ---
 # ADR 0003: Spike 1 go: faster starts, less memory
 
-Approved by the owner on 2026-12-09.
-
 ## Context
 
 [ADR 0002](0002-spike-1-the-sentry-runs.md) runs a static aarch64 Linux program under a sentry of 75 lines of assembly, comments included, at the guest's EL1 on Hypervisor.framework. It measures the start and memory against a sandbox's microVM, and a system call against the host's. The go needs all three:

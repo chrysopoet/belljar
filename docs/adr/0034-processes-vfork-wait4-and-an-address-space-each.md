@@ -9,8 +9,6 @@ needs: [0029, 0030, 0032, 0033]
 ---
 # ADR 0034: Processes: vfork, wait4 and exit
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 This is the third of the four pieces of processes that [ADR 0032](0032-execve-the-sentry-loads-a-program.md) set out: `vfork` and `wait4`, with an address space for each process. The last, `fork`, copies memory and comes after.

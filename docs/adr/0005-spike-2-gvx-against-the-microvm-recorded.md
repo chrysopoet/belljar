@@ -9,7 +9,7 @@ needs: [0001, 0003]
 ---
 # ADR 0005: Spike 2: gvx against ampoule's microVM
 
-Approved by the owner on 2026-12-10, once its open questions were closed. Proposed on 2026-12-09. On 2026-12-10 the owner merged into it the ADR that reran the read and the build on equal terms (the second sitting), and a third sitting answered that ADR's open questions: the build with the same libc on both sides, and the read in place against the read after a copy. The owner chose the terms of the comparison on 2026-12-10 (decision 2).
+Proposed on 2026-12-09. On 2026-12-10 the owner merged into it the ADR that reran the read and the build on equal terms (the second sitting), and a third sitting answered that ADR's open questions: the build with the same libc on both sides, and the read in place against the read after a copy. The owner chose the terms of the comparison on 2026-12-10 (decision 2).
 
 ## Context
 

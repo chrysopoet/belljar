@@ -9,8 +9,6 @@ needs: [0023, 0050]
 ---
 # ADR 0054: The command's help, version and exit codes
 
-Approved by the owner on 2026-12-11, after it was built and verified.
-
 ## Context
 
 A review of belljar against the command-line, error and testing rules, on 2026-12-11, read the code and found where the command did not follow them. Each finding below was checked against the code.

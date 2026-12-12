@@ -9,8 +9,6 @@ needs: [0016, 0029, 0064, 0072, 0083]
 ---
 # ADR 0084: The table of processes moves to a block
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 The sentry's code and statics share the first 1 MiB of its block, up to the control block at `0x4010_0000`, and `sentry.ld` checks that they end below it. After [ADR 0083](0083-a-forks-block-copy-is-made-after-the-lock.md), 3,168 bytes were left in a normal build and about 2,900 in a counts build. ADR 0083 itself first went 640 bytes over in a counts build. Any change that adds code or statics will stop the build again.

@@ -9,8 +9,6 @@ needs: [0033, 0039, 0040]
 ---
 # ADR 0041: Socket pairs over two pipes
 
-Approved by the owner's standing instruction of 2026-12-11 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0040](0040-a-poll-that-waits-for-a-pipe.md) left the next call of the gate's trace: `socketpair`. `cargo` opens a pair of `AF_UNIX`, `SOCK_SEQPACKET | SOCK_CLOEXEC` sockets before it starts each process, and waits in `recvfrom` on one end. Until now `socketpair` is `EACCES` ([ADR 0033](0033-descriptions-pipes-and-duplicates.md): "a world reaches no socket"), so the first process `cargo` starts fails.

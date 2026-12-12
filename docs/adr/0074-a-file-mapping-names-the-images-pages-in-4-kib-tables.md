@@ -9,8 +9,6 @@ needs: [0026, 0029, 0034, 0038, 0050, 0052]
 ---
 # ADR 0074: File mappings copied at each page's first write
 
-Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 [ADR 0053](0053-a-file-mapping-names-the-images-pages-in-4-kib-tables.md) (deferred) planned 4 KiB tables for file mappings as the first step to a build faster than the host's. Its profile of carboy's cold build counted 674 copies of image files into the pool, 8.4 GB, 58 % of the time the sentry's lock was held. 588 of them are a loader's `MAP_FIXED` segments at an address the image's single mapping cannot show ([ADR 0026](0026-step-5a-mmap-of-an-image-file.md) maps a file's bytes only at the image's own address). ADR 0053's open question was whether to build it now, as a piece. This ADR answers yes and builds the first part.

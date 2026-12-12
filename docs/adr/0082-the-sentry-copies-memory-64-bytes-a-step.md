@@ -9,8 +9,6 @@ needs: [0009, 0038, 0070, 0074, 0075]
 ---
 # ADR 0082: The sentry copies memory 64 bytes a step
 
-Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
-
 ## Context
 
 The sentry is built for `aarch64-unknown-none-softfloat` ([ADR 0009](0009-step-4a-the-walk-meets-its-gate.md)). Its own code is compiled without strict alignment, but the `memcpy` it links comes precompiled with the target's standard library, built for strict alignment. That `memcpy` copies 8 bytes a step: one load, one store, a compare and a branch.

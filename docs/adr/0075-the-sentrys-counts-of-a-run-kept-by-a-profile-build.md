@@ -9,8 +9,6 @@ needs: [0070, 0074]
 ---
 # ADR 0075: The sentry's counts of a run
 
-Approved by the owner's standing instruction of 2026-12-12 to approve belljar's ADRs with the recommended options, after it was built and verified.
-
 ## Context
 
 Each speed step of the lock and the memory code so far counted the sentry's events with a temporary patch: a diff of counters in a page of the sentry's block, read out as `PROFILE` lines on standard error. [ADR 0053](0053-a-file-mapping-names-the-images-pages-in-4-kib-tables.md) counted the lock's share of a cold build that way, and [ADR 0074](0074-a-file-mapping-names-the-images-pages-in-4-kib-tables.md) counted its copies, faults and zeroing with it. The patch was applied by hand, once to each step, and it went stale: during ADR 0074 its hunk stopped applying after a signature changed, and a binary built from it was signed by hand. The counts also reached the record only as text on standard error, so ledgerbook had to parse them.
@@ -35,7 +33,6 @@ The rule that work a project keeps is part of the project, with its tests (the g
 - **Agreement with ADR 0074:** the profile build's counts of carboy's cold build in a world match ADR 0074's record of the same build: 41 image copies and 633 named mappings.
 - **Tests:** the table's names are unique and fit the result block; with and without the feature, the counts are kept or read as 0; the host reads a profile build's counts; the schema snapshot; the `--json` output is validated against the schema in both builds.
 
-
 ### Results
 
 Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet (load average about 3). All runs passed.
@@ -56,14 +53,11 @@ Measured with ledgerbook on an Apple M5 Pro, macOS 27.2, the machine not quiet (
 - **Normal build cost, met within the noise.** The walk (`belljar-step-6u-walk`, batch `20261212T101848-7120`, 20 runs each, main against the change): 632,421 ticks (573,758–747,631) against 625,909 (569,240–880,167). `heap_loop 50` (`belljar-step-6u-heap`, batch `20261212T101904-4bae`): 60.2 ms (54.9–116.7) against 60.6 ms (47.8–127.8). The spreads overlap in both.
 - **Tests, met.** The table's names are unique and fit the result block. With the feature on, a shifted mapping is named and the counts come in table order, and threads take the lock. With it off, no counts are kept. `cargo test --workspace` passes in both builds: 479 tests without the feature, 480 with it.
 
-
-
 ### Not verified
 
 - **Counts in a normal build.** They are compiled out; nothing reads them. The claim that the functions inline to nothing is shown by the walk and `heap_loop` being within the noise, not by reading the machine code.
 - **A profile build's cost.** Its counts add ticks to the sentry's lock and faults; this ADR does not measure that cost, since the counts are for profiling, not for a speed claim.
 - **Windows and Linux.** The sentry runs only on Hypervisor.framework; the profile build is checked by `crosscheck` for building and linting on those systems, not for behaviour.
-
 
 ## Consequences
 
