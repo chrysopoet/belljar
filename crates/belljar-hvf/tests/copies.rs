@@ -60,3 +60,38 @@ fn a_forks_write_copies_the_whole_block() {
     assert_eq!((status, text.trim()), (0, "{\"copies\":2}"));
     let _ = std::fs::remove_dir_all(image.parent().expect("its folder"));
 }
+
+/// ADR 0083: with a second thread alive, a fork's block copy is made after the lock, and two
+/// threads that write one shared block at once, and the parent that writes it too, each keep every
+/// byte. A counts build shows the copies made outside the lock.
+#[test]
+fn a_forks_copies_after_the_lock_keep_every_byte() {
+    let image = image("threads");
+    let world = World::new(belljar_testkit::COPIES.to_vec())
+        .args(vec![
+            b"copies".to_vec(),
+            b"threads".to_vec(),
+            b"40".to_vec(),
+        ])
+        .image(&image);
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform.run(&world).expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output).into_owned();
+    assert_eq!((out.status, text.trim()), (0, "{\"copies\":40}"));
+    if let Some(counts) = out.counts {
+        let value = |name: &str| {
+            counts
+                .counters
+                .iter()
+                .find(|c| c.name == name)
+                .expect("the count")
+                .value
+        };
+        // Each round copies 4 blocks in the child and 4 in the parent; a few go back.
+        let (outside, dropped) = (value("block_copies_outside"), value("block_copies_dropped"));
+        assert!(outside >= 40 * 8, "copies after the lock: {outside}");
+        assert!(dropped < outside, "{dropped} of {outside} dropped");
+    }
+    let _ = std::fs::remove_dir_all(image.parent().expect("its folder"));
+}

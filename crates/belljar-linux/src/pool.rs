@@ -192,6 +192,13 @@ impl Pool {
         self.low = self.low.min(i);
     }
 
+    /// When `block` last became free, in counter ticks, or what that word held before this world
+    /// freed it (ADR 0083). A caller compares two readings: a block in use that is freed between
+    /// them reads differently after.
+    pub fn freed_at(&self, block: u32) -> u64 {
+        self.free_since.get(block as usize).copied().unwrap_or(0)
+    }
+
     /// Whether `block` is in use.
     pub fn in_use(&self, block: u32) -> bool {
         (block as usize) < self.blocks && get(&self.used, block as usize)
@@ -276,6 +283,23 @@ mod tests {
                 zero: true
             })
         );
+    }
+
+    #[test]
+    fn freed_at_moves_when_the_last_holder_lets_go_and_not_before() {
+        let mut pool = pool(4, 0, 0, 0);
+        let a = pool.take().unwrap().block;
+        assert!(pool.share(a));
+        let before = pool.freed_at(a);
+        pool.free(a, 50);
+        assert_eq!(
+            pool.freed_at(a),
+            before,
+            "a space let go, another still holds it"
+        );
+        pool.free(a, 60);
+        assert_eq!(pool.freed_at(a), 60, "the last holder let go");
+        assert_eq!(pool.freed_at(MAX_BLOCKS as u32), 0, "a block past the pool");
     }
 
     #[test]

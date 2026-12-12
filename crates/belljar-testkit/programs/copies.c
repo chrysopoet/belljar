@@ -5,14 +5,17 @@
  *   copies fork       fills 4 MiB, every byte, then forks: the child writes a byte of the second
  *                     block and the parent one of the first while the other still runs, so each
  *                     write copies a whole block; each side checks every byte of the 4 MiB.
+ *   copies threads M  M rounds with a second thread alive, so the sentry takes its lock and copies
+ *                     after it (ADR 0083): 8 MiB filled, a fork, the child's two threads write the
+ *                     same 4 blocks at once while the parent writes them too; each side checks
+ *                     every byte. The 8 MiB is unmapped each round.
  * Prints {"copies":N}. Exits 1 if a call fails, 3 for a wrong byte, 4 for a byte beside a copy that
  * changed, 5 for a short read, 6 for a wrong byte after a fork's copy, 7 if the child failed. */
-#include "sys.h"
+#include "clone.h"
 
 #define SYS_lseek 62
 #define SYS_pipe2 59
 #define SYS_wait4 260
-#define SYS_clone 220
 #define SIGCHLD 17
 #define BLOCK (2UL << 20)
 #define GUARD 64
@@ -97,10 +100,81 @@ static void fork_mode(void) {
     copies = 2;
 }
 
+#define BLOCKS 4
+static volatile int stop;
+static u64 round;
+
+static unsigned char fill(u64 i) { return (unsigned char)((i * 13 + 5 + round) % 251); }
+
+/* Every byte of the 8 MiB: the fill, except the bytes at `offs` of each block, which are `vals`. */
+static int holds_all(const u64 *offs, const unsigned char *vals, int n) {
+    for (u64 i = 0; i < BLOCKS * BLOCK; i++) {
+        unsigned char want = fill(i);
+        for (int k = 0; k < n; k++) if (i % BLOCK == offs[k]) want = vals[k];
+        if (big[i] != want) return 0;
+    }
+    return 1;
+}
+
+static void idle(struct thread *t) {
+    (void)t;
+    while (!stop) futex(&stop, FUTEX_WAIT, 0);
+}
+
+static void write_7(struct thread *t) {
+    (void)t;
+    for (u64 b = 0; b < BLOCKS; b++) big[b * BLOCK + 7] = 0x11;
+}
+
+static void threads_mode(u64 rounds) {
+    if (spawn(0, idle) <= 0) xexit(1);
+    for (round = 0; round < rounds; round++) {
+        i64 p = xmmap(BLOCKS * BLOCK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+        if (p < 0 && p > -4096) xexit(1);
+        big = (unsigned char *)p;
+        for (u64 i = 0; i < BLOCKS * BLOCK; i++) big[i] = fill(i);
+        int go[2];
+        if (sc(SYS_pipe2, (i64)go, 0, 0, 0, 0, 0) != 0) xexit(1);
+        i64 pid = sc(SYS_clone, 0x01000000 | 0x00200000 | SIGCHLD, 0, 0, 0, (i64)&ctid, 0);
+        if (pid < 0) xexit(1);
+        if (pid == 0) {
+            if (spawn(1, write_7) <= 0) xexit(1);
+            for (u64 b = 0; b < BLOCKS; b++) big[b * BLOCK + 9] = 0x22;
+            join(1);
+            static const u64 offs[] = {7, 9};
+            static const unsigned char vals[] = {0x11, 0x22};
+            if (!holds_all(offs, vals, 2)) xexit(6);
+            char b;
+            if (xread(go[0], &b, 1) != 1) xexit(1);
+            xexit(0);
+        }
+        for (u64 b = 0; b < BLOCKS; b++) big[b * BLOCK + 3] = 0x33;
+        static const u64 offs[] = {3};
+        static const unsigned char vals[] = {0x33};
+        if (!holds_all(offs, vals, 1)) xexit(6);
+        char b = 'x';
+        if (xwrite(go[1], &b, 1) != 1) xexit(1);
+        int status = -1;
+        if (sc(SYS_wait4, pid, (i64)&status, 0, 0, 0, 0) != pid) xexit(1);
+        if (((status >> 8) & 0xff) != 0) xexit(7);
+        xclose(go[0]);
+        xclose(go[1]);
+        if (xmunmap(big, BLOCKS * BLOCK) != 0) xexit(1);
+        copies++;
+    }
+    stop = 1;
+    futex(&stop, FUTEX_WAKE, 1);
+    join(0);
+}
+
 void c_main(i64 argc, char **argv) {
     if (argc >= 3 && argv[1][0] == 'r') read_mode(argv[2]);
     else if (argc >= 2 && argv[1][0] == 'f') fork_mode();
-    else xexit(2);
+    else if (argc >= 3 && argv[1][0] == 't') {
+        u64 n = 0;
+        for (const char *c = argv[2]; *c >= '0' && *c <= '9'; c++) n = n * 10 + (u64)(*c - '0');
+        threads_mode(n);
+    } else xexit(2);
     done();
     xexit(0);
 }

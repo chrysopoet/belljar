@@ -192,16 +192,43 @@ const DEFER_MAX: usize = 8;
 
 /// The zeroings a call asked for, kept by the vCPU that answered it until it lets the lock go
 /// (ADR 0080): each is a pool block, pinned, and the range of it to zero. Only its own vCPU touches
-/// it.
+/// it. Each is one word (`Zeroing`), so the 64 of them fit the sentry's block (ADR 0083).
 struct Deferred {
     /// Whether this vCPU holds the lock: only then is a zeroing kept for later.
     holds: bool,
     count: usize,
-    items: [(u32, u32, u32); DEFER_MAX],
+    items: [Zeroing; DEFER_MAX],
+}
+
+/// A zeroing kept for after the lock, in one word: the pool block (14 bits, below
+/// `MAX_BLOCKS`), the offset in it (21 bits, below 2 MiB) and the length (22 bits, at most 2 MiB).
+#[derive(Clone, Copy)]
+struct Zeroing(u64);
+
+const _: () = assert!(belljar_linux::pool::MAX_BLOCKS <= 1 << 14 && BLOCK == 1 << 21);
+
+impl Zeroing {
+    const NONE: Zeroing = Zeroing(0);
+
+    fn new(block: u32, offset: u32, len: u32) -> Zeroing {
+        Zeroing(u64::from(block) | u64::from(offset) << 14 | u64::from(len) << 35)
+    }
+
+    fn block(self) -> u32 {
+        (self.0 & 0x3fff) as u32
+    }
+
+    fn offset(self) -> u32 {
+        (self.0 >> 14 & 0x1f_ffff) as u32
+    }
+
+    fn len(self) -> u32 {
+        (self.0 >> 35 & 0x3f_ffff) as u32
+    }
 }
 
 impl Deferred {
-    const EMPTY: Deferred = Deferred { holds: false, count: 0, items: [(0, 0, 0); DEFER_MAX] };
+    const EMPTY: Deferred = Deferred { holds: false, count: 0, items: [Zeroing::NONE; DEFER_MAX] };
 
     /// Keeps the zeroing of `len` bytes at `offset` of pool block `block` for after the lock, and
     /// pins the block; `false` when this vCPU does not hold the lock or keeps as many as it can.
@@ -210,7 +237,7 @@ impl Deferred {
             return false;
         }
         PINS[block as usize].fetch_add(1, Ordering::Relaxed);
-        self.items[self.count] = (block, offset, len);
+        self.items[self.count] = Zeroing::new(block, offset, len);
         self.count += 1;
         true
     }
@@ -219,7 +246,8 @@ impl Deferred {
     /// go, before the call returns to the program, or under it (`outside` false) when the sentry
     /// is about to read or write the program's memory.
     fn run(&mut self, outside: bool) {
-        for &(block, offset, len) in &self.items[..self.count] {
+        for z in &self.items[..self.count] {
+            let (block, offset, len) = (z.block(), z.offset(), z.len());
             let _t = counts::span(counts::RANGE_ZERO_TICKS);
             counts::add(counts::RANGE_ZERO_BYTES, u64::from(len));
             if outside {
@@ -238,7 +266,7 @@ impl Deferred {
     fn forget(&mut self, block: u32) {
         let mut i = 0;
         while i < self.count {
-            if self.items[i].0 == block {
+            if self.items[i].block() == block {
                 PINS[block as usize].fetch_sub(1, Ordering::Release);
                 self.items[i] = self.items[self.count - 1];
                 self.count -= 1;
@@ -278,6 +306,11 @@ fn free_block(block: u32) {
     unpin(block);
     pool().free(block, ticks());
 }
+
+/// How many `fork`s the world has made (ADR 0083). Only a `fork` marks an entry shared again, so a
+/// copy made after the lock whose entry reads as before, with no `fork` meanwhile, was not taken
+/// over and written by another thread in between.
+static FORKS: AtomicU64 = AtomicU64::new(0);
 
 /// The slot of the thread this vCPU runs, which the host keeps in `TPIDR_EL1`.
 fn slot() -> u32 {
@@ -660,19 +693,36 @@ fn make_writable(va: u64) -> Option<()> {
     let taken = pool().take()?;
     let copy = u64::from(taken.block);
     mark_dirty(copy);
+    copy_block(block, copy);
+    name_copy(e, va, desc, copy);
+    free_block(block as u32);
+    Some(())
+}
+
+/// Copies pool block `source` into pool block `copy` through the physmap, and cleans the copy for
+/// code, which the program may fetch from a block it never fetched from (ADR 0038).
+#[inline(never)]
+fn copy_block(source: u64, copy: u64) {
+    counts::add(counts::BLOCK_COPIES, 1);
+    let _t = counts::span(counts::BLOCK_COPY_TICKS);
     // SAFETY: both blocks are in the pool, reached through the physmap, which every space maps for
-    // EL1; the copy is a block no space maps, and the original is read-only in every space.
+    // EL1; the copy is a block no space maps, and the source is read-only in every space that
+    // maps it, or pinned while a copy after the lock reads it (ADR 0083).
     unsafe {
         core::ptr::copy_nonoverlapping(
-            (PHYSMAP + block * BLOCK) as *const u8,
+            (PHYSMAP + source * BLOCK) as *const u8,
             (PHYSMAP + copy * BLOCK) as *mut u8,
             BLOCK as usize,
         );
     }
-    // The block may hold code, which the program fetches from a block it never fetched from.
     sync_code_range(PHYSMAP + copy * BLOCK, BLOCK as usize);
-    // The address changes, so the entry is made invalid and its TLB entries are removed before the
-    // new one is written: no walker sees both (break before make).
+}
+
+/// Makes entry `e` of `va`, which is `desc`, name pool block `copy`, writable. The address changes,
+/// so the entry is made invalid and its TLB entries are removed before the new one is written: no
+/// walker sees both (break before make).
+#[inline(never)]
+fn name_copy(e: *mut u64, va: u64, desc: u64, copy: u64) {
     let attrs = desc & !(ADDRESS | AP_RO | COW);
     // SAFETY: the entry lies in a table of the sentry's block; the other vCPUs of the space that
     // fault meanwhile wait for the lock, which the caller holds.
@@ -682,8 +732,99 @@ fn make_writable(va: u64) -> Option<()> {
         core::ptr::write_volatile(e, (POOL_BASE + copy * BLOCK) | attrs);
         asm!("dsb ishst", "isb", options(nostack));
     }
-    free_block(block as u32);
-    Some(())
+}
+
+/// What a program's write to a block a `fork` shares came to under the lock (ADR 0083).
+enum Writing {
+    /// Made writable, or not (`None`: not backed, or the pool is full).
+    Done(Option<()>),
+    /// The block `source`, which entry `desc` names, is still shared: pool block `copy` was taken
+    /// for the copy, which nothing names yet, and `source` is pinned. The copy is made after the
+    /// lock is let go, then named under the lock again.
+    Copy { source: u64, copy: u64, desc: u64, seen: Seen },
+}
+
+/// Makes the block of `va` writable for the program's write fault, as `make_writable` does, except
+/// that a block still shared is not copied under the lock when the caller holds it: the copy and
+/// the pinned source are given back to the caller, to copy while the copy is its alone (ADR 0083).
+fn writable_fault(va: u64) -> Writing {
+    if !deferred(slot()).holds {
+        return Writing::Done(make_writable(va));
+    }
+    let Some(e) = entry(va, false) else {
+        return Writing::Done(None);
+    };
+    let desc = read_entry(e as u64);
+    if desc & 0b11 != BLOCK_DESC || desc & COW == 0 {
+        return Writing::Done(make_writable(va));
+    }
+    let source = ((desc & ADDRESS) - POOL_BASE) / BLOCK;
+    if !pool().is_shared(source as u32) {
+        return Writing::Done(make_writable(va));
+    }
+    let Some(taken) = pool().take() else {
+        return Writing::Done(None);
+    };
+    let copy = u64::from(taken.block);
+    mark_dirty(copy);
+    // The source is not freed or shared by a `fork` until the pin goes (ADR 0080), so no space
+    // lets go of it while it is copied, and none writes it.
+    PINS[source as usize].fetch_add(1, Ordering::Relaxed);
+    let seen = Seen::of(source);
+    Writing::Copy { source, copy, desc, seen }
+}
+
+/// What a copy made after the lock checks when the lock is taken again (ADR 0083): when its source
+/// last became free, and the world's `fork`s. The source is pinned while it is copied, so it is not
+/// freed, let go of by another space, or shared by a `fork` until the copy is made.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    freed_at: u64,
+    forks: u64,
+}
+
+impl Seen {
+    /// The reading for block `source`, under the lock.
+    fn of(source: u64) -> Seen {
+        Seen { freed_at: pool().freed_at(source as u32), forks: FORKS.load(Ordering::Relaxed) }
+    }
+}
+
+/// Names pool block `copy`, a copy of block `source` made after the lock, for the program's write
+/// fault on `far`, with the lock taken again: unless the thread's process ended, the entry no
+/// longer is `desc`, the source was freed (and may have been used again), or a `fork` was made
+/// (another thread may have taken the block over, written it, and the `fork` marked it shared
+/// again), when the copy goes back and the write runs again (ADR 0083). Gives what `sentry_abort`
+/// gives.
+#[inline(never)]
+fn finish_copy(far: u64, source: u64, copy: u64, desc: u64, seen: Seen) -> u64 {
+    // The source's pin goes before the lock is taken: a vCPU that frees the source waits for it
+    // while it holds the lock.
+    PINS[source as usize].fetch_sub(1, Ordering::Release);
+    let _guard = lock();
+    // SAFETY: under the lock (see `Cell`).
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
+        free_block(copy as u32);
+        return 1;
+    };
+    note_space();
+    let slot = slot();
+    if sentry.thread_ending(slot) {
+        free_block(copy as u32);
+        drop(_guard);
+        host_thread_call(3, [0, 0, 0, 0]);
+        fault();
+    }
+    sentry.on_thread(slot);
+    let moved = Seen::of(source) != seen;
+    let Some(e) = entry(far, false).filter(|&e| !moved && read_entry(e as u64) == desc) else {
+        counts::add(counts::BLOCK_COPIES_DROPPED, 1);
+        free_block(copy as u32);
+        return 0;
+    };
+    name_copy(e, far, desc, copy);
+    free_block(source as u32);
+    0
 }
 
 /// Makes every block of `[addr, addr + len)`, which is backed, writable (ADR 0038).
@@ -1412,6 +1553,7 @@ impl Memory for GuestMemory {
     /// block of the program is shared with the calling space, read-only in both until one of them
     /// writes it. The calling space's stale translations are removed.
     fn fork_space(&mut self) -> Option<u32> {
+        FORKS.fetch_add(1, Ordering::Relaxed);
         let asid = (1..self.spaces.len()).find(|&a| self.spaces[a] == 0)?;
         entry(SENTRY_AREA, true)?;
         let parent = ttbr0();
@@ -2374,7 +2516,17 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
             }
         }
     } else {
-        make_writable(far)
+        match writable_fault(far) {
+            Writing::Done(done) => done,
+            Writing::Copy { source, copy, desc, seen } => {
+                counts::add(counts::FAULTS, 1);
+                counts::add(counts::BLOCK_COPIES_OUTSIDE, 1);
+                drop(guard);
+                // The copy is this vCPU's alone: no entry names it, and the source is pinned.
+                copy_block(source, copy);
+                return finish_copy(far, source, copy, desc, seen);
+            }
+        }
     };
     counts::add(counts::FAULTS, 1);
     counts::add(counts::FAULT_TICKS, counts::now().wrapping_sub(t0));

@@ -10,7 +10,7 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `write_tree` | Creates, writes, renames, links, truncates and removes files and folders through the layer, checking each answer; prints `FAIL` for a check that fails |
   | `spill_big` | Writes MiB of a pattern to one file (argument: the MiB, 80 by default), then reads it back and checks every byte |
   | `map_shift` | A file mapping at an address the image's own mapping cannot show (ADR 0074): `shift`, `write`, `unmap`, `fork`, `stdout`, `threads`, `reuse`, `exec` (listed in `programs/map_shift.c`) |
-  | `copies` | The sentry's copies (ADR 0082): `read FILE` at every alignment of the file and the buffer and at lengths around each step of the copy, checking the bytes beside it; `fork`, a fork's two block copies, every byte |
+  | `copies` | The sentry's copies (ADR 0082): `read FILE` at every alignment of the file and the buffer and at lengths around each step of the copy, checking the bytes beside it; `fork`, a fork's two block copies, every byte; `threads M`, M rounds of a fork's copies with a second thread alive, two threads of the child and the parent writing the same blocks (ADR 0083) |
   | `map_files` | Reads every file twice, by mapping it (`map`, the default) or by reading it into one buffer of 1 MiB (`read`), summing every 8-byte word; prints one JSON line with each pass's ticks and the sum (ADR 0026) |
   | `cat`, `exit_status`, `unknown_call`, `fault` | One file to standard output; status 42; a call nothing answers; a write to the sentry's memory |
   | `bench_calls` | 100,000 calls of each kind the sentry answers on `ws-100000`, as one JSON object of ticks |
