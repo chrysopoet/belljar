@@ -85,9 +85,18 @@ pub const RANGE_ZERO_TICKS: usize = 32;
 pub const RANGE_ZERO_BYTES: usize = 33;
 /// Bytes of those zeroed after the sentry's lock was let go (ADR 0080).
 pub const ZERO_OUTSIDE_BYTES: usize = 34;
+/// Blocks a `fork` shared, copied at a write so the writer has a block of its own (ADR 0083).
+pub const BLOCK_COPIES: usize = 35;
+/// Ticks those copies took.
+pub const BLOCK_COPY_TICKS: usize = 36;
+/// Of those copies, the ones made after the sentry's lock was let go (ADR 0083).
+pub const BLOCK_COPIES_OUTSIDE: usize = 37;
+/// Copies made after the lock and then dropped, because the entry no longer named the block when
+/// the lock was taken again (ADR 0083).
+pub const BLOCK_COPIES_DROPPED: usize = 38;
 
 /// Every count, in index order.
-pub const COUNTERS: [Counter; 35] = [
+pub const COUNTERS: [Counter; 39] = [
     Counter {
         name: "locks",
         unit: "count",
@@ -227,6 +236,22 @@ pub const COUNTERS: [Counter; 35] = [
     Counter {
         name: "zero_outside_bytes",
         unit: "bytes",
+    },
+    Counter {
+        name: "block_copies",
+        unit: "count",
+    },
+    Counter {
+        name: "block_copy_ticks",
+        unit: "ticks",
+    },
+    Counter {
+        name: "block_copies_outside",
+        unit: "count",
+    },
+    Counter {
+        name: "block_copies_dropped",
+        unit: "count",
     },
 ];
 
