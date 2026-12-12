@@ -558,16 +558,23 @@ fn take_l3() -> Option<u64> {
             unsafe { core::ptr::write_bytes(physmap_of(ipa) as *mut u8, 0, PAGE as usize) };
             return Some(ipa);
         }
-        let k = L3_BLOCK.iter().position(|b| b.load(Ordering::Relaxed) == 0)?;
-        let block = u64::from(pool().take()?.block);
-        // Each table is zeroed when it is handed out, so the block's old bytes need no clearing.
-        mark_dirty(block);
-        counts::add(counts::TABLE_BLOCKS, 1);
-        L3_BLOCK[k].store(block + 1, Ordering::Relaxed);
-        for word in &L3_FREE[k * L3_PER_BLOCK / 64..(k + 1) * L3_PER_BLOCK / 64] {
-            word.store(u64::MAX, Ordering::Relaxed);
-        }
+        cut_l3_block()?;
     }
+}
+
+/// Cuts a pool block into 512 free level 3 tables (ADR 0074). `None` when the pool or the table
+/// blocks run out.
+fn cut_l3_block() -> Option<()> {
+    let k = L3_BLOCK.iter().position(|b| b.load(Ordering::Relaxed) == 0)?;
+    let block = u64::from(pool().take()?.block);
+    // Each table is zeroed when it is handed out, so the block's old bytes need no clearing.
+    mark_dirty(block);
+    counts::add(counts::TABLE_BLOCKS, 1);
+    L3_BLOCK[k].store(block + 1, Ordering::Relaxed);
+    for word in &L3_FREE[k * L3_PER_BLOCK / 64..(k + 1) * L3_PER_BLOCK / 64] {
+        word.store(u64::MAX, Ordering::Relaxed);
+    }
+    Some(())
 }
 
 /// Gives the level 3 table at guest physical address `ipa` back.
@@ -583,20 +590,13 @@ fn free_l3(ipa: u64) {
 
 /// Whether at least `n` level 3 tables can be had, taking table blocks for them now.
 fn reserve_l3(n: usize) -> bool {
-    loop {
-        let free: usize = L3_FREE.iter().map(|w| w.load(Ordering::Relaxed).count_ones() as usize).sum();
-        if free >= n {
-            return true;
-        }
-        // A table taken and given back cuts a new block into tables.
-        let Some(ipa) = take_l3() else {
-            return false;
-        };
-        free_l3(ipa);
-        if L3_FREE.iter().map(|w| w.load(Ordering::Relaxed).count_ones() as usize).sum::<usize>() <= free {
+    // New blocks are cut while too few tables are free, even when some are (ADR 0078).
+    while L3_FREE.iter().map(|w| w.load(Ordering::Relaxed).count_ones() as usize).sum::<usize>() < n {
+        if cut_l3_block().is_none() {
             return false;
         }
     }
+    true
 }
 
 /// The level 3 table of the slot of `va`, as the address the sentry writes it at, when the slot is
