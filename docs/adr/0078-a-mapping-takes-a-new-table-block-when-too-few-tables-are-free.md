@@ -2,12 +2,14 @@
 number: 0078
 title: "A mapping takes a new table block when too few tables are free, even when some are"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: [0074]
 needs: [0074, 0075, 0077]
 ---
 # ADR 0078: A mapping takes a new table block when too few tables are free, even when some are
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 

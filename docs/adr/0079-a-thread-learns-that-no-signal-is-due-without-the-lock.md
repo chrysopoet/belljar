@@ -2,12 +2,14 @@
 number: 0079
 title: "A thread learns that no signal is due without the sentry's lock"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: []
 needs: [0030, 0039, 0075, 0078]
 ---
 # ADR 0079: A thread learns that no signal is due without the sentry's lock
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 

@@ -2,12 +2,14 @@
 number: 0080
 title: "The zeroing a call asks for is done after the sentry's lock is let go, and a whole block is given back instead"
 type: piece
-status: Proposed
+status: Approved
 date: 2026-12-12
 amends: [0029, 0038]
 needs: [0029, 0030, 0038, 0050, 0075, 0079]
 ---
 # ADR 0080: The zeroing a call asks for is done after the sentry's lock is let go, and a whole block is given back instead
+
+Approved by the owner on 2026-12-12, who approved these ADRs with the options they recommend, after they were built and verified.
 
 ## Context
 
