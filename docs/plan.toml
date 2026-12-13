@@ -1,0 +1,120 @@
+# What is left to do. Work, not decisions and not current state: the decisions are in docs/adr/,
+# what is built is in the README.
+#
+# One [[item]] for each piece of work. An item is removed when its work is done, and version
+# control keeps the history. A tool checks this file:
+#   - ids are unique, and `after`, `blocked_by`, `adr` and `delivers` name things that exist;
+#   - `after` has no cycle, and the items of horizon "next" are listed in an order `after` allows;
+#   - a `blocked_by` question is still open; once it is answered the blocker is removed;
+#   - a `delivers` claim has no check yet; once it has one, the delivery is removed, and an item
+#     with no delivery left and no other work is done and removed;
+#   - every claim that has no check is delivered by some item;
+#   - `adr` does not repeat an ADR that `delivers` already names.
+#
+# horizon  "next": the order of work now.  "later": designed, not started. A later item becomes an
+#          ADR (and then work) when the owner starts it.
+# after    ids of items that come first.
+# blocked_by  ids of open questions (docs/questions.toml) that stop the item.
+# adr      ids of the ADRs the item concerns, other than those of the claims it delivers.
+# delivers "<adr id>/<claim id>" of the claims the item gives a check.
+#
+# Each item below is its own ADR when it starts, and is measured against the host before it is built.
+
+# --------------------------------------------------------------- next
+
+[[item]]
+id = "build-speed-footprint"
+horizon = "next"
+title = "The speed and the footprint of the build"
+adr = ["tu5k"]
+design = '''
+As ADR tu5k sets them: its remaining options after the image's pages are named in 4 KiB tables. The aim is a build faster than the host's with less memory.
+'''
+
+[[item]]
+id = "waitid-mincore"
+horizon = "next"
+title = "Answer waitid and mincore"
+adr = ["as6z"]
+after = ["build-speed-footprint"]
+design = '''
+`waitid` and `mincore`, which a shell's `wait` makes and the sentry does not answer.
+'''
+
+[[item]]
+id = "cheaper-lock-vdso"
+horizon = "next"
+title = "A cheaper lock, then a vDSO for the clocks"
+adr = ["zyq4"]
+after = ["waitid-mincore"]
+design = '''
+A cheaper lock, then a vDSO for the clocks, with the guest's counter and its virtual timer's offset measured against the host's.
+'''
+
+[[item]]
+id = "at-hwcap"
+horizon = "next"
+title = "AT_HWCAP from the vCPU"
+adr = ["as6z"]
+after = ["cheaper-lock-vdso"]
+design = '''
+`AT_HWCAP` from the vCPU, so a C library can pick its fast routines. It is 0 now.
+'''
+
+[[item]]
+id = "enforced-protections"
+horizon = "later"
+title = "Protections enforced, a thread's guard page among them"
+adr = ["2qux"]
+design = '''
+Only if a caller needs them, with their cost measured.
+'''
+
+[[item]]
+id = "conformance"
+horizon = "next"
+title = "Conformance against Linux"
+adr = ["4bc4"]
+after = ["at-hwcap"]
+blocked_by = ["Q8"]
+design = '''
+gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
+'''
+
+# --------------------------------------------------------------- later
+
+[[item]]
+id = "node-harness"
+horizon = "later"
+title = "Step 6: the Node harness"
+adr = ["4bc4"]
+design = '''
+Once the calls it needs hold. A turn runs, and a tool call (`fork` and `exec`) is measured. Until then Node does not run.
+'''
+
+[[item]]
+id = "clone"
+horizon = "later"
+title = "Step 7: clone"
+adr = ["4bc4"]
+design = '''
+After a probe of sharing host memory between two machines without stale pages. It is designed for the cost per branch and for hard limits.
+'''
+
+[[item]]
+id = "kvm-windows-platforms"
+horizon = "later"
+title = "The KVM and Windows platforms"
+adr = ["4bc4"]
+design = '''
+A Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified.
+'''
+
+[[item]]
+id = "alternative-comparison"
+horizon = "later"
+title = "A measured comparison with the closest alternative"
+adr = ["zyq4"]
+design = '''
+For the product's positioning. Its scope and timing are the owner's.
+'''

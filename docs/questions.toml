@@ -19,25 +19,9 @@ text = '''
 '''
 
 [[question]]
-id = "Q3"
-adr = "zyq4"
-state = "open"
-text = '''
-**The footprint remap.** The spike's footprint does not respond to the guest's writes, so it cannot show the second charge. The next measure reads the footprint of the VM's pages (or of the host's mapping of them) directly, and is recorded with ledgerbook. Until then the remap is not built. (From ADR zyq4.)
-'''
-
-[[question]]
-id = "Q5"
-adr = "ddns"
-state = "open"
-text = '''
-Is the order of the items under "What is left, in this order" the owner's? (From ADR ddns.)
-'''
-
-[[question]]
 id = "Q8"
-adr = "ddns"
+item = "conformance"
 state = "open"
 text = '''
-How are gVisor's system-call tests and the Linux Test Project to be built as aarch64 Linux programs and packed for the `conformance` tool? (From ADR ddns.)
+How are gVisor's system-call tests and the Linux Test Project to be built as aarch64 Linux programs and packed for the `conformance` tool?
 '''
