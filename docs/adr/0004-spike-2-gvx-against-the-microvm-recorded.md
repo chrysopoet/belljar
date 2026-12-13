@@ -109,6 +109,6 @@ With the copy on both sides, the read is no longer faster on gvx: the first sitt
 - **Compare RAM by peak resident memory.** Rejected: it counts file-backed pages, and gave gvx a build figure of 844 MiB against a tree figure of 468 MiB.
 - **Compare the read only with a copy on every side.** Rejected by the owner: belljar reads in place by design, so that cell measures a cost belljar does not have.
 - **Compare the build on musl.** Rejected: the libc alone changed gvx's build by 46%, so the sides must use the same one.
-- **Change ampoule so that a run does not copy the workspace.** Rejected: the copy is ampoule's design (its ADR 0047 and the VM run's `--apply`), and changing it is ampoule's decision.
+- **Change ampoule so that a run does not copy the workspace.** Rejected: the copy is ampoule's design (its ADR 0044 and the VM run's `--apply`), and changing it is ampoule's decision.
 - **Use the host's Rust for both.** Rejected: gvx runs its command in a container, so the host's toolchain is not available to it.
 - **Skip the spike and decide on spike 1 alone.** Rejected: [ADR 0001](0001-belljar-product.md) names step 2 as a recorded measurement, and the reference it gives is what belljar is judged against.
