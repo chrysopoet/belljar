@@ -2,7 +2,11 @@
 
 belljar runs an untrusted Linux program in a hardware-isolated process with no guest kernel. The program's files are a read-only image of a folder, its writes are kept in a layer file beside it, and it reaches nothing else.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating (the interface may still change). It is verified in behaviour on macOS on Apple silicon only; Linux and Windows are not verified.
+Part of the [chrysopoet](https://github.com/chrysopoet) family.
+
+Stage: incubating (the interface may still change).
+
+It is verified in behaviour on macOS on Apple silicon only; Linux and Windows are not verified.
 
 ## Why belljar
 
