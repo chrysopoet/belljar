@@ -1,4 +1,4 @@
-//! The sentry's own `memcpy` (ADR 0082) in a real world: a read copies every byte asked for, at
+//! The sentry's own `memcpy` in a real world: a read copies every byte asked for, at
 //! every alignment of the file and of the buffer and at lengths around each step of the copy, and
 //! leaves the bytes beside it alone; a fork's write copies a whole block, every byte. One VM per
 //! process, so this file's tests run one after the other.
@@ -61,7 +61,7 @@ fn a_forks_write_copies_the_whole_block() {
     let _ = std::fs::remove_dir_all(image.parent().expect("its folder"));
 }
 
-/// ADR 0083: with a second thread alive, a fork's block copy is made after the lock, and two
+/// With a second thread alive, a fork's block copy is made after the lock, and two
 /// threads that write one shared block at once, and the parent that writes it too, each keep every
 /// byte. A counts build shows the copies made outside the lock.
 #[test]

@@ -1,7 +1,7 @@
 /* A test program's place in the guest: its segments at the program's base, which the sentry maps.
    Each segment starts on a page of its own, up to 64 KiB pages, as a linker's default layout does:
    Linux maps a later segment over a page it shares with an earlier one, so code that shared a page
-   with read-only data would lose its execute right there (ADR 0066). */
+   with read-only data would lose its execute right there. */
 ENTRY(_start)
 SECTIONS
 {

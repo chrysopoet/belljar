@@ -1,4 +1,4 @@
-//! A file mapping at an address the image's own mapping cannot show (ADR 0074): the image's pages
+//! A file mapping at an address the image's own mapping cannot show: the image's pages
 //! named in level 3 tables, each copied at its first write. Runs on macOS on Apple silicon. One
 //! VM per process, so the tests take turns.
 
@@ -61,7 +61,7 @@ fn run(case: &str) -> (i32, String) {
     )
 }
 
-/// The value of the count `name` in a counts build's run (ADR 0075).
+/// The value of the count `name` in a counts build's run.
 #[cfg(feature = "counts")]
 fn count(counts: &belljar::Counts, name: &str) -> u64 {
     counts
@@ -73,7 +73,7 @@ fn count(counts: &belljar::Counts, name: &str) -> u64 {
 }
 
 /// A counts build reports every count of the table, in its order, and a file mapping at a shifted
-/// address is named, not copied (ADR 0075).
+/// address is named, not copied.
 #[cfg(feature = "counts")]
 #[test]
 fn a_profile_build_reports_its_counts_in_the_table_order() {
@@ -90,7 +90,7 @@ fn a_profile_build_reports_its_counts_in_the_table_order() {
     assert!(count(&counts, "pool_peak_blocks") > 0);
 }
 
-/// Threads take the sentry's lock, and the counts show it (ADR 0075).
+/// Threads take the sentry's lock, and the counts show it.
 #[cfg(feature = "counts")]
 #[test]
 fn threads_take_the_lock_and_the_counts_show_it() {
@@ -150,20 +150,20 @@ fn a_process_that_ends_gives_its_tables_and_blocks_back() {
 }
 
 /// The image is mapped into the VM to be run as well as read: code mapped from a file runs at a
-/// shifted address and at the image's own (ADR 0074; before it, a fetch from the image faulted).
+/// shifted address and at the image's own (before it, a fetch from the image faulted).
 #[test]
 fn code_mapped_from_a_file_runs_where_it_is_named_and_at_the_images_address() {
     assert_eq!(run("exec"), (0, "exec ok\n".to_string()));
 }
 
-/// ADR 0078: a mapping that needs more level 3 tables than are free, while some are, takes a new
+/// A mapping that needs more level 3 tables than are free, while some are, takes a new
 /// table block and is named; before, it fell back to a copy of the whole mapping.
 #[test]
 fn a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block() {
     assert_eq!(run("tables"), (0, "tables ok\n".to_string()));
 }
 
-/// ADR 0080: with the sentry's lock taken, a copy of a file mapped over a written range shows the
+/// With the sentry's lock taken, a copy of a file mapped over a written range shows the
 /// file: the range's zeroing, kept for after the lock, is done before the copy, not after it.
 #[test]
 fn a_copy_mapped_over_written_memory_shows_the_file_with_threads() {

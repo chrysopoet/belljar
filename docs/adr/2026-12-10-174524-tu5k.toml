@@ -1,6 +1,6 @@
 area = "data"
-needs = ["zyq4", "55nn", "4757", "2qux", "tz8q", "rncn", "rjer"]
-amends = ["4757", "rjer"]
+needs = ["zyq4", "x397", "2qux", "jup3", "rncn", "as6z", "dpam"]
+amends = ["2qux", "zyq4", "as6z"]
 
 [[claim]]
 id = "c1"
@@ -41,3 +41,153 @@ check = "test crates/belljar-linux/tests/properties.rs::random_memory_calls_give
 id = "c8"
 text = "Mapping a tree and reading it give the same bytes and sum"
 check = "test crates/belljar-hvf/tests/filemap.rs::mapping_and_reading_give_the_same_bytes"
+
+[[claim]]
+id = "c9"
+text = "A file mapping at an address other than the image's own shows the file's bytes"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_at_a_shifted_address_shows_the_file_and_costs_no_copy"
+
+[[claim]]
+id = "c10"
+text = "A private mapping away from the image's address names the image's pages and reads zero past the file's end"
+check = "test crates/belljar-linux/tests/filemap.rs::a_private_mapping_away_from_the_image_names_the_images_pages"
+
+[[claim]]
+id = "c11"
+text = "A shared mapping of an image file is a copy and does not name the image's pages"
+check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_name_the_images_pages_is_a_copy"
+
+[[claim]]
+id = "c12"
+text = "A write to a mapped file page copies that page and leaves the image unchanged"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_write_copies_one_page_and_leaves_the_image_as_it_was"
+
+[[claim]]
+id = "c13"
+text = "A process that ends gives back its tables and blocks"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_process_that_ends_gives_its_tables_and_blocks_back"
+
+[[claim]]
+id = "c14"
+text = "A mapping that needs more tables than are free takes a new table block"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"
+
+[[claim]]
+id = "c15"
+text = "After a fork, each side sees only its own writes to a mapped file's pages"
+check = "test crates/belljar-hvf/tests/map_shift.rs::after_a_fork_each_side_sees_only_its_own_writes_to_the_files_pages"
+
+[[claim]]
+id = "c16"
+text = "The host writes a mapped file page to standard output with the file's bytes"
+check = "test crates/belljar-hvf/tests/map_shift.rs::the_host_writes_a_file_page_and_the_images_own_range_to_standard_output"
+
+[[claim]]
+id = "c17"
+text = "Pages unmapped or mapped over read as zero"
+check = "test crates/belljar-hvf/tests/map_shift.rs::pages_unmapped_or_mapped_over_read_zero"
+
+[[claim]]
+id = "c18"
+text = "A private mapping of an image file is the image's own pages at any address, with zeros past the file's last page"
+check = "test crates/belljar-linux/tests/filemap.rs::a_private_mapping_away_from_the_image_names_the_images_pages"
+
+[[claim]]
+id = "c19"
+text = "A shared writable mapping of an image file is a copy, and it names no image pages"
+check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_name_the_images_pages_is_a_copy"
+
+[[claim]]
+id = "c20"
+text = "Code mapped from an image file runs from the image with no copy, and a fixed mapping of bytes the image already holds keeps its address"
+check = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
+
+[[claim]]
+id = "c21"
+text = "A read-only mapping of a large image file is its bytes in the image, with no copy"
+check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+
+[[claim]]
+id = "c22"
+text = "A file the layer has written is mapped as a copy that shows its bytes"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_after_a_change_is_a_copy_through_the_layer"
+
+[[claim]]
+id = "c23"
+text = "A file the layer has not written stays an image mapping after a change elsewhere"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c24"
+text = "A fixed read-only mapping at a shifted address shows the file's bytes, zeros after its end, and costs no copy"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_at_a_shifted_address_shows_the_file_and_costs_no_copy"
+
+[[claim]]
+id = "c25"
+text = "A write to a page of a writable file mapping copies that page, and the image keeps its bytes"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_write_copies_one_page_and_leaves_the_image_as_it_was"
+
+[[claim]]
+id = "c26"
+text = "A page that is unmapped or mapped over reads zero, and the pages beside it still show the file"
+check = "test crates/belljar-hvf/tests/map_shift.rs::pages_unmapped_or_mapped_over_read_zero"
+
+[[claim]]
+id = "c27"
+text = "After a fork each side sees only its own writes to the file's pages"
+check = "test crates/belljar-hvf/tests/map_shift.rs::after_a_fork_each_side_sees_only_its_own_writes_to_the_files_pages"
+
+[[claim]]
+id = "c28"
+text = "A standard-output write of a file page gives the file's bytes as the host reads them from the image"
+check = "test crates/belljar-hvf/tests/map_shift.rs::the_host_writes_a_file_page_and_the_images_own_range_to_standard_output"
+
+[[claim]]
+id = "c29"
+text = "Code mapped from a file runs both at a shifted address and at the image's own address"
+check = "test crates/belljar-hvf/tests/map_shift.rs::code_mapped_from_a_file_runs_where_it_is_named_and_at_the_images_address"
+
+[[claim]]
+id = "c30"
+text = "Threads that read a fresh file mapping at once each see the file's bytes and keep their own write"
+check = "test crates/belljar-hvf/tests/map_shift.rs::threads_fault_on_the_same_slot_at_once"
+
+[[claim]]
+id = "c31"
+text = "A process that ends gives its tables and blocks back, so the next one's memory comes out the same"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_process_that_ends_gives_its_tables_and_blocks_back"
+
+[[claim]]
+id = "c32"
+text = "A mapping that needs more tables than are free takes a new table block and shows the file"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"
+
+[[claim]]
+id = "c33"
+text = "The host's walk of program memory follows a level 3 table and answers a file page with the image's own bytes"
+check = "test crates/belljar-hvf/src/layout.rs::translation_follows_a_level_3_table_into_the_pool_and_the_image"
+
+[[claim]]
+id = "c34"
+text = "The host reads a block that a fork shares, and never writes it"
+check = "test crates/belljar-hvf/src/layout.rs::a_block_a_fork_shares_is_read_but_never_written_by_the_host"
+
+[[claim]]
+id = "c35"
+text = "A mapping that needs more table entries than are free takes a new table block and shows the file without a copy"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"
+
+[[claim]]
+id = "c36"
+text = "After the layer has changed, a read-only mapping of a file the layer has not written is at the image's address, for a descriptor opened before the change and for one opened after"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c37"
+text = "Once the layer holds a write to a file, a mapping of that file is a copy that shows the write"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c38"
+text = "A mapping of a file the layer holds bytes of is a copy that shows those bytes"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_after_a_change_is_a_copy_through_the_layer"

@@ -50,7 +50,7 @@ fn main() {
 }
 
 /// Runs cargo for the sentry with rustup's toolchain, which carries the guest target, and has the
-/// linker write its map to `map`, which leaves the binary as it is (ADR 0070). Gives the path of
+/// linker write its map to `map`, which leaves the binary as it is. Gives the path of
 /// the flat binary.
 fn build_sentry(sentry: &Path, out: &Path, map: &Path) -> PathBuf {
     let target_dir = out.join("sentry-target");
@@ -69,7 +69,7 @@ fn build_sentry(sentry: &Path, out: &Path, map: &Path) -> PathBuf {
             "--target-dir",
         ])
         .arg(&target_dir)
-        // The sentry's counts (ADR 0075) are kept when the host is a counts build.
+        // The sentry's counts are kept when the host is a counts build.
         .args(counts_features())
         .arg("--")
         .arg(format!("-Clink-arg=-Map={}", map.display()))
@@ -97,7 +97,7 @@ fn build_sentry(sentry: &Path, out: &Path, map: &Path) -> PathBuf {
 }
 
 /// `--features counts` when belljar-hvf is built with its `counts` feature, so the sentry keeps
-/// its counts too (ADR 0075); none otherwise.
+/// its counts too; none otherwise.
 fn counts_features() -> Vec<&'static str> {
     if env::var_os("CARGO_FEATURE_COUNTS").is_some() {
         vec!["--features", "counts"]

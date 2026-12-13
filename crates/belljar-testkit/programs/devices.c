@@ -1,4 +1,4 @@
-/* The devices under /dev on the hypervisor (ADR 0044). Prints "devices ok", or exits with the number
+/* The devices under /dev on the hypervisor. Prints "devices ok", or exits with the number
    of the check that failed:
      /dev/urandom gives 16 bytes twice that differ and are not all zero (the sentry forwards the
      read to the host as `getrandom`, which the host must see as that call);

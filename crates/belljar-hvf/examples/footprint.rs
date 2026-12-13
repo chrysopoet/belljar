@@ -1,12 +1,12 @@
-//! Prints one ledgerbook run: the footprint a world adds by reading a 64 MiB image (ADR 0007's
+//! Prints one ledgerbook run: the footprint a world adds by reading a 64 MiB image (its
 //! criterion). `spec` runs it; a person may run it too: `cargo run --example footprint`.
 //!
 //!     footprint [--image PATH] [--layer] [--map-files map|read]
 //!
-//! `--image` reads an image already written, so several processes can share one (ADR 0023's
+//! `--image` reads an image already written, so several processes can share one (the
 //! eight worlds); without it the example writes its own. `--layer` has each world write a layer,
 //! so the figure includes what making a layer costs. `--map-files` runs `map_files` in place of
-//! `read_tree`, mapping each file or reading it (ADR 0026); its criterion is under 2 MiB.
+//! `read_tree`, mapping each file or reading it; its criterion is under 2 MiB.
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "../tests/support/mod.rs"]

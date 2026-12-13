@@ -1,7 +1,7 @@
-//! The remap after a boundary call (ADR 0019): a program writes 56 MiB of its own memory in one
+//! The remap after a boundary call: a program writes 56 MiB of its own memory in one
 //! call, so the host reads all of it. The host's read is charged to the process a second time;
-//! the remap removes that charge, and the control, with the remap off, keeps it (ADR 0029 says
-//! what the footprint counts with the pool). One test, since one process holds one VM.
+//! the remap removes that charge, and the control, with the remap off, keeps it.
+//! One test, since one process holds one VM.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -51,9 +51,9 @@ fn the_remap_removes_the_hosts_second_charge_and_the_control_keeps_it() {
 
     let dir = std::env::temp_dir().join(format!("belljar-remap-{}", std::process::id()));
     let image = support::write_64_mib_image(&dir);
-    // ADR 0029: the program's pages are pool pages the guest touched first, and the footprint
+    // The program's pages are pool pages the guest touched first, and the footprint
     // counts them when the host first reads them; the host's own read is a second charge on top.
-    // The remap removes that second charge (ADR 0019): its run ends one charge of the bytes read
+    // The remap removes that second charge: its run ends one charge of the bytes read
     // below the control's, and the control keeps both.
     let control = run(&image, false);
     let charged = at(&control, "read") as i64 - at(&control, "before-read") as i64;

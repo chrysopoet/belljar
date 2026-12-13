@@ -1,8 +1,8 @@
-//! Kept vCPUs (ADR 0036): host threads that each own one vCPU and wait for a thread of a world to
+//! Kept vCPUs: host threads that each own one vCPU and wait for a thread of a world to
 //! run, so a thread's start takes a vCPU made earlier instead of making one and destroying it at
 //! its end. Hypervisor.framework lets only the host thread that made a vCPU run or destroy it, so a
 //! vCPU is kept with its thread. Each pair made and destroyed grows the process's page tables, and
-//! they are never given back (ADR 0036, Context).
+//! they are never given back.
 //!
 //! It knows nothing of a hypervisor: what a spare owns is a type parameter, made and unmade by the
 //! caller's functions on the spare's own thread, so it is tested on every system.

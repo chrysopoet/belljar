@@ -1,4 +1,4 @@
-//! Kept vCPUs (ADR 0036): threads started across worlds take vCPUs made earlier, so the process's
+//! Kept vCPUs: threads started across worlds take vCPUs made earlier, so the process's
 //! footprint does not grow with each start. Before, every start made and destroyed a vCPU, and
 //! each pair grew the footprint by about 12.6 KiB, up to about 33 MiB. Its own file, because the
 //! footprint is the whole process's.

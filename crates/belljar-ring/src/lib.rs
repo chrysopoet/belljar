@@ -1,4 +1,4 @@
-//! The ring of belljar's host crossings (ADR 0018, ADR 0021): the one layout that the sentry and
+//! The ring of belljar's host crossings: the one layout that the sentry and
 //! the host share, the claim rule that makes each request answered once, and the checks of a
 //! write request. It is `no_std` and allocates nothing, so the guest's sentry and the host use the
 //! same code.
@@ -104,7 +104,7 @@ pub trait Words {
 
 /// Claims the request `seq` for whoever calls: true for the one caller that moves `claimed` from
 /// `seq - 1` to `seq`. The answerer serves a request only after it has claimed it, so each request
-/// is answered once (ADR 0017, the claim rule).
+/// is answered once.
 pub fn claim<W: Words>(words: &W, seq: u64) -> bool {
     words
         .compare_exchange(CLAIMED, seq.wrapping_sub(1), seq)

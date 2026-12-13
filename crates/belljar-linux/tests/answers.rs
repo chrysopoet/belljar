@@ -1,6 +1,6 @@
 //! The calls against a real carboy image, built from a fake tree in memory: every answer the
 //! sentry gives, its errors, the pointer checks, and the read set; and the calls about the process,
-//! its streams and its devices that a dynamically linked program makes (ADR 0027).
+//! its streams and its devices that a dynamically linked program makes.
 
 use std::sync::atomic::AtomicU64;
 
@@ -241,7 +241,7 @@ fn close_frees_the_descriptor_for_reuse_and_the_standard_streams_stay() {
         a,
         "the lowest free descriptor is reused"
     );
-    // A standard stream is the host's: closing it is answered 0, as Linux does (ADR 0027).
+    // A standard stream is the host's: closing it is answered 0, as Linux does.
     assert_eq!(ret(&mut s, nr::CLOSE, [1, 0, 0, 0, 0, 0]), 0);
     assert_eq!(ret(&mut s, nr::CLOSE, [99, 0, 0, 0, 0, 0]), -errno::EBADF);
 }
@@ -525,7 +525,7 @@ fn the_host_gets_writes_to_standard_streams_exit_and_every_unknown_call() {
         s.syscall(nr::WRITE, [2, buf, 4, 0, 0, 0]),
         Step::Forward { nr: 64, .. }
     ));
-    // ADR 0029: the host reads only a buffer the memory holds.
+    // The host reads only a buffer the memory holds.
     assert_eq!(
         ret(&mut s, nr::WRITE, [1, 0x20_0000, 4, 0, 0, 0]),
         -errno::EFAULT
@@ -663,7 +663,7 @@ fn a_tree_of_many_folders_walks_to_the_last_file_through_small_buffers() {
     assert_eq!(files, 30 * 40);
 }
 
-// The calls a dynamically linked program makes at start-up (ADR 0027).
+// The calls a dynamically linked program makes at start-up.
 
 const S_IFIFO: u32 = 0o010000;
 const S_IFCHR: u32 = 0o020000;
@@ -840,7 +840,7 @@ fn the_process_leads_its_group_and_session() {
         assert_eq!(ret(&mut s, call, [1, 0, 0, 0, 0, 0]), 1);
         assert_eq!(ret(&mut s, call, [7, 0, 0, 0, 0, 0]), -errno::ESRCH);
     }
-    // A session leader stays in its group, as on Linux (ADR 0062).
+    // A session leader stays in its group, as on Linux.
     assert_eq!(ret(&mut s, nr::SETPGID, [0, 0, 0, 0, 0, 0]), -1, "EPERM");
     assert_eq!(ret(&mut s, nr::SETPGID, [0, 5, 0, 0, 0, 0]), -1, "EPERM");
     assert_eq!(ret(&mut s, nr::SETSID, [0; 6]), -1, "EPERM");

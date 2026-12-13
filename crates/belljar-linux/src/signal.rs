@@ -1,4 +1,4 @@
-//! Signals (ADR 0039): the actions a process sets, the masks and pending signals, `kill`,
+//! Signals: the actions a process sets, the masks and pending signals, `kill`,
 //! `tkill` and `tgkill`, and a handler's frame, built when a call returns and read back by
 //! `rt_sigreturn`. A signal reaches a thread only at a call it makes or while it waits, as nothing
 //! interrupts a program that computes. A thread that waits is told by [`Sentry::interrupt_due`].
@@ -119,7 +119,7 @@ pub(crate) struct ThreadSignals {
     alt_flags: u32,
     /// The thread's own mask while a call waits with a mask of its own (`rt_sigsuspend`, the
     /// mask of `ppoll` or `epoll_pwait`), given back when the call returns, or kept in the frame
-    /// of the handler of the signal that ended it (ADR 0065).
+    /// of the handler of the signal that ended it.
     saved: Option<u64>,
 }
 
@@ -272,7 +272,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// Runs a call that waits with the mask at `set` in place of the thread's own (ADR 0065): the
+    /// Runs a call that waits with the mask at `set` in place of the thread's own: the
     /// thread's mask is kept while the call waits, and given back when it returns with no signal
     /// due; with one due, the handler's frame keeps it, and `rt_sigreturn` gives it back. A `set`
     /// of 0 changes nothing.
@@ -422,7 +422,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let me = self.procs.cur;
         let live = |p: &crate::proc::Proc| p.state == State::Running;
-        // 0 names the caller's group, below -1 the group of that number (ADR 0062).
+        // 0 names the caller's group, below -1 the group of that number.
         let group = self.procs.procs[me].pgid;
         let mut targets = 0u64;
         for (i, p) in self.procs.procs.iter().enumerate() {
@@ -644,7 +644,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     fn signal_due_slow(&mut self) -> bool {
         let slot = self.threads.slot();
         // A thread of a process that ended takes no signal: it stops, and the process it belonged
-        // to is not the one loaded (ADR 0048).
+        // to is not the one loaded.
         if self.thread_ending(slot as u32) {
             return false;
         }
@@ -660,7 +660,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         due
     }
 
-    /// Sets the slots that may have a signal due, and the caller's word of them (ADR 0079).
+    /// Sets the slots that may have a signal due, and the caller's word of them.
     fn set_sig_check(&mut self, slots: u64) {
         self.sig_check = slots;
         if let Some(word) = self.sig_word {
@@ -686,7 +686,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.active = true;
     }
 
-    /// After `execve`: the process's caught signals are the default (ADR 0039).
+    /// After `execve`: the process's caught signals are the default.
     pub(crate) fn signals_exec(&mut self) {
         self.signals().exec();
         if let Some(t) = self.threads.sig_now() {
@@ -757,7 +757,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return false;
         };
         // The mask the handler's return gives back: the thread's own, not the one a call waited
-        // with (ADR 0065).
+        // with.
         let (mask_now, old_mask) = (t.mask, t.saved.take().unwrap_or(t.mask));
         let (alt_sp, alt_size, alt_flags) = (t.alt_sp, t.alt_size, t.alt_flags);
         let on_alt = alt_flags & SS_DISABLE == 0 && regs.sp.wrapping_sub(alt_sp) < alt_size;
@@ -767,7 +767,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             regs.sp
         };
         // Above the frame record is the code that returns from the handler: arm64 has the kernel's
-        // own, never the program's `sa_restorer` (ADR 0044).
+        // own, never the program's `sa_restorer`.
         let tramp = top.wrapping_sub(16) & !15;
         let record = tramp.wrapping_sub(16);
         let frame = record.wrapping_sub(FRAME_SIZE) & !15;
@@ -806,7 +806,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let code = at + 16;
         put_u32(out, code, SIGRETURN_CODE[0]);
         put_u32(out, code + 4, SIGRETURN_CODE[1]);
-        // The program runs what was written as data (ADR 0032).
+        // The program runs what was written as data.
         self.mem.sync_code(tramp, 8);
         regs.x[29] = record;
         regs.x[30] = tramp;

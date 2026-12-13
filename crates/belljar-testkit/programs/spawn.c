@@ -1,4 +1,4 @@
-/* Processes (ADR 0034): `vfork` and `execve` of itself, as glibc's posix_spawn does, then
+/* Processes: `vfork` and `execve` of itself, as glibc's posix_spawn does, then
    `wait4`. argv[0] is its own path in the image. The first argument is the case:
 
      status N      a child exits with N; prints "child N: pid P ppid 1" from the child, then
@@ -188,7 +188,7 @@ void c_main(i64 argc, char **argv) {
         for (u64 i = 0; i < n; i++) {
             if (start("sleep", decimal(i + 1, nums[i] + 4)) <= 1) xexit(31);
         }
-        /* 63 children and this process are the 64 a world has (ADR 0064): the next is refused,
+        /* 63 children and this process are the 64 a world has: the next is refused,
            and an ended child that is not reaped yet keeps its place. */
         if (n == 63 && start("sleep", "1") != -EAGAIN) xexit(33);
         u64 seen = 0;

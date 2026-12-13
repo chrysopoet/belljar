@@ -1,5 +1,5 @@
-//! Event counters, epoll sets, `capget`, io_uring refused, and a socket's options and shutdown
-//! (ADR 0061), decided against a fake program memory.
+//! Event counters, epoll sets, `capget`, io_uring refused, and a socket's options and shutdown,
+//! decided against a fake program memory.
 
 mod rig;
 

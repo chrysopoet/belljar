@@ -1,4 +1,4 @@
-/* A file mapping at an address the image's own mapping cannot show (ADR 0074): the image's pages
+/* A file mapping at an address the image's own mapping cannot show: the image's pages
    named in level 3 tables. The image holds /d/big.bin, BIG_LEN bytes, byte i being 'a' + i % 26,
    which starts on a page and whose last page is zero after it. The first argument is the case:
 
@@ -24,10 +24,10 @@
      tables    508 one-page mappings of the file, each in a slot of its own, take 508 of the first
                table block's 512 tables; then the shifted mapping of `shift`, which needs 7, takes a
                new table block and is named, not copied: it shows the file, and the free memory
-               falls by at most two blocks (ADR 0078); prints "tables ok"
+               falls by at most two blocks; prints "tables ok"
      copy      with a second thread running, a shared writable mapping of the file (a copy) made
                over a hole in a written mapping shows the file's bytes, not zeros: the zeroing the
-               mapping asks for is done before the copy, not after the lock (ADR 0080); prints
+               mapping asks for is done before the copy, not after the lock; prints
                "copy ok"
      exec      /d/code.bin holds `mov w0, #42; ret` at CODE_AT: mapped to run at a shifted address,
                and at the image's own address, the program calls it and it gives 42 both times;
@@ -248,7 +248,7 @@ static void reuse(void) {
     put("reuse ok\n");
 }
 
-/* ADR 0078: a mapping that needs more tables than are free, while some are, takes a new table
+/* A mapping that needs more tables than are free, while some are, takes a new table
    block. The first block's 512 tables are all this program's: it maps no file but these. */
 #define SMALL_MAPS 508UL
 static void tables_case(void) {
@@ -268,7 +268,7 @@ static void tables_case(void) {
     put("tables ok\n");
 }
 
-/* ADR 0080: a second thread makes the sentry take its lock, so a zeroing may be kept for later. */
+/* A second thread makes the sentry take its lock, so a zeroing may be kept for later. */
 static volatile int copy_done;
 static void copy_waiter(struct thread *t) {
     (void)t;

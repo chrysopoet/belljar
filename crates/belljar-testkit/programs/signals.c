@@ -1,4 +1,4 @@
-/* Signals (ADR 0039): a handler's frame, `rt_sigreturn`, a wait cut short, the default actions.
+/* Signals: a handler's frame, `rt_sigreturn`, a wait cut short, the default actions.
    argv[0] is its own path in the image. The first argument is the case:
 
      handler    a signal sent to oneself runs its handler before `tgkill` returns, with the signal,
@@ -54,7 +54,7 @@ struct sa {
 };
 
 /* As glibc on aarch64 does: no `SA_RESTORER`, and 0 for `sa_restorer`. The handler returns into
-   code the sentry writes in its frame (ADR 0044). */
+   code the sentry writes in its frame. */
 static i64 sigaction(int sig, u64 handler, u64 flags) {
     struct sa a = {handler, flags, 0, 0};
     return sc(SYS_rt_sigaction, sig, (i64)&a, 0, 8, 0, 0);
@@ -203,7 +203,7 @@ static u64 mask_now(void) {
     return old;
 }
 
-/* As a shell's `wait` (ADR 0065): SIGUSR1 and SIGCHLD blocked, then a wait with neither blocked,
+/* As a shell's `wait`: SIGUSR1 and SIGCHLD blocked, then a wait with neither blocked,
    which a signal from a thread ends, then one that a child's end ends. Each time the handler runs,
    the call is EINTR, and the mask is the thread's own again. */
 static void suspend_case(void) {

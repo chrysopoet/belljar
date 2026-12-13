@@ -1,6 +1,6 @@
 area = "design"
-needs = ["zyq4", "jf7t", "4757"]
-amends = ["4757"]
+needs = ["zyq4", "4bc4", "x397"]
+amends = ["zyq4"]
 
 [[claim]]
 id = "c1"
@@ -26,3 +26,153 @@ check = "test crates/belljar-linux/src/heap.rs::a_huge_length_is_an_errno_and_no
 id = "c5"
 text = "Random memory calls give arena addresses or errors and never panic"
 check = "test crates/belljar-linux/tests/properties.rs::random_memory_calls_give_arena_addresses_or_errnos_and_never_panic"
+
+[[claim]]
+id = "c6"
+text = "brk grows with zeroed memory, shrinks, and refuses a change it cannot give"
+check = "test crates/belljar-linux/src/heap.rs::brk_grows_zeroed_and_shrinks_and_refuses_what_it_cannot_give"
+
+[[claim]]
+id = "c7"
+text = "brk does not grow over a mapping"
+check = "test crates/belljar-linux/src/heap.rs::brk_does_not_grow_over_a_mapping"
+
+[[claim]]
+id = "c8"
+text = "A new anonymous mapping reads as zero, even over bytes an earlier mapping left"
+check = "test crates/belljar-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
+
+[[claim]]
+id = "c9"
+text = "Memory freed by munmap is reused zeroed by the next mapping"
+check = "test crates/belljar-linux/src/heap.rs::munmap_frees_pages_and_the_next_mapping_reuses_them_zeroed"
+
+[[claim]]
+id = "c10"
+text = "munmap splits a span when the range lies in the middle of it"
+check = "test crates/belljar-linux/src/heap.rs::munmap_in_the_middle_splits_a_span"
+
+[[claim]]
+id = "c11"
+text = "munmap refuses a misaligned address and a range outside the arena"
+check = "test crates/belljar-linux/src/heap.rs::munmap_refuses_a_misaligned_address_and_a_range_outside_the_window"
+
+[[claim]]
+id = "c12"
+text = "madvise releases the whole blocks of a range, zeroes its partial edges, and keeps the mapping"
+check = "test crates/belljar-linux/src/heap.rs::madvise_releases_whole_blocks_zeroes_the_edges_and_keeps_the_mapping"
+
+[[claim]]
+id = "c13"
+text = "mprotect succeeds on a mapped range and refuses a misaligned or unmapped one"
+check = "test crates/belljar-linux/src/heap.rs::mprotect_checks_the_range_is_mapped"
+
+[[claim]]
+id = "c14"
+text = "mmap refuses what the arena does not support, with its own errors"
+check = "test crates/belljar-linux/src/heap.rs::mmap_refuses_what_is_not_supported_with_its_own_error"
+
+[[claim]]
+id = "c15"
+text = "A freed block given back reads as zero when it is mapped again"
+check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
+
+[[claim]]
+id = "c16"
+text = "A world keeps 64 MiB of warm memory before any is given back"
+check = "test crates/belljar-hvf/tests/heap.rs::the_warm_reserve_of_a_world_is_64_mib"
+
+[[claim]]
+id = "c17"
+text = "A call whose length overflows is an errno, not a panic"
+check = "test crates/belljar-linux/src/heap.rs::a_huge_length_is_an_errno_and_not_a_panic"
+
+[[claim]]
+id = "c18"
+text = "A program's memory is backed by a pool block only when first touched, and a block is backed once"
+check = "test crates/belljar-hvf/src/layout.rs::a_program_block_is_backed_by_the_next_pool_block_once"
+
+[[claim]]
+id = "c19"
+text = "A touch of an address nothing maps is the program's fault"
+check = "test crates/belljar-hvf/tests/heap.rs::a_touch_of_an_address_nothing_maps_is_the_programs_fault"
+
+[[claim]]
+id = "c20"
+text = "A world maps and touches one gibibyte, backed on first touch"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_maps_and_touches_one_gib_backed_on_first_touch"
+
+[[claim]]
+id = "c21"
+text = "A block given back reads as zero when it is mapped again"
+check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
+
+[[claim]]
+id = "c22"
+text = "Mappings are kept as spans, and a mapping needing more spans than the table holds is ENOMEM with nothing changed"
+check = "test crates/belljar-linux/src/heap.rs::too_many_spans_is_enomem_and_changes_nothing"
+
+[[claim]]
+id = "c23"
+text = "madvise DONTNEED gives back whole blocks, zeroes the edges and keeps the mapping"
+check = "test crates/belljar-linux/src/heap.rs::madvise_releases_whole_blocks_zeroes_the_edges_and_keeps_the_mapping"
+
+[[claim]]
+id = "c24"
+text = "A block that nothing maps any more goes back to the memory"
+check = "test crates/belljar-linux/src/heap.rs::a_block_nothing_maps_goes_back_to_the_memory"
+
+[[claim]]
+id = "c25"
+text = "mprotect of unmapped memory is ENOMEM"
+check = "test crates/belljar-linux/src/heap.rs::mprotect_checks_the_range_is_mapped"
+
+[[claim]]
+id = "c26"
+text = "A free block is given back only after its hold and only while more than the warm reserve is free"
+check = "test crates/belljar-linux/src/pool.rs::a_free_block_goes_back_after_the_hold_and_only_above_the_reserve"
+
+[[claim]]
+id = "c27"
+text = "Freeing a block that is not in use gives nothing back"
+check = "test crates/belljar-linux/src/pool.rs::a_block_not_in_use_is_never_given_back"
+
+[[claim]]
+id = "c28"
+text = "A world clears the blocks it used, and the clear zeroes them"
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_block_and_the_dirty_pool_blocks"
+
+[[claim]]
+id = "c29"
+text = "The host reads program memory only through the tables, and refuses an address outside the pool"
+check = "test crates/belljar-hvf/src/layout.rs::translation_follows_the_tables_into_the_pool_and_refuses_anything_else"
+
+[[claim]]
+id = "c30"
+text = "A write made by one thread while another thread backs a used block is kept, and no write is lost"
+check = "test crates/belljar-hvf/tests/threads.rs::a_write_into_a_block_another_thread_is_backing_is_kept"
+
+[[claim]]
+id = "c31"
+text = "A block that was in use is handed out again marked as needing zeroing"
+check = "test crates/belljar-linux/src/pool.rs::a_block_used_before_is_zeroed_when_handed_out_again"
+
+[[claim]]
+id = "c32"
+text = "A write into a block that another thread is backing is kept, with no write lost across many rounds"
+check = "test crates/belljar-hvf/tests/threads.rs::a_write_into_a_block_another_thread_is_backing_is_kept"
+
+[[claim]]
+id = "c33"
+text = "Threads that fault on one fresh slot at once each see the file's bytes and keep their own write"
+check = "test crates/belljar-hvf/tests/map_shift.rs::threads_fault_on_the_same_slot_at_once"
+
+[[claim]]
+id = "c34"
+text = "madvise DONTNEED releases a whole block of a range, zeroes the partial edges, and keeps the mapping"
+check = "test crates/belljar-linux/src/heap.rs::madvise_releases_whole_blocks_zeroes_the_edges_and_keeps_the_mapping"
+
+[[claim]]
+id = "c35"
+text = "A shared copy made over written memory, with a second thread alive, shows the file's bytes and not zeros"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_copy_mapped_over_written_memory_shows_the_file_with_threads"

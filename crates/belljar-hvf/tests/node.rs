@@ -1,8 +1,8 @@
-//! Node in a world (ADR 0061, the sandbox design's step 6): Node 26 from Wolfi, on the root that
+//! Node in a world (the sandbox design's step 6): Node 26 from Wolfi, on the root that
 //! the organisation's `measurements/belljar/step-6h/make-root.sh` builds, pinned by its carboy
 //! digest. A harness on Node uses an event loop (epoll and event counters), V8's code written at
-//! run time, the thread pool, worker threads, child processes over socket pairs, process groups
-//! (ADR 0062), git, files in a layer, and `fs.watch` (ADR 0072). Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
+//! run time, the thread pool, worker threads, child processes over socket pairs, process groups,
+//! git, files in a layer, and `fs.watch`. Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -53,12 +53,12 @@ fn node_runs_what_a_harness_needs() {
             "require('fs').promises.readFile('/etc/os-release', 'utf8').then(s => console.log(s.split('\\n')[0]))",
             "ID=wolfi\n",
         ),
-        // The processors, from `/proc/stat`, as many as the host's (ADR 0067).
+        // The processors, from `/proc/stat`, as many as the host's.
         (
             "const c = require('os').cpus(); console.log(c.length === require('os').availableParallelism(), c.length > 0, c[0].model)",
             "true true unknown\n",
         ),
-        // `fs.watch` of a folder sees a file made and written in it (ADR 0072).
+        // `fs.watch` of a folder sees a file made and written in it.
         (
             "const fs = require('fs'); fs.mkdirSync('/tmp/w'); const seen = []; const w = fs.watch('/tmp/w', (t, f) => { seen.push(t + ' ' + f); if (t === 'change') { w.close(); console.log(seen.join(',')) } }); fs.writeFileSync('/tmp/w/a', 'x')",
             "rename a,change a\n",
@@ -93,26 +93,23 @@ fn node_runs_what_a_harness_needs() {
             "console.log(require('crypto').createHash('sha256').update('x').digest('hex').slice(0, 8))",
             "2d711642\n",
         ),
-        // A detached child leads its own session and group, and a kill of the group ends it
-        // (ADR 0062).
+        // A detached child leads its own session and group, and a kill of the group ends it.
         (
             "const c = require('child_process').spawn('/bin/sh', ['-c', 'echo up; sleep 10'], { detached: true }); c.stdout.once('data', () => process.kill(-c.pid, 'SIGTERM')); c.on('exit', (x, s) => console.log(x, s))",
             "null SIGTERM\n",
         ),
-        // 20 commands at once, each through the shell: 21 processes (ADR 0064), and 120 pipes of
-        // socket pairs (ADR 0063).
+        // 20 commands at once, each through the shell: 21 processes, and 120 pipes of
+        // socket pairs.
         (
             "const { exec } = require('child_process'); let d = 0; for (let i = 0; i < 20; i++) exec('echo ' + i, (e, o) => { if (e || o.trim() != String(i)) process.exit(1); if (++d == 20) console.log('all', d) })",
             "all 20\n",
         ),
-        // A shell's `wait` for its background commands, which waits in `rt_sigsuspend`
-        // (ADR 0065).
+        // A shell's `wait` for its background commands, which waits in `rt_sigsuspend`.
         (
             "console.log(require('child_process').execSync('sleep 0.1 & sleep 0.05 & wait; echo $?').toString())",
             "0\n\n",
         ),
-        // git's commit, whose automatic maintenance goes to the background through setsid
-        // (ADR 0062).
+        // git's commit, whose automatic maintenance goes to the background through setsid.
         (
             "const x = s => require('child_process').execSync(s, { cwd: '/tmp/r' }).toString(); require('fs').mkdirSync('/tmp/r'); x('git init -q && echo hi > f && git add f && git -c user.email=a@b -c user.name=a commit -q -m one'); console.log(x('git log --format=%s'))",
             "one\n\n",

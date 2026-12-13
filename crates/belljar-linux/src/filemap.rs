@@ -1,7 +1,7 @@
-//! `mmap` of a file (ADR 0026): a read-only mapping of an image file is the file's own bytes in the
+//! `mmap` of a file: a read-only mapping of an image file is the file's own bytes in the
 //! image, with no copy. A private mapping of an image file anywhere else, such as a dynamic
-//! loader's segment at a fixed address (ADR 0027), names the image's pages there, when the memory
-//! can (ADR 0074). Any other mapping of a file is a copy in anonymous pages of the arena.
+//! loader's segment at a fixed address, names the image's pages there, when the memory
+//! can. Any other mapping of a file is a copy in anonymous pages of the arena.
 
 use carboy::layer::LayerView;
 
@@ -51,7 +51,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Slot::Node { read: false, .. } => return Err(errno::EACCES),
             Slot::Node { number, image, .. } => match image && self.changes == 0 {
                 true => (number, Source::Image(self.image_bytes(number)?)),
-                // The layer has changes, but maybe none to this file (ADR 0052).
+                // The layer has changes, but maybe none to this file.
                 false => {
                     let mut path = crate::layer::PathBuf::root();
                     self.node(fd, &mut path)?;
@@ -109,7 +109,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Names the file's pages from `offset` at `addr`, whose `len` bytes the heap has just handed
     /// out zeroed: the pages up to the file's last are the image's, and the rest stay zero
-    /// (ADR 0074). `None` when the image does not show the file, or the memory cannot name pages.
+    ///. `None` when the image does not show the file, or the memory cannot name pages.
     fn name_pages(&mut self, data: &[u8], addr: u64, offset: u64, len: u64) -> Option<()> {
         let (start, last) = self.image_file(data)?;
         let span = len.checked_add(PAGE - 1)? / PAGE * PAGE;
@@ -122,7 +122,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The file's bytes from `offset` in fresh anonymous pages, `len` long; past the file's end
     /// they read as zero, as the arena hands every page out zeroed. With `named`, an image file's
-    /// pages are named there when the memory can (ADR 0074), and copied otherwise. `place` is the
+    /// pages are named there when the memory can, and copied otherwise. `place` is the
     /// fixed address and whether it replaces what is there, or `None` for any free pages.
     fn copy_mapping(
         &mut self,
@@ -195,7 +195,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         // A loader runs the code it maps; protections are not enforced, so every copy is made
-        // safe to run, on pages that may have held other code (ADR 0032).
+        // safe to run, on pages that may have held other code.
         self.mem.sync_code(addr, len as usize);
         Ok(addr)
     }

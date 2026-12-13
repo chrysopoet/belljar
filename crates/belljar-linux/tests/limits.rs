@@ -1,4 +1,4 @@
-//! How many files a world holds open (ADR 0046, ADR 0068): `FDS` descriptors for a process and as
+//! How many files a world holds open: `FDS` descriptors for a process and as
 //! many open-file descriptions for the world, and the close-on-exec mark of each descriptor.
 
 mod rig;
@@ -11,7 +11,7 @@ const F_GETFD: u64 = 1;
 const F_SETFD: u64 = 2;
 const FD_CLOEXEC: u64 = 1;
 
-/// Linux's default soft limit (ADR 0068).
+/// Linux's default soft limit.
 const _: () = assert!(FDS == 1024);
 const VFORK: u64 = 0x100 | 0x4000 | 17;
 
@@ -137,7 +137,7 @@ fn the_worlds_descriptions_are_shared_by_its_processes_past_256() {
 
 #[test]
 fn a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another() {
-    // The guest keeps the table in `.bss`, zeroes (ADR 0064, ADR 0068).
+    // The guest keeps the table in `.bss`, zeroes.
     // SAFETY: every entry of a `Processes` is valid as zeroes: a free process, free signals, a
     // free lock and a free description, each tag 0.
     let mut table: Box<Processes> = unsafe { Box::new_zeroed().assume_init() };

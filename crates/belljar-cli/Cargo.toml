@@ -15,7 +15,7 @@ path = "src/main.rs"
 belljar = { workspace = true }
 belljar-hvf = { workspace = true }
 
-# The Ctrl-C handler (ADR 0056): `sigaction`, `pipe` and `write`, whose types differ by system. Already
+# The Ctrl-C handler: `sigaction`, `pipe` and `write`, whose types differ by system. Already
 # in the build on macOS, through carboy's hash.
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", default-features = false }
@@ -24,9 +24,9 @@ libc = { version = "0.2", default-features = false }
 belljar-testkit = { workspace = true }
 carboy-testkit = { workspace = true }
 serde_json = "1"
-# Checks every --json output and error against `belljar schema` (ADR 0057). Test-only; no network.
+# Checks every --json output and error against `belljar schema`. Test-only; no network.
 jsonschema = { version = "0.64", default-features = false }
 
 [features]
-# Keeps the sentry's counts, and prints them in `run --json` (ADR 0075).
+# Keeps the sentry's counts, and prints them in `run --json`.
 counts = ["belljar-hvf/counts"]

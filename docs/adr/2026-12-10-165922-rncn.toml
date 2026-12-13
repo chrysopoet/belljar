@@ -1,6 +1,6 @@
 area = "data"
-needs = ["4bc4", "zyq4", "55nn", "tz8q", "3ybz"]
-amends = ["55nn"]
+needs = ["4bc4", "zyq4", "x397", "jup3"]
+amends = ["x397"]
 
 [[claim]]
 id = "c1"
@@ -71,3 +71,13 @@ check = "test crates/belljar-cli/tests/cli.rs::a_run_with_a_layer_writes_the_lay
 id = "c14"
 text = "A write past the layer's budget spills, and the written bytes read back unchanged"
 check = "test crates/belljar-hvf/tests/layer.rs::a_write_past_the_budget_spills_and_the_spilled_pages_cost_no_memory"
+
+[[claim]]
+id = "c15"
+text = "A symlink is followed to its file, whether its target is relative or absolute, and through a folder link"
+check = "test crates/belljar-linux/tests/layer.rs::symlinks_are_made_read_and_followed_from_the_worlds_root"
+
+[[claim]]
+id = "c16"
+text = "A read whose buffer runs past the program's memory gives the bytes the file has, not a fault"
+check = "test crates/belljar-linux/tests/layer.rs::a_read_past_the_programs_memory_gives_the_bytes_the_file_has"

@@ -83,16 +83,16 @@ pub const SIGNAL_CHECKS: usize = 31;
 pub const RANGE_ZERO_TICKS: usize = 32;
 /// Bytes zeroed that way.
 pub const RANGE_ZERO_BYTES: usize = 33;
-/// Bytes of those zeroed after the sentry's lock was let go (ADR 0080).
+/// Bytes of those zeroed after the sentry's lock was let go.
 pub const ZERO_OUTSIDE_BYTES: usize = 34;
-/// Blocks a `fork` shared, copied at a write so the writer has a block of its own (ADR 0083).
+/// Blocks a `fork` shared, copied at a write so the writer has a block of its own.
 pub const BLOCK_COPIES: usize = 35;
 /// Ticks those copies took.
 pub const BLOCK_COPY_TICKS: usize = 36;
-/// Of those copies, the ones made after the sentry's lock was let go (ADR 0083).
+/// Of those copies, the ones made after the sentry's lock was let go.
 pub const BLOCK_COPIES_OUTSIDE: usize = 37;
 /// Copies made after the lock and then dropped, because the entry no longer named the block when
-/// the lock was taken again (ADR 0083).
+/// the lock was taken again.
 pub const BLOCK_COPIES_DROPPED: usize = 38;
 
 /// Every count, in index order.

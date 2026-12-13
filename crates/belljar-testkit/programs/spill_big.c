@@ -1,5 +1,5 @@
 /* Writes MiB of a pattern to a file, one MiB a call, then reads it back and checks every byte
- * (ADR 0023): `spill_big MIB`. Past the layer's budget in memory, the writes spill. Prints
+ *: `spill_big MIB`. Past the layer's budget in memory, the writes spill. Prints
  * `wrote=N checked=N` and ends with 0, or 1 when a byte differs. */
 #include "sys.h"
 

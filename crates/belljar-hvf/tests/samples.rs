@@ -1,4 +1,4 @@
-//! A world's profile on the hypervisor (ADR 0070): the sampler sees the program and the sentry,
+//! A world's profile on the hypervisor: the sampler sees the program and the sentry,
 //! and the sentry's program counters lie in the functions of its link map. Runs on macOS on Apple
 //! silicon. One VM per process, so the tests of this file take turns.
 

@@ -1,14 +1,14 @@
-// The sentry's vectors and entry (belljar ADR 0007). It runs at the guest's EL1. A system call
+// The sentry's vectors and entry. It runs at the guest's EL1. A system call
 // from the program is answered by `sentry_svc`, which either writes the result into the saved
 // frame, or asks for the host's answer: then the frame's registers go to the host with `hvc #0`,
 // and the host's answer comes back in x0. Anything else the sentry does not expect reports to the
 // host with `hvc #1` (from the program) or `hvc #2` (unexpected), and the host ends the run. An
 // abort from the program on memory it mapped and never touched is backed by `sentry_abort` and the
-// instruction runs again (ADR 0029).
+// instruction runs again.
 //
 // The frame is 32 slots of 8 bytes: x0 to x30 at 0 to 240, all of them, so a thread's `clone` can
-// copy the parent's registers for the host (ADR 0030). x19 to x28 are the callee's to keep, so
-// they are saved but not restored, except after an `execve`, which clears them (ADR 0032).
+// copy the parent's registers for the host. x19 to x28 are the callee's to keep, so
+// they are saved but not restored, except after an `execve`, which clears them.
 
     .section .text.vectors, "ax"
     .global start
@@ -56,7 +56,7 @@ vectors:
 start:
     isb
     bl sentry_start             // the control block, the state, and the start tick
-    // The program starts as `execve` starts one (ADR 0036): no register holds what the sentry or
+    // The program starts as `execve` starts one: no register holds what the sentry or
     // an earlier world left. The kept vCPU runs every world of a platform, and the host sets only
     // the general registers. The SIMD registers are cleared through their encodings (`movi vN.2d,
     // #0`), as in `exec_start`. The instruction caches are invalidated once, so no line of an
@@ -105,7 +105,7 @@ sync_lower:
     lsr x10, x9, #26
     cmp x10, #0x15              // EC: SVC from AArch64
     b.eq 2f
-    mov x0, x9                  // an abort: a first touch is backed (ADR 0029), else a fault
+    mov x0, x9                  // an abort: a first touch is backed, else a fault
     mrs x1, far_el1
     bl sentry_abort             // 0: backed, run the instruction again; 1: the program's fault
     cbz x0, 1f
@@ -114,7 +114,7 @@ sync_lower:
     mov x0, sp
     bl sentry_svc               // 0: answered, the result is in the frame; 1: forward it
     cbz x0, 1f
-    cmp x0, #2                  // 2: a new program (ADR 0032), every register from the frame
+    cmp x0, #2                  // 2: a new program, every register from the frame
     b.eq 3f
     ldp x0, x1, [sp, #0]
     ldp x2, x3, [sp, #16]

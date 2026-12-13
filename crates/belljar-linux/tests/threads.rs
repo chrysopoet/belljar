@@ -1,4 +1,4 @@
-//! The threads of a world (ADR 0030): `clone` of a thread, its ID, its end, and the waits the
+//! The threads of a world: `clone` of a thread, its ID, its end, and the waits the
 //! sentry hands to the host, decided against a fake program memory.
 
 use std::sync::atomic::AtomicU64;
@@ -129,7 +129,7 @@ fn a_thread_clone_asks_the_host_to_start_it_and_writes_its_id() {
 fn a_clone_that_is_not_a_thread_or_has_a_bad_stack_is_refused() {
     let mut r = Rig::new();
     let mut s = r.sentry();
-    // fork is a process (ADR 0038): this rig gives the sentry no record of address spaces for
+    // fork is a process: this rig gives the sentry no record of address spaces for
     // one, so it has no memory for it.
     assert_eq!(
         call(&mut s, nr::CLONE, [SIGCHLD, 0, 0, 0, 0, 0]),
@@ -421,7 +421,7 @@ fn ppoll_finds_every_descriptor_ready_and_waits_only_when_asked_for_nothing() {
     );
     let ts = BASE + 0xa00;
     timespec(&mut s, ts, 0, 5_000);
-    // With nothing to poll, the thread waits on the poll word (ADR 0040), for the time given.
+    // With nothing to poll, the thread waits on the poll word, for the time given.
     let Step::Block(wait) = call(&mut s, nr::PPOLL, [0, 0, ts, 0, 8, 0]) else {
         panic!("a poll of nothing waits");
     };

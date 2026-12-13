@@ -1,4 +1,4 @@
-//! Locks between the processes of a world (ADR 0066): `flock`, `fcntl`'s record locks and its
+//! Locks between the processes of a world: `flock`, `fcntl`'s record locks and its
 //! open-file-description locks, with Linux's rules for who holds what, what waits, and what
 //! lets a lock go.
 

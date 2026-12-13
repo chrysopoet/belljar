@@ -1,4 +1,4 @@
-//! Signals on the hypervisor (ADR 0039): a handler's frame and `rt_sigreturn`, a wait that a signal
+//! Signals on the hypervisor: a handler's frame and `rt_sigreturn`, a wait that a signal
 //! cuts short, the default actions, and a process that never calls the sentry ended by `kill`. Runs
 //! on macOS on Apple silicon. One VM per process, so the tests take turns.
 

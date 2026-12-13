@@ -1,4 +1,4 @@
-//! The devices a world has (ADR 0027): `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random` and
+//! The devices a world has: `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random` and
 //! `/dev/urandom`, the ones a program opens by name whatever the image holds. Each is answered by
 //! the sentry, except a read of random bytes, which the host gives.
 
@@ -51,14 +51,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// no device.
     pub(crate) fn device_call(&mut self, nr: u64, a: [u64; 6]) -> Option<Step> {
         // Every device's name starts with `/dev/`: five bytes looked at in place, so the path of
-        // any other file is filled once, by the call that answers it (ADR 0024, ADR 0027).
+        // any other file is filled once, by the call that answers it.
         let by_path = |s: &Self, at: u64| {
             if s.mem.bytes(at, 5) != Some(&b"/dev/"[..]) {
                 return None;
             }
             s.path(at).ok().and_then(Device::named)
         };
-        // The files of `/proc` the sentry makes (ADR 0067) start with `/proc/`: the same look.
+        // The files of `/proc` the sentry makes start with `/proc/`: the same look.
         let by_proc_path = |s: &Self, at: u64| {
             if s.mem.bytes(at, 6) != Some(&b"/proc/"[..]) {
                 return None;
@@ -88,7 +88,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Some(Step::Return(if a[2] & 1 != 0 { -errno::EACCES } else { 0 }))
             }
             // Only a call whose first argument is a descriptor is a call on a device: `mmap` and
-            // `brk` start with an address, which is 0 as often as not (ADR 0044).
+            // `brk` start with an address, which is 0 as often as not.
             nr::READ
             | nr::PREAD64
             | nr::WRITE

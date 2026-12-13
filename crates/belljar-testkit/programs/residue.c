@@ -1,4 +1,4 @@
-/* Residue of a world (ADR 0013, decision 7). `sc` writes a marker into the stack, the heap and
+/* Residue of a world. `sc` writes a marker into the stack, the heap and
    the program's data; `pk` counts the non-zero bytes it finds in the same places. A world after
    a `sc` world on the same platform must count zero. The two arguments have the same length, so
    the stack pointer is the same in both. */
@@ -28,7 +28,7 @@ void c_main(i64 argc, char **argv) {
         put("scribbled\n");
         xexit(0);
     }
-    /* The break is grown before it is read: memory past it is not mapped (ADR 0029). */
+    /* The break is grown before it is read: memory past it is not mapped. */
     if ((u64)xbrk(heap + HEAP_AT) != heap + HEAP_AT) xexit(3);
     u64 n = count_nonzero(stack_at, 4096) + count_nonzero((unsigned char *)heap, 4096) +
             count_nonzero(marker, 4096);

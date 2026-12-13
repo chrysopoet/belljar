@@ -1,4 +1,4 @@
-//! A program with an interpreter on the hypervisor (ADR 0027): the interpreter is read from the
+//! A program with an interpreter on the hypervisor: the interpreter is read from the
 //! image through its links, is placed after the program and given the auxiliary vector, and runs
 //! the program. Runs on macOS on Apple silicon. One VM per process, so the tests take turns.
 
@@ -137,7 +137,7 @@ fn real_dynamically_linked_programs_run() {
         &["/usr/bin/dash", "-c", "echo $((6 * 7))"],
     );
     assert_eq!((status, text.as_str()), (0, "42\n"));
-    // dash replaces itself with the command (ADR 0032).
+    // dash replaces itself with the command.
     let (status, text) = run_in_debian(
         &mut platform,
         &image,
@@ -145,7 +145,7 @@ fn real_dynamically_linked_programs_run() {
     );
     assert_eq!((status, text.as_str()), (0, "hello\n"));
     // dash forks for a subshell, a command substitution and a command, and waits for each: glibc
-    // gives `sa_restorer` 0, and the handler's return is the sentry's code (ADR 0044).
+    // gives `sa_restorer` 0, and the handler's return is the sentry's code.
     let (status, text) = run_in_debian(
         &mut platform,
         &image,
@@ -204,7 +204,7 @@ fn coreutils_and_bash_from_a_userland_pack_run() {
     assert_eq!(out.status, 0, "{got}");
     assert_eq!(got.lines().collect::<Vec<_>>(), expected);
 
-    // bash given one command replaces itself with it (ADR 0032): the program is found in the
+    // bash given one command replaces itself with it: the program is found in the
     // image, through `/usr/bin/cat`'s link to coreutils.
     let bash = image
         .find(b"usr/bin/bash")
@@ -219,7 +219,7 @@ fn coreutils_and_bash_from_a_userland_pack_run() {
     assert_eq!(out.status, 0, "{got}");
     assert!(got.starts_with("ID=wolfi\n"), "{got}");
 
-    // bash points its standard streams elsewhere with dup2 and back (ADR 0033).
+    // bash points its standard streams elsewhere with dup2 and back.
     let script = "echo out; echo err >&2; exec 3>&1 >/dev/null; echo hidden; echo shown >&3; exec 1>&3 3>&-; echo back";
     let argv = ["/usr/bin/bash", "-c", script];
     let world = World::new(image.content(&bash).expect("its bytes").to_vec())

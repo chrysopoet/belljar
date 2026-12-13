@@ -1,4 +1,4 @@
-//! Measures a program's memory in a world (ADR 0010): the process's footprint sampled while the
+//! Measures a program's memory in a world: the process's footprint sampled while the
 //! world runs, and the time a program's loop takes. Prints one JSON line.
 //!
 //!     memory --image IMAGE --reserve BYTES -- PROGRAM [ARGS...]

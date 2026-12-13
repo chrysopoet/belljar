@@ -1,4 +1,4 @@
-//! The processes of a world (ADR 0034): `vfork`, `wait4`, a process's `exit_group`, and the
+//! The processes of a world: `vfork`, `wait4`, a process's `exit_group`, and the
 //! address spaces they run in. Each process has its own descriptor table; each address space its
 //! own record of the program's memory (a [`Heap`]). A process shares its parent's space after
 //! `vfork` and gets one of its own at `execve`.
@@ -7,12 +7,12 @@ use crate::thread::NewThread;
 use crate::{FDS, Heap, Memory, PIPES, Sentry, Step, Wait, errno, nr};
 
 /// The most processes a world has at once: as many as thread slots, as each process holds one at
-/// least (ADR 0064).
+/// least.
 pub const MAX_PROCS: usize = 64;
 // A process is a bit of a `u64` (its waiters to wake, a signal's targets) and an index in a `u8`.
 const _: () = assert!(MAX_PROCS <= 64 && MAX_PROCS <= crate::MAX_THREADS);
 /// The words a wait may be on: one for each pipe, then one for each process, then the word a
-/// lock waits on, then the word a `poll` waits on (ADR 0033, 0034, 0066, 0040).
+/// lock waits on, then the word a `poll` waits on.
 pub const WAIT_WORDS: usize = PIPES + MAX_PROCS + 2;
 
 const CLONE_VM: u64 = 0x100;
@@ -21,7 +21,7 @@ const CLONE_SETTLS: u64 = 0x8_0000;
 const CLONE_PARENT_SETTID: u64 = 0x10_0000;
 const CLONE_CHILD_CLEARTID: u64 = 0x20_0000;
 const CLONE_CHILD_SETTID: u64 = 0x100_0000;
-/// What a `fork` may ask besides its exit signal: the options glibc's `fork` gives (ADR 0038).
+/// What a `fork` may ask besides its exit signal: the options glibc's `fork` gives.
 const FORK_OPTIONS: u64 =
     CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID;
 const SIGCHLD: u64 = 17;
@@ -44,7 +44,7 @@ pub(crate) enum State {
     /// Ended with this wait status (`exit_group`'s argument shifted up a byte, or the number of the
     /// signal that ended it), until its parent reaps it.
     Ended(i32),
-    /// Ended, but threads of it still run until the host stops them (ADR 0047): its memory is
+    /// Ended, but threads of it still run until the host stops them: its memory is
     /// still in use, and its parent does not see it end yet. It becomes `Ended` with this status.
     Ending(i32),
 }
@@ -55,31 +55,30 @@ pub(crate) struct Proc {
     pub(crate) state: State,
     pub(crate) pid: i64,
     pub(crate) parent: u8,
-    /// Its process group and its session (ADR 0062); a child starts in its parent's.
+    /// Its process group and its session; a child starts in its parent's.
     pub(crate) pgid: i64,
     pub(crate) sid: i64,
     /// Whether it has called `execve` since it was made: its parent may no longer move it to
-    /// another group (ADR 0062).
+    /// another group.
     pub(crate) execed: bool,
     /// The address space it runs.
     pub(crate) space: u8,
-    /// Its descriptors, each naming a description (ADR 0033), whether it runs or not
-    /// (ADR 0068).
+    /// Its descriptors, each naming a description, whether it runs or not.
     pub(crate) fds: [crate::fd::Named; FDS],
-    /// Its descriptors marked close-on-exec, a bit each (ADR 0032), kept as `fds` is.
+    /// Its descriptors marked close-on-exec, a bit each, kept as `fds` is.
     pub(crate) cloexec: [u64; FDS / 64],
     /// Its working folder (a description) and its `umask`, while another process runs; the
-    /// running process's are the sentry's own (ADR 0042).
+    /// running process's are the sentry's own.
     pub(crate) cwd: Option<u16>,
     pub(crate) umask: u32,
-    /// The path of the program it runs, which `/proc/self/exe` reads (ADR 0043).
+    /// The path of the program it runs, which `/proc/self/exe` reads.
     pub(crate) exe: crate::selfinfo::ExePath,
     /// Whether the parent waits for this child's `execve` or end (`CLONE_VFORK`).
     vforked: bool,
     /// A space this process ended in and no other runs, whose tables go when it is reaped.
     drop_space: Option<u8>,
     /// The thread slots of its threads that the host has not stopped yet, a bit each, while it is
-    /// `Ending` (ADR 0047).
+    /// `Ending`.
     stopping: u64,
     /// The counter of this process's children's changes, a wait word.
     seq: u32,
@@ -110,7 +109,7 @@ impl Proc {
     };
 }
 
-/// The table of a world's processes, which a sentry is given (ADR 0064): each process's record
+/// The table of a world's processes, which a sentry is given: each process's record
 /// and its signals. It lies outside the sentry, so a sentry is small to make, and its first value,
 /// [`Processes::NEW`], is all zeroes, so a static of it takes no room in a binary and lies in
 /// memory that is zero already. A sentry marks every entry free when it is made, so a table may be
@@ -118,11 +117,11 @@ impl Proc {
 pub struct Processes {
     pub(crate) procs: [Proc; MAX_PROCS],
     pub(crate) sigs: [crate::signal::Signals; MAX_PROCS],
-    /// The locks between them (ADR 0066).
+    /// The locks between them.
     pub(crate) locks: crate::lock::Table,
-    /// The world's open-file descriptions, which the processes' descriptors name (ADR 0068).
+    /// The world's open-file descriptions, which the processes' descriptors name.
     pub(crate) descs: [crate::fd::Desc; FDS],
-    /// The world's pipes (ADR 0069).
+    /// The world's pipes.
     pub(crate) pipes: [crate::pipe::Pipe; crate::PIPES],
 }
 
@@ -204,7 +203,7 @@ pub(crate) fn is_proc_call(nr: u64) -> bool {
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// The records of the address spaces, from the memory (ADR 0064): `None` when it has none,
+    /// The records of the address spaces, from the memory: `None` when it has none,
     /// or fewer than [`MAX_PROCS`], and a world has one address space.
     fn records(&mut self) -> Option<&mut [Heap]> {
         self.mem.space_records().filter(|r| r.len() >= MAX_PROCS)
@@ -229,7 +228,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             crate::counts::add(crate::counts::SPACE_SWITCHES, 1);
             if let Some(heaps) = self.mem.space_records().filter(|r| r.len() >= MAX_PROCS) {
                 // The record of the space left goes back to its place and the one entered comes
-                // out of its own, each copying only its spans in use (ADR 0077). The copy left in
+                // out of its own, each copying only its spans in use. The copy left in
                 // place for the space entered is not read while it is loaded.
                 heaps[loaded].copy_from(&self.heap);
                 self.heap.copy_from(&heaps[space]);
@@ -329,7 +328,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         })
     }
 
-    /// `clone` without `CLONE_VM`, the C library's `fork` (ADR 0038): a child in a copy of this
+    /// `clone` without `CLONE_VM`, the C library's `fork`: a child in a copy of this
     /// process's address space, which shares every block with it until either writes one, on a
     /// vCPU of its own, with this thread's registers, its own PID, a copy of the descriptors and
     /// only this thread. The parent goes on and is answered the child's PID; the child's `x0` is
@@ -419,8 +418,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// A space no process runs, whose record is free for a new process: not one whose last
-    /// process ended and has not been reaped yet, which keeps its tables until then (ADR 0034),
-    /// so a space after one that waits is found as well (ADR 0038). `None` when a world has no
+    /// process ended and has not been reaped yet, which keeps its tables until then,
+    /// so a space after one that waits is found as well. `None` when a world has no
     /// record of spaces, or none is free.
     fn free_space(&mut self) -> Option<usize> {
         self.records()?;
@@ -440,7 +439,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.close_all(p);
         let space = usize::from(self.procs.procs[p].space);
         self.procs.spaces[space].users -= 1;
-        // A forked process that never ran: its copy of the memory goes (ADR 0038).
+        // A forked process that never ran: its copy of the memory goes.
         if self.procs.spaces[space].users == 0 {
             self.mem.drop_space(self.procs.spaces[space].id);
         }
@@ -540,7 +539,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The end of the calling process as `wait_status` says to its parent, and `status` to the
-    /// host (ADR 0039).
+    /// host.
     pub(crate) fn exit_process_as(&mut self, wait_status: i32, status: i32) -> Step {
         let p = self.procs.cur;
         let me = self.threads.slot();
@@ -548,7 +547,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Step::ExitProcess(crate::ProcessExit { status, stop })
     }
 
-    /// The end of process `p`, which is not the calling one and not PID 1, by a signal (ADR 0039):
+    /// The end of process `p`, which is not the calling one and not PID 1, by a signal:
     /// every thread of it stops. Gives them, a bit each.
     pub(crate) fn end_process_of(&mut self, p: usize, me: usize, wait_status: i32) -> u64 {
         let back = self.procs.cur;
@@ -570,7 +569,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Ends process `p`, which is the one loaded, except for the thread in `me` (a slot no
     /// thread of `p` holds ends them all). Gives the slots of its other threads, which the caller
     /// stops. Its memory goes, and its parent sees it end, once they have stopped
-    /// ([`Self::stopped_slots`], ADR 0047): a thread still running would write the memory that
+    /// ([`Self::stopped_slots`]): a thread still running would write the memory that
     /// another process was given.
     fn end_process(&mut self, p: usize, me: usize, wait_status: i32) -> u64 {
         let stop = self.threads.remove_process(p as u8, me);
@@ -642,7 +641,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Step::Return(-errno::EINVAL);
         }
         let me = self.procs.cur;
-        // -1 is any child, 0 a child in the caller's group, below -1 one in that group (ADR 0062).
+        // -1 is any child, 0 a child in the caller's group, below -1 one in that group.
         let group = self.procs.procs[me].pgid;
         let matches = |q: &Proc| {
             q.state != State::Free
@@ -693,7 +692,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Step::Return(reaped.pid)
     }
 
-    /// For `execve` (ADR 0034): when another process runs this one's space, a new space for it,
+    /// For `execve`: when another process runs this one's space, a new space for it,
     /// made before the point of no return. `Ok(None)` when the space is its own.
     pub(crate) fn exec_space(&mut self) -> Result<Option<(usize, u32)>, i64> {
         let space = usize::from(self.procs.procs[self.procs.cur].space);

@@ -1,4 +1,4 @@
-//! The sentry's memory calls on the hypervisor (ADR 0010): the program that checks each call's
+//! The sentry's memory calls on the hypervisor: the program that checks each call's
 //! answer, a block given back to the host, and the zero bytes of a mapping after that. Runs on
 //! macOS on Apple silicon. One VM per process, so the tests of this file take turns.
 
@@ -58,7 +58,7 @@ fn the_warm_reserve_of_a_world_is_64_mib() {
     assert_eq!(WARM_RESERVE, 64 << 20);
 }
 
-/// ADR 0029: a world maps and touches 1 GiB, many times the old 64 MiB region, its pages read as
+/// A world maps and touches 1 GiB, many times the old 64 MiB region, its pages read as
 /// zero after it maps them again, and a second world on the platform finds the memory zeroed.
 #[test]
 fn a_world_maps_and_touches_one_gib_backed_on_first_touch() {
@@ -75,7 +75,7 @@ fn a_world_maps_and_touches_one_gib_backed_on_first_touch() {
     }
 }
 
-/// ADR 0029: a touch of an address nothing maps is the program's fault, and is never backed.
+/// A touch of an address nothing maps is the program's fault, and is never backed.
 #[test]
 fn a_touch_of_an_address_nothing_maps_is_the_programs_fault() {
     let _turn = turn();

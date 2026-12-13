@@ -2,12 +2,12 @@
 #
 # The target is the soft-float one: the sentry's code uses general registers only, as a kernel's
 # does, because the vectors save only those. A target with SIMD let the compiler use `q0` for a
-# copy, which changed the program's SIMD registers across a system call (ADR 0009).
+# copy, which changed the program's SIMD registers across a system call.
 #
 # It uses the LSE atomics of armv8.1 (every Apple silicon Mac has them): the default LL/SC atomics
 # cost about five times as much inside the VM, which made every lookup pay for the read set
-# (ADR 0007). `strict-align` is off: the sentry runs with the MMU on, over normal memory, with
-# alignment checks off (SCTLR_EL1.A is 0), so an unaligned load is one load, not eight (ADR 0009).
+#. `strict-align` is off: the sentry runs with the MMU on, over normal memory, with
+# alignment checks off (SCTLR_EL1.A is 0), so an unaligned load is one load, not eight.
 [build]
 target = "aarch64-unknown-none-softfloat"
 

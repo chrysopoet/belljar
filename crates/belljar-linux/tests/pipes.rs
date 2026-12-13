@@ -1,4 +1,4 @@
-//! Open-file descriptions, the standard streams among them, and pipes (ADR 0033), decided against
+//! Open-file descriptions, the standard streams among them, and pipes, decided against
 //! a fake program memory with the pipes' buffers.
 
 use std::sync::atomic::AtomicU64;
@@ -393,7 +393,7 @@ fn a_pipe_carries_bytes_and_ends_as_linux_says() {
         "no writer: the end"
     );
     // With no reader, a write is EPIPE, once SIGPIPE is ignored as Rust and most programs do
-    // (ADR 0039: its default ends the process).
+    // (its default ends the process).
     let mut ignore = [0u8; 32];
     ignore[0] = 1;
     let act = rig_act;
@@ -429,8 +429,7 @@ fn pipe2_checks_its_flags_and_its_limits() {
         -errno::EAGAIN
     );
     // A pipe lives while either end is open: 511 of them, each with only its read end, then none.
-    // Their buffers are backed a 2 MiB block of 32 at a time, the first block for the first 32
-    // (ADR 0063).
+    // Their buffers are backed a 2 MiB block of 32 at a time, the first block for the first 32.
     assert_eq!(ret(&mut s, nr::CLOSE, [w as u64, 0, 0, 0, 0, 0]), 0);
     assert_eq!(s.memory().pipe_blocks(), 0b1);
     for i in 1..PIPES {
@@ -509,7 +508,7 @@ fn a_read_of_an_empty_pipe_waits_for_a_write() {
 #[test]
 fn waiters_on_the_last_pipes_and_on_the_poll_word_are_woken_in_order() {
     // The wake bits span eight words: pipes past the 128 a `u128` held, and the poll word at
-    // bit 511 (ADR 0069).
+    // bit 511.
     let mut rig = Rig::new();
     let out = rig.area(8);
     let text = rig.put(b"x");
@@ -708,7 +707,7 @@ fn poll_reports_a_pipe_as_it_is() {
     );
 }
 
-/// The wait word of a waiting `poll` and its address (ADR 0040): the last of the wait words.
+/// The wait word of a waiting `poll` and its address: the last of the wait words.
 fn poll_word(s: &Sentry<'_, SliceMemory<'_>>) -> (u64, u32) {
     let last = belljar_linux::WAIT_WORDS - 1;
     (
@@ -835,7 +834,7 @@ fn a_poll_gives_up_at_its_time_and_keeps_it_across_wakes() {
     assert_eq!(ret(&mut s, nr::PPOLL, [fds, 1, limit, 0, 8, 0]), 0);
     assert_eq!(revents(&s, fds), 0);
     // The next poll has its own time. The kernel wrote the time left (none) into the limit, as
-    // Linux's does, so the program gives it again (ADR 0073).
+    // Linux's does, so the program gives it again.
     s.memory_mut()
         .bytes_mut(limit + 8, 8)
         .unwrap()
@@ -1021,7 +1020,7 @@ fn a_send_to_a_closed_peer_is_epipe_and_raises_sigpipe_unless_asked_not_to() {
     assert_eq!(ret(&mut s, nr::CLOSE, [b as u64, 0, 0, 0, 0, 0]), 0);
     // With the signal not asked for, and the default action, the write is just refused.
     assert_eq!(send(&mut s, a, text, 1, MSG_NOSIGNAL), Step::Return(-EPIPE));
-    // Without it, the default action of SIGPIPE ends the world's first process (ADR 0039).
+    // Without it, the default action of SIGPIPE ends the world's first process.
     assert!(matches!(
         send(&mut s, a, text, 1, 0),
         Step::Forward {

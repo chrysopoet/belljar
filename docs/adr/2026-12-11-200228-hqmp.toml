@@ -1,8 +1,0 @@
-area = "interfaces"
-needs = ["dpam", "synu", "fr7h", "gnmn", "ta8g"]
-amends = ["dpam"]
-
-[[claim]]
-id = "c1"
-text = "Pipes in every block of their buffers keep the bytes written to each, read back whole"
-check = "test crates/belljar-hvf/tests/pipes.rs::pipes_in_every_block_of_their_buffers_keep_their_bytes"

@@ -1,4 +1,4 @@
-//! The devices under `/dev` on the hypervisor (ADR 0044): `/dev/urandom` read through the sentry
+//! The devices under `/dev` on the hypervisor: `/dev/urandom` read through the sentry
 //! reaches the host as the call it is, and `/dev/zero` and `/dev/null` answer in the guest. Runs on
 //! macOS on Apple silicon. One VM per process, so the tests take turns.
 

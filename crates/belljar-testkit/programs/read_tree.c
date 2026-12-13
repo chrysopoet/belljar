@@ -63,7 +63,7 @@ static inline u64 ticks(void) {
 
 /* Walks the tree `passes` times (argv[1], default 1). Each pass's ticks are printed, so a first pass
  * that faults the image's pages in can be told from a later one. With `w` as argv[3], it first
- * creates one file, so a world with a layer reads through a layer that holds a change (ADR 0023). */
+ * creates one file, so a world with a layer reads through a layer that holds a change. */
 void c_main(i64 argc, char **argv) {
     i64 passes = 1;
     if (argc > 1) {

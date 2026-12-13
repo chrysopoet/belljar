@@ -1,4 +1,4 @@
-// The sentry's memcpy (ADR 0082), in place of compiler_builtins' one, which the strict-align
+// The sentry's memcpy, in place of compiler_builtins' one, which the strict-align
 // soft-float target builds as a loop of one 8-byte load and store a step. This one moves 64 bytes
 // a step with four ldp and four stp of the general registers, then 8 bytes, then single bytes.
 // Every address the sentry reaches is Normal memory (MAIR_EL1 index 0) and SCTLR_EL1.A is clear,

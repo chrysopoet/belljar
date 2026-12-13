@@ -1,4 +1,4 @@
-//! `execve` and `execveat` (ADR 0032): the program that calls is replaced by the one its path
+//! `execve` and `execveat`: the program that calls is replaced by the one its path
 //! names, from the image or the layer, with its interpreter and, for a `#!` script, the script's
 //! interpreter.
 //!
@@ -308,7 +308,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             )
             .map_err(|_| errno::E2BIG)?;
             let image_len = (top - stack.sp) as usize;
-            // A process that shares its parent's space gets its own, the last check (ADR 0034).
+            // A process that shares its parent's space gets its own, the last check.
             let space = self.exec_space()?;
             Ok((
                 main,
@@ -341,10 +341,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.threads.exec();
         self.signals_exec();
         self.exe = crate::selfinfo::ExePath::of(main_path.as_bytes());
-        // Its parent may no longer move it to another group (ADR 0062).
+        // Its parent may no longer move it to another group.
         let cur = self.procs.cur;
         self.procs.procs[cur].execed = true;
-        // A parent waiting since `vfork` goes on (ADR 0034).
+        // A parent waiting since `vfork` goes on.
         self.release_vfork(self.procs.cur);
         let loaded = (|| {
             for seg in main_elf.segments() {
@@ -381,7 +381,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return Err(errno::EACCES);
             }
             self.reads.record(Access::Open, entry.number());
-            // The path is kept for `/proc/self/exe` (ADR 0043).
+            // The path is kept for `/proc/self/exe`.
             crate::layer::image_path(&self.image, entry.number(), out)?;
             return Ok(Exe::Image(
                 self.image.content(&entry).map_err(|_| errno::EIO)?,
@@ -531,7 +531,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.mark_cloexec_of(self.procs.cur, fd, on);
     }
 
-    /// Marks `fd` of process `p` close-on-exec, or not; the marks are in its record (ADR 0068).
+    /// Marks `fd` of process `p` close-on-exec, or not; the marks are in its record.
     pub(crate) fn mark_cloexec_of(&mut self, p: usize, fd: i64, on: bool) {
         if let Ok(fd) = usize::try_from(fd)
             && fd < FDS

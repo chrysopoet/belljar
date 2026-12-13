@@ -1,5 +1,5 @@
 /* `exec PATH ARG0 ARG...`: replaces itself with PATH, given ARG0 ARG... and the environment
-   FROM=exec (ADR 0032). `exec chain N`: replaces itself with itself, by its argv[0], N times, then
+   FROM=exec. `exec chain N`: replaces itself with itself, by its argv[0], N times, then
    prints "chain done". A refused execve prints its errno and exits 4. */
 #include "sys.h"
 

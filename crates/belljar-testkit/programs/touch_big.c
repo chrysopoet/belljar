@@ -1,4 +1,4 @@
-/* Memory backed on first touch (ADR 0029): `touch_big MIB` maps MIB MiB, writes one byte in each
+/* Memory backed on first touch: `touch_big MIB` maps MIB MiB, writes one byte in each
    4 KiB page, and prints the ticks of the touch as JSON; then it unmaps it, maps it again, and
    checks that the pages read as zero. `touch_big MIB u` instead reads an address nothing maps,
    which must end the run as the program's fault. The exit status is 0, or the check that failed. */

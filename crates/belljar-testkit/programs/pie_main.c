@@ -1,4 +1,4 @@
-/* A position-independent program that names an interpreter (ADR 0027): the interpreter runs first
+/* A position-independent program that names an interpreter: the interpreter runs first
    and jumps here. Prints one line and ends with status 0. */
 #include "sys.h"
 

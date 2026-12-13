@@ -1,4 +1,4 @@
-//! A file mapping in a real world (ADR 0026): `map_files` reads the same bytes by mapping each
+//! A file mapping in a real world: `map_files` reads the same bytes by mapping each
 //! file as by reading it, over large files whose pages are the image's and small ones that are
 //! copies. One VM per process, so this file's test runs alone.
 

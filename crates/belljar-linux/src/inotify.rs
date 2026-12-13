@@ -1,4 +1,4 @@
-//! inotify (ADR 0072): `inotify_init1`, `inotify_add_watch` and `inotify_rm_watch`. A watch names
+//! inotify: `inotify_init1`, `inotify_add_watch` and `inotify_rm_watch`. A watch names
 //! an entry by its number, the image's or the layer's, as Linux names an inode, so it follows a
 //! rename. Events come from the world's own changes to its layer, which call [`Sentry::notify`].
 //!

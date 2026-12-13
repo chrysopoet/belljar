@@ -1,15 +1,14 @@
-//! Descriptors and the open-file descriptions they name (ADR 0033). A descriptor is a number that
+//! Descriptors and the open-file descriptions they name. A descriptor is a number that
 //! names a description; the description holds the open file, its offset and its status flags, and
 //! counts the descriptors that name it. Duplicates name one description, so they share its offset,
-//! as on Linux. Close-on-exec is the descriptor's (ADR 0032).
+//! as on Linux. Close-on-exec is the descriptor's.
 //!
 //! The standard streams are descriptions too, `Slot::Stream`, named by 0 to 2 at the start: a
 //! write to one goes to the host with the stream's number, wherever the descriptor that names it.
 
 use crate::{FDS, Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64};
 
-/// An open-file description. One whose `refs` is 0 is free, and a description of zeroes is free
-/// (ADR 0068).
+/// An open-file description. One whose `refs` is 0 is free, and a description of zeroes is free.
 #[derive(Clone, Copy)]
 pub(crate) struct Desc {
     /// The open file.
@@ -34,7 +33,7 @@ impl Desc {
 }
 
 /// A descriptor in a process's table: 0 when it is closed, and otherwise the index of the
-/// description it names plus one, so a table of zeroes has none open (ADR 0068).
+/// description it names plus one, so a table of zeroes has none open.
 pub(crate) type Named = u16;
 
 /// The description a descriptor's entry names.
@@ -56,7 +55,7 @@ pub(crate) const O_NONBLOCK: u64 = 0o4000;
 pub(crate) const O_CLOEXEC: u64 = 0o2000000;
 /// `ioctl` request for the bytes waiting in a pipe.
 const FIONREAD: u64 = 0x541B;
-/// `ioctl` requests that set non-blocking mode, and set and clear close-on-exec (ADR 0044).
+/// `ioctl` requests that set non-blocking mode, and set and clear close-on-exec.
 const FIONBIO: u64 = 0x5421;
 const FIOCLEX: u64 = 0x5451;
 const FIONCLEX: u64 = 0x5450;
@@ -81,7 +80,7 @@ pub(crate) fn start_tables(fds: &mut [Named; FDS], descs: &mut [Desc; FDS]) {
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// The running process's descriptors (ADR 0068).
+    /// The running process's descriptors.
     pub(crate) fn fds(&self) -> &[Named; FDS] {
         &self.procs.procs[self.procs.cur].fds
     }
@@ -185,8 +184,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.close_as(fd, self.procs.cur)
     }
 
-    /// `close` of a descriptor of process `p`: `p`'s record locks on the file go with it
-    /// (ADR 0066).
+    /// `close` of a descriptor of process `p`: `p`'s record locks on the file go with it.
     pub(crate) fn close_as(&mut self, fd: u64, p: usize) -> i64 {
         let Some(d) = self.desc_index_of(p, fd) else {
             return -errno::EBADF;
@@ -211,7 +209,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if self.locks.used != 0 {
                 self.desc_locks_closed(d);
             }
-            // The last close of a file opened to write (ADR 0072), while its path is still kept.
+            // The last close of a file opened to write, while its path is still kept.
             if self.watching()
                 && let Slot::Node {
                     write: true,
@@ -229,7 +227,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Slot::Inotify(i) => self.inotify_closed(i),
                 _ => {}
             }
-            // Its entries leave every epoll set; a counter or a set is free again (ADR 0061). A
+            // Its entries leave every epoll set; a counter or a set is free again. A
             // world with no entry and no counter or set pays this one test.
             if self.has_events() || matches!(slot, Slot::Event(_) | Slot::Epoll(_)) {
                 self.event_desc_closed(d, slot);
@@ -316,7 +314,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::FDATASYNC
             | nr::FTRUNCATE => {
                 // Only the slot's kind is looked at, in place: a file's call goes on to the
-                // ordinary paths with nothing copied (ADR 0033).
+                // ordinary paths with nothing copied.
                 let d = self.desc_index(a[0])?;
                 let desc = self.desc_at(d)?;
                 return match desc.slot {
@@ -422,7 +420,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         0
     }
 
-    /// Closes every descriptor marked close-on-exec (ADR 0032), each as `close` does.
+    /// Closes every descriptor marked close-on-exec, each as `close` does.
     pub(crate) fn close_on_exec(&mut self) {
         let marks = self.procs.procs[self.procs.cur].cloexec;
         for (word, &bits) in marks.iter().enumerate() {

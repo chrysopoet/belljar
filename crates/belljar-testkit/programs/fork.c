@@ -1,4 +1,4 @@
-/* `fork` (ADR 0038): a child in a copy of its parent's memory, shared until either writes. glibc's
+/* `fork`: a child in a copy of its parent's memory, shared until either writes. glibc's
    `fork` is `clone(CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID | SIGCHLD)`, which `fork()` below
    makes. argv[0] is its own path in the image. The first argument is the case:
 
@@ -397,7 +397,7 @@ static void memory_case(void) {
         u64 forked = free_ram();
         /* The child has taken the blocks it needed to run, and none of the 16 MiB: its stack for
            the sentry, the stack of the program, the block of its ID word, and the block of the
-           spaces' records, which the world's first space of its own backs (ADR 0064). */
+           spaces' records, which the world's first space of its own backs. */
         if (before - forked > 4 * BLOCK) fail_with(81, before, forked);
         for (u64 b = 0; b < BIG; b += BLOCK) big[b + 1] = 'c';
         u64 written = free_ram();
@@ -417,7 +417,7 @@ static void memory_case(void) {
     if (reap(pid) != 0) xexit(84);
     /* The child is gone: its copies and its share went back, but the sentry's stack for its slot,
        which a later thread of the slot uses, and the block of the spaces' records, which stays
-       for the world (ADR 0064). */
+       for the world. */
     u64 after = free_ram();
     if (before - after > 2 * BLOCK) fail_with(85, before, after);
     put("memory ok\n");
@@ -445,7 +445,7 @@ static void tables_case(void) {
     if (first < 0) xexit(120);
     if (first == 0) xexit(0);
     if (reap(first) != 0) xexit(128);
-    /* Many: a copy would need more than a world's 232 tables (ADR 0064). */
+    /* Many: a copy would need more than a world's 232 tables. */
     spread(10, 130);
     for (int again = 0; again < 2; again++) {
         i64 r = fork();
@@ -607,7 +607,7 @@ static void stress_case(u64 nthreads, u64 rounds, u64 spin) {
 
 /* A process ends with a thread running while another process makes calls and checks its own
    memory: the end must be carried out in the ending process's space, not the one whose call came
-   last (ADR 0047). */
+   last. */
 static void witness_case(void) {
     map_big();
     int fds[2];

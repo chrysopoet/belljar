@@ -1,5 +1,5 @@
 //! A program linked low, at 0x400000 as a program built without `-pie` is, below the sentry's
-//! block (ADR 0045): it starts, grows its break, runs threads and forks, and `execve` moves
+//! block: it starts, grows its break, runs threads and forks, and `execve` moves
 //! between it and a program above the block, in both directions. Runs on macOS on Apple silicon.
 //! One VM per process, so the tests take turns.
 

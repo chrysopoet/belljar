@@ -1,7 +1,7 @@
 //! Test doubles and test programs for belljar.
 //!
 //! The programs are aarch64 Linux executables, built by `build.rs` from `programs/*.c` with raw
-//! system calls, so they need no C library: static, and two position-independent ones (ADR 0027). They, and the contract that runs them, exist
+//! system calls, so they need no C library: static, and two position-independent ones. They, and the contract that runs them, exist
 //! only in a build for macOS on Apple silicon, the one platform that runs them now; the fake
 //! platform exists everywhere.
 
@@ -26,7 +26,7 @@ pub const FAULT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fault.elf"));
 /// Makes 400,000 calls that the sentry answers at once, and prints their ticks.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const BENCH_CALLS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bench_calls.elf"));
-/// Writes a marker into its memory, or counts the markers a world finds (ADR 0014, decision 3).
+/// Writes a marker into its memory, or counts the markers a world finds.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const RESIDUE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/residue.elf"));
 /// Fills the SIMD registers, makes system calls, and ends with status 10 if any register changed,
@@ -34,7 +34,7 @@ pub const RESIDUE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/residue.elf
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const SIMD_KEPT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/simd_kept.elf"));
 
-/// The memory calls of the sentry (ADR 0010): every check prints its name and whether it held, and
+/// The memory calls of the sentry: every check prints its name and whether it held, and
 /// the exit status is the number that failed.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const HEAP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap.elf"));
@@ -47,108 +47,108 @@ pub const HEAP_RELEASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap_r
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const HEAP_LOOP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/heap_loop.elf"));
 
-/// Maps 56 MiB, touches it, and writes it in one call: the host reads all of it (ADR 0019).
+/// Maps 56 MiB, touches it, and writes it in one call: the host reads all of it.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const WRITE_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_big.elf"));
 
-/// Maps 56 MiB, touches it, and writes it in 4 KiB calls: the host serves each one (ADR 0020).
+/// Maps 56 MiB, touches it, and writes it in 4 KiB calls: the host serves each one.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const WRITE_SMALL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_small.elf"));
 
-/// A burst of writes through the ring when the host has it on (ADR 0021): `write_ring N [GAP]`.
+/// A burst of writes through the ring when the host has it on: `write_ring N [GAP]`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const WRITE_RING: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_ring.elf"));
-/// Writes to the ring's address, which must fault: a program cannot forge a request (ADR 0021).
+/// Writes to the ring's address, which must fault: a program cannot forge a request.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const RING_FORGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ring_forge.elf"));
 
 /// Writes a tree in the world's layer: a folder, files, a rename, a symlink, a removal and an image
-/// file changed; prints each check, and ends with the number that failed (ADR 0023).
+/// file changed; prints each check, and ends with the number that failed.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const WRITE_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_tree.elf"));
-/// Writes `MIB` MiB to `big.bin`, then reads it back and checks it: `spill_big MIB` (ADR 0023).
+/// Writes `MIB` MiB to `big.bin`, then reads it back and checks it: `spill_big MIB`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const SPILL_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spill_big.elf"));
 /// Reads every file twice, by mapping it or by reading it, and prints each pass's ticks as JSON:
-/// `map_files [map|read]` (ADR 0026).
+/// `map_files [map|read]`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const MAP_FILES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_files.elf"));
 
-/// The sentry's copies at every alignment and length, and a fork's block copies (ADR 0082):
+/// The sentry's copies at every alignment and length, and a fork's block copies:
 /// `copies read FILE` over a file whose byte i is `i * 7 % 253`, or `copies fork`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const COPIES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/copies.elf"));
-/// A file mapping at an address the image's own mapping cannot show (ADR 0074): `map_shift
+/// A file mapping at an address the image's own mapping cannot show: `map_shift
 /// shift|write|unmap|fork|stdout|threads|reuse` over `/d/big.bin` (listed in
 /// `programs/map_shift.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const MAP_SHIFT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_shift.elf"));
 
 /// Maps `MIB` MiB, touches each page, and prints the touch's ticks as JSON; `touch_big MIB u`
-/// reads an address nothing maps, which must fault (ADR 0029).
+/// reads an address nothing maps, which must fault.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const TOUCH_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/touch_big.elf"));
 /// Starts threads with raw `clone`, joins them through the futex, and ends the world from a
-/// thread (ADR 0030); its first argument names the case, listed in `programs/threads.c`.
+/// thread; its first argument names the case, listed in `programs/threads.c`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const THREADS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/threads.elf"));
 
 /// Replaces itself with the program its first argument names, or with itself N times (`exec
-/// chain N`), with the environment `FROM=exec` (ADR 0032).
+/// chain N`), with the environment `FROM=exec`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EXEC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exec.elf"));
 /// Prints whether it started with every register clear, then its arguments and environment, a
-/// line each (ADR 0032).
+/// line each.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const ARGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/args.elf"));
-/// Pipes and duplicates (ADR 0033): its first argument is the case, `self`, `threads N` or
+/// Pipes and duplicates: its first argument is the case, `self`, `threads N` or
 /// `bench M` (listed in `programs/pipes.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PIPES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pipes.elf"));
-/// Event counters, epoll sets and a JIT's cache instructions (ADR 0061): its first argument is
+/// Event counters, epoll sets and a JIT's cache instructions: its first argument is
 /// the case, `wait`, `cache` or `bench M` (listed in `programs/events.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EVENTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/events.elf"));
-/// inotify in a world with a layer (ADR 0072): its first argument is the case, `watch`,
+/// inotify in a world with a layer: its first argument is the case, `watch`,
 /// `bench M` or `plain M` (listed in `programs/inotify.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const INOTIFY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inotify.elf"));
-/// Processes (ADR 0034): `vfork` and `execve` of itself by its `argv[0]`, then `wait4`; its first
+/// Processes: `vfork` and `execve` of itself by its `argv[0]`, then `wait4`; its first
 /// argument is the case, `status N`, `shared`, `concurrent N`, `threads`, `futex` or `bench M`
 /// (listed in `programs/spawn.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const SPAWN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spawn.elf"));
-/// `fork` (ADR 0038): a child in a copy of its parent's memory, shared until one writes; its
+/// `fork`: a child in a copy of its parent's memory, shared until one writes; its
 /// first argument is the case, `private`, `many N`, `chain`, `calls`, `ids`, `exec`, `memory`,
 /// `tables`, `threads`, `bench M MIB` or `touch MIB` (listed in `programs/fork.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const FORK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fork.elf"));
-/// The devices under `/dev` on the hypervisor (ADR 0044): it prints `devices ok`, or exits with
+/// The devices under `/dev` on the hypervisor: it prints `devices ok`, or exits with
 /// the number of the check that failed (`programs/devices.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const DEVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devices.elf"));
-/// Signals (ADR 0039): a handler's frame, `rt_sigreturn`, a wait cut short and the default actions;
+/// Signals: a handler's frame, `rt_sigreturn`, a wait cut short and the default actions;
 /// its first argument is `handler`, `eintr`, `restart`, `sleep`, `mask`, `kill`, `pipe`, `chld`,
 /// `chldsleep`, `altstack` or `bench M` (listed in `programs/signals.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const SIGNALS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signals.elf"));
-/// The registers a program starts with (ADR 0036): prints which general, SIMD and system
+/// The registers a program starts with: prints which general, SIMD and system
 /// registers are not zero; `fill` leaves a marker in them, `thread` checks a thread's SIMD
 /// registers (listed in `programs/regs_at_start.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const REGS_AT_START: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/regs_at_start.elf"));
 
-/// A program that never ends on its own, for the cancel of a run (ADR 0056): `spin` loops with no call, `sleep` sleeps in
+/// A program that never ends on its own, for the cancel of a run: `spin` loops with no call, `sleep` sleeps in
 /// `nanosleep`, `threads` spins on two threads while the first sleeps. Prints `started`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const FOREVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/forever.elf"));
-/// Locks between processes (ADR 0066): its first argument is the case, `flock`, `record`,
+/// Locks between processes: its first argument is the case, `flock`, `record`,
 /// `deadlock`, `exit` or `bench N`, then the file to lock (listed in `programs/locks.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const LOCKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locks.elf"));
 
 /// The programs `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked at 0x400000, as
-/// a program built without `-pie` is, below the sentry's block (ADR 0045): the name is the
+/// a program built without `-pie` is, below the sentry's block: the name is the
 /// source's. The same code as the programs above, at another address.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const LOW_PROGRAMS: &[(&str, &[u8])] = &[
@@ -189,11 +189,11 @@ pub fn low(name: &str) -> &'static [u8] {
 }
 
 /// A stand-in for a dynamic loader: a position-independent program with no interpreter, which
-/// checks the auxiliary vector, prints each check, and jumps to the program (ADR 0027).
+/// checks the auxiliary vector, prints each check, and jumps to the program.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PIE_INTERP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pie_interp.elf"));
 /// A position-independent program that names [`PIE_INTERP`] at [`INTERP_PATH`] as its
-/// interpreter, and prints `main: ok` (ADR 0027).
+/// interpreter, and prints `main: ok`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PIE_MAIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pie_main.elf"));
 /// The path [`PIE_MAIN`] names as its interpreter.
@@ -343,7 +343,7 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
         "an image that does not exist is refused, not run with nothing"
     );
 
-    // A run makes its layer and never replaces a file (ADR 0054).
+    // A run makes its layer and never replaces a file.
     let taken = std::env::temp_dir().join(format!("belljar-contract-layer-{}", std::process::id()));
     std::fs::write(&taken, b"keep me").expect("a file to be taken");
     let world = World::new(EXIT_STATUS.to_vec()).image(image).layer(&taken);
@@ -359,7 +359,7 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
     check_cancels(platform, image);
 }
 
-/// The cancel of a run (ADR 0056): a cancel before or during a run ends it with
+/// The cancel of a run: a cancel before or during a run ends it with
 /// `Cancelled`, leaves no layer file, and the platform runs the next world as before.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn check_cancels(platform: &mut dyn Platform, image: &std::path::Path) {

@@ -1,4 +1,4 @@
-//! inotify on the hypervisor (ADR 0072): a blocking `read` of an instance that another thread's
+//! inotify on the hypervisor: a blocking `read` of an instance that another thread's
 //! changes end, and the cost of a write with its folder watched. Runs on macOS on Apple silicon.
 //! One VM per process, so the tests take turns.
 

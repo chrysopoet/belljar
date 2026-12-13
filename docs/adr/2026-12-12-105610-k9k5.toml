@@ -1,7 +1,0 @@
-area = "data"
-needs = ["pae9", "2f5m", "me7t"]
-
-[[claim]]
-id = "c1"
-text = "A record copied over a larger one behaves as its source, with the source's spans, break and count and no span of the old record left"
-check = "test crates/belljar-linux/src/heap.rs::a_copy_over_a_larger_record_behaves_as_its_source"

@@ -1,4 +1,4 @@
-//! What the host keeps for a world's threads (ADR 0030): which vCPUs run, the futex waits and the
+//! What the host keeps for a world's threads: which vCPUs run, the futex waits and the
 //! sleeps, and the world's end, which stops them all. It knows nothing of a hypervisor, so it is
 //! tested on every system.
 
@@ -19,7 +19,7 @@ pub enum WaitEnd {
     Unmapped,
     /// The world is ending: the thread stops.
     Ended,
-    /// A signal was sent to the thread (ADR 0039): the wait ends and the sentry looks.
+    /// A signal was sent to the thread: the wait ends and the sentry looks.
     Interrupted,
 }
 
@@ -28,7 +28,7 @@ pub enum WaitEnd {
 pub enum SleepEnd {
     /// The time ran out.
     Done,
-    /// A signal was sent to the thread (ADR 0039).
+    /// A signal was sent to the thread.
     Interrupted,
     /// The world is ending, or the thread was stopped.
     Ended,
@@ -56,10 +56,10 @@ pub struct Crew<E> {
     cond: Condvar,
     /// Set with `end`, so a vCPU's loop asks without the lock.
     ended: AtomicBool,
-    /// The slots whose threads are stopped, a bit each: their process ended (ADR 0034). Changed
+    /// The slots whose threads are stopped, a bit each: their process ended. Changed
     /// under the lock, and read without it by a vCPU's loop.
     stopped: AtomicU64,
-    /// The slots whose waits a signal cuts short, a bit each (ADR 0039). Set under the lock, so a
+    /// The slots whose waits a signal cuts short, a bit each. Set under the lock, so a
     /// wait that has not begun yet still sees it.
     signalled: AtomicU64,
 }
@@ -111,7 +111,7 @@ impl<E> Crew<E> {
         true
     }
 
-    /// Stops the threads in `slots`, a bit each, whose process ended (ADR 0034): their waits and
+    /// Stops the threads in `slots`, a bit each, whose process ended: their waits and
     /// sleeps return, and `stopped` tells their loops to leave. Calls `stop` with the vCPUs that
     /// still run every `every`, until none does or the world ends, as a vCPU leaves only where it
     /// is safe to (see `stopped`).
@@ -146,7 +146,7 @@ impl<E> Crew<E> {
         }
     }
 
-    /// A signal was sent to the thread in `slot` while it waits, or is about to (ADR 0039): its
+    /// A signal was sent to the thread in `slot` while it waits, or is about to: its
     /// wait or sleep ends, as `Interrupted`, once.
     pub fn interrupt(&self, slot: u32) {
         let _s = self.lock();
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(end, Ok(3));
     }
 
-    /// ADR 0034: stopping a process's threads ends their waits and sleeps, and waits until their
+    /// Stopping a process's threads ends their waits and sleeps, and waits until their
     /// vCPUs have left; a new thread takes a slot only once the old one has left it.
     #[test]
     fn stopped_slots_end_their_waits_and_a_slot_is_taken_again_after_it_is_left() {
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(crew.sleep(4, Duration::from_millis(1)), SleepEnd::Done);
     }
 
-    /// ADR 0039: a signal ends one wait or sleep of its thread, once, and only that thread's; one
+    /// A signal ends one wait or sleep of its thread, once, and only that thread's; one
     /// sent before the wait begins is not lost.
     #[test]
     fn an_interrupt_ends_the_wait_or_sleep_of_its_thread_once() {

@@ -1,4 +1,4 @@
-//! Runs a program in a world with the sampler on (ADR 0070), and writes the profile and the
+//! Runs a program in a world with the sampler on, and writes the profile and the
 //! sentry's link map into a folder, for the organisation's `pcprofile` tool to name each function.
 //!
 //!     profile --out DIR --image IMAGE [--layer PATH] [--every-us N] -- PROGRAM [ARGS...]

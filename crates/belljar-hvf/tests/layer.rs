@@ -1,4 +1,4 @@
-//! A world that writes a layer (ADR 0023): a program writes a tree, the layer's file holds what it
+//! A world that writes a layer: a program writes a tree, the layer's file holds what it
 //! did, a run that fails leaves no file, and a write past the layer's budget spills to the file and
 //! is mapped back, so the spilled pages stop costing the process memory. One VM per process, so
 //! the tests of this file take turns.
@@ -133,7 +133,7 @@ fn a_run_that_fails_leaves_no_layer_file() {
     assert!(!layer.exists(), "no layer file after a failed run");
 }
 
-/// ADR 0004, decision 15, and ADR 0023: 80 MiB written through a budget of 64 MiB spills, every byte
+/// 80 MiB written through a budget of 64 MiB spills, every byte
 /// reads back the same, and each spilled range costs the process under 1 MiB once it is mapped
 /// back from the file.
 #[test]

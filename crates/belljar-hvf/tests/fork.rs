@@ -1,4 +1,4 @@
-//! `fork` on the hypervisor (ADR 0038): a child in a copy of its parent's memory, shared until
+//! `fork` on the hypervisor: a child in a copy of its parent's memory, shared until
 //! either writes a block. Runs on macOS on Apple silicon. One VM per process, so the tests take
 //! turns.
 
@@ -109,7 +109,7 @@ fn a_child_does_not_see_the_writes_of_a_thread_its_parent_runs() {
 #[test]
 fn a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent() {
     let _turn = turn();
-    // The channel `cargo` opens to each process it starts (ADR 0041): the parent waits in
+    // The channel `cargo` opens to each process it starts: the parent waits in
     // `recvfrom`, and reads 0 when the child's `execve` closes its ends.
     assert_eq!(run(&["socket"]), (0, "socket ok\n".to_string()));
 }
@@ -117,8 +117,7 @@ fn a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent() {
 #[test]
 fn a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative_execve() {
     let _turn = turn();
-    // `chdir` and `getcwd`, a relative `open`, and a child that has its parent's folder and mask
-    // (ADR 0042).
+    // `chdir` and `getcwd`, a relative `open`, and a child that has its parent's folder and mask.
     assert_eq!(run(&["cwd"]), (0, "cwd ok\n".to_string()));
 }
 
@@ -126,7 +125,7 @@ fn a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative
 fn a_process_that_ends_with_a_thread_running_ends_in_its_own_space_while_others_make_calls() {
     let _turn = turn();
     // The end of the process runs after the host has stopped its threads, when other processes
-    // have made calls meanwhile (ADR 0047): a process that checks its memory all the time must
+    // have made calls meanwhile: a process that checks its memory all the time must
     // find it as it was.
     assert_eq!(run(&["witness"]), (0, "witness ok\n".to_string()));
 }

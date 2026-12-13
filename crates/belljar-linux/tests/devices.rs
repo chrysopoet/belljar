@@ -1,4 +1,4 @@
-//! The devices under `/dev` and the calls that must not be mistaken for calls on them (ADR 0044).
+//! The devices under `/dev` and the calls that must not be mistaken for calls on them.
 
 mod rig;
 

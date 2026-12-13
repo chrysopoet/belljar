@@ -1,6 +1,6 @@
 //! The footprint of a read of a large image: the process's physical footprint, as the kernel
-//! counts it, before and after a world reads a 64 MiB image mapped from its file (ADR 0004,
-//! decision 3). A probe of the platform, so it is macOS on Apple silicon only.
+//! counts it, before and after a world reads a 64 MiB image mapped from its file.
+//! A probe of the platform, so it is macOS on Apple silicon only.
 
 use std::path::Path;
 
@@ -82,8 +82,8 @@ pub fn process_footprint() -> u64 {
 }
 
 /// Measures a world's read of `image` running `program`: a first world warms the page cache and
-/// the framework, then the measured one runs. With `layer`, both worlds write a layer at that path
-/// (ADR 0023), so the figure includes what making a layer costs. `args` are the program's
+/// the framework, then the measured one runs. With `layer`, both worlds write a layer at that path,
+/// so the figure includes what making a layer costs. `args` are the program's
 /// arguments, its name first; empty for none. The footprint is the whole process's, so run one
 /// measurement at a time in a process.
 pub fn measure_read(

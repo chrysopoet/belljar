@@ -1,4 +1,4 @@
-//! A process's working folder and `umask` (ADR 0042): `chdir`, `fchdir` and `getcwd`, relative
+//! A process's working folder and `umask`: `chdir`, `fchdir` and `getcwd`, relative
 //! paths resolved from the folder through the image and through the layer, what a child
 //! inherits, and the description the folder takes.
 

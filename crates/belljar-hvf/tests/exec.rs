@@ -1,4 +1,4 @@
-//! `execve` on the hypervisor (ADR 0032): a program replaces itself with one from the image, a
+//! `execve` on the hypervisor: a program replaces itself with one from the image, a
 //! script runs through its interpreter, a chain of replacements runs, and a refusal is an errno
 //! the program sees. Runs on macOS on Apple silicon. One VM per process, so the tests take turns.
 

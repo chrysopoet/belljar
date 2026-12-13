@@ -29,7 +29,7 @@ pub mod spares;
 
 /// The sentry's link map, as `ld.lld` wrote it when it linked the sentry this crate runs: each
 /// function's address and size, for naming the program counters of a [`sample::Profile`]
-/// (ADR 0070). Empty on systems without Hypervisor.framework, where no sentry is built.
+///. Empty on systems without Hypervisor.framework, where no sentry is built.
 pub const SENTRY_MAP: &str = include_str!(concat!(env!("OUT_DIR"), "/sentry.map"));
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -39,7 +39,7 @@ pub mod footprint;
 mod mac;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod ring;
-/// The names and units of the sentry's counts, which a counts build reports (ADR 0075).
+/// The names and units of the sentry's counts, which a counts build reports.
 pub use belljar_linux::counts::COUNTERS as COUNT_NAMES;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use mac::{HvfPlatform, WARM_RESERVE};

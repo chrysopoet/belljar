@@ -1,4 +1,4 @@
-//! Processes on the hypervisor (ADR 0034): `vfork` and `execve`, as `posix_spawn` does them, a
+//! Processes on the hypervisor: `vfork` and `execve`, as `posix_spawn` does them, a
 //! space for each process, `wait4`, and a process's end with its threads stopped. Runs on macOS on
 //! Apple silicon. One VM per process, so the tests take turns.
 
@@ -74,7 +74,7 @@ fn children_run_at_once_and_are_reaped_in_any_order() {
 fn a_world_holds_64_processes_and_refuses_the_next() {
     let _turn = turn();
     // 63 children of the first process, each in a space of its own after its `execve`, then a
-    // 64th refused with `EAGAIN` (ADR 0064).
+    // 64th refused with `EAGAIN`.
     assert_eq!(
         run(&["concurrent", "63"]),
         (0, "concurrent ok 63\n".to_string())

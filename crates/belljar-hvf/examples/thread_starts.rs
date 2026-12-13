@@ -1,4 +1,4 @@
-//! What thread starts across worlds cost the process (ADR 0036): runs `WORLDS` worlds on one
+//! What thread starts across worlds cost the process: runs `WORLDS` worlds on one
 //! platform, each starting and joining `M` threads in turn (the testkit's `threads create M`),
 //! and prints one JSON line: the growth of the process's footprint over them, and the host time.
 //!

@@ -1,4 +1,4 @@
-//! Times the cheapest exact reset of guest memory (ADR 0015): zeroing ranges of warm, already
+//! Times the cheapest exact reset of guest memory: zeroing ranges of warm, already
 //! mapped memory on the host. Prints one JSON line with the median nanoseconds of each size.
 //!
 //!     zero_cost --runs N

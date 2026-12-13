@@ -1,4 +1,4 @@
-//! A process's working folder and `umask` (ADR 0042). Each process has its own, copied by
+//! A process's working folder and `umask`. Each process has its own, copied by
 //! `fork` and `vfork` and kept by `execve`, and swapped in with its descriptors.
 //!
 //! The working folder is an open description of a folder, which no descriptor names. So the paths

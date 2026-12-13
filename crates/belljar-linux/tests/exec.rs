@@ -1,4 +1,4 @@
-//! `execve` (ADR 0032), against a real carboy image and layer in memory. carboy's test tree gives
+//! `execve`, against a real carboy image and layer in memory. carboy's test tree gives
 //! every file mode 0644, so the programs run here are written to the layer with mode 0755 first;
 //! a program run from the image is tested on the hypervisor, with an image of a real folder.
 
@@ -265,7 +265,7 @@ fn a_duplicate_takes_the_mark_its_call_asks_for() {
     let readme = rig.cstr(b"README.md");
     let mut tree = FakeTree::new();
     tree.file(b"README.md", b"hello\n");
-    // A sealed world: duplicates of image files are answered there (ADR 0027).
+    // A sealed world: duplicates of image files are answered there.
     let image = carboy_testkit::image_of(&tree, 1);
     let img = Image::open(&image).unwrap();
     let mem = SliceMemory::new(PROGRAM_BASE, &mut rig.program, IMAGE_BASE, &image);

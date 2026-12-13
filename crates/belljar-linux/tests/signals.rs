@@ -1,4 +1,4 @@
-//! Signals (ADR 0039): the actions and masks a program sets, `kill` and `tgkill`, a handler's frame
+//! Signals: the actions and masks a program sets, `kill` and `tgkill`, a handler's frame
 //! and `rt_sigreturn`, the default actions, and a wait that a signal cuts short. The memory is one
 //! slice, so these tests see the registers and the frame; that a handler runs on the hypervisor is
 //! tested there.
@@ -653,7 +653,7 @@ fn sigsuspend_waits_with_its_mask_until_a_signal_and_the_handlers_return_gives_t
     let (buf, path, argv, len) = with_program(&mut rig);
     let at = rig.put(&[0; 32]);
     let scratch = rig.put(&[0; 8]);
-    // The thread blocks SIGUSR1 and SIGTERM; it waits with SIGTERM alone blocked (ADR 0065).
+    // The thread blocks SIGUSR1 and SIGTERM; it waits with SIGTERM alone blocked.
     let own = rig.put(&(bit(SIGUSR1) | bit(SIGTERM)).to_le_bytes());
     let during = rig.put(&bit(SIGTERM).to_le_bytes());
     let mut s = rig.sentry();
@@ -756,7 +756,7 @@ fn a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal() 
         Step::Return(-errno::EINVAL)
     );
     assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
-    // pselect6 names its mask and its size in a pair (ADR 0073): the same, through it.
+    // pselect6 names its mask and its size in a pair: the same, through it.
     let pair = |s: &mut Sentry<'_, SliceMemory<'_>>, size: u64| {
         let mut b = during.to_le_bytes().to_vec();
         b.extend_from_slice(&size.to_le_bytes());
@@ -784,7 +784,7 @@ fn a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal() 
     assert_eq!(mask_of(&mut s, scratch), bit(SIGUSR1));
 }
 
-/// ADR 0079: the caller's word follows the slots that may have a signal due: it starts as the
+/// The caller's word follows the slots that may have a signal due: it starts as the
 /// sentry's, a signal sent to a thread sets its bit, and the check that finds nothing due once the
 /// signal is delivered clears it.
 #[test]

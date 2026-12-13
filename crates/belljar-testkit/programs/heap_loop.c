@@ -1,5 +1,4 @@
-/* A loop of allocating and freeing 56 MiB, n times, touching each page. The arena of a world is 58 MiB
-   (ADR 0010), so 56 MiB is the largest loop that fits. Argument: n. */
+/* A loop of allocating and freeing 56 MiB, n times, touching each page. The arena of a world is 58 MiB, so 56 MiB is the largest loop that fits. Argument: n. */
 #include "sys.h"
 
 static u64 parse(const char *s) { u64 v = 0; while (*s >= '0' && *s <= '9') v = v * 10 + (u64)(*s++ - '0'); return v; }

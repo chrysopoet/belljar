@@ -1,4 +1,4 @@
-//! inotify (ADR 0072): instances, watches by entry number, and the events of the world's own
+//! inotify: instances, watches by entry number, and the events of the world's own
 //! changes, against a real carboy image and layer in memory.
 
 use std::sync::atomic::AtomicU64;

@@ -82,9 +82,9 @@ pub struct Rig {
     pub bits: Vec<AtomicU64>,
     pub misses: Vec<AtomicU64>,
     pub table: Box<belljar_linux::Processes>,
-    /// The records of the address spaces not running (ADR 0034).
+    /// The records of the address spaces not running.
     pub heaps: Vec<Heap>,
-    /// The pipes' bytes (ADR 0033).
+    /// The pipes' bytes.
     pub pipes: Vec<u8>,
 }
 

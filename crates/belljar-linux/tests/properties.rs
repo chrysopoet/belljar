@@ -44,7 +44,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
         for b in program.iter_mut() {
             *b = cases.below(256) as u8;
         }
-        // The files of `/proc` the sentry makes (ADR 0067), for an `openat` to name now and then.
+        // The files of `/proc` the sentry makes, for an `openat` to name now and then.
         program[..11].copy_from_slice(b"/proc/stat\0");
         program[16..30].copy_from_slice(b"/proc/cpuinfo\0");
         let mut pipes = vec![0u8; PIPES * PIPE_SIZE];
@@ -60,7 +60,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
         let calls = [
             nr::OPENAT,
             nr::CLOSE,
-            // Descriptions, duplicates and pipes (ADR 0033).
+            // Descriptions, duplicates and pipes.
             nr::DUP,
             nr::DUP3,
             nr::PIPE2,
@@ -74,9 +74,9 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::GETRUSAGE,
             nr::READLINKAT,
             nr::PPOLL,
-            // Its sets, its time and its mask's pair random too (ADR 0073).
+            // Its sets, its time and its mask's pair random too.
             nr::PSELECT6,
-            // Event counters, epoll sets, socket options and shutdown (ADR 0061).
+            // Event counters, epoll sets, socket options and shutdown.
             nr::EVENTFD2,
             nr::EPOLL_CREATE1,
             nr::EPOLL_CTL,
@@ -85,7 +85,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::CAPGET,
             nr::GETSOCKOPT,
             nr::SHUTDOWN,
-            // Process groups and sessions (ADR 0062).
+            // Process groups and sessions.
             nr::SETSID,
             nr::SETPGID,
             nr::GETPGID,
@@ -97,12 +97,12 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::FSTAT,
             nr::NEWFSTATAT,
             nr::WRITE,
-            // File mappings take a descriptor and an offset from the program (ADR 0026).
+            // File mappings take a descriptor and an offset from the program.
             nr::MMAP,
             nr::MUNMAP,
             nr::MPROTECT,
             nr::MADVISE,
-            // The calls of a dynamically linked program's start-up (ADR 0027).
+            // The calls of a dynamically linked program's start-up.
             nr::FACCESSAT,
             nr::STATX,
             nr::STATFS,
@@ -115,13 +115,13 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             nr::GETXATTR,
             nr::LLISTXATTR,
             nr::PRCTL,
-            // Processes (ADR 0034, 0038): a vfork, a fork, a wait, an exit of a child, from random threads.
+            // Processes: a vfork, a fork, a wait, an exit of a child, from random threads.
             nr::CLONE,
             nr::WAIT4,
             nr::GETPPID,
-            // Locks between processes (ADR 0066), their `struct flock` random bytes.
+            // Locks between processes, their `struct flock` random bytes.
             nr::FLOCK,
-            // Watches of entries (ADR 0072): `wd`s and masks random too.
+            // Watches of entries: `wd`s and masks random too.
             nr::INOTIFY_INIT1,
             nr::INOTIFY_ADD_WATCH,
             nr::INOTIFY_RM_WATCH,
@@ -152,7 +152,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                         args[0] = 0x4111;
                         args[1] &= !15;
                     }
-                    // A fork, as glibc makes it (ADR 0038), with a random ID word.
+                    // A fork, as glibc makes it, with a random ID word.
                     1 => {
                         args[0] = 0x100_0000 | 0x20_0000 | 17;
                         args[1] = 0;
@@ -174,7 +174,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                     );
                 }
                 Step::Spill { .. } => panic!("seed {seed}: a sealed world asked for a spill"),
-                // A thread call the host carries out (ADR 0030), or a pipe's wait (ADR 0033).
+                // A thread call the host carries out, or a pipe's wait.
                 Step::Start(_)
                 | Step::Block(_)
                 | Step::Wait(_)
@@ -183,7 +183,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                 | Step::ExitThread(_)
                 | Step::ExitProcess(_)
                 | Step::Stop(_) => {}
-                // A random path that names a program replaces the one running (ADR 0032).
+                // A random path that names a program replaces the one running.
                 Step::Exec(_) => {}
                 Step::ExecFailed => panic!("seed {seed}: an execve failed past its checks"),
             }
@@ -301,7 +301,7 @@ fn a_buffer_too_small_for_the_next_record_is_einval_not_the_end() {
     );
 }
 
-/// The memory calls (ADR 0010) over random arguments: no panic, every address they give lies in
+/// The memory calls over random arguments: no panic, every address they give lies in
 /// the arena and is page aligned, and every other answer is an errno the calls can give.
 #[test]
 fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {

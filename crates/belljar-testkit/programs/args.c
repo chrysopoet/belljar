@@ -1,4 +1,4 @@
-/* Prints whether it started with every register clear (as a program `execve` starts, ADR 0032),
+/* Prints whether it started with every register clear (as a program `execve` starts),
    then each argument and each environment string on a line of its own. */
 #define OWN_START
 #include "sys.h"

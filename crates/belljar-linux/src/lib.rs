@@ -7,19 +7,19 @@
 //! (`belljar-testkit`).
 //!
 //! The calls answered here: `openat`, `close`, `read`, `pread64`, `lseek`, `getdents64`, `fstat`,
-//! `newfstatat` and `readlinkat`. A world with a layer (ADR 0023, the `layer` module) also
+//! `newfstatat` and `readlinkat`. A world with a layer (the `layer` module) also
 //! answers the writes: `write` and `pwrite64` to a file, `ftruncate`, `mkdirat`, `unlinkat`,
 //! `renameat`, `renameat2`, `symlinkat`, `fchmod`, `fchmodat`, `utimensat`, `fsync` and
 //! `fdatasync`; a world without one answers them with `EROFS`. The calls a C library makes at start
-//! are answered too (ADR 0027): the process calls (`process` module: ids, limits, `uname`, the
+//! are answered too: the process calls (`process` module: ids, limits, `uname`, the
 //! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
 //! `faccessat`, `statx`, `statfs`, `fcntl`, `fadvise64` and the xattr calls; `flock` and
-//! `fcntl`'s locks keep processes apart (ADR 0066, the `lock` module); `/proc/stat` and
-//! `/proc/cpuinfo` are made from the world's machine (ADR 0067, the `procfs` module); inotify watches
-//! entries and hears the layer's changes (ADR 0072, the `inotify` module). Descriptors
+//! `fcntl`'s locks keep processes apart (the `lock` module); `/proc/stat` and
+//! `/proc/cpuinfo` are made from the world's machine (the `procfs` module); inotify watches
+//! entries and hears the layer's changes (the `inotify` module). Descriptors
 //! name open-file descriptions, which `dup`, `dup3` and `fcntl` share, and `pipe2` makes pipes
-//! (ADR 0033, the `fd` and `pipe` modules). A `write` or `writev` to a standard output stream,
-//! `getrandom` and `exit_group` (and the last thread's `exit`) are forwarded to the host. The threads (ADR 0030, the `thread` module) are decided here, and
+//! (the `fd` and `pipe` modules). A `write` or `writev` to a standard output stream,
+//! `getrandom` and `exit_group` (and the last thread's `exit`) are forwarded to the host. The threads (the `thread` module) are decided here, and
 //! what blocks or starts a vCPU is a step the host carries out: `clone` of a thread, `exit` of
 //! one, the futex, `nanosleep` and `clock_nanosleep`. Any other call is forwarded too, and the host refuses
 //! the run with its number: nothing answers it with a guess.
@@ -35,7 +35,7 @@
 //!     Step::Return(value) => { let _ = value; }
 //!     Step::Forward { nr, args } => { let _ = (nr, args); }
 //!     Step::Spill { first, count } => { let _ = (first, count); }
-//!     // A thread to start, a wait or a sleep, which the host carries out (ADR 0030).
+//!     // A thread to start, a wait or a sleep, which the host carries out.
 //!     other => { let _ = other; }
 //! }
 //! # }
@@ -102,15 +102,15 @@ pub mod nr {
     pub const SCHED_YIELD: u64 = 124;
     /// `ppoll`.
     pub const PPOLL: u64 = 73;
-    /// `pselect6(nfds, readfds, writefds, exceptfds, timeout, sigmask)` (ADR 0073).
+    /// `pselect6(nfds, readfds, writefds, exceptfds, timeout, sigmask)`.
     pub const PSELECT6: u64 = 72;
-    /// `inotify_init1(flags)` (ADR 0072).
+    /// `inotify_init1(flags)`.
     pub const INOTIFY_INIT1: u64 = 26;
     /// `inotify_add_watch(fd, path, mask)`.
     pub const INOTIFY_ADD_WATCH: u64 = 27;
     /// `inotify_rm_watch(fd, wd)`.
     pub const INOTIFY_RM_WATCH: u64 = 28;
-    /// `eventfd2(initval, flags)` (ADR 0061).
+    /// `eventfd2(initval, flags)`.
     pub const EVENTFD2: u64 = 19;
     /// `epoll_create1(flags)`.
     pub const EPOLL_CREATE1: u64 = 20;
@@ -120,13 +120,13 @@ pub mod nr {
     pub const EPOLL_PWAIT: u64 = 22;
     /// `epoll_pwait2(epfd, events, maxevents, timeout, sigmask, sigsetsize)`.
     pub const EPOLL_PWAIT2: u64 = 441;
-    /// `getsockopt(fd, level, name, value, len)` (ADR 0061).
+    /// `getsockopt(fd, level, name, value, len)`.
     pub const GETSOCKOPT: u64 = 209;
-    /// `shutdown(fd, how)` (ADR 0061).
+    /// `shutdown(fd, how)`.
     pub const SHUTDOWN: u64 = 210;
     /// `capget(header, data)`.
     pub const CAPGET: u64 = 90;
-    /// `io_uring_setup`, answered `ENOSYS` (ADR 0061).
+    /// `io_uring_setup`, answered `ENOSYS`.
     pub const IO_URING_SETUP: u64 = 425;
     /// `io_uring_enter`.
     pub const IO_URING_ENTER: u64 = 426;
@@ -150,7 +150,7 @@ pub mod nr {
     pub const FCHOWNAT: u64 = 54;
     /// `fchown(fd, uid, gid)`.
     pub const FCHOWN: u64 = 55;
-    /// `copy_file_range`, `sendfile` and `splice`: not carried (ADR 0044).
+    /// `copy_file_range`, `sendfile` and `splice`: not carried.
     pub const COPY_FILE_RANGE: u64 = 285;
     /// `sendfile`.
     pub const SENDFILE: u64 = 71;
@@ -455,7 +455,7 @@ mod flags {
 /// The longest path a program may pass, with its NUL (Linux's `PATH_MAX`).
 pub const PATH_MAX: usize = 4096;
 /// Descriptors a program may hold open at once, and the open-file descriptions a world may have
-/// open (ADR 0068), Linux's default soft limit. A multiple of 64, for the bit sets of
+/// open, Linux's default soft limit. A multiple of 64, for the bit sets of
 /// descriptors.
 pub const FDS: usize = 1024;
 /// The size of `struct stat` on aarch64.
@@ -475,7 +475,7 @@ pub trait Memory {
         Some(())
     }
     /// The guest address of `bytes`, when they are bytes of the image: a mapping of an image
-    /// file points there (ADR 0026). The default knows no image, so every mapping is a copy.
+    /// file points there. The default knows no image, so every mapping is a copy.
     fn image_address(&self, bytes: &[u8]) -> Option<u64> {
         let _ = bytes;
         None
@@ -486,7 +486,7 @@ pub trait Memory {
     }
     /// Names the image's pages from `image_addr`, `len` bytes of whole pages, at the program's
     /// `addr`, which the heap has just handed out zeroed: the program reads the image's bytes
-    /// there, and its first write to a page copies that page (ADR 0074). `None` when the memory
+    /// there, and its first write to a page copies that page. `None` when the memory
     /// cannot name them, and nothing is changed: the caller copies the bytes. The default names
     /// none.
     fn map_image(&mut self, addr: u64, image_addr: u64, len: u64) -> Option<()> {
@@ -495,12 +495,12 @@ pub trait Memory {
     }
     /// The whole 2 MiB blocks at `[addr, addr + len)` are not needed: nothing maps them, or the
     /// program said so with `madvise`. They read as zero when next touched, and the memory may
-    /// take back what backs them (ADR 0029). The default zeroes them.
+    /// take back what backs them. The default zeroes them.
     fn release(&mut self, addr: u64, len: u64) {
         let _ = self.zero(addr, len as usize);
     }
     /// The sentry wrote code at `[addr, addr + len)` with data stores, such as an `execve`'s
-    /// segments (ADR 0032): the instruction cache must not run what was there before. The default,
+    /// segments: the instruction cache must not run what was there before. The default,
     /// for memory no processor runs, does nothing.
     fn sync_code(&mut self, addr: u64, len: usize) {
         let _ = (addr, len);
@@ -511,14 +511,14 @@ pub trait Memory {
         None
     }
     /// The next block of memory to give back to the host at counter `now`, if one is due
-    /// (ADR 0010, decision 4; ADR 0029). The default holds no blocks.
+    /// The default holds no blocks.
     fn release_due(&mut self, now: u64) -> Option<Release> {
         let _ = now;
         None
     }
     /// Backs the buffer of pipe `pipe`, below [`PIPES`], of [`PIPE_SIZE`] bytes in memory the
-    /// program cannot reach (ADR 0033), with the others of its 2 MiB block
-    /// ([`PIPES_PER_BLOCK`], ADR 0063); a buffer backed before stays so. `false` when the memory
+    /// program cannot reach, with the others of its 2 MiB block
+    /// ([`PIPES_PER_BLOCK`]); a buffer backed before stays so. `false` when the memory
     /// has none to give, and `pipe2` is `ENOMEM`. The default has none.
     fn back_pipe(&mut self, pipe: usize) -> bool {
         let _ = pipe;
@@ -538,16 +538,16 @@ pub trait Memory {
         let _ = (pipe, at, addr, len, into_pipe);
         None
     }
-    /// Sets wait word `word`, below [`WAIT_WORDS`], to `value`: a pipe's change counter
-    /// (ADR 0033), then a process's (ADR 0034), in a word the host reads for a wait and the
+    /// Sets wait word `word`, below [`WAIT_WORDS`], to `value`: a pipe's change counter,
+    /// then a process's, in a word the host reads for a wait and the
     /// program cannot write. Gives the word's address.
     fn set_wait_word(&mut self, word: usize, value: u32) -> u64 {
         let _ = (word, value);
         0
     }
     /// Backs the block `execve` stages its arguments in, [`heap::BLOCK`] bytes, and gives its
-    /// address, which every address space reaches (ADR 0034). The default stages in `gap`, a free
-    /// block of the running space (ADR 0032).
+    /// address, which every address space reaches. The default stages in `gap`, a free
+    /// block of the running space.
     fn back_stage(&mut self, gap: u64) -> Option<u64> {
         self.bytes_mut(gap, heap::BLOCK as usize)?;
         Some(gap)
@@ -556,14 +556,14 @@ pub trait Memory {
     fn release_stage(&mut self, at: u64) {
         self.release(at, heap::BLOCK);
     }
-    /// Makes an address space for a process (ADR 0034), with the mappings every space shares,
+    /// Makes an address space for a process, with the mappings every space shares,
     /// and gives the memory's name for it; `None` when no table or name is left. The default has
     /// one space only.
     fn new_space(&mut self) -> Option<u32> {
         None
     }
     /// The records of the program's memory in each address space, [`MAX_PROCS`] of them or more,
-    /// one for each space the sentry does not run at the moment (ADR 0034, ADR 0064). Asked for
+    /// one for each space the sentry does not run at the moment. Asked for
     /// when a process first needs a space of its own, and each time the sentry moves between
     /// spaces, so an implementation may make room for them at the first ask. `None`: a world has
     /// one address space, and a `fork`, or an `execve` that needs a new space, is `ENOMEM`. The
@@ -572,13 +572,13 @@ pub trait Memory {
         None
     }
     /// The bytes of inotify's watches and queues, [`INOTIFY_AREA`] of them, in memory the program
-    /// cannot reach (ADR 0072). Asked for at each inotify call, so an implementation may make
+    /// cannot reach. Asked for at each inotify call, so an implementation may make
     /// room for them at the first ask; every byte pattern is valid and the first ask finds
     /// zeroes. `None`: `inotify_init1` is `ENOMEM`. The default has none.
     fn watch_area(&mut self) -> Option<&mut [u8]> {
         None
     }
-    /// Makes an address space for a `fork` (ADR 0038): a copy of the one the calling processor
+    /// Makes an address space for a `fork`: a copy of the one the calling processor
     /// runs, as it is now, sharing every block with it until either writes one, and gives the
     /// memory's name for it. `None` when no table or name is left, and nothing changed. The
     /// default has one space only.
@@ -617,7 +617,7 @@ pub enum Step {
         /// The six arguments, `x0` to `x5`.
         args: [u64; 6],
     },
-    /// The layer asks the host to spill these data pages to its file (ADR 0023). Nothing changed:
+    /// The layer asks the host to spill these data pages to its file. Nothing changed:
     /// once the host has spilled them, the caller makes the same call again.
     Spill {
         /// The first data page.
@@ -625,39 +625,39 @@ pub enum Step {
         /// How many.
         count: u32,
     },
-    /// Start a thread on a vCPU of its own (ADR 0030). The caller answers the parent with the
+    /// Start a thread on a vCPU of its own. The caller answers the parent with the
     /// thread's ID, or, when the host cannot start it, calls [`Sentry::thread_failed`] and
     /// answers `-EAGAIN`.
     Start(NewThread),
-    /// Wait on a futex on the host, after letting go of the sentry (ADR 0030). The answer is 0
+    /// Wait on a futex on the host, after letting go of the sentry. The answer is 0
     /// when woken, `-EAGAIN` when the word had changed, `-ETIMEDOUT` when the time ran out.
     Wait(Wait),
-    /// Wake futex waiters on the host (ADR 0030). The answer is the number woken.
+    /// Wake futex waiters on the host. The answer is the number woken.
     Wake(Wake),
-    /// Sleep on the host for this many nanoseconds, then answer 0 (ADR 0030).
+    /// Sleep on the host for this many nanoseconds, then answer 0.
     Sleep(u64),
-    /// End this thread, which is not the last: the caller ends its vCPU (ADR 0030).
+    /// End this thread, which is not the last: the caller ends its vCPU.
     ExitThread(ThreadExit),
-    /// `execve` replaced the program (ADR 0032): the caller asks the host for the 16 random bytes,
+    /// `execve` replaced the program: the caller asks the host for the 16 random bytes,
     /// clears every register and resumes at the new entry.
     Exec(ExecStart),
     /// `execve` gave up the old program and could not load the new one: the caller ends the world,
-    /// as Linux kills the process (ADR 0032).
+    /// as Linux kills the process.
     ExecFailed,
-    /// The call must wait for a change of a pipe (ADR 0033), of a process's children (ADR 0034)
-    /// or of any pipe, for a `poll` (ADR 0040): the caller lets go of the sentry, waits on the
+    /// The call must wait for a change of a pipe, of a process's children
+    /// or of any pipe, for a `poll`: the caller lets go of the sentry, waits on the
     /// host as for a futex, for the time the wait gives if it does, then makes the same call
     /// again.
     Block(Wait),
-    /// The calling process, which is not PID 1, ended (ADR 0034): the caller stops the threads in
+    /// The calling process, which is not PID 1, ended: the caller stops the threads in
     /// `stop`, then ends its own vCPU.
     ExitProcess(ProcessExit),
-    /// A signal ended other processes (ADR 0039): the caller stops the threads in this set, a bit
+    /// A signal ended other processes: the caller stops the threads in this set, a bit
     /// each, frees their slots with [`Sentry::free_slots`], and answers 0.
     Stop(u64),
 }
 
-/// The end of a process that is not PID 1 (ADR 0034).
+/// The end of a process that is not PID 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessExit {
     /// Its status.
@@ -667,7 +667,7 @@ pub struct ProcessExit {
 }
 
 /// An open descriptor. Small and `Copy`, so opening and closing one moves a few words. A file
-/// is named by its entry's number, and a read looks its bytes up in the image (ADR 0068), so a
+/// is named by its entry's number, and a read looks its bytes up in the image, so a
 /// slot borrows nothing. The first kind is a file, so a slot of zeroes is valid.
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -681,7 +681,7 @@ enum Slot {
         /// 0 for `.`, 1 for `..`, 2 and on for the children, in the order the image lists them.
         position: u64,
     },
-    /// A file or folder of a world with a layer, named by its path (ADR 0023). The path is in the
+    /// A file or folder of a world with a layer, named by its path. The path is in the
     /// layer zone's pool, at the descriptor's place, `path` bytes long.
     Node {
         /// The length of the path in the pool, or `PATH_UNKNOWN` for one opened while the layer
@@ -699,39 +699,38 @@ enum Slot {
         /// A file's offset, or a folder's position as in `Folder`.
         offset: u64,
     },
-    /// A device the program opened by name (ADR 0027).
+    /// A device the program opened by name.
     Device(Device),
-    /// A file of `/proc` the sentry makes, and the offset of the next read (ADR 0067).
+    /// A file of `/proc` the sentry makes, and the offset of the next read.
     Proc {
         /// Which file.
         file: procfs::ProcFile,
         /// Where the next read starts.
         offset: u64,
     },
-    /// A standard stream: 0 the input, 1 the output, 2 the error output (ADR 0033).
+    /// A standard stream: 0 the input, 1 the output, 2 the error output.
     Stream(u8),
-    /// An end of a pipe (ADR 0033).
+    /// An end of a pipe.
     Pipe {
         /// The pipe's index.
         pipe: u16,
         /// The write end, or the read end.
         write: bool,
     },
-    /// One end of a pair of connected sockets, which is two pipes, one for each direction
-    /// (ADR 0041).
+    /// One end of a pair of connected sockets, which is two pipes, one for each direction.
     Socket {
         /// The pipe this end reads.
         rx: u16,
         /// The pipe this end writes.
         tx: u16,
-        /// What `shutdown` closed of it: its reading side, its writing side, a bit each (ADR 0061).
+        /// What `shutdown` closed of it: its reading side, its writing side, a bit each.
         shut: u8,
     },
-    /// An event counter, by its index (ADR 0061).
+    /// An event counter, by its index.
     Event(u8),
-    /// An epoll set, by its index (ADR 0061).
+    /// An epoll set, by its index.
     Epoll(u8),
-    /// An inotify instance, by its index (ADR 0072).
+    /// An inotify instance, by its index.
     Inotify(u8),
 }
 
@@ -740,63 +739,63 @@ pub struct Sentry<'a, M: Memory> {
     image: Image<'a>,
     mem: M,
     reads: ReadSet<'a>,
-    /// The processes and their address spaces (ADR 0034). Each process's descriptors and
-    /// close-on-exec marks are in its record (ADR 0068).
+    /// The processes and their address spaces. Each process's descriptors and
+    /// close-on-exec marks are in its record.
     procs: proc::Procs<'a>,
-    /// The open-file descriptions, in the table apart from the sentry (ADR 0068).
+    /// The open-file descriptions, in the table apart from the sentry.
     descs: &'a mut [fd::Desc; FDS],
     /// The image file last opened or read, and its bytes: a slot names a file by its number, and
-    /// a read of the same file looks nothing up (ADR 0068).
+    /// a read of the same file looks nothing up.
     file: (Number, &'a [u8]),
-    /// The pipes (ADR 0033).
+    /// The pipes.
     pipes: pipe::Pipes<'a>,
-    /// The locks between processes (ADR 0066).
+    /// The locks between processes.
     locks: lock::Locks<'a>,
-    /// The event counters and epoll sets (ADR 0061).
+    /// The event counters and epoll sets.
     events: event::Events,
-    /// The inotify instances and what they watch (ADR 0072).
+    /// The inotify instances and what they watch.
     inotify: inotify::Inotify,
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
     now: u64,
-    /// The layer the program writes, if the world has one (ADR 0023).
+    /// The layer the program writes, if the world has one.
     layer: Option<LayerZone<'a>>,
     /// The changes made to the layer in this world.
     changes: u64,
-    /// The wall clock, read from the guest counter (ADR 0027).
+    /// The wall clock, read from the guest counter.
     clock: Clock,
-    /// The world's threads (ADR 0030).
+    /// The world's threads.
     threads: thread::Threads,
-    /// The CPUs the program is told it may run on (ADR 0030).
+    /// The CPUs the program is told it may run on.
     cpus: u32,
-    /// The thread slots whose waits a signal must cut short, a bit each (ADR 0039).
+    /// The thread slots whose waits a signal must cut short, a bit each.
     interrupts: u64,
     /// The thread slots that may have a signal due, a bit each: a call of any other asks nothing
-    /// more (ADR 0039).
+    /// more.
     sig_check: u64,
-    /// A word the caller reads without the sentry's lock, kept equal to `sig_check` (ADR 0079).
+    /// A word the caller reads without the sentry's lock, kept equal to `sig_check`.
     sig_word: Option<&'a AtomicU64>,
     /// The thread slots whose calls wait on the host, a bit each.
     waiting: u64,
     /// The signal actions and pending signals of each process, apart from the process table so
-    /// the calls that do not use them read what they did before (ADR 0039).
+    /// the calls that do not use them read what they did before.
     sigs: &'a mut [signal::Signals; proc::MAX_PROCS],
     /// Whether any thread may have a signal due, or any wait is to be cut short: false for the
-    /// calls of a world that sends no signal, which pay this one test (ADR 0039).
+    /// calls of a world that sends no signal, which pay this one test.
     active: bool,
     /// The running process's working folder: the description of a folder it opened with `chdir`
-    /// or `fchdir`, or the root while it has none (ADR 0042).
+    /// or `fchdir`, or the root while it has none.
     cwd: Option<u16>,
-    /// The running process's `umask` (ADR 0042).
+    /// The running process's `umask`.
     umask: u32,
-    /// The path of the program the running process runs, which `/proc/self/exe` reads (ADR 0043).
+    /// The path of the program the running process runs, which `/proc/self/exe` reads.
     exe: selfinfo::ExePath,
 }
 
 /// The calls whose first argument is a C `int`: a descriptor, `AT_FDCWD` or a process ID, which the
 /// kernel truncates to 32 bits and sign-extends. One bit for each call number, so a call pays a
-/// shift and a test (ADR 0044).
+/// shift and a test.
 const INT_FIRST: [u64; 7] = bits(&[
     nr::PSELECT6,
     nr::CLOSE,
@@ -901,7 +900,7 @@ fn truncate_int_args(nr: u64, args: &mut [u64; 6]) {
 }
 
 /// The wall clock of a world: the time at a counter value, and the counter's frequency. Every
-/// clock a program reads is answered from it, with no host call (ADR 0027).
+/// clock a program reads is answered from it, with no host call.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Clock {
     /// The wall clock at the counter's `start`, in nanoseconds since the Unix epoch.
@@ -914,7 +913,7 @@ pub struct Clock {
 
 impl<'a, M: Memory> Sentry<'a, M> {
     /// A sentry over `image`, with the program's memory `mem`, the read set `reads` and the table
-    /// of its processes, `table` (ADR 0064).
+    /// of its processes, `table`.
     pub fn new(
         image: Image<'a>,
         mem: M,
@@ -970,7 +969,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self
     }
 
-    /// The same sentry, telling the program it may run on `cpus` CPUs, from 1 to 64 (ADR 0030):
+    /// The same sentry, telling the program it may run on `cpus` CPUs, from 1 to 64:
     /// the host's, so a program sizes its threads to the machine.
     pub fn with_cpus(mut self, cpus: u32) -> Sentry<'a, M> {
         self.cpus = cpus.clamp(1, 64);
@@ -978,7 +977,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Keeps the thread slots that may have a signal due in `word` as well, a bit each, stored
-    /// with release ordering each time they change (ADR 0079). A caller that runs the sentry under
+    /// with release ordering each time they change. A caller that runs the sentry under
     /// a lock reads it, with acquire ordering, without the lock: a slot whose bit is clear has no
     /// signal due, and [`Sentry::signal_due`] would answer `false` for it.
     pub fn with_signal_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
@@ -987,7 +986,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self
     }
 
-    /// Gives the sentry its arena (ADR 0010). Until then, every call that needs memory is `ENOMEM`.
+    /// Gives the sentry its arena. Until then, every call that needs memory is `ENOMEM`.
     pub fn with_heap(mut self, heap: Heap) -> Sentry<'a, M> {
         self.heap = heap;
         self
@@ -999,19 +998,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.now = now;
     }
 
-    /// The next block of memory to give back to the host, if one is due (ADR 0010, ADR 0029). The
+    /// The next block of memory to give back to the host, if one is due. The
     /// caller asks the host for each in turn, after the call that freed it.
     pub fn release_due(&mut self) -> Option<Release> {
         self.mem.release_due(self.now)
     }
 
     /// Whether every byte of `[addr, addr + len)` is mapped in the program's address space, so a
-    /// touch there is backed rather than the program's fault (ADR 0029).
+    /// touch there is backed rather than the program's fault.
     pub fn covers(&self, addr: u64, len: u64) -> bool {
         self.heap.covers(addr, len)
     }
 
-    /// The guest's memory, to change: a fault backs a page through it (ADR 0029).
+    /// The guest's memory, to change: a fault backs a page through it.
     pub fn memory_mut(&mut self) -> &mut M {
         &mut self.mem
     }
@@ -1027,10 +1026,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Answers one system call from the program. A call that would wait while a signal is due
-    /// for the thread is `EINTR` instead (ADR 0039).
+    /// for the thread is `EINTR` instead.
     pub fn syscall(&mut self, nr: u64, mut args: [u64; 6]) -> Step {
         // A descriptor is an `int`: Linux reads the low 32 bits, and a C library may leave the
-        // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c (ADR 0044).
+        // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c.
         truncate_int_args(nr, &mut args);
         // The calls about the process, its standard streams and its devices are the same in every
         // world.
@@ -1047,7 +1046,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return step;
             }
         }
-        // A call on a standard stream or a pipe, or one that makes descriptors (ADR 0033).
+        // A call on a standard stream or a pipe, or one that makes descriptors.
         if let Some(step) = self.descriptor_call(nr, args) {
             return self.check_forward(step);
         }
@@ -1063,7 +1062,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Some(step) => step,
             None => self.syscall_on_slot(nr, args),
         };
-        // A new descriptor is close-on-exec when it was opened so (ADR 0032).
+        // A new descriptor is close-on-exec when it was opened so.
         if let (nr::OPENAT, Step::Return(fd)) = (nr, step) {
             self.mark_cloexec(fd, args[2] & exec::O_CLOEXEC != 0);
         }
@@ -1071,7 +1070,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// A call the host answers by reading or writing the program's memory has its buffers checked
-    /// here, so the host finds them backed: one the memory does not hold is `EFAULT` (ADR 0029).
+    /// here, so the host finds them backed: one the memory does not hold is `EFAULT`.
     fn check_forward(&mut self, step: Step) -> Step {
         let Step::Forward { nr, args } = step else {
             return step;
@@ -1110,7 +1109,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Whether `len` bytes at `addr` are writable through the memory, which backs them and, for
     /// memory a `fork` shares, copies them first: a call the host answers by writing them needs
-    /// the blocks to be the process's own (ADR 0038).
+    /// the blocks to be the process's own.
     fn buffer_mut(&mut self, addr: u64, len: u64) -> bool {
         len == 0 || usize::try_from(len).is_ok_and(|n| self.mem.bytes_mut(addr, n).is_some())
     }
@@ -1178,7 +1177,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Err(e) => -e,
             },
             // Anything else, and the program's end, goes to the host, which refuses an unknown call.
-            // Event counters and epoll sets (ADR 0061), last, so the calls of every world do not
+            // Event counters and epoll sets, last, so the calls of every world do not
             // test for them first.
             nr::EVENTFD2
             | nr::EPOLL_CREATE1
@@ -1189,7 +1188,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     .event_call(nr, args)
                     .unwrap_or(Step::Forward { nr, args });
             }
-            // inotify (ADR 0072).
+            // inotify.
             nr::INOTIFY_INIT1 | nr::INOTIFY_ADD_WATCH | nr::INOTIFY_RM_WATCH => {
                 return self
                     .inotify_call(nr, args)
@@ -1204,7 +1203,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// change: the memory calls and the writes to descriptors 1 and 2.
     fn layer_call(&mut self, nr: u64, a: [u64; 6]) -> Option<Step> {
         // While the layer has no change, it shows the image alone: the reads take the sealed
-        // world's paths, by number, and only a change moves the world to paths (ADR 0023).
+        // world's paths, by number, and only a change moves the world to paths.
         if self.changes == 0 {
             let read_only =
                 a[2] & (flags::ACCMODE | flags::CREAT | flags::TRUNC | flags::APPEND) == 0;
@@ -1282,7 +1281,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         fd: u64,
         offset: u64,
     ) -> i64 {
-        // A mapping that is not anonymous maps the file `fd` (ADR 0026).
+        // A mapping that is not anonymous maps the file `fd`.
         if flags & heap::map::ANONYMOUS == 0 {
             return self
                 .file_mmap(addr, len, prot, flags, fd, offset)
@@ -1295,7 +1294,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `munmap`, `mprotect` to read-only and `madvise` on the image's range: the image's pages do
-    /// not change, so there is nothing to do but check the address (ADR 0026).
+    /// not change, so there is nothing to do but check the address.
     fn image_range_call(&self, addr: u64) -> i64 {
         if addr % heap::PAGE != 0 {
             -errno::EINVAL
@@ -1356,7 +1355,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Err(Stop::NotAFolder { .. }) => Err(errno::ENOTDIR),
             Err(Stop::Loop) => Err(errno::ELOOP),
             // An absolute target: the world's root is the image's, so the path is resolved
-            // again from it, by name (ADR 0023, decision 7).
+            // again from it, by name.
             Err(Stop::Leaves { .. }) => self.lookup_by_name(from, path, last),
             Err(Stop::Damaged(_)) => Err(errno::EIO),
         }
@@ -1417,7 +1416,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.image.entry(number).map_err(|_| errno::EIO)
     }
 
-    /// The bytes of the image's file `number`, which a slot names by its number (ADR 0068).
+    /// The bytes of the image's file `number`, which a slot names by its number.
     pub(crate) fn image_bytes(&self, number: Number) -> Result<&'a [u8], i64> {
         let entry = self.entry(number)?;
         self.image.content(&entry).map_err(|_| errno::EIO)
@@ -1464,9 +1463,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `fcntl` (ADR 0027, ADR 0033), but its lock commands, which the `lock` module answers
-    /// (ADR 0066). A duplicate names the same description, so it shares the offset and the status flags; the
-    /// close-on-exec mark is the descriptor's (ADR 0032).
+    /// `fcntl`, but its lock commands, which the `lock` module answers
+    ///. A duplicate names the same description, so it shares the offset and the status flags; the
+    /// close-on-exec mark is the descriptor's.
     fn fcntl(&mut self, fd: u64, cmd: u64, arg: u64) -> i64 {
         let Some(desc) = self.desc(fd) else {
             return -errno::EBADF;
@@ -1795,7 +1794,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// Writes `struct statfs` of the world's one file system at `buf` (ADR 0027): the image, read
+    /// Writes `struct statfs` of the world's one file system at `buf`: the image, read
     /// only, when the world is sealed; an overlay of it when the world has a layer.
     pub(crate) fn write_statfs(&mut self, buf: u64) -> i64 {
         let sealed = self.layer.is_none();
@@ -1942,12 +1941,12 @@ pub struct SliceMemory<'m> {
     program: &'m mut [u8],
     image_base: u64,
     image: &'m [u8],
-    /// The pipes' buffers, when the test gives them (ADR 0033).
+    /// The pipes' buffers, when the test gives them.
     pipes: Option<&'m mut [u8]>,
     /// The pipes' change counters.
     words: [u32; WAIT_WORDS],
     /// The address spaces made, as names: every one is this memory, so a test sees which space a
-    /// process runs, not what it holds (ADR 0034). Bit `id` is set while space `id` exists.
+    /// process runs, not what it holds. Bit `id` is set while space `id` exists.
     spaces: u128,
     /// The space the last `enter_space` named.
     entered: u32,
@@ -1955,15 +1954,15 @@ pub struct SliceMemory<'m> {
     forked: u32,
     /// How many times `enter_space` was called.
     entries: u32,
-    /// The pipes' 2 MiB blocks backed, a bit each (ADR 0063).
+    /// The pipes' 2 MiB blocks backed, a bit each.
     pipe_blocks: u32,
-    /// The records of the address spaces, when the test gives them (ADR 0064).
+    /// The records of the address spaces, when the test gives them.
     records: Option<&'m mut [Heap]>,
     /// How many times the sentry asked for them.
     records_asked: u32,
-    /// inotify's watches and queues, when the test gives them (ADR 0072).
+    /// inotify's watches and queues, when the test gives them.
     watches: Option<&'m mut [u8]>,
-    /// How many times `map_image` named the image's pages (ADR 0074).
+    /// How many times `map_image` named the image's pages.
     image_maps: u32,
 }
 
@@ -1997,12 +1996,12 @@ impl<'m> SliceMemory<'m> {
         }
     }
 
-    /// How many times a file mapping named the image's pages rather than copying them (ADR 0074).
+    /// How many times a file mapping named the image's pages rather than copying them.
     pub fn image_maps(&self) -> u32 {
         self.image_maps
     }
 
-    /// How many address spaces `fork_space` made (ADR 0038).
+    /// How many address spaces `fork_space` made.
     pub fn forked(&self) -> u32 {
         self.forked
     }
@@ -2012,12 +2011,12 @@ impl<'m> SliceMemory<'m> {
         self.entries
     }
 
-    /// How many times the sentry asked for the records of the address spaces (ADR 0064).
+    /// How many times the sentry asked for the records of the address spaces.
     pub fn records_asked(&self) -> u32 {
         self.records_asked
     }
 
-    /// The address spaces that exist, a bit each by name: space 0 is the first (ADR 0034).
+    /// The address spaces that exist, a bit each by name: space 0 is the first.
     pub fn spaces(&self) -> u128 {
         self.spaces
     }
@@ -2035,20 +2034,20 @@ impl<'m> SliceMemory<'m> {
     }
 
     /// With the records of the address spaces, [`MAX_PROCS`] of them or more: without them a
-    /// world has one space (ADR 0064).
+    /// world has one space.
     pub fn with_records(mut self, records: &'m mut [Heap]) -> SliceMemory<'m> {
         self.records = Some(records);
         self
     }
 
-    /// Gives inotify's watches and queues, [`INOTIFY_AREA`] zeroed bytes or more (ADR 0072).
+    /// Gives inotify's watches and queues, [`INOTIFY_AREA`] zeroed bytes or more.
     pub fn with_watch_area(mut self, area: &'m mut [u8]) -> SliceMemory<'m> {
         self.watches = Some(area);
         self
     }
 
     /// The pipes' 2 MiB blocks backed, a bit each, block `n` holding the buffers of pipes
-    /// `n * PIPES_PER_BLOCK` on (ADR 0063).
+    /// `n * PIPES_PER_BLOCK` on.
     pub fn pipe_blocks(&self) -> u32 {
         self.pipe_blocks
     }
@@ -2091,7 +2090,7 @@ impl Memory for SliceMemory<'_> {
     }
 
     /// A slice cannot name pages, so the image's bytes are copied into the program's slice; the
-    /// count says the sentry asked (ADR 0074).
+    /// count says the sentry asked.
     fn map_image(&mut self, addr: u64, image_addr: u64, len: u64) -> Option<()> {
         let from = image_addr.checked_sub(self.image_base)? as usize;
         let bytes = self.image.get(from..from.checked_add(len as usize)?)?;
