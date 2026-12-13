@@ -104,7 +104,7 @@ pub trait Words {
 
 /// Claims the request `seq` for whoever calls: true for the one caller that moves `claimed` from
 /// `seq - 1` to `seq`. The answerer serves a request only after it has claimed it, so each request
-/// is answered once (ADR 0018, decision 2).
+/// is answered once (ADR 0017, the claim rule).
 pub fn claim<W: Words>(words: &W, seq: u64) -> bool {
     words
         .compare_exchange(CLAIMED, seq.wrapping_sub(1), seq)

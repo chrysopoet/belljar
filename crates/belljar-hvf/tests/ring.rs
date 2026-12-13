@@ -77,7 +77,7 @@ fn the_host_thread_parks_when_idle_and_the_calls_still_arrive() {
     let _turn = turn();
     // A gap of 1 ms (24,000 ticks at 24 MHz) is far past the 5 us spin time: the thread parks and
     // stays parked, since a write does not start a burst. Each write is then the ordinary call,
-    // which the sentry makes when it finds the thread parked (ADR 0021, decision 4), so every write
+    // which the sentry makes when it finds the thread parked (ADR 0017, the sentry's path), so every write
     // still arrives, and the thread costs almost no CPU while it waits.
     let mut platform = HvfPlatform::new().expect("the hypervisor").with_ring(true);
     let out = platform

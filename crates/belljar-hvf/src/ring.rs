@@ -16,7 +16,7 @@ use crate::batch::TouchedBatch;
 use crate::layout::{self, PROGRAM, REGION_BASE, REGION_SIZE, STACK_END};
 use crate::mac::remap_span;
 
-/// How long the thread spins after its last request, before it parks (ADR 0018, decision 3).
+/// How long the thread spins after its last request, before it parks (ADR 0017, the host's responder).
 pub const SPIN: Duration = Duration::from_micros(5);
 
 /// The ring's words in the region, at the host's address of `RING`.
@@ -140,7 +140,7 @@ impl Responder {
     }
 
     /// Called when the sentry makes an ordinary write (the fallback): wakes the thread if this
-    /// fallback starts a burst (ADR 0018, decision 4).
+    /// fallback starts a burst (ADR 0017, the host's responder).
     pub fn fallback(&mut self) {
         let now = Instant::now();
         if self
@@ -274,7 +274,7 @@ fn serve_until_stopped(
 }
 
 /// Answers the claimed request `seq`: a write is copied into `out`; anything else, or a write that
-/// does not check, is answered with `EIO` and never a crash (ADR 0021, decision 6).
+/// does not check, is answered with `EIO` and never a crash (ADR 0017, a failure is an answer).
 fn answer(
     words: RingWords,
     region: Guest,
