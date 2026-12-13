@@ -1,0 +1,8 @@
+area = "data"
+needs = ["zyq4", "4757", "jup3", "tz8q", "8mp5"]
+amends = ["8mp5"]
+
+[[claim]]
+id = "c1"
+text = "A world leaves no memory behind for the next world on the same platform"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"

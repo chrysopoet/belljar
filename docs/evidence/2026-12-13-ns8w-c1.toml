@@ -1,7 +1,0 @@
-adr = "ns8w"
-date = 2026-12-13
-title = "A clear zeroes every page that holds bytes and faults in no other page"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
-verdict = "pass"

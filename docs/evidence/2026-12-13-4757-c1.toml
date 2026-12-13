@@ -1,7 +1,0 @@
-adr = "4757"
-date = 2026-12-13
-title = "brk grows with zeroed memory, shrinks, and refuses a change it cannot give"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/src/heap.rs::brk_grows_zeroed_and_shrinks_and_refuses_what_it_cannot_give"
-verdict = "pass"

@@ -1,7 +1,0 @@
-adr = "72jc"
-date = 2026-12-13
-title = "Each refusal (EACCES, ENOENT, ENOEXEC, E2BIG, EFAULT) leaves the old program as it was"
-claims = ["c5"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/exec.rs::every_refusal_leaves_the_old_program_as_it_was"
-verdict = "pass"

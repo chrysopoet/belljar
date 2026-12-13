@@ -1,7 +1,0 @@
-adr = "kvru"
-date = 2026-12-13
-title = "Open-file-description locks belong to their description and conflict with record locks held by another description"
-claims = ["c13"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/locks.rs::open_file_description_locks_belong_to_the_description_and_meet_record_locks"
-verdict = "pass"

@@ -1,7 +1,0 @@
-adr = "4zv6"
-date = 2026-12-13
-title = "/proc/cpuinfo has one block for each processor, and the first block reports BogoMIPS 48.00"
-claims = ["c2"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_has_a_block_for_each_processor"
-verdict = "pass"

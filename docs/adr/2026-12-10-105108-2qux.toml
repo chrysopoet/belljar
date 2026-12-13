@@ -1,0 +1,28 @@
+area = "design"
+needs = ["zyq4", "jf7t", "4757"]
+amends = ["4757"]
+
+[[claim]]
+id = "c1"
+text = "A new anonymous mapping is placed at the top of the arena"
+check = "test crates/belljar-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
+
+[[claim]]
+id = "c2"
+text = "A page handed out again after it was given back reads as zero"
+check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
+
+[[claim]]
+id = "c3"
+text = "The sentry's memory calls give the answers a Linux program expects"
+check = "test crates/belljar-hvf/tests/heap.rs::every_memory_call_gives_the_answer_its_linux_program_expects"
+
+[[claim]]
+id = "c4"
+text = "A length that overflows when rounded to whole pages is an errno, not a panic"
+check = "test crates/belljar-linux/src/heap.rs::a_huge_length_is_an_errno_and_not_a_panic"
+
+[[claim]]
+id = "c5"
+text = "Random memory calls give arena addresses or errors and never panic"
+check = "test crates/belljar-linux/tests/properties.rs::random_memory_calls_give_arena_addresses_or_errnos_and_never_panic"

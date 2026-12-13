@@ -1,0 +1,8 @@
+area = "data"
+needs = ["7mfs", "me7t", "k9k5"]
+amends = ["7mfs"]
+
+[[claim]]
+id = "c1"
+text = "A mapping that needs more table entries than are free takes a new table block and shows the file without a copy"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"

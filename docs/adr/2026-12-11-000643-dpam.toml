@@ -1,0 +1,68 @@
+area = "interfaces"
+needs = ["3ybz", "rncn", "as6z", "p3p8", "srkc", "72jc"]
+amends = ["as6z", "srkc", "72jc"]
+
+[[claim]]
+id = "c1"
+text = "Duplicates share the file offset and status flags, and a closed name leaves the others open"
+check = "test crates/belljar-linux/tests/pipes.rs::duplicates_share_the_offset_and_the_status_flags"
+
+[[claim]]
+id = "c2"
+text = "A layer file and a device can be duplicated"
+check = "test crates/belljar-linux/tests/pipes.rs::a_layer_file_and_a_device_are_duplicated_too"
+
+[[claim]]
+id = "c3"
+text = "dup3 answers its errors in Linux's order"
+check = "test crates/belljar-linux/tests/pipes.rs::dup3_follows_linux"
+
+[[claim]]
+id = "c4"
+text = "The standard streams close like any descriptor, the lowest free number is taken, and a write to a duplicate of a standard stream goes to the host as that stream's write"
+check = "test crates/belljar-linux/tests/pipes.rs::the_standard_streams_close_and_take_another_file"
+
+[[claim]]
+id = "c5"
+text = "A pipe carries bytes in order, its read end is a FIFO and not seekable, and a write with no reader is EPIPE"
+check = "test crates/belljar-linux/tests/pipes.rs::a_pipe_carries_bytes_and_ends_as_linux_says"
+
+[[claim]]
+id = "c6"
+text = "pipe2 accepts only its flags, and a pipe past the world's table is ENFILE"
+check = "test crates/belljar-linux/tests/pipes.rs::pipe2_checks_its_flags_and_its_limits"
+
+[[claim]]
+id = "c7"
+text = "An empty read waits, and a write wakes the waiter"
+check = "test crates/belljar-linux/tests/pipes.rs::a_read_of_an_empty_pipe_waits_for_a_write"
+
+[[claim]]
+id = "c8"
+text = "A blocking write waits for room and answers the whole count, in order"
+check = "test crates/belljar-linux/tests/pipes.rs::a_blocking_write_waits_for_room_and_answers_every_byte"
+
+[[claim]]
+id = "c9"
+text = "A small write is whole or waits"
+check = "test crates/belljar-linux/tests/pipes.rs::a_small_write_is_whole_or_waits"
+
+[[claim]]
+id = "c10"
+text = "A gathered write reaches a pipe in order"
+check = "test crates/belljar-linux/tests/pipes.rs::a_gathered_write_reaches_a_pipe_in_order"
+
+[[claim]]
+id = "c11"
+text = "ppoll reports a pipe's ends as they are"
+check = "test crates/belljar-linux/tests/pipes.rs::poll_reports_a_pipe_as_it_is"
+
+[[claim]]
+id = "c12"
+text = "Two threads pass bytes through a pipe, each waiting for the other"
+check = "test crates/belljar-hvf/tests/pipes.rs::bytes_cross_a_pipe_between_two_threads_that_wait_for_each_other"
+
+[[claim]]
+id = "c13"
+text = "A pipe takes the standard output and gives it back"
+check = "test crates/belljar-hvf/tests/pipes.rs::a_pipe_in_one_thread_and_standard_output_pointed_at_it"

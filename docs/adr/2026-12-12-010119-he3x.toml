@@ -1,0 +1,37 @@
+area = "interfaces"
+needs = ["dpam", "vaev", "synu", "se77", "ta8g", "t52h", "dpzs"]
+
+[[claim]]
+id = "c1"
+text = "pselect6 refuses a negative count, a time of a billion nanoseconds or more, and sets or times the program cannot read, and a named descriptor that is not open is EBADF"
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_refuses_what_linux_refuses"
+
+[[claim]]
+id = "c2"
+text = "pselect6 reports each set as poll does, writes back only the ready descriptors, and reports no descriptor as an exception"
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_reports_each_set_as_poll_does_and_writes_it_back"
+
+[[claim]]
+id = "c3"
+text = "A pselect6 with nothing ready keeps its sets while it waits and writes back the time left when a byte arrives"
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_waits_keeps_its_sets_and_gives_back_the_time_left"
+
+[[claim]]
+id = "c4"
+text = "A poll writes back the time left when it returns, as pselect6 does"
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_gives_back_the_time_left_too"
+
+[[claim]]
+id = "c5"
+text = "A poll cut short by a signal ends with EINTR and forgets its time"
+check = "test crates/belljar-linux/tests/signals.rs::a_poll_cut_short_by_a_signal_is_eintr_and_forgets_its_time"
+
+[[claim]]
+id = "c6"
+text = "A pselect6 whose signal-mask pair has a size other than 8 is refused with EINVAL"
+check = "test crates/belljar-linux/tests/signals.rs::a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal"
+
+[[claim]]
+id = "c7"
+text = "A pselect6 on a pipe waits for a writer and returns with its set and time as Linux gives them"
+check = "test crates/belljar-hvf/tests/pipes.rs::a_select_waits_with_its_mask_and_gives_its_sets_and_time_back"

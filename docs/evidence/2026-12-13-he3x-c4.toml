@@ -1,7 +1,0 @@
-adr = "he3x"
-date = 2026-12-13
-title = "A poll writes back the time left when it returns, as pselect6 does"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/pipes.rs::a_poll_gives_back_the_time_left_too"
-verdict = "pass"

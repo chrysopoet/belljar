@@ -1,7 +1,0 @@
-adr = "zyq4"
-date = 2026-12-13
-title = "A lookup relative to an open folder starts from that folder"
-claims = ["c20"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/answers.rs::relative_paths_start_at_the_descriptor_folder"
-verdict = "pass"

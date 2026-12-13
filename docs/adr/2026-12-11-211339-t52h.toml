@@ -1,0 +1,28 @@
+area = "interfaces"
+needs = ["vaev", "synu", "ta8g", "2f5m"]
+amends = ["vaev", "synu", "ta8g"]
+
+[[claim]]
+id = "c1"
+text = "A suspend keeps the wait's mask, so a signal that mask blocks does not end it, and a signal it lets through ends it with EINTR"
+check = "test crates/belljar-linux/tests/signals.rs::sigsuspend_waits_with_its_mask_until_a_signal_and_the_handlers_return_gives_the_old_mask_back"
+
+[[claim]]
+id = "c2"
+text = "The handler of a signal that ends a suspend runs with the wait's mask and its own signal, and the thread's own mask comes back when the handler returns"
+check = "test crates/belljar-linux/tests/signals.rs::sigsuspend_waits_with_its_mask_until_a_signal_and_the_handlers_return_gives_the_old_mask_back"
+
+[[claim]]
+id = "c3"
+text = "A signal already pending that the wait's mask lets through ends a suspend at once with EINTR"
+check = "test crates/belljar-linux/tests/signals.rs::sigsuspend_with_a_signal_its_mask_lets_through_ends_at_once"
+
+[[claim]]
+id = "c4"
+text = "A wait mask of the wrong size is refused with EINVAL and an unreadable one with EFAULT, and a poll with a mask that returns with nothing due leaves the thread's own mask back"
+check = "test crates/belljar-linux/tests/signals.rs::a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal"
+
+[[claim]]
+id = "c5"
+text = "A program's suspend with a mask is ended by a thread's signal and by a child's end, and it prints the output the program expects"
+check = "test crates/belljar-hvf/tests/signals.rs::sigsuspend_waits_with_its_mask_until_a_signal_or_a_childs_end_as_a_shells_wait_does"

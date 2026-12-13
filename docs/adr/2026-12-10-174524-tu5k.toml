@@ -1,0 +1,43 @@
+area = "data"
+needs = ["zyq4", "55nn", "4757", "2qux", "tz8q", "rncn", "rjer"]
+amends = ["4757", "rjer"]
+
+[[claim]]
+id = "c1"
+text = "A read-only mapping of an image file gives the file's bytes at their address in the image, with the rest of the last page zero, and the file is in the read set"
+check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+
+[[claim]]
+id = "c2"
+text = "munmap, read-only mprotect and madvise on an image mapping succeed, and a writable mprotect of it is ENOSYS"
+check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+
+[[claim]]
+id = "c3"
+text = "A writable mapping, a mapping past the file's last page, and a small file's mapping are copies in memory"
+check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_be_the_image_is_a_copy"
+
+[[claim]]
+id = "c4"
+text = "A mapping of a file whose last page is not zero is a copy whose tail reads as zero"
+check = "test crates/belljar-linux/tests/filemap.rs::a_large_file_whose_last_page_is_not_zero_is_a_copy"
+
+[[claim]]
+id = "c5"
+text = "Each refused file mapping answers its own errno"
+check = "test crates/belljar-linux/tests/filemap.rs::what_a_file_mapping_refuses_has_its_own_errno"
+
+[[claim]]
+id = "c6"
+text = "A mapping of a file the layer has not written is the image's address after the layer has changed other files, and a mapping of a written file is a copy"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c7"
+text = "Random memory calls give an arena address or an errno and never panic"
+check = "test crates/belljar-linux/tests/properties.rs::random_memory_calls_give_arena_addresses_or_errnos_and_never_panic"
+
+[[claim]]
+id = "c8"
+text = "Mapping a tree and reading it give the same bytes and sum"
+check = "test crates/belljar-hvf/tests/filemap.rs::mapping_and_reading_give_the_same_bytes"

@@ -1,7 +1,0 @@
-adr = "72jc"
-date = 2026-12-13
-title = "execve replaces the running program with one written to the layer, with its arguments and environment"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/exec.rs::a_program_written_to_the_layer_replaces_the_one_running"
-verdict = "pass"

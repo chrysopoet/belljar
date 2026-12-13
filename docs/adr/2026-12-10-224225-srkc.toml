@@ -1,0 +1,93 @@
+area = "design"
+needs = ["4bc4", "55nn", "3ybz", "as6z", "p3p8"]
+amends = ["55nn", "as6z"]
+
+[[claim]]
+id = "c1"
+text = "A clone that shares memory starts a thread on a new vCPU and writes its ID to the parent's word"
+check = "test crates/belljar-linux/tests/threads.rs::a_thread_clone_asks_the_host_to_start_it_and_writes_its_id"
+
+[[claim]]
+id = "c2"
+text = "The first thread is never freed; up to the thread limit a new thread starts, the next is EAGAIN, and a failed start frees its slot"
+check = "test crates/belljar-linux/tests/threads.rs::the_slots_run_out_and_a_failed_start_frees_its_slot"
+
+[[claim]]
+id = "c3"
+text = "A world runs up to 64 threads and refuses the next"
+check = "test crates/belljar-hvf/tests/threads.rs::a_world_runs_up_to_64_threads_and_refuses_the_next"
+
+[[claim]]
+id = "c4"
+text = "Threads share memory, have their own IDs and are joined"
+check = "test crates/belljar-hvf/tests/threads.rs::threads_share_memory_have_their_own_ids_and_are_joined"
+
+[[claim]]
+id = "c5"
+text = "A thread's exit clears its ID word, and the last thread's exit ends the world"
+check = "test crates/belljar-linux/tests/threads.rs::a_thread_end_clears_its_id_word_and_the_last_end_ends_the_world"
+
+[[claim]]
+id = "c6"
+text = "A futex wait goes to the host only while the word has its value; a changed word is EAGAIN, a misaligned address EINVAL, an unmapped one EFAULT"
+check = "test crates/belljar-linux/tests/threads.rs::a_futex_wait_goes_to_the_host_only_while_the_word_holds_its_value"
+
+[[claim]]
+id = "c7"
+text = "A futex timeout is relative for WAIT and absolute for WAIT_BITSET"
+check = "test crates/belljar-linux/tests/threads.rs::a_futex_timeout_is_relative_for_wait_and_absolute_for_wait_bitset"
+
+[[claim]]
+id = "c8"
+text = "A futex hands a word between two threads, and a freed slot starts a thread again"
+check = "test crates/belljar-hvf/tests/threads.rs::a_futex_hands_a_word_between_two_threads_and_a_thread_starts_again_in_a_freed_slot"
+
+[[claim]]
+id = "c9"
+text = "A wait sleeps until a wake on its word"
+check = "test crates/belljar-hvf/src/crew.rs::a_wait_sleeps_until_a_wake_on_its_word"
+
+[[claim]]
+id = "c10"
+text = "A wake reaches only the waits of its bitset and count"
+check = "test crates/belljar-hvf/src/crew.rs::a_wake_reaches_only_the_waits_of_its_bitset_and_count"
+
+[[claim]]
+id = "c11"
+text = "A wait on a changed or unmapped word, or with a timeout, does not sleep forever"
+check = "test crates/belljar-hvf/src/crew.rs::a_changed_word_an_unmapped_word_and_a_timeout_do_not_sleep_forever"
+
+[[claim]]
+id = "c12"
+text = "The end of the world stops every wait, sleep and start"
+check = "test crates/belljar-hvf/src/crew.rs::the_end_stops_every_wait_and_sleep_and_every_start"
+
+[[claim]]
+id = "c13"
+text = "Any thread's exit ends the world, whatever the others do"
+check = "test crates/belljar-hvf/tests/threads.rs::any_thread_ends_the_world_whatever_the_others_do"
+
+[[claim]]
+id = "c14"
+text = "A sleep goes to the host for the time left, and is absolute for an absolute clock"
+check = "test crates/belljar-linux/tests/threads.rs::a_sleep_goes_to_the_host_for_the_time_left"
+
+[[claim]]
+id = "c15"
+text = "A sleep lasts its time"
+check = "test crates/belljar-hvf/tests/threads.rs::a_sleep_lasts_its_time"
+
+[[claim]]
+id = "c16"
+text = "ppoll answers at once for descriptors that are ready"
+check = "test crates/belljar-linux/tests/threads.rs::ppoll_finds_every_descriptor_ready_and_waits_only_when_asked_for_nothing"
+
+[[claim]]
+id = "c17"
+text = "The program is told the host's CPUs, at most 64"
+check = "test crates/belljar-linux/tests/threads.rs::the_program_is_told_the_hosts_cpus"
+
+[[claim]]
+id = "c18"
+text = "A thread's fault ends the world and reports the program's own syndrome"
+check = "test crates/belljar-hvf/tests/threads.rs::a_thread_that_faults_ends_the_world_with_the_fault"

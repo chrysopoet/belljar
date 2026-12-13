@@ -1,0 +1,97 @@
+area = "design"
+needs = ["4bc4", "zyq4", "pk2y"]
+
+[[claim]]
+id = "c1"
+text = "A file opened by path gives its bytes"
+check = "test crates/belljar-linux/tests/answers.rs::openat_and_read_give_the_file_bytes"
+
+[[claim]]
+id = "c2"
+text = "A read advances through a file and stops at its end"
+check = "test crates/belljar-linux/tests/answers.rs::read_advances_and_stops_at_the_end"
+
+[[claim]]
+id = "c3"
+text = "lseek moves a file's offset from the start, the current position or the end, and refuses an offset before the start"
+check = "test crates/belljar-linux/tests/answers.rs::lseek_moves_in_each_whence_and_refuses_bad_ones"
+
+[[claim]]
+id = "c4"
+text = "A path that does not exist is refused as not found"
+check = "test crates/belljar-linux/tests/answers.rs::a_missing_path_is_enoent_and_a_miss_is_recorded"
+
+[[claim]]
+id = "c5"
+text = "A file opened as a folder is refused as not a directory, and a folder is not read as a file"
+check = "test crates/belljar-linux/tests/answers.rs::a_file_is_not_a_directory_and_a_folder_is_not_a_file"
+
+[[claim]]
+id = "c6"
+text = "A listing gives dot and dot-dot, then the children in the image's order"
+check = "test crates/belljar-linux/tests/answers.rs::getdents_lists_dot_dotdot_then_the_children_in_image_order"
+
+[[claim]]
+id = "c7"
+text = "A listing in several calls gives every entry once"
+check = "test crates/belljar-linux/tests/answers.rs::a_small_buffer_gives_every_entry_once_across_calls"
+
+[[claim]]
+id = "c8"
+text = "A listing buffer too small for one record is refused"
+check = "test crates/belljar-linux/tests/answers.rs::a_buffer_too_small_for_one_record_is_einval"
+
+[[claim]]
+id = "c9"
+text = "A pointer outside the program or into the image is refused as a bad address"
+check = "test crates/belljar-linux/tests/answers.rs::pointers_outside_the_program_or_into_the_image_are_efault"
+
+[[claim]]
+id = "c10"
+text = "A path longer than the path limit is refused as too long"
+check = "test crates/belljar-linux/tests/answers.rs::a_path_longer_than_path_max_is_enametoolong"
+
+[[claim]]
+id = "c11"
+text = "Writes to standard output and standard error are forwarded to the host, and an unknown call is forwarded by its number"
+check = "test crates/belljar-linux/tests/answers.rs::the_host_gets_writes_to_standard_streams_exit_and_every_unknown_call"
+
+[[claim]]
+id = "c12"
+text = "A symlink inside the image is followed to its file"
+check = "test crates/belljar-linux/tests/answers.rs::a_link_inside_the_image_is_followed_and_one_leaving_it_is_enoent"
+
+[[claim]]
+id = "c13"
+text = "A file of the image reads as its bytes, and a run's status is the program's"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+
+[[claim]]
+id = "c14"
+text = "A damaged image is refused before anything runs"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_with_damaged_structure_is_refused_before_anything_runs"
+
+[[claim]]
+id = "c15"
+text = "A program that is not a static aarch64 ELF is refused before any mapping"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_program_that_is_not_static_aarch64_is_refused_before_mapping"
+
+[[claim]]
+id = "c16"
+text = "A program fault ends the run with the fault, and the platform runs the next world"
+check = "test crates/belljar-hvf/tests/threads.rs::a_thread_that_faults_ends_the_world_with_the_fault"
+
+[[claim]]
+id = "c17"
+text = "A missing image is refused with its own code and exit status 2"
+check = "test crates/belljar-cli/tests/cli.rs::a_missing_image_is_refused_with_its_code_and_exit_2"
+
+[[claim]]
+id = "c18"
+text = "A program that is not an executable is refused with exit status 2"
+check = "test crates/belljar-cli/tests/cli.rs::a_program_that_is_not_an_executable_is_refused_with_exit_2"
+
+[[claim]]
+id = "c19"
+text = "The root help shows the run command's usage"
+check = "test crates/belljar-cli/tests/cli.rs::help_and_version_exit_0"

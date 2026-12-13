@@ -1,7 +1,0 @@
-adr = "k3pn"
-date = 2026-12-13
-title = "kill and wait4 name a group: a signal reaches only the group's processes, and a wait reaps only the group's children"
-claims = ["c5"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/groups.rs::kill_and_wait4_name_a_group"
-verdict = "pass"

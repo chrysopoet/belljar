@@ -1,0 +1,53 @@
+area = "design"
+needs = ["tz8q", "ns8w", "p3p8", "srkc", "72jc", "pae9"]
+amends = ["tz8q", "srkc", "pae9"]
+
+[[claim]]
+id = "c1"
+text = "A program starts with every register clear"
+check = "test crates/belljar-hvf/tests/start.rs::a_program_starts_with_every_register_clear"
+
+[[claim]]
+id = "c2"
+text = "A world after one that filled its registers starts clear, and so does a thread on a kept vCPU"
+check = "test crates/belljar-hvf/tests/start.rs::a_world_after_one_that_filled_its_registers_starts_clear"
+
+[[claim]]
+id = "c3"
+text = "A thread starts with its parent's SIMD registers"
+check = "test crates/belljar-hvf/tests/start.rs::a_thread_starts_with_its_parents_simd_registers"
+
+[[claim]]
+id = "c4"
+text = "Two programs in turn at the same addresses each run their own code"
+check = "test crates/belljar-hvf/tests/start.rs::programs_in_turn_at_the_same_addresses_each_run_their_own_code"
+
+[[claim]]
+id = "c5"
+text = "Jobs in turn reuse one kept vCPU"
+check = "test crates/belljar-hvf/src/spares.rs::jobs_in_turn_reuse_one_spare"
+
+[[claim]]
+id = "c6"
+text = "Jobs at once each get a vCPU, up to the limit"
+check = "test crates/belljar-hvf/src/spares.rs::jobs_at_once_make_a_spare_each_up_to_the_limit"
+
+[[claim]]
+id = "c7"
+text = "At the limit a job waits for a vCPU to come free"
+check = "test crates/belljar-hvf/src/spares.rs::at_the_limit_a_job_waits_for_a_spare_to_come_free"
+
+[[claim]]
+id = "c8"
+text = "At the limit a job is refused when no vCPU comes free"
+check = "test crates/belljar-hvf/src/spares.rs::at_the_limit_a_job_is_refused_when_no_spare_comes_free"
+
+[[claim]]
+id = "c9"
+text = "A vCPU that cannot be made is refused and not counted"
+check = "test crates/belljar-hvf/src/spares.rs::a_spare_that_cannot_be_made_refuses_and_is_not_counted"
+
+[[claim]]
+id = "c10"
+text = "A job that panics leaves its vCPU for the next job"
+check = "test crates/belljar-hvf/src/spares.rs::a_job_that_panics_leaves_its_spare_for_the_next"

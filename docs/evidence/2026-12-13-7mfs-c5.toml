@@ -1,7 +1,0 @@
-adr = "7mfs"
-date = 2026-12-13
-title = "A file the layer has written is mapped as a copy that shows its bytes"
-claims = ["c5"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/layer.rs::a_mapping_after_a_change_is_a_copy_through_the_layer"
-verdict = "pass"

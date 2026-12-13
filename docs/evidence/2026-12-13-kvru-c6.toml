@@ -1,7 +1,0 @@
-adr = "kvru"
-date = 2026-12-13
-title = "flock refuses the operations, flags and descriptors that Linux refuses"
-claims = ["c6"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/locks.rs::flock_refuses_what_linux_refuses"
-verdict = "pass"

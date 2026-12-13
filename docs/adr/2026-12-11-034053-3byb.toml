@@ -1,0 +1,43 @@
+area = "interfaces"
+needs = ["rncn", "72jc", "pae9", "5gf9"]
+amends = ["rncn", "72jc"]
+
+[[claim]]
+id = "c1"
+text = "/proc/self/exe is the program execve loaded, cut to the buffer, with EINVAL for a size of 0 and EFAULT for a bad buffer"
+check = "test crates/belljar-linux/tests/selfinfo.rs::proc_self_exe_is_the_path_of_the_program_execve_loaded"
+
+[[claim]]
+id = "c2"
+text = "After a relative execve, /proc/self/exe is the path it loaded"
+check = "test crates/belljar-linux/tests/selfinfo.rs::proc_self_exe_follows_a_relative_execve"
+
+[[claim]]
+id = "c3"
+text = "Other paths under /proc are not links"
+check = "test crates/belljar-linux/tests/selfinfo.rs::other_paths_of_proc_are_still_not_links"
+
+[[claim]]
+id = "c4"
+text = "getrusage writes zeros for its three kinds and checks its arguments"
+check = "test crates/belljar-linux/tests/selfinfo.rs::getrusage_gives_zeros_and_checks_its_arguments"
+
+[[claim]]
+id = "c5"
+text = "A hard link is refused, with EPERM for an existing file and ENOENT for a missing one, so a program copies"
+check = "test crates/belljar-linux/tests/selfinfo.rs::a_hard_link_is_not_carried_so_a_program_copies"
+
+[[claim]]
+id = "c6"
+text = "fchown accepts the owner every file has and refuses another owner"
+check = "test crates/belljar-linux/tests/selfinfo.rs::fchown_accepts_the_owner_every_file_has_and_refuses_another"
+
+[[claim]]
+id = "c7"
+text = "A sealed world refuses links and owner changes and answers getrusage"
+check = "test crates/belljar-linux/tests/answers.rs::a_sealed_world_refuses_links_and_owners_and_answers_getrusage"
+
+[[claim]]
+id = "c8"
+text = "A program run by execve reads its own path, and getrusage is zero"
+check = "test crates/belljar-hvf/tests/fork.rs::a_program_run_by_execve_reads_its_own_path_and_getrusage_is_zero"

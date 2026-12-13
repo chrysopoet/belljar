@@ -1,7 +1,0 @@
-adr = "pdjd"
-date = 2026-12-13
-title = "Pipes in each block of their buffers keep the bytes written to them"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/pipes.rs::pipes_in_every_block_of_their_buffers_keep_their_bytes"
-verdict = "pass"

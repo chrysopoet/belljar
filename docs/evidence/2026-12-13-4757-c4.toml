@@ -1,7 +1,0 @@
-adr = "4757"
-date = 2026-12-13
-title = "Memory freed by munmap is reused zeroed by the next mapping"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/src/heap.rs::munmap_frees_pages_and_the_next_mapping_reuses_them_zeroed"
-verdict = "pass"

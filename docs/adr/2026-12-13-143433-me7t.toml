@@ -1,0 +1,32 @@
+area = "quality"
+needs = ["v64m", "7mfs"]
+
+[[claim]]
+id = "c1"
+text = "Each count has its own name and unit, and all of them fit the result block"
+check = "test crates/belljar-linux/src/counts.rs::the_names_are_unique_and_fit_the_result_block"
+
+[[claim]]
+id = "c2"
+text = "A build without the counts feature keeps no count"
+check = "test crates/belljar-linux/src/counts.rs::a_build_without_the_feature_keeps_nothing"
+
+[[claim]]
+id = "c3"
+text = "A counts build adds to a count and keeps the largest value of a peak count"
+check = "test crates/belljar-linux/src/counts.rs::a_build_with_the_feature_adds_and_keeps_the_largest"
+
+[[claim]]
+id = "c5"
+text = "A build without the counts feature reports no counts"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_build_without_the_feature_reports_no_counts"
+
+[[claim]]
+id = "c6"
+text = "run --json output carries the fields its schema names, and the sentry's counts appear only in a counts build"
+check = "test crates/belljar-cli/tests/cli.rs::json_output_matches_the_schema_it_names"
+
+[[claim]]
+id = "c7"
+text = "The schema command's output equals its reviewed snapshot"
+check = "test crates/belljar-cli/tests/cli.rs::the_schema_is_the_reviewed_snapshot"

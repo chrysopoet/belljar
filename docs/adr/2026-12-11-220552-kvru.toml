@@ -1,0 +1,103 @@
+area = "control"
+needs = ["as6z", "dpam", "pae9", "vaev", "synu", "2f5m"]
+amends = ["as6z", "vaev"]
+
+[[claim]]
+id = "c1"
+text = "A flock held through one open description keeps another description of the same file apart, and a waiter takes the lock once it is let go"
+check = "test crates/belljar-linux/tests/locks.rs::flock_keeps_two_processes_apart_and_a_waiter_takes_the_lock_once_it_is_let_go"
+
+[[claim]]
+id = "c2"
+text = "Record locks cover byte ranges, a forked child is another owner of them, and F_GETLK reports the holder's PID and range"
+check = "test crates/belljar-linux/tests/locks.rs::record_locks_cover_byte_ranges_and_f_getlk_names_the_holder"
+
+[[claim]]
+id = "c3"
+text = "Adjacent locks of one owner join, and a downgrade to a read lock lets a reader in"
+check = "test crates/belljar-linux/tests/locks.rs::locks_of_one_owner_join_and_a_downgrade_lets_readers_in"
+
+[[claim]]
+id = "c4"
+text = "A flock lock belongs to its open description, so a forked child shares it until the last descriptor of that description closes"
+check = "test crates/belljar-linux/tests/locks.rs::a_flock_lock_is_the_descriptions_so_a_forked_child_shares_it_until_the_last_close"
+
+[[claim]]
+id = "c5"
+text = "A refused flock conversion leaves the file unlocked by the converting description"
+check = "test crates/belljar-linux/tests/locks.rs::a_flock_conversion_lets_go_first_so_a_refused_one_leaves_the_file_unlocked"
+
+[[claim]]
+id = "c6"
+text = "flock refuses the operations, flags and descriptors that Linux refuses"
+check = "test crates/belljar-linux/tests/locks.rs::flock_refuses_what_linux_refuses"
+
+[[claim]]
+id = "c7"
+text = "Record lock commands refuse a write lock on a read-only descriptor and an unknown lock type as Linux does"
+check = "test crates/belljar-linux/tests/locks.rs::record_lock_commands_refuse_what_linux_refuses"
+
+[[claim]]
+id = "c8"
+text = "A lock range may count from the current offset or from the end of the file"
+check = "test crates/belljar-linux/tests/locks.rs::a_range_counts_from_the_offset_or_the_end_of_the_file"
+
+[[claim]]
+id = "c9"
+text = "A record lock goes when its process closes any descriptor of the file, and when the process ends, which wakes its waiter"
+check = "test crates/belljar-linux/tests/locks.rs::a_record_lock_goes_when_its_process_closes_any_descriptor_of_the_file_or_ends"
+
+[[claim]]
+id = "c10"
+text = "A dup2 over a descriptor of the file releases the record lock that descriptor's process held"
+check = "test crates/belljar-linux/tests/locks.rs::a_dup2_over_a_descriptor_of_the_file_lets_the_record_lock_go"
+
+[[claim]]
+id = "c11"
+text = "A record lock wait that would close a cycle of waiting processes is refused with EDEADLK"
+check = "test crates/belljar-linux/tests/locks.rs::a_record_lock_that_would_close_a_cycle_is_edeadlk"
+
+[[claim]]
+id = "c12"
+text = "A thread that waits on something other than a lock is taken to wait for no lock"
+check = "test crates/belljar-linux/tests/locks.rs::a_thread_that_waits_for_something_else_waits_for_no_lock"
+
+[[claim]]
+id = "c13"
+text = "Open-file-description locks belong to their description and conflict with record locks held by another description"
+check = "test crates/belljar-linux/tests/locks.rs::open_file_description_locks_belong_to_the_description_and_meet_record_locks"
+
+[[claim]]
+id = "c14"
+text = "A lock beyond the table's capacity is refused with ENOLCK, while a lock that joins two neighbours still succeeds"
+check = "test crates/belljar-linux/tests/locks.rs::a_full_table_is_enolck_and_a_lock_that_needs_no_new_entry_still_works"
+
+[[claim]]
+id = "c15"
+text = "A signal cuts a lock wait short with EINTR, and flock restarts after a handler with SA_RESTART"
+check = "test crates/belljar-linux/tests/locks.rs::a_lock_wait_is_cut_short_by_a_signal_and_flock_and_fcntl_restart_with_sa_restart"
+
+[[claim]]
+id = "c16"
+text = "A lock's byte range is worked out as Linux does, refusing a negative start and a range that overflows the largest offset"
+check = "test crates/belljar-linux/src/lock.rs::a_range_is_worked_out_as_linux_does"
+
+[[claim]]
+id = "c17"
+text = "A child waits for its parent's flock and takes it once it is let go"
+check = "test crates/belljar-hvf/tests/locks.rs::a_child_waits_for_its_parents_flock_and_takes_it_once_let_go"
+
+[[claim]]
+id = "c18"
+text = "A child waits for its parent's record lock, and F_GETLK names the parent"
+check = "test crates/belljar-hvf/tests/locks.rs::a_child_waits_for_its_parents_record_lock_and_f_getlk_names_the_parent"
+
+[[claim]]
+id = "c19"
+text = "A cycle of record locks between two processes is refused with EDEADLK in a world"
+check = "test crates/belljar-hvf/tests/locks.rs::a_cycle_of_record_locks_is_edeadlk"
+
+[[claim]]
+id = "c20"
+text = "A record lock goes when the process holding it exits"
+check = "test crates/belljar-hvf/tests/locks.rs::a_record_lock_goes_with_the_process_that_held_it"

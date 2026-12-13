@@ -1,7 +1,0 @@
-adr = "kvru"
-date = 2026-12-13
-title = "A lock's byte range is worked out as Linux does, refusing a negative start and a range that overflows the largest offset"
-claims = ["c16"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/src/lock.rs::a_range_is_worked_out_as_linux_does"
-verdict = "pass"

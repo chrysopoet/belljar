@@ -1,0 +1,63 @@
+area = "design"
+needs = ["4bc4", "zyq4", "pk2y", "55nn", "sym3", "jf7t"]
+amends = ["zyq4"]
+
+[[claim]]
+id = "c1"
+text = "brk grows with zeroed memory, shrinks, and refuses a change it cannot give"
+check = "test crates/belljar-linux/src/heap.rs::brk_grows_zeroed_and_shrinks_and_refuses_what_it_cannot_give"
+
+[[claim]]
+id = "c2"
+text = "brk does not grow over a mapping"
+check = "test crates/belljar-linux/src/heap.rs::brk_does_not_grow_over_a_mapping"
+
+[[claim]]
+id = "c3"
+text = "A new anonymous mapping reads as zero, even over bytes an earlier mapping left"
+check = "test crates/belljar-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
+
+[[claim]]
+id = "c4"
+text = "Memory freed by munmap is reused zeroed by the next mapping"
+check = "test crates/belljar-linux/src/heap.rs::munmap_frees_pages_and_the_next_mapping_reuses_them_zeroed"
+
+[[claim]]
+id = "c5"
+text = "munmap splits a span when the range lies in the middle of it"
+check = "test crates/belljar-linux/src/heap.rs::munmap_in_the_middle_splits_a_span"
+
+[[claim]]
+id = "c6"
+text = "munmap refuses a misaligned address and a range outside the arena"
+check = "test crates/belljar-linux/src/heap.rs::munmap_refuses_a_misaligned_address_and_a_range_outside_the_window"
+
+[[claim]]
+id = "c7"
+text = "madvise releases the whole blocks of a range, zeroes its partial edges, and keeps the mapping"
+check = "test crates/belljar-linux/src/heap.rs::madvise_releases_whole_blocks_zeroes_the_edges_and_keeps_the_mapping"
+
+[[claim]]
+id = "c8"
+text = "mprotect succeeds on a mapped range and refuses a misaligned or unmapped one"
+check = "test crates/belljar-linux/src/heap.rs::mprotect_checks_the_range_is_mapped"
+
+[[claim]]
+id = "c9"
+text = "mmap refuses what the arena does not support, with its own errors"
+check = "test crates/belljar-linux/src/heap.rs::mmap_refuses_what_is_not_supported_with_its_own_error"
+
+[[claim]]
+id = "c10"
+text = "A freed block given back reads as zero when it is mapped again"
+check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
+
+[[claim]]
+id = "c11"
+text = "A world keeps 64 MiB of warm memory before any is given back"
+check = "test crates/belljar-hvf/tests/heap.rs::the_warm_reserve_of_a_world_is_64_mib"
+
+[[claim]]
+id = "c12"
+text = "A call whose length overflows is an errno, not a panic"
+check = "test crates/belljar-linux/src/heap.rs::a_huge_length_is_an_errno_and_not_a_panic"

@@ -1,0 +1,3 @@
+area = "quality"
+needs = ["zyq4", "55nn"]
+amends = ["55nn"]

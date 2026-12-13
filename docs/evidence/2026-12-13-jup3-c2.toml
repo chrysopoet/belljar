@@ -1,7 +1,0 @@
-adr = "jup3"
-date = 2026-12-13
-title = "Damage made in place over a checked image is refused on the next world"
-claims = ["c2"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_damaged_in_place_after_a_passing_world_is_checked_again"
-verdict = "pass"

@@ -1,0 +1,93 @@
+area = "interfaces"
+needs = ["p3p8", "srkc", "72jc", "pae9", "9up4"]
+amends = ["p3p8", "pae9"]
+
+[[claim]]
+id = "c1"
+text = "clone without CLONE_VM starts a child with a copy of the parent's memory, and the parent is answered the child's PID without waiting"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_a_copy_of_its_parents_space_and_the_parent_goes_on"
+
+[[claim]]
+id = "c2"
+text = "A forked child has one thread, the one that forked, and a copy of the descriptors"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_one_thread_and_a_copy_of_the_descriptors"
+
+[[claim]]
+id = "c3"
+text = "glibc's fork writes the child's ID word in the child's memory and the parent's in the parent's"
+check = "test crates/belljar-linux/tests/processes.rs::glibcs_fork_writes_the_child_id_word_in_the_child_and_the_parent_one_in_the_parent"
+
+[[claim]]
+id = "c4"
+text = "A forked child that ends is reaped and its space goes"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_that_ends_is_reaped_and_its_space_goes"
+
+[[claim]]
+id = "c5"
+text = "execve in a forked child keeps its space and makes no third space"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_keeps_its_space_through_execve"
+
+[[claim]]
+id = "c6"
+text = "A fork with flags it does not carry is ENOSYS, and an unaligned stack is EINVAL"
+check = "test crates/belljar-linux/tests/processes.rs::what_a_fork_is_refused_for"
+
+[[claim]]
+id = "c7"
+text = "A fork with no process or no space left is EAGAIN and leaves nothing behind"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_with_no_process_or_no_space_left_is_refused_and_leaves_nothing"
+
+[[claim]]
+id = "c8"
+text = "A fork that fails to start is undone with its space"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_that_fails_to_start_is_undone_with_its_space"
+
+[[claim]]
+id = "c9"
+text = "A shared block is free only when its last holder lets go"
+check = "test crates/belljar-linux/src/pool.rs::a_shared_block_is_free_when_its_last_holder_lets_go"
+
+[[claim]]
+id = "c10"
+text = "A block shared by a fork is read but never written by the host"
+check = "test crates/belljar-hvf/src/layout.rs::a_block_a_fork_shares_is_read_but_never_written_by_the_host"
+
+[[claim]]
+id = "c11"
+text = "A write by a forked process copies the whole block and the other process keeps its bytes"
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_write_copies_the_whole_block"
+
+[[claim]]
+id = "c12"
+text = "Forked processes each see only their own writes, and a grandchild sees its parent's writes but not its grandparent's later ones"
+check = "test crates/belljar-hvf/tests/fork.rs::a_child_and_its_parent_each_see_only_their_own_writes"
+
+[[claim]]
+id = "c13"
+text = "Eight children writing the same blocks each see none of the others' writes"
+check = "test crates/belljar-hvf/tests/fork.rs::many_children_write_the_same_blocks_and_none_sees_another"
+
+[[claim]]
+id = "c14"
+text = "A forked child's own ID and its ID word are in its own memory only"
+check = "test crates/belljar-hvf/tests/fork.rs::the_child_has_its_own_id_and_its_id_word_is_written_in_its_memory_alone"
+
+[[claim]]
+id = "c15"
+text = "A fork that runs out of page tables is refused and the parent keeps writing"
+check = "test crates/belljar-hvf/tests/fork.rs::a_fork_that_runs_out_of_tables_leaves_the_parent_as_it_was"
+
+[[claim]]
+id = "c16"
+text = "The sentry's own reads into shared memory leave the other process alone"
+check = "test crates/belljar-hvf/tests/fork.rs::the_sentrys_own_writes_into_shared_memory_leave_the_other_space_alone"
+
+[[claim]]
+id = "c17"
+text = "A child never sees a counter that a thread of its parent changes"
+check = "test crates/belljar-hvf/tests/fork.rs::a_child_does_not_see_the_writes_of_a_thread_its_parent_runs"
+
+[[claim]]
+id = "c18"
+text = "A fork takes no block, and the first write after it takes one"
+check = "test crates/belljar-hvf/tests/fork.rs::a_fork_costs_no_block_and_a_write_costs_one"

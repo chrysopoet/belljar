@@ -1,7 +1,0 @@
-adr = "v64m"
-date = 2026-12-13
-title = "Only a vCPU that is in a run is asked for a sample, and only a stop that was asked for is counted as one"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/src/sample.rs::only_a_vcpu_in_a_run_is_asked_and_only_an_asked_stop_is_a_sample"
-verdict = "pass"

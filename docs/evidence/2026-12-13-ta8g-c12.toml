@@ -1,7 +1,0 @@
-adr = "ta8g"
-date = 2026-12-13
-title = "An entry of a socket reports the peer's close when it is asked for"
-claims = ["c12"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/events.rs::an_entry_of_a_socket_reports_the_peers_close_as_asked"
-verdict = "pass"

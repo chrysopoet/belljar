@@ -1,7 +1,0 @@
-adr = "44w6"
-date = 2026-12-13
-title = "A write into a block that another thread is backing is kept, with no write lost across many rounds"
-claims = ["c2"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/threads.rs::a_write_into_a_block_another_thread_is_backing_is_kept"
-verdict = "pass"

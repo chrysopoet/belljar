@@ -1,7 +1,0 @@
-adr = "naan"
-date = 2026-12-13
-title = "Eight children writing the same blocks each see none of the others' writes"
-claims = ["c13"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/fork.rs::many_children_write_the_same_blocks_and_none_sees_another"
-verdict = "pass"

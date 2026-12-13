@@ -1,0 +1,13 @@
+area = "data"
+needs = ["p3p8", "srkc", "x5cd", "bn2d"]
+amends = ["x5cd"]
+
+[[claim]]
+id = "c2"
+text = "A write into a block that another thread is backing is kept, with no write lost across many rounds"
+check = "test crates/belljar-hvf/tests/threads.rs::a_write_into_a_block_another_thread_is_backing_is_kept"
+
+[[claim]]
+id = "c3"
+text = "Threads that fault on one fresh slot at once each see the file's bytes and keep their own write"
+check = "test crates/belljar-hvf/tests/map_shift.rs::threads_fault_on_the_same_slot_at_once"

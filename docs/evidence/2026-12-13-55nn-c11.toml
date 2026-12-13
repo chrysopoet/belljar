@@ -1,7 +1,0 @@
-adr = "55nn"
-date = 2026-12-13
-title = "Writes to standard output and standard error are forwarded to the host, and an unknown call is forwarded by its number"
-claims = ["c11"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/answers.rs::the_host_gets_writes_to_standard_streams_exit_and_every_unknown_call"
-verdict = "pass"

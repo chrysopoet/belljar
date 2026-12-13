@@ -1,7 +1,0 @@
-adr = "srkc"
-date = 2026-12-13
-title = "A thread's fault ends the world and reports the program's own syndrome"
-claims = ["c18"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/threads.rs::a_thread_that_faults_ends_the_world_with_the_fault"
-verdict = "pass"

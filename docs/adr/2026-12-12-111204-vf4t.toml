@@ -1,0 +1,7 @@
+area = "design"
+needs = ["srkc", "vaev", "me7t", "96dt"]
+
+[[claim]]
+id = "c1"
+text = "The signal word is set while a signal is due to a thread and cleared once nothing is due"
+check = "test crates/belljar-linux/tests/signals.rs::the_signal_word_follows_the_slots_that_may_have_a_signal_due"

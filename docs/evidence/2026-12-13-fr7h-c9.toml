@@ -1,7 +1,0 @@
-adr = "fr7h"
-date = 2026-12-13
-title = "A pair uses two pipes and gives them back when closed"
-claims = ["c9"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/pipes.rs::socket_pairs_use_two_pipes_each_and_give_them_back"
-verdict = "pass"

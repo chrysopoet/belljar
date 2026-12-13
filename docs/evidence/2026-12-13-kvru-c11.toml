@@ -1,7 +1,0 @@
-adr = "kvru"
-date = 2026-12-13
-title = "A record lock wait that would close a cycle of waiting processes is refused with EDEADLK"
-claims = ["c11"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/locks.rs::a_record_lock_that_would_close_a_cycle_is_edeadlk"
-verdict = "pass"

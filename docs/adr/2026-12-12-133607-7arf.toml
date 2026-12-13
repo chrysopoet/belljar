@@ -1,0 +1,8 @@
+area = "design"
+needs = ["srkc", "naan", "me7t", "bn2d", "44w6", "46xa"]
+amends = ["naan"]
+
+[[claim]]
+id = "c1"
+text = "Forty rounds of a fork's block copies, made after the lock with a second thread alive, keep every byte"
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_copies_after_the_lock_keep_every_byte"

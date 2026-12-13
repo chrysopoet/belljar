@@ -1,0 +1,32 @@
+area = "interfaces"
+needs = ["rncn", "qsu9"]
+
+[[claim]]
+id = "c1"
+text = "A cancel calls each watcher once, a second cancel does nothing, and a watcher added after a cancel is called at once"
+check = "test crates/belljar/src/lib.rs::a_cancel_calls_each_watcher_once_and_a_watcher_after_it_at_once"
+
+[[claim]]
+id = "c2"
+text = "A watcher whose watch is dropped is not called by a cancel"
+check = "test crates/belljar/src/lib.rs::a_dropped_watch_is_not_called"
+
+[[claim]]
+id = "c3"
+text = "A world keeps the cancel it was given and sees it cancelled"
+check = "test crates/belljar/src/lib.rs::a_world_keeps_its_cancel_and_clones_are_equal"
+
+[[claim]]
+id = "c4"
+text = "A cancel before a run ends it with the cancelled error and leaves no layer file, and a cancel during a spinning, sleeping or threaded program does the same"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+
+[[claim]]
+id = "c5"
+text = "Ctrl-C during a run exits 130 with no result printed and leaves no layer file"
+check = "test crates/belljar-cli/tests/cli.rs::ctrl_c_is_exit_130_and_leaves_no_layer"
+
+[[claim]]
+id = "c6"
+text = "Cancelled maps to the code cancelled with exit 130, and every code is listed in the schema"
+check = "test crates/belljar-cli/src/main.rs::the_codes_of_the_table_are_the_schemas_list"

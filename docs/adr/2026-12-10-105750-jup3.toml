@@ -1,0 +1,17 @@
+area = "data"
+needs = ["zyq4", "55nn", "2qux"]
+
+[[claim]]
+id = "c1"
+text = "A world on an image the platform has already checked runs with the same output"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_second_world_on_the_same_platform_runs_clean"
+
+[[claim]]
+id = "c2"
+text = "Damage made in place over a checked image is refused on the next world"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_damaged_in_place_after_a_passing_world_is_checked_again"
+
+[[claim]]
+id = "c3"
+text = "Damage put over a checked image by rename is refused on the next world"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_damaged_image_renamed_over_a_passing_one_is_checked_again"

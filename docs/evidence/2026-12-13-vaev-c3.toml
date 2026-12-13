@@ -1,7 +1,0 @@
-adr = "vaev"
-date = 2026-12-13
-title = "An alternate stack is kept and must be big enough"
-claims = ["c3"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/signals.rs::an_alternate_stack_is_kept_and_must_be_big_enough"
-verdict = "pass"

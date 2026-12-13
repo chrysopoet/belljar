@@ -1,7 +1,0 @@
-adr = "vaev"
-date = 2026-12-13
-title = "A handler runs on a frame and rt_sigreturn restores every register"
-claims = ["c5"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/signals.rs::a_handler_runs_on_a_frame_and_rt_sigreturn_restores_every_register"
-verdict = "pass"

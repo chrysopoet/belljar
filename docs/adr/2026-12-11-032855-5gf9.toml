@@ -1,0 +1,63 @@
+area = "interfaces"
+needs = ["rncn", "dpam", "pae9", "naan"]
+amends = ["rncn", "as6z", "pae9"]
+
+[[claim]]
+id = "c1"
+text = "The working folder starts at the root, follows chdir and .., and a refused chdir changes nothing"
+check = "test crates/belljar-linux/tests/cwd.rs::the_working_folder_starts_at_the_root_and_follows_chdir"
+
+[[claim]]
+id = "c2"
+text = "getcwd checks its buffer"
+check = "test crates/belljar-linux/tests/cwd.rs::getcwd_checks_its_buffer"
+
+[[claim]]
+id = "c3"
+text = "A relative path is resolved from the working folder"
+check = "test crates/belljar-linux/tests/cwd.rs::a_relative_path_is_resolved_from_the_working_folder"
+
+[[claim]]
+id = "c4"
+text = "A working folder in the image resolves while the layer has no change"
+check = "test crates/belljar-linux/tests/cwd.rs::a_working_folder_of_the_image_resolves_while_the_layer_has_no_change"
+
+[[claim]]
+id = "c5"
+text = "Changing folders 300 times takes no descriptor and one description at a time"
+check = "test crates/belljar-linux/tests/cwd.rs::chdir_leaves_no_descriptor_and_a_description_per_working_folder_only"
+
+[[claim]]
+id = "c6"
+text = "fchdir takes a folder descriptor and refuses the rest, and the folder keeps its description when the descriptor closes"
+check = "test crates/belljar-linux/tests/cwd.rs::fchdir_takes_a_folder_descriptor_and_refuses_the_rest"
+
+[[claim]]
+id = "c7"
+text = "A forked child has its parent's working folder and umask, and changes its own"
+check = "test crates/belljar-linux/tests/cwd.rs::a_fork_child_has_its_parents_working_folder_and_umask_and_changes_its_own"
+
+[[claim]]
+id = "c8"
+text = "A process that ends gives back its working folder"
+check = "test crates/belljar-linux/tests/cwd.rs::a_process_that_ends_gives_back_its_working_folder"
+
+[[claim]]
+id = "c9"
+text = "umask returns the old mask, keeps nine bits, and shapes the modes of new files"
+check = "test crates/belljar-linux/tests/cwd.rs::umask_returns_the_old_mask_keeps_nine_bits_and_shapes_new_modes"
+
+[[claim]]
+id = "c10"
+text = "execve finds a relative program from the working folder"
+check = "test crates/belljar-linux/tests/cwd.rs::execve_finds_a_relative_program_from_the_working_folder"
+
+[[claim]]
+id = "c11"
+text = "A sealed world has a working folder in the image and a umask"
+check = "test crates/belljar-linux/tests/answers.rs::a_sealed_world_has_a_working_folder_in_the_image_and_a_umask"
+
+[[claim]]
+id = "c12"
+text = "A working folder is inherited, changed by a child alone, and used by a relative execve"
+check = "test crates/belljar-hvf/tests/fork.rs::a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative_execve"

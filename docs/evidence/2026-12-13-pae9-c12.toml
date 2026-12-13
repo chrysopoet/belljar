@@ -1,7 +1,0 @@
-adr = "pae9"
-date = 2026-12-13
-title = "Children run at once and are reaped in any order"
-claims = ["c12"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/processes.rs::children_run_at_once_and_are_reaped_in_any_order"
-verdict = "pass"

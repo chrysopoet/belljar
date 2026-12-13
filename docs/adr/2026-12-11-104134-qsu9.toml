@@ -1,0 +1,43 @@
+area = "interfaces"
+needs = ["rncn", "x5cd"]
+amends = ["rncn"]
+
+[[claim]]
+id = "c1"
+text = "Help answers for every command, and a help flag after the separator belongs to the program"
+check = "test crates/belljar-cli/tests/cli.rs::every_command_takes_help_and_a_help_after_the_separator_is_the_programs"
+
+[[claim]]
+id = "c2"
+text = "Version answers for every command"
+check = "test crates/belljar-cli/tests/cli.rs::every_command_takes_version"
+
+[[claim]]
+id = "c3"
+text = "The schema command refuses an argument, with a usage error and exit 2"
+check = "test crates/belljar-cli/tests/cli.rs::schema_refuses_an_argument"
+
+[[claim]]
+id = "c4"
+text = "A closed standard output ends the command with exit 0 or 141, never a panic"
+check = "test crates/belljar-cli/tests/cli.rs::a_closed_output_is_exit_141"
+
+[[claim]]
+id = "c5"
+text = "A program file that cannot be read is refused with its own code"
+check = "test crates/belljar-cli/tests/cli.rs::a_missing_program_is_refused_with_its_own_code"
+
+[[claim]]
+id = "c6"
+text = "A layer file that exists is refused with its own code, and its bytes are left unchanged"
+check = "test crates/belljar-cli/tests/cli.rs::a_layer_that_exists_is_refused_and_not_truncated"
+
+[[claim]]
+id = "c7"
+text = "Every platform refuses a layer file that exists and leaves it as it was"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+
+[[claim]]
+id = "c8"
+text = "The table of error codes, the schema's list and the exits agree, and each error exits 1 or 2 (cancelled exits 130)"
+check = "test crates/belljar-cli/src/main.rs::the_codes_of_the_table_are_the_schemas_list"

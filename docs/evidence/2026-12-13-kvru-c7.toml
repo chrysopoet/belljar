@@ -1,7 +1,0 @@
-adr = "kvru"
-date = 2026-12-13
-title = "Record lock commands refuse a write lock on a read-only descriptor and an unknown lock type as Linux does"
-claims = ["c7"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/locks.rs::record_lock_commands_refuse_what_linux_refuses"
-verdict = "pass"

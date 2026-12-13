@@ -1,0 +1,2 @@
+area = "process"
+needs = ["gnmn", "aunw", "bzad"]

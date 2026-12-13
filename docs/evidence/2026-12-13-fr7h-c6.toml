@@ -1,7 +1,0 @@
-adr = "fr7h"
-date = 2026-12-13
-title = "A socket has a socket stat, no name, and is not seekable"
-claims = ["c6"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/pipes.rs::a_socket_has_a_socket_stat_no_name_and_is_not_seekable"
-verdict = "pass"

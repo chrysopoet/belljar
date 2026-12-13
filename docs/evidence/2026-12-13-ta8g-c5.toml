@@ -1,7 +1,0 @@
-adr = "ta8g"
-date = 2026-12-13
-title = "A level-triggered entry is reported while ready, and a wait with nothing ready blocks until a write"
-claims = ["c5"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/events.rs::a_level_triggered_entry_is_reported_while_ready_and_a_wait_blocks_until_a_change"
-verdict = "pass"

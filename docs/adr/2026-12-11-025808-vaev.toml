@@ -1,0 +1,113 @@
+area = "interfaces"
+needs = ["as6z", "srkc", "dpam", "pae9", "naan"]
+amends = ["jf7t", "as6z", "srkc", "dpam", "pae9"]
+
+[[claim]]
+id = "c1"
+text = "An action is kept and read back, and SIGKILL and SIGSTOP cannot be caught"
+check = "test crates/belljar-linux/tests/signals.rs::an_action_is_kept_and_read_back_and_two_signals_cannot_be_caught"
+
+[[claim]]
+id = "c2"
+text = "A mask changes by how and never holds SIGKILL or SIGSTOP"
+check = "test crates/belljar-linux/tests/signals.rs::a_mask_is_changed_by_how_and_never_holds_kill_or_stop"
+
+[[claim]]
+id = "c3"
+text = "An alternate stack is kept and must be big enough"
+check = "test crates/belljar-linux/tests/signals.rs::an_alternate_stack_is_kept_and_must_be_big_enough"
+
+[[claim]]
+id = "c4"
+text = "A handler runs on a frame in Linux's layout, and rt_sigreturn restores the registers and the mask"
+check = "test crates/belljar-linux/tests/signals.rs::a_signal_to_oneself_runs_its_handler_on_a_frame_and_sigreturn_undoes_it"
+
+[[claim]]
+id = "c5"
+text = "A handler runs on a frame and rt_sigreturn restores every register"
+check = "test crates/belljar-hvf/tests/signals.rs::a_handler_runs_on_a_frame_and_rt_sigreturn_restores_every_register"
+
+[[claim]]
+id = "c6"
+text = "SA_NODEFER keeps the signal out of the mask and SA_RESETHAND resets the action"
+check = "test crates/belljar-linux/tests/signals.rs::a_frame_sets_no_mask_for_nodefer_and_resets_the_action_for_resethand"
+
+[[claim]]
+id = "c7"
+text = "A handler with SA_ONSTACK runs on the alternate stack"
+check = "test crates/belljar-linux/tests/signals.rs::a_handler_runs_on_the_alternate_stack_when_it_asks"
+
+[[claim]]
+id = "c8"
+text = "A call cut short by a signal is restarted only with SA_RESTART, and only for read"
+check = "test crates/belljar-linux/tests/signals.rs::a_call_cut_short_restarts_only_with_sa_restart_and_only_for_calls_that_restart"
+
+[[claim]]
+id = "c9"
+text = "A read cut short by a signal starts again with SA_RESTART"
+check = "test crates/belljar-hvf/tests/signals.rs::a_read_cut_short_starts_again_with_sa_restart"
+
+[[claim]]
+id = "c10"
+text = "A thread blocked in read is cut short by tgkill"
+check = "test crates/belljar-hvf/tests/signals.rs::a_thread_blocked_in_read_is_cut_short_by_tgkill_as_cargos_jobserver_needs"
+
+[[claim]]
+id = "c11"
+text = "An ignored signal is discarded, and a blocked one stays pending until it is unblocked"
+check = "test crates/belljar-linux/tests/signals.rs::an_ignored_signal_is_discarded_and_a_blocked_one_waits_until_it_is_not"
+
+[[claim]]
+id = "c12"
+text = "A signal whose default ends the world exits with 128 plus its number"
+check = "test crates/belljar-linux/tests/signals.rs::a_signal_whose_default_ends_the_world_gives_128_plus_its_number"
+
+[[claim]]
+id = "c13"
+text = "A signal ends another process at once, and its parent reads the signal from wait4"
+check = "test crates/belljar-linux/tests/signals.rs::a_signal_ends_another_process_at_once_and_its_parent_reads_the_signal_from_wait4"
+
+[[claim]]
+id = "c14"
+text = "A process that kills itself ends with the signal"
+check = "test crates/belljar-linux/tests/signals.rs::a_process_that_kills_itself_ends_with_the_signal"
+
+[[claim]]
+id = "c15"
+text = "kill ends a process that never calls the sentry"
+check = "test crates/belljar-hvf/tests/signals.rs::kill_ends_a_process_that_never_calls_the_sentry_and_a_signal_to_oneself_ends_a_child"
+
+[[claim]]
+id = "c16"
+text = "A child's end signals its parent only when the parent has a handler"
+check = "test crates/belljar-linux/tests/signals.rs::a_child_that_ends_signals_its_parent_only_when_it_has_a_handler"
+
+[[claim]]
+id = "c17"
+text = "A write with no reader raises SIGPIPE, and EPIPE follows unless SIGPIPE is ignored"
+check = "test crates/belljar-linux/tests/signals.rs::a_write_to_a_pipe_with_no_reader_is_epipe_after_a_sigpipe_that_may_be_ignored"
+
+[[claim]]
+id = "c18"
+text = "A wait is cut short by a signal, and a call that would wait finds a due signal first"
+check = "test crates/belljar-linux/tests/signals.rs::a_wait_is_cut_short_by_a_signal_and_a_call_that_would_wait_finds_it_first"
+
+[[claim]]
+id = "c19"
+text = "A poll cut short by a signal is EINTR and forgets its time"
+check = "test crates/belljar-linux/tests/signals.rs::a_poll_cut_short_by_a_signal_is_eintr_and_forgets_its_time"
+
+[[claim]]
+id = "c20"
+text = "execve makes caught signals default again and keeps the ignored ones"
+check = "test crates/belljar-linux/tests/signals.rs::execve_makes_caught_signals_default_again_and_keeps_ignored_ones"
+
+[[claim]]
+id = "c21"
+text = "rt_sigreturn refuses a stack that is not a frame"
+check = "test crates/belljar-linux/tests/signals.rs::rt_sigreturn_refuses_a_stack_that_is_not_a_frame"
+
+[[claim]]
+id = "c22"
+text = "An interrupt ends one wait or sleep of its thread, once"
+check = "test crates/belljar-hvf/src/crew.rs::an_interrupt_ends_the_wait_or_sleep_of_its_thread_once"

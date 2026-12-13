@@ -1,0 +1,13 @@
+area = "data"
+needs = ["zyq4", "4757", "jup3", "tz8q"]
+amends = ["tz8q"]
+
+[[claim]]
+id = "c1"
+text = "A world leaves no memory behind for the next world on the same platform"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"
+
+[[claim]]
+id = "c2"
+text = "A world on another image unmaps the kept image and reads its own"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_on_another_image_after_a_kept_one_reads_its_own"

@@ -1,0 +1,28 @@
+area = "interfaces"
+needs = ["rncn", "dpam", "pae9", "vaev", "5gf9", "gnmn", "ta8g", "2f5m", "kvru"]
+amends = ["gnmn", "2f5m"]
+
+[[claim]]
+id = "c1"
+text = "A world holds 1,024 descriptors, and the open past the last is refused with EMFILE"
+check = "test crates/belljar-linux/tests/limits.rs::a_world_holds_fds_files_open_and_the_next_open_is_emfile"
+
+[[claim]]
+id = "c2"
+text = "Descriptions of a world are shared by its processes past 256 and run out together at the world's limit"
+check = "test crates/belljar-linux/tests/limits.rs::the_worlds_descriptions_are_shared_by_its_processes_past_256"
+
+[[claim]]
+id = "c3"
+text = "A process's end frees only the descriptions it named, and its parent's descriptions stay open"
+check = "test crates/belljar-linux/tests/limits.rs::the_worlds_descriptions_are_shared_by_its_processes_past_256"
+
+[[claim]]
+id = "c4"
+text = "A table of zeroes holds only free entries, so each new world starts with only the standard streams open"
+check = "test crates/belljar-linux/tests/limits.rs::a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another"
+
+[[claim]]
+id = "c5"
+text = "The close-on-exec mark given at each open is kept for every descriptor the world holds"
+check = "test crates/belljar-linux/tests/limits.rs::the_close_on_exec_mark_is_kept_for_every_descriptor"

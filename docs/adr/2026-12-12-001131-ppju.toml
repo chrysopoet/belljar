@@ -1,0 +1,7 @@
+area = "design"
+needs = ["srkc", "auge", "2f5m", "dpzs", "pdjd", "v64m"]
+
+[[claim]]
+id = "c1"
+text = "No sentry stack starts on a 16 KiB boundary, and each starts 16-byte aligned inside its own block with the first above the page tables"
+check = "test crates/belljar-hvf/src/layout.rs::no_sentry_stack_starts_at_a_16_kib_boundary"

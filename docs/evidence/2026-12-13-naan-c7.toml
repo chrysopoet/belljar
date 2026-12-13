@@ -1,7 +1,0 @@
-adr = "naan"
-date = 2026-12-13
-title = "A fork with no process or no space left is EAGAIN and leaves nothing behind"
-claims = ["c7"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/processes.rs::a_fork_with_no_process_or_no_space_left_is_refused_and_leaves_nothing"
-verdict = "pass"

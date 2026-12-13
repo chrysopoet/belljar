@@ -1,0 +1,32 @@
+area = "interfaces"
+needs = ["as6z", "srkc", "ta8g"]
+
+[[claim]]
+id = "c1"
+text = "/proc/stat has a summed cpu line, a line for each processor, and the boot time and process count"
+check = "test crates/belljar-linux/src/procfs.rs::proc_stat_has_a_line_for_each_processor_in_linuxs_format"
+
+[[claim]]
+id = "c2"
+text = "/proc/cpuinfo has one block for each processor, and the first block reports BogoMIPS 48.00"
+check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_has_a_block_for_each_processor"
+
+[[claim]]
+id = "c3"
+text = "A window of the text read in pieces keeps exactly the range the reader asked for"
+check = "test crates/belljar-linux/src/procfs.rs::a_window_keeps_the_asked_range_of_the_text"
+
+[[claim]]
+id = "c4"
+text = "Reading /proc/stat in small pieces gives each processor idle time for the time the world has run, and a read from the start or by pread gives the same text"
+check = "test crates/belljar-linux/tests/procfs.rs::proc_stat_and_cpuinfo_name_each_processor_of_the_world"
+
+[[claim]]
+id = "c5"
+text = "A file of /proc refuses a seek from its end and a write, and reports itself as a regular file anyone may read"
+check = "test crates/belljar-linux/tests/procfs.rs::proc_stat_and_cpuinfo_name_each_processor_of_the_world"
+
+[[claim]]
+id = "c6"
+text = "The files of /proc are read-only, and a path of /proc that the sentry does not make is not found"
+check = "test crates/belljar-linux/tests/procfs.rs::the_files_of_proc_are_read_only_and_other_paths_are_not_made"

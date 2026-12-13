@@ -1,7 +1,0 @@
-adr = "auge"
-date = 2026-12-13
-title = "A heap keeps both program ranges, listed higher first, whichever range it was made in"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/src/heap.rs::a_heap_has_its_two_ranges_higher_first_whichever_it_was_made_in"
-verdict = "pass"

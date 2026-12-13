@@ -1,7 +1,0 @@
-adr = "se77"
-date = 2026-12-13
-title = "copy_file_range, sendfile and splice are ENOSYS, so a copy falls back to read and write"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/devices.rs::the_kernel_side_copies_are_not_carried_so_a_copy_falls_back_to_read_and_write"
-verdict = "pass"

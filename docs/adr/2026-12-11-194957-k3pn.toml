@@ -1,0 +1,33 @@
+area = "interfaces"
+needs = ["72jc", "pae9", "naan", "vaev", "ta8g"]
+amends = ["72jc", "pae9", "vaev"]
+
+[[claim]]
+id = "c1"
+text = "A child starts in its parent's group and session, and setsid gives it a new session and a group named by its own number"
+check = "test crates/belljar-linux/tests/groups.rs::a_child_starts_in_its_parents_group_and_session_and_setsid_gives_it_its_own"
+
+[[claim]]
+id = "c2"
+text = "A session leader cannot start another session or leave its group"
+check = "test crates/belljar-linux/tests/groups.rs::a_child_starts_in_its_parents_group_and_session_and_setsid_gives_it_its_own"
+
+[[claim]]
+id = "c3"
+text = "setpgid refuses a target that is not the caller or its child, and a child in another session, as Linux does"
+check = "test crates/belljar-linux/tests/groups.rs::setpgid_moves_the_caller_or_its_child_into_a_group_of_its_session"
+
+[[claim]]
+id = "c4"
+text = "A parent cannot move a child that has called execve, and the child may still move itself"
+check = "test crates/belljar-linux/tests/groups.rs::a_child_that_has_called_execve_stays_in_its_group"
+
+[[claim]]
+id = "c5"
+text = "kill and wait4 name a group: a signal reaches only the group's processes, and a wait reaps only the group's children"
+check = "test crates/belljar-linux/tests/groups.rs::kill_and_wait4_name_a_group"
+
+[[claim]]
+id = "c6"
+text = "PID 1 leads its group and session, getpgid and getsid refuse a number that names no process, and as a session leader it refuses setpgid and setsid with EPERM"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_leads_its_group_and_session"

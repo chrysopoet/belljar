@@ -1,0 +1,118 @@
+area = "interfaces"
+needs = ["4bc4", "55nn", "4757", "2qux", "rncn", "tu5k"]
+amends = ["4757", "tu5k"]
+
+[[claim]]
+id = "c1"
+text = "A position-independent program is placed at the start of program memory, and a fixed program at its own addresses"
+check = "test crates/belljar-linux/src/elf.rs::a_position_independent_program_starts_at_the_memorys_start"
+
+[[claim]]
+id = "c2"
+text = "A static program is placed where its segments say"
+check = "test crates/belljar-linux/src/elf.rs::a_static_program_is_placed_where_it_says"
+
+[[claim]]
+id = "c3"
+text = "A dynamic program's interpreter is placed after it"
+check = "test crates/belljar-linux/src/elf.rs::a_dynamic_program_gets_its_interpreter_after_it"
+
+[[claim]]
+id = "c4"
+text = "A dynamic program runs through its interpreter, which is told the auxiliary vector, and the program then runs"
+check = "test crates/belljar-hvf/tests/dynamic.rs::a_program_with_an_interpreter_runs_through_it"
+
+[[claim]]
+id = "c5"
+text = "A program whose interpreter the image lacks is refused, naming the interpreter's path"
+check = "test crates/belljar-hvf/tests/dynamic.rs::an_interpreter_the_image_lacks_is_refused_by_name"
+
+[[claim]]
+id = "c6"
+text = "A position-independent program with no interpreter runs and is told no base address"
+check = "test crates/belljar-hvf/tests/dynamic.rs::a_position_independent_program_without_an_interpreter_runs_where_it_is_placed"
+
+[[claim]]
+id = "c7"
+text = "A file that is not an aarch64 program is refused with the not-aarch64 error before the image maps"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_program_that_is_not_static_aarch64_is_refused_before_mapping"
+
+[[claim]]
+id = "c8"
+text = "Damaged program files are loaded or refused and never panic"
+check = "test crates/belljar-linux/src/elf.rs::mutated_files_never_panic"
+
+[[claim]]
+id = "c9"
+text = "The stack holds argc, argv, envp and the auxiliary vector"
+check = "test crates/belljar-linux/src/elf.rs::the_stack_holds_argc_argv_envp_and_the_auxiliary_vector"
+
+[[claim]]
+id = "c11"
+text = "The process is process 1 of user 0 with an 8 MiB stack limit, a fixed machine name, and no change to limits is allowed"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
+
+[[claim]]
+id = "c12"
+text = "A signal handler is accepted and the old one reads back as the default"
+check = "test crates/belljar-linux/tests/answers.rs::a_signal_handler_is_accepted_and_the_old_one_reads_as_the_default"
+
+[[claim]]
+id = "c13"
+text = "The clocks count real time and monotonic time from the world's start, and an unknown clock is EINVAL"
+check = "test crates/belljar-linux/tests/answers.rs::the_clocks_count_from_the_worlds_start"
+
+[[claim]]
+id = "c14"
+text = "The null, zero, full and random devices answer as Linux does, and random bytes come from the host"
+check = "test crates/belljar-linux/tests/answers.rs::the_devices_answer_as_linux_does_and_random_bytes_come_from_the_host"
+
+[[claim]]
+id = "c15"
+text = "A standard stream is a pipe, the working folder is the root, and getcwd writes /"
+check = "test crates/belljar-linux/tests/answers.rs::the_standard_streams_are_pipes_and_the_working_folder_is_the_root"
+
+[[claim]]
+id = "c16"
+text = "faccessat answers by mode and refuses a write to a sealed world"
+check = "test crates/belljar-linux/tests/answers.rs::faccessat_says_whether_a_path_exists_and_refuses_a_write_to_a_sealed_world"
+
+[[claim]]
+id = "c17"
+text = "statfs and the extended attributes answer as a read-only system with no attributes"
+check = "test crates/belljar-linux/tests/answers.rs::statfs_and_the_extended_attributes_of_a_sealed_world"
+
+[[claim]]
+id = "c18"
+text = "fcntl reports flags, duplicates, grants every lock with none held, and fadvise is accepted on a file and ESPIPE on a stream"
+check = "test crates/belljar-linux/tests/answers.rs::fcntl_reports_flags_duplicates_image_files_and_grants_every_lock"
+
+[[claim]]
+id = "c19"
+text = "statx gives what newfstatat gives"
+check = "test crates/belljar-linux/tests/answers.rs::statx_gives_what_newfstatat_gives"
+
+[[claim]]
+id = "c20"
+text = "ioctl on a device descriptor is ENOTTY"
+check = "test crates/belljar-linux/tests/devices.rs::a_device_on_descriptor_0_does_not_take_the_calls_that_start_with_an_address"
+
+[[claim]]
+id = "c21"
+text = "socket is refused with EACCES"
+check = "test crates/belljar-linux/tests/pipes.rs::socketpair_checks_its_arguments_and_gives_its_flags"
+
+[[claim]]
+id = "c22"
+text = "Every protection combination is accepted and none is refused as unsupported"
+check = "test crates/belljar-linux/src/heap.rs::every_protection_is_accepted_and_none_is_refused_as_unsupported"
+
+[[claim]]
+id = "c23"
+text = "mprotect and munmap act on the loaded segments below the base"
+check = "test crates/belljar-linux/src/heap.rs::the_loaded_segments_below_the_base_take_mprotect_and_munmap"
+
+[[claim]]
+id = "c24"
+text = "A fixed mapping in the image is the file's own address or ENOSYS, a fixed mapping in the arena is a copy, and NOREPLACE over pages in use is EEXIST"
+check = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
