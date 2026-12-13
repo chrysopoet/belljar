@@ -1,0 +1,7 @@
+adr = "auge"
+date = 2026-12-13
+title = "A program linked at 0x400000 runs and ends with its status, as the same code above the block does"
+claims = ["c7"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/low.rs::a_program_linked_at_0x400000_runs_and_ends_with_its_status"
+verdict = "pass"

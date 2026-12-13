@@ -1,0 +1,7 @@
+adr = "naan"
+date = 2026-12-13
+title = "A forked child's own ID and its ID word are in its own memory only"
+claims = ["c14"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/fork.rs::the_child_has_its_own_id_and_its_id_word_is_written_in_its_memory_alone"
+verdict = "pass"

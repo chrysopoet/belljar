@@ -1,0 +1,7 @@
+adr = "ta8g"
+date = 2026-12-13
+title = "io_uring calls are refused, so a program falls back to epoll"
+claims = ["c14"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/events.rs::io_uring_is_not_there_so_a_program_falls_back"
+verdict = "pass"

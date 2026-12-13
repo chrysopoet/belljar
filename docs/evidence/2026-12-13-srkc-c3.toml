@@ -1,0 +1,7 @@
+adr = "srkc"
+date = 2026-12-13
+title = "A world runs up to 64 threads and refuses the next"
+claims = ["c3"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/threads.rs::a_world_runs_up_to_64_threads_and_refuses_the_next"
+verdict = "pass"

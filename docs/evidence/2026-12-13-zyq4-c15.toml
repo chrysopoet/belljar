@@ -1,0 +1,7 @@
+adr = "zyq4"
+date = 2026-12-13
+title = "A write to a mapped image page leaves the image as it was"
+claims = ["c15"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/map_shift.rs::a_write_copies_one_page_and_leaves_the_image_as_it_was"
+verdict = "pass"

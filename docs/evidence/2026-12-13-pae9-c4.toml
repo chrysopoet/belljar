@@ -1,0 +1,7 @@
+adr = "pae9"
+date = 2026-12-13
+title = "A child's descriptors name its parent's descriptions, and closing them leaves the parent's open"
+claims = ["c4"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/processes.rs::a_childs_descriptors_name_its_parents_descriptions"
+verdict = "pass"

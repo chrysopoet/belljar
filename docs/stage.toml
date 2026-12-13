@@ -1,0 +1,4 @@
+[[stage]]
+date = 2026-12-13
+stage = "incubating"
+note = "ADR records converted to the area layout; claims only where an existing test covers them"

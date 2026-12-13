@@ -2,7 +2,11 @@
 
 belljar runs an untrusted Linux program in a hardware-isolated process with no guest kernel. The program's files are a read-only image of a folder, its writes are kept in a layer file beside it, and it reaches nothing else.
 
-Part of the [chrysopoet](https://github.com/chrysopoet) family. Stage: incubating (the interface may still change). It is verified in behaviour on macOS on Apple silicon only; Linux and Windows are not verified.
+Part of the [chrysopoet](https://github.com/chrysopoet) family.
+
+Stage: incubating (the interface may still change).
+
+It is verified in behaviour on macOS on Apple silicon only; Linux and Windows are not verified.
 
 ## Why belljar
 
@@ -64,7 +68,7 @@ belljar: the program exited with status 0
 ## Explore further
 
 - **Commands and formats:** `belljar --help` shows the usage and the exit codes; `belljar schema` prints the JSON Schema of the `--json` output and of the error codes.
-- **Decisions:** the design is in [`docs/adr/`](docs/adr/), starting with [ADR 0001](docs/adr/0001-belljar-product.md).
-- **Parts:** each crate in [`crates/`](crates/) has its own README.
+- **Decisions:** the design is in [`docs/adr/`](docs/adr), starting with [ADR 0001](docs/adr/1-product/4bc4-belljar-product.md).
+- **Parts:** each crate in [`crates/`](crates) has its own README.
 
 ## License

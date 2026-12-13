@@ -1,0 +1,7 @@
+adr = "72jc"
+date = 2026-12-13
+title = "A process with threads gets EAGAIN from execve"
+claims = ["c6"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/exec.rs::a_process_with_threads_cannot_execve_yet"
+verdict = "pass"

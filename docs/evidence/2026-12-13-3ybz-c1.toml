@@ -1,0 +1,7 @@
+adr = "3ybz"
+date = 2026-12-13
+title = "The ring is nine words inside the sentry's block, outside the program's range"
+claims = ["c1"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-ring/src/lib.rs::the_layout_is_one_page_of_nine_words_in_the_sentrys_block"
+verdict = "pass"

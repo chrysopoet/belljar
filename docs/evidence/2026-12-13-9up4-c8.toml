@@ -1,0 +1,7 @@
+adr = "9up4"
+date = 2026-12-13
+title = "At the limit a job is refused when no vCPU comes free"
+claims = ["c8"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/src/spares.rs::at_the_limit_a_job_is_refused_when_no_spare_comes_free"
+verdict = "pass"

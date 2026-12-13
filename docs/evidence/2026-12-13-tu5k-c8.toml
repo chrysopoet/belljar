@@ -1,0 +1,7 @@
+adr = "tu5k"
+date = 2026-12-13
+title = "Mapping a tree and reading it give the same bytes and sum"
+claims = ["c8"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/filemap.rs::mapping_and_reading_give_the_same_bytes"
+verdict = "pass"

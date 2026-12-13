@@ -1,0 +1,7 @@
+adr = "vaev"
+date = 2026-12-13
+title = "A call cut short by a signal is restarted only with SA_RESTART, and only for read"
+claims = ["c8"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/signals.rs::a_call_cut_short_restarts_only_with_sa_restart_and_only_for_calls_that_restart"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "9up4"
+date = 2026-12-13
+title = "A vCPU that cannot be made is refused and not counted"
+claims = ["c9"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/src/spares.rs::a_spare_that_cannot_be_made_refuses_and_is_not_counted"
+verdict = "pass"

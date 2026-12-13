@@ -1,0 +1,7 @@
+adr = "3byb"
+date = 2026-12-13
+title = "fchown accepts the owner every file has and refuses another owner"
+claims = ["c6"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/selfinfo.rs::fchown_accepts_the_owner_every_file_has_and_refuses_another"
+verdict = "pass"

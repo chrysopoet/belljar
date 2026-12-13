@@ -303,7 +303,7 @@ The workloads: `git status` and `rg -c fn .` on a clone of a Rust product's repo
 Measured with ledgerbook on 2026-12-09, on an Apple M5 Pro with 15 cores and 24 GiB, on macOS 27.2.1. Every figure is a median. The batches and the spreads are in [What was measured](#2026-12-09-what-was-measured).
 
 - **Host:** the same work done by a macOS process, with no VM. Where no host figure exists for the same work, the cell says so.
-- **Baseline:** the way spike 1 does it ([ADR 0002](../adr/0002-spike-1-the-sentry-runs.md)), measured by spike 1 or by the probes' same code path: a new VM for each world, every crossing to the host an `hvc`, the program copied into guest memory. Spike 1 has no clone and gives nothing back, so those rows name the baseline they use instead.
+- **Baseline:** the way spike 1 does it ([ADR 0002](../adr/2-design/x397-spike-1-the-sentry-runs.md)), measured by spike 1 or by the probes' same code path: a new VM for each world, every crossing to the host an `hvc`, the program copied into guest memory. Spike 1 has no clone and gives nothing back, so those rows name the baseline they use instead.
 - **After:** the way this ADR decides.
 
 Each gain is the baseline divided by the after-value, for the same work. Where the after-value is slower, the cell says so.
@@ -378,9 +378,9 @@ For comparison, a microVM with a guest kernel took 251 ms to run `true`, with a 
 
 ## 2026-12-09: the decisions, as first written with their results
 
-1. **A world is a reset of a kept VM.** The Hypervisor.framework adapter keeps its VM and vCPU after a world ends. The next world loads its memory and resets the vCPU: 1.2 µs, against 72 µs for a new VM in a process that has one, and 719 µs for the first VM of a process. Hypervisor.framework allows one VM per process, so worlds that run at the same time need a process each. A pool of processes started ahead gives them, each with its VM made and waiting, built in step 7. The pool removes the process's start of 4.7 ms (linked with the framework) from each world, which is most of a world's start (see the start in [What was measured](../adr/0003-speed-memory-and-image-reads-after-spike-1.md#what-was-measured)). Measured in the third sitting: a world in a waiting process takes 5.8 µs, the round trip over a pipe included, and the first world in a process 34 µs. A process costs about 2 MiB of footprint, and needs no clone to be started.
+1. **A world is a reset of a kept VM.** The Hypervisor.framework adapter keeps its VM and vCPU after a world ends. The next world loads its memory and resets the vCPU: 1.2 µs, against 72 µs for a new VM in a process that has one, and 719 µs for the first VM of a process. Hypervisor.framework allows one VM per process, so worlds that run at the same time need a process each. A pool of processes started ahead gives them, each with its VM made and waiting, built in step 7. The pool removes the process's start of 4.7 ms (linked with the framework) from each world, which is most of a world's start (see the start in [What was measured](../adr/6-quality/zyq4-speed-memory-and-image-reads-after-spike-1.md#what-was-measured)). Measured in the third sitting: a world in a waiting process takes 5.8 µs, the round trip over a pipe included, and the first world in a process 34 µs. A process costs about 2 MiB of footprint, and needs no clone to be started.
 2. **Crossings to the host go through a ring.** The sentry writes the call into a ring in shared memory, and a host thread polls it and answers: 183 ns, against 729 ns for spike 1's `hvc`.
-   - The host thread spins for 5 µs with no request, then parks, so an idle world costs no core ([ADR 0001](../adr/0001-belljar-product.md)).
+   - The host thread spins for 5 µs with no request, then parks, so an idle world costs no core ([ADR 0001](../adr/1-product/4bc4-belljar-product.md)).
    - A guest that finds it parked makes an `hvc`. The vCPU's thread answers that call itself, and wakes the host thread only when the previous such `hvc` came within the spin time, so a burst of calls goes back to the ring and a lone call costs no wake (second sitting: 0.76 to 2.1 µs a call, and 0% of a core, against 1.3 to 9 µs when every call wakes the thread).
    - The 5 µs was chosen on a guest that waits a fixed time between calls. Step 4 checks it on a real program; it is a constant of the adapter, not a setting.
    - `hvc` stays for a call that must wait, and for a fault.
@@ -402,7 +402,7 @@ For comparison, a microVM with a guest kernel took 251 ms to run `true`, with a 
 8. **The sentry answers a file call on an image from the image's tables, and allocates nothing for it.**
    - A file descriptor is a slot in a table of fixed size, holding an entry number and an offset.
    - A path is read in place from the guest's memory, and found in carboy's stored path index.
-   - `getdents` returns entry numbers as the inode numbers. They are the image's, as [ADR 0001](../adr/0001-belljar-product.md) says, and stay the same across a refresh (decision 14).
+   - `getdents` returns entry numbers as the inode numbers. They are the image's, as [ADR 0001](../adr/1-product/4bc4-belljar-product.md) says, and stay the same across a refresh (decision 14).
    - The read set is a bitmap in the world's own memory, with a bit for each entry. carboy defines its type, and when a bit is set (decision 12).
    - A file call is dispatched before the checks the probes' sentry makes for other calls (about 3 ns, note 2).
 9. **A guest's `mmap` of a file of an image points the guest's page tables at the image's pages,** read-only or private, with no copy. It is built in step 5, where `mmap` is added.
@@ -489,7 +489,7 @@ The format of a world's memory snapshot (decision 6) is belljar's. If carboy off
 
 - **For 8, building the path index when an image is opened.** No change to carboy's format, but a world pays 18.8 ms at 1,000,000 entries and 8 MiB of memory. Rejected by carboy's ADR 0004.
 - **For 9, reading large files through `read` only, and a guest's `mmap` of an image file as a copy.** Simple, and the mapping did not halve the read's time (second sitting). Rejected because the copy charges a world the mapped file's size; the owner may choose it.
-- **For 10, a guest-side shim for fused calls.** Saves about 10 ms of 18, but only for a program that loads it. Rejected: under 1% of a real program's time (fourth sitting), and belljar runs unmodified programs ([ADR 0001](../adr/0001-belljar-product.md)).
+- **For 10, a guest-side shim for fused calls.** Saves about 10 ms of 18, but only for a program that loads it. Rejected: under 1% of a real program's time (fourth sitting), and belljar runs unmodified programs ([ADR 0001](../adr/1-product/4bc4-belljar-product.md)).
 - **For 11, a reader of carboy's format written in belljar.** No `no_std` constraint on carboy, but the format would be read by two pieces of code in two products. Rejected.
 - **For 12, setting a bit on open only.** Simpler, but a reuse after a path appears is wrong. Rejected.
 - **For 11, writing the layer in belljar's sentry, with carboy only reading.** carboy's crate stays smaller, but belljar would hold carboy's layer format. Rejected.

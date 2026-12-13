@@ -1,0 +1,7 @@
+adr = "naan"
+date = 2026-12-13
+title = "The sentry's own reads into shared memory leave the other process alone"
+claims = ["c16"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/fork.rs::the_sentrys_own_writes_into_shared_memory_leave_the_other_space_alone"
+verdict = "pass"

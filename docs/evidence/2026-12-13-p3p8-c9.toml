@@ -1,0 +1,7 @@
+adr = "p3p8"
+date = 2026-12-13
+title = "A free block is given back only after its hold and only while more than the warm reserve is free"
+claims = ["c9"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/src/pool.rs::a_free_block_goes_back_after_the_hold_and_only_above_the_reserve"
+verdict = "pass"

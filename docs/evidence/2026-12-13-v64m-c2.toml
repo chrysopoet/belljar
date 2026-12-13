@@ -1,0 +1,7 @@
+adr = "v64m"
+date = 2026-12-13
+title = "A vCPU that has left its run is never asked for a sample"
+claims = ["c2"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/src/sample.rs::a_vcpu_out_of_its_run_is_not_asked"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "se77"
+date = 2026-12-13
+title = "A device on descriptor 0 does not take the calls whose first argument is an address, such as mmap and brk"
+claims = ["c2"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/devices.rs::a_device_on_descriptor_0_does_not_take_the_calls_that_start_with_an_address"
+verdict = "pass"

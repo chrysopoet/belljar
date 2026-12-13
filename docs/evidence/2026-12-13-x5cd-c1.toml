@@ -1,0 +1,7 @@
+adr = "x5cd"
+date = 2026-12-13
+title = "A write made by one thread while another thread backs a used block is kept, and no write is lost"
+claims = ["c1"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/threads.rs::a_write_into_a_block_another_thread_is_backing_is_kept"
+verdict = "pass"

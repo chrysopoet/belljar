@@ -1,0 +1,7 @@
+adr = "p3p8"
+date = 2026-12-13
+title = "Mappings are kept as spans, and a mapping needing more spans than the table holds is ENOMEM with nothing changed"
+claims = ["c5"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/src/heap.rs::too_many_spans_is_enomem_and_changes_nothing"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "cakk"
+date = 2026-12-13
+title = "The image's blocks are read-only to the program, and the block past the image's end is unmapped"
+claims = ["c4"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/src/layout.rs::the_tables_map_the_sentry_and_image_with_the_right_access"
+verdict = "pass"

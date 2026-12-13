@@ -1,0 +1,7 @@
+adr = "bzad"
+date = 2026-12-13
+title = "A child with a running thread that ends by exit_group or by a kill from its parent leaves another process's memory as it was, while that process checks it"
+claims = ["c4"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/fork.rs::a_process_that_ends_with_a_thread_running_ends_in_its_own_space_while_others_make_calls"
+verdict = "pass"

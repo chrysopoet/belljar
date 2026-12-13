@@ -1,0 +1,7 @@
+adr = "3byb"
+date = 2026-12-13
+title = "Other paths under /proc are not links"
+claims = ["c3"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/selfinfo.rs::other_paths_of_proc_are_still_not_links"
+verdict = "pass"

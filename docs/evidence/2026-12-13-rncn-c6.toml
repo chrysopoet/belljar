@@ -1,0 +1,7 @@
+adr = "rncn"
+date = 2026-12-13
+title = "Symlinks made in the layer are followed, and an absolute target resolves from the world's root"
+claims = ["c6"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/layer.rs::symlinks_are_made_read_and_followed_from_the_worlds_root"
+verdict = "pass"

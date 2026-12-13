@@ -2,7 +2,7 @@
 
 Test programs, a scripted platform, and the contract every platform passes.
 
-- **The programs** are C with raw system calls, built with `clang` for `aarch64-linux-gnu` and linked statically with `ld.lld` by `build.rs` (`pie_interp` and `pie_main` position-independent, the second naming the first as its interpreter, ADR 0023), only in a build for macOS on Apple silicon, the one platform that runs them ([ADR 0008](../../docs/adr/0008-step-4a-the-walk-meets-its-gate.md)). Elsewhere the crate has no programs and needs neither tool.
+- **The programs** are C with raw system calls, built with `clang` for `aarch64-linux-gnu` and linked statically with `ld.lld` by `build.rs` (`pie_interp` and `pie_main` position-independent, the second naming the first as its interpreter, ADR 0023), only in a build for macOS on Apple silicon, the one platform that runs them ([ADR 0008](../../docs/adr/6-quality/jf7t-step-4a-the-walk-meets-its-gate.md)). Elsewhere the crate has no programs and needs neither tool.
 
   | Program | Does |
   |---|---|
@@ -28,7 +28,7 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `forever` | Never ends on its own, for a cancel (ADR 0052): `spin` loops with no call, `sleep` sleeps in `nanosleep`, `threads` spins on two threads while the first sleeps; prints `started` |
   | `locks` | Locks between processes (ADR 0062): `flock`, `record`, `deadlock` and `exit` FILE check that a child waits for, or is refused, its parent's lock and print `<case> ok`; `bench N FILE` prints the ticks of N `flock` and record-lock pairs and N hand-offs between two processes |
   | `simd_kept` | Fills `v0` to `v31`, makes calls, and checks each register is kept |
-  | `heap`, `heap_release`, `heap_loop` | The memory calls (ADR 0009): 20 checks of `brk`, `mmap`, `munmap`, `mprotect` and `madvise` with the zeroing rule, a block given back and mapped again reads as zero, and a loop of allocating and freeing 56 MiB, for the gates of [ADR 0010](../../docs/adr/0010-runtime-guest-memory-as-built.md) |
+  | `heap`, `heap_release`, `heap_loop` | The memory calls (ADR 0009): 20 checks of `brk`, `mmap`, `munmap`, `mprotect` and `madvise` with the zeroing rule, a block given back and mapped again reads as zero, and a loop of allocating and freeing 56 MiB, for the gates of [ADR 0010](../../docs/adr/2-design/2qux-runtime-guest-memory-as-built.md) |
 
 - **`LOW_PROGRAMS`** are `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked again at 0x400000 with `programs/low.ld`, as a program built without `-pie` is (`low(name)`, ADR 0041).
 - **`examples/programs.rs`** writes every program to a folder, `<name>.elf`, so a measurement names a program by a path that does not change: `cargo run -p belljar-testkit --example programs -- DIR`.

@@ -1,0 +1,7 @@
+adr = "fr7h"
+date = 2026-12-13
+title = "A socket pair ends when the child execs and carries what it sent"
+claims = ["c10"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/fork.rs::a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent"
+verdict = "pass"

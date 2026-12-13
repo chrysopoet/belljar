@@ -1,0 +1,7 @@
+adr = "k2q7"
+date = 2026-12-13
+title = "A process that ends gives back its tables and blocks"
+claims = ["c5"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/map_shift.rs::a_process_that_ends_gives_its_tables_and_blocks_back"
+verdict = "pass"

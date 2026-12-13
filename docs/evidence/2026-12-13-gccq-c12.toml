@@ -1,0 +1,7 @@
+adr = "gccq"
+date = 2026-12-13
+title = "An epoll reports an instance readable while it holds an event"
+claims = ["c12"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/inotify.rs::epoll_sees_an_instance_readable_once_it_holds_an_event"
+verdict = "pass"

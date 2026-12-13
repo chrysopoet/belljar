@@ -1,0 +1,7 @@
+adr = "4757"
+date = 2026-12-13
+title = "mmap refuses what the arena does not support, with its own errors"
+claims = ["c9"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/src/heap.rs::mmap_refuses_what_is_not_supported_with_its_own_error"
+verdict = "pass"

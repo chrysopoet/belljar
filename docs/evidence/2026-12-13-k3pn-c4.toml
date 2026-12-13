@@ -1,0 +1,7 @@
+adr = "k3pn"
+date = 2026-12-13
+title = "A parent cannot move a child that has called execve, and the child may still move itself"
+claims = ["c4"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/groups.rs::a_child_that_has_called_execve_stays_in_its_group"
+verdict = "pass"

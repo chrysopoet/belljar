@@ -1,0 +1,7 @@
+adr = "he3x"
+date = 2026-12-13
+title = "pselect6 reports each set as poll does, writes back only the ready descriptors, and reports no descriptor as an exception"
+claims = ["c2"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/pipes.rs::a_select_reports_each_set_as_poll_does_and_writes_it_back"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "dpzs"
+date = 2026-12-13
+title = "A table of zeroes holds only free entries, so each new world starts with only the standard streams open"
+claims = ["c4"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/limits.rs::a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "naan"
+date = 2026-12-13
+title = "clone without CLONE_VM starts a child with a copy of the parent's memory, and the parent is answered the child's PID without waiting"
+claims = ["c1"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_a_copy_of_its_parents_space_and_the_parent_goes_on"
+verdict = "pass"

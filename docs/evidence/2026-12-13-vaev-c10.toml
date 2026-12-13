@@ -1,0 +1,7 @@
+adr = "vaev"
+date = 2026-12-13
+title = "A thread blocked in read is cut short by tgkill"
+claims = ["c10"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/signals.rs::a_thread_blocked_in_read_is_cut_short_by_tgkill_as_cargos_jobserver_needs"
+verdict = "pass"
