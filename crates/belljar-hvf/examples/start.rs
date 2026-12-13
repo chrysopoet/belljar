@@ -1,13 +1,13 @@
-//! Times a world's start on one kept platform (ADR 0012, decision 1): runs the smallest program
+//! Times a world's start on one kept platform: runs the smallest program
 //! `--worlds` times and prints one JSON line with the median host time of a whole run.
 //!
 //!     start --worlds N --image IMAGE [--gap-ms MS]
 //!
 //! Each run is the platform's `run`: the file open, the image check, the load, the vCPU's run, and
-//! the clear of the region that follows it (ADR 0016, decision 4). The program exits at once, so
+//! the clear of the region that follows it. The program exits at once, so
 //! the time is the cost of starting a world. `--gap-ms` waits between worlds, outside the timing,
 //! so the clear has ended when the next world starts; without it, each start waits for the clear.
-//! The output also carries the process's footprint after the last world (ADR 0001: an idle world
+//! The output also carries the process's footprint after the last world (an idle world
 //! costs nothing).
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

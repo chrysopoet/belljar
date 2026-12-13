@@ -1,4 +1,4 @@
-//! Prints one ledgerbook run: what making a world's layer costs the process (ADR 0023), as the
+//! Prints one ledgerbook run: what making a world's layer costs the process, as the
 //! footprint just before carboy makes the empty layer in the world's memory and just after, and
 //! what a spill of a write past the budget frees, from `spill_big` writing `MIB` MiB.
 //!

@@ -1,7 +1,0 @@
-adr = "synu"
-date = 2026-12-13
-title = "Round trips that wait in poll complete"
-claims = ["c7"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/pipes.rs::round_trips_that_wait_in_poll_complete"
-verdict = "pass"

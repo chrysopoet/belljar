@@ -1,4 +1,4 @@
-/* Writes a small tree in the world's layer (ADR 0023): a folder, files, a rename, a symlink, a
+/* Writes a small tree in the world's layer: a folder, files, a rename, a symlink, a
  * removal, and an image file changed in place. Each check prints its name and `ok` or `FAIL`; the
  * exit status is the number that failed. */
 #include "sys.h"

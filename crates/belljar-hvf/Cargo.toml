@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 belljar = { workspace = true }
-# The ELF loader, shared with the sentry (ADR 0032): platform-neutral, like the layout.
+# The ELF loader, shared with the sentry: platform-neutral, like the layout.
 belljar-linux = { workspace = true }
 
 # The run, which reads the image on the host and the sentry's call numbers, is macOS on Apple silicon only.
@@ -25,5 +25,5 @@ carboy = { workspace = true, features = ["std"] }
 carboy-testkit = { workspace = true }
 
 [features]
-# Keeps the sentry's counts of a run (ADR 0075): the host reads them into Outcome::counts.
+# Keeps the sentry's counts of a run: the host reads them into Outcome::counts.
 counts = ["belljar-linux/counts"]

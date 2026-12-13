@@ -41,7 +41,7 @@ fn a_caller_runs_a_program_over_a_tree_and_reads_back_what_it_did() {
     assert!(matches!(refused, Err(Error::ImageUnreadable { .. })));
 }
 
-/// ADR 0056: a caller ends a run at a limit of its own with a cancel, and the run gives
+/// A caller ends a run at a limit of its own with a cancel, and the run gives
 /// `Cancelled`.
 #[test]
 fn a_caller_ends_a_run_at_its_own_time_limit() {

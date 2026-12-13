@@ -1,4 +1,4 @@
-/* Locks between processes (ADR 0066). The first argument is the case, the second the file to lock
+/* Locks between processes. The first argument is the case, the second the file to lock
    (a world with a layer for `record`, `deadlock` and `exit`, which take write locks):
 
      flock FILE     a child's `LOCK_EX | LOCK_NB` on its own description is EAGAIN while its parent

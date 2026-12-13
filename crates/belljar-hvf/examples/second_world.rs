@@ -1,6 +1,6 @@
 //! Prints the output of the second of two worlds run in one process, on one platform, so the
-//! image is kept mapped between them (ADR 0013): what a world costs after the first in a process
-//! that keeps belljar. The program's output must be one JSON line (ADR 0026's `map_files`).
+//! image is kept mapped between them: what a world costs after the first in a process
+//! that keeps belljar. The program's output must be one JSON line (that of `map_files`).
 //!
 //!     second_world IMAGE PROGRAM [ARGS...]
 

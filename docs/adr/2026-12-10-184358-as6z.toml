@@ -1,0 +1,553 @@
+area = "interfaces"
+needs = ["4bc4", "x397", "2qux", "rncn", "jup3", "zyq4"]
+amends = ["2qux", "rncn", "jup3"]
+
+[[claim]]
+id = "c1"
+text = "A position-independent program is placed at the start of program memory, and a fixed program at its own addresses"
+check = "test crates/belljar-linux/src/elf.rs::a_position_independent_program_starts_at_the_memorys_start"
+
+[[claim]]
+id = "c2"
+text = "A static program is placed where its segments say"
+check = "test crates/belljar-linux/src/elf.rs::a_static_program_is_placed_where_it_says"
+
+[[claim]]
+id = "c3"
+text = "A dynamic program's interpreter is placed after it"
+check = "test crates/belljar-linux/src/elf.rs::a_dynamic_program_gets_its_interpreter_after_it"
+
+[[claim]]
+id = "c4"
+text = "A dynamic program runs through its interpreter, which is told the auxiliary vector, and the program then runs"
+check = "test crates/belljar-hvf/tests/dynamic.rs::a_program_with_an_interpreter_runs_through_it"
+
+[[claim]]
+id = "c5"
+text = "A program whose interpreter the image lacks is refused, naming the interpreter's path"
+check = "test crates/belljar-hvf/tests/dynamic.rs::an_interpreter_the_image_lacks_is_refused_by_name"
+
+[[claim]]
+id = "c6"
+text = "A position-independent program with no interpreter runs and is told no base address"
+check = "test crates/belljar-hvf/tests/dynamic.rs::a_position_independent_program_without_an_interpreter_runs_where_it_is_placed"
+
+[[claim]]
+id = "c7"
+text = "A file that is not an aarch64 program is refused with the not-aarch64 error before the image maps"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_program_that_is_not_static_aarch64_is_refused_before_mapping"
+
+[[claim]]
+id = "c8"
+text = "Damaged program files are loaded or refused and never panic"
+check = "test crates/belljar-linux/src/elf.rs::mutated_files_never_panic"
+
+[[claim]]
+id = "c9"
+text = "The stack holds argc, argv, envp and the auxiliary vector"
+check = "test crates/belljar-linux/src/elf.rs::the_stack_holds_argc_argv_envp_and_the_auxiliary_vector"
+
+[[claim]]
+id = "c10"
+text = "The process is process 1 of user 0 with an 8 MiB stack limit, a fixed machine name, and no change to limits is allowed"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
+
+[[claim]]
+id = "c11"
+text = "A signal handler is accepted and the old one reads back as the default"
+check = "test crates/belljar-linux/tests/answers.rs::a_signal_handler_is_accepted_and_the_old_one_reads_as_the_default"
+
+[[claim]]
+id = "c12"
+text = "The clocks count real time and monotonic time from the world's start, and an unknown clock is EINVAL"
+check = "test crates/belljar-linux/tests/answers.rs::the_clocks_count_from_the_worlds_start"
+
+[[claim]]
+id = "c13"
+text = "The null, zero, full and random devices answer as Linux does, and random bytes come from the host"
+check = "test crates/belljar-linux/tests/answers.rs::the_devices_answer_as_linux_does_and_random_bytes_come_from_the_host"
+
+[[claim]]
+id = "c14"
+text = "A standard stream is a pipe, the working folder is the root, and getcwd writes /"
+check = "test crates/belljar-linux/tests/answers.rs::the_standard_streams_are_pipes_and_the_working_folder_is_the_root"
+
+[[claim]]
+id = "c15"
+text = "faccessat answers by mode and refuses a write to a sealed world"
+check = "test crates/belljar-linux/tests/answers.rs::faccessat_says_whether_a_path_exists_and_refuses_a_write_to_a_sealed_world"
+
+[[claim]]
+id = "c16"
+text = "statfs and the extended attributes answer as a read-only system with no attributes"
+check = "test crates/belljar-linux/tests/answers.rs::statfs_and_the_extended_attributes_of_a_sealed_world"
+
+[[claim]]
+id = "c17"
+text = "fcntl reports flags, duplicates, grants every lock with none held, and fadvise is accepted on a file and ESPIPE on a stream"
+check = "test crates/belljar-linux/tests/answers.rs::fcntl_reports_flags_duplicates_image_files_and_grants_every_lock"
+
+[[claim]]
+id = "c18"
+text = "statx gives what newfstatat gives"
+check = "test crates/belljar-linux/tests/answers.rs::statx_gives_what_newfstatat_gives"
+
+[[claim]]
+id = "c19"
+text = "ioctl on a device descriptor is ENOTTY"
+check = "test crates/belljar-linux/tests/devices.rs::a_device_on_descriptor_0_does_not_take_the_calls_that_start_with_an_address"
+
+[[claim]]
+id = "c20"
+text = "socket is refused with EACCES"
+check = "test crates/belljar-linux/tests/pipes.rs::socketpair_checks_its_arguments_and_gives_its_flags"
+
+[[claim]]
+id = "c21"
+text = "Every protection combination is accepted and none is refused as unsupported"
+check = "test crates/belljar-linux/src/heap.rs::every_protection_is_accepted_and_none_is_refused_as_unsupported"
+
+[[claim]]
+id = "c22"
+text = "mprotect and munmap act on the loaded segments below the base"
+check = "test crates/belljar-linux/src/heap.rs::the_loaded_segments_below_the_base_take_mprotect_and_munmap"
+
+[[claim]]
+id = "c23"
+text = "A fixed mapping in the image is the file's own address or ENOSYS, a fixed mapping in the arena is a copy, and NOREPLACE over pages in use is EEXIST"
+check = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
+
+[[claim]]
+id = "c24"
+text = "execve replaces the running program with one written to the layer, with its arguments and environment"
+check = "test crates/belljar-linux/tests/exec.rs::a_program_written_to_the_layer_replaces_the_one_running"
+
+[[claim]]
+id = "c25"
+text = "A dynamic program gets its interpreter from the layer"
+check = "test crates/belljar-linux/tests/exec.rs::a_dynamic_program_gets_its_interpreter_from_the_layer"
+
+[[claim]]
+id = "c26"
+text = "A script runs through its interpreter with Linux's arguments"
+check = "test crates/belljar-linux/tests/exec.rs::a_script_runs_through_its_interpreter_with_linuxs_arguments"
+
+[[claim]]
+id = "c27"
+text = "A chain of five scripts is ELOOP"
+check = "test crates/belljar-linux/tests/exec.rs::a_chain_of_five_scripts_is_a_loop"
+
+[[claim]]
+id = "c28"
+text = "Each refusal (EACCES, ENOENT, ENOEXEC, E2BIG, EFAULT) leaves the old program as it was"
+check = "test crates/belljar-linux/tests/exec.rs::every_refusal_leaves_the_old_program_as_it_was"
+
+[[claim]]
+id = "c29"
+text = "A process with threads gets EAGAIN from execve"
+check = "test crates/belljar-linux/tests/exec.rs::a_process_with_threads_cannot_execve_yet"
+
+[[claim]]
+id = "c30"
+text = "The close-on-exec mark is kept, set and cleared through F_GETFD and F_SETFD"
+check = "test crates/belljar-linux/tests/exec.rs::the_close_on_exec_mark_is_kept_set_and_cleared"
+
+[[claim]]
+id = "c31"
+text = "A duplicate takes the close-on-exec mark its call asks for"
+check = "test crates/belljar-linux/tests/exec.rs::a_duplicate_takes_the_mark_its_call_asks_for"
+
+[[claim]]
+id = "c32"
+text = "The execve auxiliary vector's AT_EXECFN names the program's path, not argv[0]"
+check = "test crates/belljar-linux/src/elf.rs::the_stack_holds_argc_argv_envp_and_the_auxiliary_vector"
+
+[[claim]]
+id = "c33"
+text = "The process's user and group are root, real and effective"
+check = "test crates/belljar-linux/tests/answers.rs::getresuid_and_getresgid_say_root"
+
+[[claim]]
+id = "c34"
+text = "getpgid and getsid answer 1 for the process and ESRCH for another, and getpeername of an open non-socket is ENOTSOCK"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_leads_its_group_and_session"
+
+[[claim]]
+id = "c35"
+text = "A program replaces itself with one from the image with every register clear"
+check = "test crates/belljar-hvf/tests/exec.rs::a_program_replaces_itself_with_one_from_the_image"
+
+[[claim]]
+id = "c36"
+text = "A refused execve is an errno and the program goes on"
+check = "test crates/belljar-hvf/tests/exec.rs::a_refused_execve_is_an_errno_and_the_program_goes_on"
+
+[[claim]]
+id = "c37"
+text = "A long chain of replacements, which reuses memory blocks, runs to its end"
+check = "test crates/belljar-hvf/tests/exec.rs::a_chain_of_replacements_runs_to_its_end"
+
+[[claim]]
+id = "c38"
+text = "A vfork child runs in its parent's space with its own PID until execve gives it a space, and then the parent gets the child's PID"
+check = "test crates/belljar-linux/tests/processes.rs::a_vfork_child_runs_in_its_parents_space_until_execve_gives_it_its_own"
+
+[[claim]]
+id = "c39"
+text = "A child that ends is reaped with its status, WNOHANG answers 0 while it runs, and its space goes when it is reaped"
+check = "test crates/belljar-linux/tests/processes.rs::a_child_that_ends_is_reaped_with_its_status_and_its_space_goes"
+
+[[claim]]
+id = "c40"
+text = "A child that ends before execve releases its parent and keeps the parent's space"
+check = "test crates/belljar-linux/tests/processes.rs::a_child_that_ends_before_execve_releases_its_parent_and_keeps_the_space"
+
+[[claim]]
+id = "c41"
+text = "A child's descriptors name its parent's descriptions, and closing them leaves the parent's open"
+check = "test crates/belljar-linux/tests/processes.rs::a_childs_descriptors_name_its_parents_descriptions"
+
+[[claim]]
+id = "c42"
+text = "A child's other threads are stopped at its end"
+check = "test crates/belljar-linux/tests/processes.rs::a_process_whose_threads_run_stops_them_at_its_end"
+
+[[claim]]
+id = "c43"
+text = "The last thread of a child ends the child, and the first process's end ends the world"
+check = "test crates/belljar-linux/tests/processes.rs::the_last_thread_of_a_child_ends_the_child_and_pid_1s_ends_the_world"
+
+[[claim]]
+id = "c44"
+text = "A process table that is full refuses a new process with EAGAIN, and reaping one frees its place"
+check = "test crates/belljar-linux/tests/processes.rs::a_world_has_64_processes"
+
+[[claim]]
+id = "c45"
+text = "wait4 is ECHILD with no child and EINVAL for an unknown option, and a clone with CLONE_VFORK but no CLONE_VM is ENOSYS"
+check = "test crates/belljar-linux/tests/processes.rs::what_is_not_a_vfork_or_a_wait_linux_answers_is_refused"
+
+[[claim]]
+id = "c46"
+text = "A child that fails to start is undone"
+check = "test crates/belljar-linux/tests/processes.rs::a_child_that_fails_to_start_is_undone"
+
+[[claim]]
+id = "c47"
+text = "Each gibibyte of the pool is mapped for the sentry alone"
+check = "test crates/belljar-hvf/src/layout.rs::the_physmap_maps_each_gib_of_the_pool_for_the_sentry_alone"
+
+[[claim]]
+id = "c48"
+text = "Translation follows the address space of the vCPU that asked"
+check = "test crates/belljar-hvf/src/layout.rs::translation_follows_the_space_of_the_vcpu_that_asked"
+
+[[claim]]
+id = "c49"
+text = "Children run at once and are reaped in any order"
+check = "test crates/belljar-hvf/tests/processes.rs::children_run_at_once_and_are_reaped_in_any_order"
+
+[[claim]]
+id = "c50"
+text = "A child shares its parent's memory until execve, then has its own"
+check = "test crates/belljar-hvf/tests/processes.rs::the_child_shares_its_parents_memory_until_execve_and_then_has_its_own"
+
+[[claim]]
+id = "c51"
+text = "A child's threads that are running are stopped at its end, in the program and in a wait"
+check = "test crates/belljar-hvf/tests/processes.rs::a_child_that_ends_stops_its_threads_in_the_program_and_in_a_wait"
+
+[[claim]]
+id = "c52"
+text = "Processes waiting on the same address do not wake each other"
+check = "test crates/belljar-hvf/tests/processes.rs::processes_waiting_on_the_same_address_do_not_wake_each_other"
+
+[[claim]]
+id = "c53"
+text = "Many children in turn leave no space behind"
+check = "test crates/belljar-hvf/tests/processes.rs::many_children_in_turn_leave_no_space_behind"
+
+[[claim]]
+id = "c54"
+text = "clone without CLONE_VM starts a child with a copy of the parent's memory, and the parent is answered the child's PID without waiting"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_a_copy_of_its_parents_space_and_the_parent_goes_on"
+
+[[claim]]
+id = "c55"
+text = "A forked child has one thread, the one that forked, and a copy of the descriptors"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_one_thread_and_a_copy_of_the_descriptors"
+
+[[claim]]
+id = "c56"
+text = "glibc's fork writes the child's ID word in the child's memory and the parent's in the parent's"
+check = "test crates/belljar-linux/tests/processes.rs::glibcs_fork_writes_the_child_id_word_in_the_child_and_the_parent_one_in_the_parent"
+
+[[claim]]
+id = "c57"
+text = "A forked child that ends is reaped and its space goes"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_that_ends_is_reaped_and_its_space_goes"
+
+[[claim]]
+id = "c58"
+text = "execve in a forked child keeps its space and makes no third space"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_keeps_its_space_through_execve"
+
+[[claim]]
+id = "c59"
+text = "A fork with flags it does not carry is ENOSYS, and an unaligned stack is EINVAL"
+check = "test crates/belljar-linux/tests/processes.rs::what_a_fork_is_refused_for"
+
+[[claim]]
+id = "c60"
+text = "A fork with no process or no space left is EAGAIN and leaves nothing behind"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_with_no_process_or_no_space_left_is_refused_and_leaves_nothing"
+
+[[claim]]
+id = "c61"
+text = "A fork that fails to start is undone with its space"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_that_fails_to_start_is_undone_with_its_space"
+
+[[claim]]
+id = "c62"
+text = "A shared block is free only when its last holder lets go"
+check = "test crates/belljar-linux/src/pool.rs::a_shared_block_is_free_when_its_last_holder_lets_go"
+
+[[claim]]
+id = "c63"
+text = "A block shared by a fork is read but never written by the host"
+check = "test crates/belljar-hvf/src/layout.rs::a_block_a_fork_shares_is_read_but_never_written_by_the_host"
+
+[[claim]]
+id = "c64"
+text = "A write by a forked process copies the whole block and the other process keeps its bytes"
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_write_copies_the_whole_block"
+
+[[claim]]
+id = "c65"
+text = "Forked processes each see only their own writes, and a grandchild sees its parent's writes but not its grandparent's later ones"
+check = "test crates/belljar-hvf/tests/fork.rs::a_child_and_its_parent_each_see_only_their_own_writes"
+
+[[claim]]
+id = "c66"
+text = "Eight children writing the same blocks each see none of the others' writes"
+check = "test crates/belljar-hvf/tests/fork.rs::many_children_write_the_same_blocks_and_none_sees_another"
+
+[[claim]]
+id = "c67"
+text = "A forked child's own ID and its ID word are in its own memory only"
+check = "test crates/belljar-hvf/tests/fork.rs::the_child_has_its_own_id_and_its_id_word_is_written_in_its_memory_alone"
+
+[[claim]]
+id = "c68"
+text = "A fork that runs out of page tables is refused and the parent keeps writing"
+check = "test crates/belljar-hvf/tests/fork.rs::a_fork_that_runs_out_of_tables_leaves_the_parent_as_it_was"
+
+[[claim]]
+id = "c69"
+text = "The sentry's own reads into shared memory leave the other process alone"
+check = "test crates/belljar-hvf/tests/fork.rs::the_sentrys_own_writes_into_shared_memory_leave_the_other_space_alone"
+
+[[claim]]
+id = "c70"
+text = "A child never sees a counter that a thread of its parent changes"
+check = "test crates/belljar-hvf/tests/fork.rs::a_child_does_not_see_the_writes_of_a_thread_its_parent_runs"
+
+[[claim]]
+id = "c71"
+text = "A fork takes no block, and the first write after it takes one"
+check = "test crates/belljar-hvf/tests/fork.rs::a_fork_costs_no_block_and_a_write_costs_one"
+
+[[claim]]
+id = "c72"
+text = "A world runs 64 processes, refuses the next with EAGAIN, and takes another once one is reaped"
+check = "test crates/belljar-linux/tests/processes.rs::a_world_has_64_processes"
+
+[[claim]]
+id = "c73"
+text = "A world runs 63 children of one process, each in its own space after execve, and refuses a 64th"
+check = "test crates/belljar-hvf/tests/processes.rs::a_world_holds_64_processes_and_refuses_the_next"
+
+[[claim]]
+id = "c74"
+text = "A world asks for a space's records only once a fork makes a space of its own"
+check = "test crates/belljar-linux/tests/processes.rs::a_world_asks_for_the_spaces_records_only_when_a_process_needs_a_space"
+
+[[claim]]
+id = "c75"
+text = "A table of zeroes serves one sentry after another, with every descriptor free in each"
+check = "test crates/belljar-linux/tests/limits.rs::a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another"
+
+[[claim]]
+id = "c76"
+text = "The wait words lie after the clone frames and before the page tables, outside the program's memory"
+check = "test crates/belljar-hvf/src/layout.rs::the_wait_words_lie_in_free_words_of_the_sentrys_block"
+
+[[claim]]
+id = "c77"
+text = "A page table is taken as an address space only for a number from 1 to 64"
+check = "test crates/belljar-hvf/src/layout.rs::only_a_table_in_range_with_an_asid_of_a_forked_space_is_one"
+
+[[claim]]
+id = "c78"
+text = "A fork that runs out of page tables leaves its parent as it was"
+check = "test crates/belljar-hvf/tests/fork.rs::a_fork_that_runs_out_of_tables_leaves_the_parent_as_it_was"
+
+[[claim]]
+id = "c79"
+text = "The working folder starts at the root, follows chdir and .., and a refused chdir changes nothing"
+check = "test crates/belljar-linux/tests/cwd.rs::the_working_folder_starts_at_the_root_and_follows_chdir"
+
+[[claim]]
+id = "c80"
+text = "getcwd checks its buffer"
+check = "test crates/belljar-linux/tests/cwd.rs::getcwd_checks_its_buffer"
+
+[[claim]]
+id = "c81"
+text = "A relative path is resolved from the working folder"
+check = "test crates/belljar-linux/tests/cwd.rs::a_relative_path_is_resolved_from_the_working_folder"
+
+[[claim]]
+id = "c82"
+text = "A working folder in the image resolves while the layer has no change"
+check = "test crates/belljar-linux/tests/cwd.rs::a_working_folder_of_the_image_resolves_while_the_layer_has_no_change"
+
+[[claim]]
+id = "c83"
+text = "Changing folders 300 times takes no descriptor and one description at a time"
+check = "test crates/belljar-linux/tests/cwd.rs::chdir_leaves_no_descriptor_and_a_description_per_working_folder_only"
+
+[[claim]]
+id = "c84"
+text = "fchdir takes a folder descriptor and refuses the rest, and the folder keeps its description when the descriptor closes"
+check = "test crates/belljar-linux/tests/cwd.rs::fchdir_takes_a_folder_descriptor_and_refuses_the_rest"
+
+[[claim]]
+id = "c85"
+text = "A forked child has its parent's working folder and umask, and changes its own"
+check = "test crates/belljar-linux/tests/cwd.rs::a_fork_child_has_its_parents_working_folder_and_umask_and_changes_its_own"
+
+[[claim]]
+id = "c86"
+text = "A process that ends gives back its working folder"
+check = "test crates/belljar-linux/tests/cwd.rs::a_process_that_ends_gives_back_its_working_folder"
+
+[[claim]]
+id = "c87"
+text = "umask returns the old mask, keeps nine bits, and shapes the modes of new files"
+check = "test crates/belljar-linux/tests/cwd.rs::umask_returns_the_old_mask_keeps_nine_bits_and_shapes_new_modes"
+
+[[claim]]
+id = "c88"
+text = "execve finds a relative program from the working folder"
+check = "test crates/belljar-linux/tests/cwd.rs::execve_finds_a_relative_program_from_the_working_folder"
+
+[[claim]]
+id = "c89"
+text = "A sealed world has a working folder in the image and a umask"
+check = "test crates/belljar-linux/tests/answers.rs::a_sealed_world_has_a_working_folder_in_the_image_and_a_umask"
+
+[[claim]]
+id = "c90"
+text = "A working folder is inherited, changed by a child alone, and used by a relative execve"
+check = "test crates/belljar-hvf/tests/fork.rs::a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative_execve"
+
+[[claim]]
+id = "c91"
+text = "A child starts in its parent's group and session, and setsid gives it a new session and a group named by its own number"
+check = "test crates/belljar-linux/tests/groups.rs::a_child_starts_in_its_parents_group_and_session_and_setsid_gives_it_its_own"
+
+[[claim]]
+id = "c92"
+text = "A session leader cannot start another session or leave its group"
+check = "test crates/belljar-linux/tests/groups.rs::a_child_starts_in_its_parents_group_and_session_and_setsid_gives_it_its_own"
+
+[[claim]]
+id = "c93"
+text = "setpgid refuses a target that is not the caller or its child, and a child in another session, as Linux does"
+check = "test crates/belljar-linux/tests/groups.rs::setpgid_moves_the_caller_or_its_child_into_a_group_of_its_session"
+
+[[claim]]
+id = "c94"
+text = "A parent cannot move a child that has called execve, and the child may still move itself"
+check = "test crates/belljar-linux/tests/groups.rs::a_child_that_has_called_execve_stays_in_its_group"
+
+[[claim]]
+id = "c95"
+text = "kill and wait4 name a group: a signal reaches only the group's processes, and a wait reaps only the group's children"
+check = "test crates/belljar-linux/tests/groups.rs::kill_and_wait4_name_a_group"
+
+[[claim]]
+id = "c96"
+text = "PID 1 leads its group and session, getpgid and getsid refuse a number that names no process, and as a session leader it refuses setpgid and setsid with EPERM"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_leads_its_group_and_session"
+
+[[claim]]
+id = "c97"
+text = "Forty rounds of a fork's block copies, made after the lock with a second thread alive, keep every byte"
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_copies_after_the_lock_keep_every_byte"
+
+[[claim]]
+id = "c98"
+text = "A table of zeroes holds only free entries, so each new world starts from a free table"
+check = "test crates/belljar-linux/tests/limits.rs::a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another"
+
+[[claim]]
+id = "c99"
+text = "The clear zeroes the sentry's block and each pool block the world used, and leaves a pool block it did not use"
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_block_and_the_dirty_pool_blocks"
+
+[[claim]]
+id = "c100"
+text = "A clear zeroes every held page of a range and brings in no other page"
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
+
+[[claim]]
+id = "c101"
+text = "A world leaves no memory for the next one, which finds none of the writer's markers"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"
+
+[[claim]]
+id = "c102"
+text = "A record copied over a larger one behaves as its source, with the source's spans, break and count and no span of the old record left"
+check = "test crates/belljar-linux/src/heap.rs::a_copy_over_a_larger_record_behaves_as_its_source"
+
+[[claim]]
+id = "c103"
+text = "/proc/self/exe is the program execve loaded, cut to the buffer, with EINVAL for a size of 0 and EFAULT for a bad buffer"
+check = "test crates/belljar-linux/tests/selfinfo.rs::proc_self_exe_is_the_path_of_the_program_execve_loaded"
+
+[[claim]]
+id = "c104"
+text = "After a relative execve, /proc/self/exe is the path it loaded"
+check = "test crates/belljar-linux/tests/selfinfo.rs::proc_self_exe_follows_a_relative_execve"
+
+[[claim]]
+id = "c105"
+text = "Other paths under /proc are not links"
+check = "test crates/belljar-linux/tests/selfinfo.rs::other_paths_of_proc_are_still_not_links"
+
+[[claim]]
+id = "c106"
+text = "getrusage writes zeros for its three kinds and checks its arguments"
+check = "test crates/belljar-linux/tests/selfinfo.rs::getrusage_gives_zeros_and_checks_its_arguments"
+
+[[claim]]
+id = "c107"
+text = "A hard link is refused, with EPERM for an existing file and ENOENT for a missing one, so a program copies"
+check = "test crates/belljar-linux/tests/selfinfo.rs::a_hard_link_is_not_carried_so_a_program_copies"
+
+[[claim]]
+id = "c108"
+text = "fchown accepts the owner every file has and refuses another owner"
+check = "test crates/belljar-linux/tests/selfinfo.rs::fchown_accepts_the_owner_every_file_has_and_refuses_another"
+
+[[claim]]
+id = "c109"
+text = "A sealed world refuses links and owner changes and answers getrusage"
+check = "test crates/belljar-linux/tests/answers.rs::a_sealed_world_refuses_links_and_owners_and_answers_getrusage"
+
+[[claim]]
+id = "c110"
+text = "A program run by execve reads its own path, and getrusage is zero"
+check = "test crates/belljar-hvf/tests/fork.rs::a_program_run_by_execve_reads_its_own_path_and_getrusage_is_zero"

@@ -1,4 +1,4 @@
-//! Event counters, epoll sets and a JIT's cache instructions on the hypervisor (ADR 0061): a wait
+//! Event counters, epoll sets and a JIT's cache instructions on the hypervisor: a wait
 //! in `epoll_pwait` that another thread ends, an edge that is reported once, and code written at
 //! run time made visible with `dc cvau` and `ic ivau`. Runs on macOS on Apple silicon. One VM per
 //! process, so the tests take turns.

@@ -1,5 +1,5 @@
 /* Allocates and frees a 16 MiB mapping, then keeps the world running for 400 ms, so a block free
-   for the hold time can go back to the host (ADR 0010). The host samples the footprint meanwhile. */
+   for the hold time can go back to the host. The host samples the footprint meanwhile. */
 #include "sys.h"
 
 void c_main(i64 argc, char **argv) {

@@ -4,7 +4,7 @@
 //!
 //! Only a build for macOS on Apple silicon builds them: the programs run only on the platform of
 //! Hypervisor.framework, so a build for another system needs neither tool, and the crate gives no
-//! programs there (ADR 0009).
+//! programs there.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -49,10 +49,10 @@ const PROGRAMS: &[&str] = &[
 ];
 
 /// The programs built a second time, linked at 0x400000 (`programs/low.ld`) to `<name>_low.elf`:
-/// a program below the sentry's block (ADR 0045).
+/// a program below the sentry's block.
 const LOW_PROGRAMS: &[&str] = &["exit_status", "heap", "threads", "fork", "exec", "args"];
 
-/// The position-independent programs (ADR 0027): an interpreter, and a program that names it by
+/// The position-independent programs: an interpreter, and a program that names it by
 /// the path [`INTERP_PATH`]. Each is built with its entry and its interpreter, if any.
 const PIE_PROGRAMS: &[(&str, &str, Option<&str>)] = &[
     ("pie_interp", "_start_interp", None),

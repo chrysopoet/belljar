@@ -1,5 +1,5 @@
-//! The calls about the process itself (ADR 0027): who it is, its limits, its signals' set-up and
-//! the system's name. A world's processes (in `proc.rs`, ADR 0034; their threads in `thread.rs`)
+//! The calls about the process itself: who it is, its limits, its signals' set-up and
+//! the system's name. A world's processes (in `proc.rs`; their threads in `thread.rs`)
 //! are run by the world's user, uid 0, so each is answered from fixed facts, with no host call.
 //! Signals are in `signal.rs`, groups and sessions in `group.rs`.
 
@@ -80,9 +80,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 self.xattr(nr, a[0], refused)
             }
             // A world reaches no socket outside it: no network, no other process (deny by
-            // default). A pair of connected sockets is inside it (ADR 0041).
+            // default). A pair of connected sockets is inside it.
             nr::SOCKET => -errno::EACCES,
-            // Only a socket pair is a socket (ADR 0041), and its calls are answered with the
+            // Only a socket pair is a socket, and its calls are answered with the
             // descriptors'; any other descriptor is not: bash asks of its input at start.
             nr::GETSOCKNAME
             | nr::GETPEERNAME
@@ -98,11 +98,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // Restartable sequences need the kernel to rewrite a thread's state on preemption;
             // the C library goes on without them.
             nr::RSEQ => -errno::ENOSYS,
-            // io_uring needs a kernel's queues; libuv falls back to epoll and its thread pool
-            // (ADR 0061).
+            // io_uring needs a kernel's queues; libuv falls back to epoll and its thread pool.
             nr::IO_URING_SETUP | nr::IO_URING_ENTER | nr::IO_URING_REGISTER => -errno::ENOSYS,
             // A program that copies a file falls back to `read` and `write` on `ENOSYS`, as the
-            // standard library of Rust and `cp` do (ADR 0044).
+            // standard library of Rust and `cp` do.
             nr::COPY_FILE_RANGE | nr::SENDFILE | nr::SPLICE => -errno::ENOSYS,
             nr::PRLIMIT64 => self.prlimit(a[0], a[1], a[2], a[3]),
             nr::UNAME => self.uname(a[0]),
@@ -122,7 +121,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::UMASK => self.set_umask(a[0]),
             nr::SYSINFO => self.sysinfo(a[0]),
             nr::GETRESUID | nr::GETRESGID => self.ids([a[0], a[1], a[2]]),
-            // Process groups and sessions (ADR 0062).
+            // Process groups and sessions.
             nr::GETPGID => self.group_of(a[0] as i64, false),
             nr::GETSID => self.group_of(a[0] as i64, true),
             nr::SETPGID => self.setpgid(a[0] as i64, a[1] as i64),
@@ -167,7 +166,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `statx`: what `newfstatat` gives for the same path and flags, in `struct statx` (ADR 0027).
+    /// `statx`: what `newfstatat` gives for the same path and flags, in `struct statx`.
     /// The stat is written first into the start of the program's buffer, which is 256 bytes, and
     /// then laid out again as `statx` there, so every world and descriptor answers it the same way.
     fn statx(&mut self, dirfd: u64, path: u64, at_flags: u64, buf: u64) -> i64 {
@@ -214,7 +213,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         0
     }
 
-    /// An extended attribute call: the image and the layer keep none (ADR 0027), so once the
+    /// An extended attribute call: the image and the layer keep none, so once the
     /// path or descriptor is found, the answer is `found`: `ENODATA` for one asked by name, an
     /// empty list, or the refusal of a change.
     fn xattr(&mut self, nr: u64, target: u64, found: i64) -> i64 {
@@ -293,7 +292,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `getresuid` and `getresgid`: the real, effective and saved IDs, each 0, as the world runs as
-    /// root (ADR 0027). Every pointer must be the program's.
+    /// root. Every pointer must be the program's.
     fn ids(&mut self, at: [u64; 3]) -> i64 {
         for p in at {
             match self.mem.bytes_mut(p, 4) {
@@ -376,7 +375,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         0
     }
 
-    /// `clock_gettime`, from the guest counter (ADR 0027).
+    /// `clock_gettime`, from the guest counter.
     fn clock_gettime(&mut self, id: u64, at: u64) -> i64 {
         match self.clock_of(id) {
             Some(ns) => self.write_time(at, ns, false),

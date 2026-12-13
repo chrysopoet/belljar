@@ -1,0 +1,192 @@
+area = "design"
+needs = ["4bc4"]
+
+[[claim]]
+id = "c1"
+text = "A file opened by path gives its bytes"
+check = "test crates/belljar-linux/tests/answers.rs::openat_and_read_give_the_file_bytes"
+
+[[claim]]
+id = "c2"
+text = "A read advances through a file and stops at its end"
+check = "test crates/belljar-linux/tests/answers.rs::read_advances_and_stops_at_the_end"
+
+[[claim]]
+id = "c3"
+text = "lseek moves a file's offset from the start, the current position or the end, and refuses an offset before the start"
+check = "test crates/belljar-linux/tests/answers.rs::lseek_moves_in_each_whence_and_refuses_bad_ones"
+
+[[claim]]
+id = "c4"
+text = "A path that does not exist is refused as not found"
+check = "test crates/belljar-linux/tests/answers.rs::a_missing_path_is_enoent_and_a_miss_is_recorded"
+
+[[claim]]
+id = "c5"
+text = "A file opened as a folder is refused as not a directory, and a folder is not read as a file"
+check = "test crates/belljar-linux/tests/answers.rs::a_file_is_not_a_directory_and_a_folder_is_not_a_file"
+
+[[claim]]
+id = "c6"
+text = "A listing gives dot and dot-dot, then the children in the image's order"
+check = "test crates/belljar-linux/tests/answers.rs::getdents_lists_dot_dotdot_then_the_children_in_image_order"
+
+[[claim]]
+id = "c7"
+text = "A listing in several calls gives every entry once"
+check = "test crates/belljar-linux/tests/answers.rs::a_small_buffer_gives_every_entry_once_across_calls"
+
+[[claim]]
+id = "c8"
+text = "A listing buffer too small for one record is refused"
+check = "test crates/belljar-linux/tests/answers.rs::a_buffer_too_small_for_one_record_is_einval"
+
+[[claim]]
+id = "c9"
+text = "A pointer outside the program or into the image is refused as a bad address"
+check = "test crates/belljar-linux/tests/answers.rs::pointers_outside_the_program_or_into_the_image_are_efault"
+
+[[claim]]
+id = "c10"
+text = "A path longer than the path limit is refused as too long"
+check = "test crates/belljar-linux/tests/answers.rs::a_path_longer_than_path_max_is_enametoolong"
+
+[[claim]]
+id = "c11"
+text = "Writes to standard output and standard error are forwarded to the host, and an unknown call is forwarded by its number"
+check = "test crates/belljar-linux/tests/answers.rs::the_host_gets_writes_to_standard_streams_exit_and_every_unknown_call"
+
+[[claim]]
+id = "c12"
+text = "A symlink inside the image is followed to its file"
+check = "test crates/belljar-linux/tests/answers.rs::a_link_inside_the_image_is_followed_and_one_leaving_it_is_enoent"
+
+[[claim]]
+id = "c13"
+text = "A file of the image reads as its bytes, and a run's status is the program's"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+
+[[claim]]
+id = "c14"
+text = "A damaged image is refused before anything runs"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_with_damaged_structure_is_refused_before_anything_runs"
+
+[[claim]]
+id = "c15"
+text = "A program that is not a static aarch64 ELF is refused before any mapping"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_program_that_is_not_static_aarch64_is_refused_before_mapping"
+
+[[claim]]
+id = "c16"
+text = "A program fault ends the run with the fault, and the platform runs the next world"
+check = "test crates/belljar-hvf/tests/threads.rs::a_thread_that_faults_ends_the_world_with_the_fault"
+
+[[claim]]
+id = "c17"
+text = "A missing image is refused with its own code and exit status 2"
+check = "test crates/belljar-cli/tests/cli.rs::a_missing_image_is_refused_with_its_code_and_exit_2"
+
+[[claim]]
+id = "c18"
+text = "A program that is not an executable is refused with exit status 2"
+check = "test crates/belljar-cli/tests/cli.rs::a_program_that_is_not_an_executable_is_refused_with_exit_2"
+
+[[claim]]
+id = "c19"
+text = "The root help shows the run command's usage"
+check = "test crates/belljar-cli/tests/cli.rs::help_and_version_exit_0"
+
+[[claim]]
+id = "c20"
+text = "A fixed program is placed in the range that holds its lowest segment, a movable one in the first range, and an address outside both ranges is refused"
+check = "test crates/belljar-linux/src/elf.rs::a_fixed_program_goes_in_the_range_of_its_lowest_segment_and_a_movable_one_in_the_first"
+
+[[claim]]
+id = "c21"
+text = "A fixed program linked at 0x400000 goes in the low range, a movable one in the first range, and an address below both or in the gap between them is refused"
+check = "test crates/belljar-hvf/src/elf.rs::a_fixed_program_goes_where_its_lowest_segment_is_and_a_movable_one_in_the_first_range"
+
+[[claim]]
+id = "c22"
+text = "A dynamic program linked low has its interpreter placed after it in the low range"
+check = "test crates/belljar-hvf/src/elf.rs::a_dynamic_program_linked_low_has_its_interpreter_after_it_in_the_same_range"
+
+[[claim]]
+id = "c23"
+text = "A heap keeps both program ranges, listed higher first, whichever range it was made in"
+check = "test crates/belljar-linux/src/heap.rs::a_heap_has_its_two_ranges_higher_first_whichever_it_was_made_in"
+
+[[claim]]
+id = "c24"
+text = "A second program range that meets the first range or the window is refused"
+check = "test crates/belljar-linux/src/heap.rs::a_second_range_that_meets_the_first_or_the_window_is_refused"
+
+[[claim]]
+id = "c25"
+text = "A restart into the other range moves the break there and keeps both ranges, and a plain restart stays in its range"
+check = "test crates/belljar-linux/src/heap.rs::a_restart_moves_to_the_other_range_and_keeps_both"
+
+[[claim]]
+id = "c26"
+text = "A program linked at 0x400000 runs and ends with its status, as the same code above the block does"
+check = "test crates/belljar-hvf/tests/low.rs::a_program_linked_at_0x400000_runs_and_ends_with_its_status"
+
+[[claim]]
+id = "c27"
+text = "A program linked at 0x400000 has a working break and mappings"
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_has_a_break_and_mappings"
+
+[[claim]]
+id = "c28"
+text = "A program linked at 0x400000 runs eight threads and its own checks pass"
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_runs_threads_whose_sentry_stacks_are_in_the_sentry_area"
+
+[[claim]]
+id = "c29"
+text = "A fork of a program linked at 0x400000 leaves each side seeing only its own writes"
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_forks_and_each_side_sees_only_its_own_writes"
+
+[[claim]]
+id = "c30"
+text = "An execve from a low program to one above, from one above to a low one, and from low to low each gives the new program clear registers and the arguments given"
+check = "test crates/belljar-hvf/tests/low.rs::execve_goes_from_a_low_program_to_one_above_and_back"
+
+[[claim]]
+id = "c31"
+text = "The sentry's area starts above the thread stacks and ends below the physmap"
+check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
+
+[[claim]]
+id = "c32"
+text = "An image of sixteen GiB is mapped in full, one table for each GiB, with nothing mapped past its end"
+check = "test crates/belljar-hvf/src/layout.rs::an_image_of_sixteen_gib_is_mapped_whole"
+
+[[claim]]
+id = "c33"
+text = "An image larger than sixteen GiB is refused as too large"
+check = "test crates/belljar-hvf/src/layout.rs::an_image_over_sixteen_gib_is_refused"
+
+[[claim]]
+id = "c34"
+text = "The program, layer and image windows do not overlap, and the image window ends where the next window starts, below the pool"
+check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
+
+[[claim]]
+id = "c35"
+text = "The image's blocks are read-only to the program, and the block past the image's end is unmapped"
+check = "test crates/belljar-hvf/src/layout.rs::the_tables_map_the_sentry_and_image_with_the_right_access"
+
+[[claim]]
+id = "c36"
+text = "No sentry stack starts on a 16 KiB boundary, and each starts 16-byte aligned inside its own block with the first above the page tables"
+check = "test crates/belljar-hvf/src/layout.rs::no_sentry_stack_starts_at_a_16_kib_boundary"
+
+[[claim]]
+id = "c37"
+text = "A read copies every byte at each alignment of file and buffer, and leaves the bytes beside the copy as they were"
+check = "test crates/belljar-hvf/tests/copies.rs::a_read_copies_every_byte_at_every_alignment_and_nothing_beside"
+
+[[claim]]
+id = "c38"
+text = "A fork's write to a shared 2 MiB block copies the whole block, and each side keeps every byte"
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_write_copies_the_whole_block"

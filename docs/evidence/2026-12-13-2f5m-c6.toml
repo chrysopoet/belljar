@@ -1,7 +1,0 @@
-adr = "2f5m"
-date = 2026-12-13
-title = "A page table is taken as an address space only for a number from 1 to 64"
-claims = ["c6"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/src/layout.rs::only_a_table_in_range_with_an_asid_of_a_forked_space_is_one"
-verdict = "pass"

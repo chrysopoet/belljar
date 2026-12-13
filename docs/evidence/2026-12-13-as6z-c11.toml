@@ -1,7 +1,0 @@
-adr = "as6z"
-date = 2026-12-13
-title = "The process is process 1 of user 0 with an 8 MiB stack limit, a fixed machine name, and no change to limits is allowed"
-claims = ["c11"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
-verdict = "pass"

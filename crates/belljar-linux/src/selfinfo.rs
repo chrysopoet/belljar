@@ -1,4 +1,4 @@
-//! What a process may ask about itself (ADR 0043): the path of its program, which
+//! What a process may ask about itself: the path of its program, which
 //! `/proc/self/exe` gives, and its resource use.
 
 use crate::{Memory, Sentry, errno};
@@ -69,7 +69,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Some(n as i64)
     }
 
-    /// `getrusage`: nothing is measured, so every counter is zero, as `wait4` gives (ADR 0034).
+    /// `getrusage`: nothing is measured, so every counter is zero, as `wait4` gives.
     pub(crate) fn getrusage(&mut self, who: u64, usage: u64) -> i64 {
         if !matches!(who, RUSAGE_SELF | RUSAGE_CHILDREN | RUSAGE_THREAD) {
             return -errno::EINVAL;

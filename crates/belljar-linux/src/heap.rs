@@ -1,11 +1,11 @@
-//! The program's address space (belljar ADR 0010, ADR 0029): its loaded segments, its break, its
+//! The program's address space (belljar): its loaded segments, its break, its
 //! anonymous mappings and its stack, answered by the sentry with no host call.
 //!
 //! The break grows up from `base` to `brk_limit`. Mappings are spans of 4 KiB pages in the window
 //! `[lo, hi)`, placed from the top down, or where `MAP_FIXED` asks. The stack is a range of its
 //! own. What backs a page is the memory's concern (`Memory`): a mapping costs nothing until it is
 //! touched, a page mapped again is zeroed through `Memory::zero`, and a 2 MiB block that nothing
-//! maps any more is given to `Memory::release`, so the pool can take it back (ADR 0029).
+//! maps any more is given to `Memory::release`, so the pool can take it back.
 
 use crate::Memory;
 use crate::errno;
@@ -33,21 +33,21 @@ pub mod prot {
     /// Run.
     pub const EXEC: u64 = 4;
     /// Every protection a mapping may ask for. Each is accepted and none is enforced: the program's
-    /// memory is readable, writable and runnable by the program whatever it asks (ADR 0027).
+    /// memory is readable, writable and runnable by the program whatever it asks.
     pub const ALL: u64 = READ | WRITE | EXEC;
 }
 /// `mmap` flags.
 pub mod map {
     /// Shared with other processes: refused for anonymous memory; a read-only file mapping may
-    /// be shared, as its pages never change (ADR 0026).
+    /// be shared, as its pages never change.
     pub const SHARED: u64 = 0x01;
     /// A private copy.
     pub const PRIVATE: u64 = 0x02;
-    /// At the address given, replacing what was there (ADR 0027).
+    /// At the address given, replacing what was there.
     pub const FIXED: u64 = 0x10;
     /// At the address given, only if nothing is there: `EEXIST` otherwise.
     pub const FIXED_NOREPLACE: u64 = 0x10_0000;
-    /// Not backed by a file; without it, the mapping is of a file (ADR 0026).
+    /// Not backed by a file; without it, the mapping is of a file.
     pub const ANONYMOUS: u64 = 0x20;
 }
 /// `madvise` advice, as Linux numbers it.
@@ -69,7 +69,7 @@ struct Span {
 /// The program's address space: where its break, its mappings and its stack are.
 #[derive(Clone)]
 pub struct Heap {
-    /// The program's memory starts here: its loaded segments are in `[floor, base)` (ADR 0027).
+    /// The program's memory starts here: its loaded segments are in `[floor, base)`.
     floor: u64,
     base: u64,
     brk: u64,
@@ -83,7 +83,7 @@ pub struct Heap {
     spans: [Span; MAX_SPANS],
     count: usize,
     /// The other place a program's segments and break may be, `[start, end)`, such as the low one
-    /// for a program linked below the sentry's block (ADR 0045): the current one is `[floor,
+    /// for a program linked below the sentry's block: the current one is `[floor,
     /// brk_limit)`. Both are below 4 GiB, so it takes 8 bytes. `(0, 0)` is none.
     other: (u32, u32),
 }
@@ -103,7 +103,7 @@ impl Heap {
         other: (0, 0),
     };
 
-    /// Makes this record equal to `src`, copying only the spans `src` uses (ADR 0077). The spans
+    /// Makes this record equal to `src`, copying only the spans `src` uses. The spans
     /// past `count` are never read, so what this record held there stays and does no harm. A move
     /// between address spaces costs the mappings the two processes have, not the whole record.
     pub(crate) fn copy_from(&mut self, src: &Heap) {
@@ -126,7 +126,7 @@ impl Heap {
     }
 
     /// An address space whose break grows in `[base, brk_limit)` and whose mappings are in the
-    /// window `[lo, hi)`, above it (ADR 0029). Every bound 4 KiB aligned.
+    /// window `[lo, hi)`, above it. Every bound 4 KiB aligned.
     pub fn split(base: u64, brk_limit: u64, lo: u64, hi: u64) -> Option<Heap> {
         let aligned = [base, brk_limit, lo, hi].iter().all(|v| v % PAGE == 0);
         let shared = lo == base && hi == brk_limit;
@@ -144,7 +144,7 @@ impl Heap {
         })
     }
 
-    /// The same address space with the program's loaded segments in `[floor, base)` (ADR 0027):
+    /// The same address space with the program's loaded segments in `[floor, base)`:
     /// `mprotect` and `munmap` there answer 0 and change nothing.
     pub fn with_floor(mut self, floor: u64) -> Option<Heap> {
         if floor > self.base || floor % PAGE != 0 {
@@ -154,7 +154,7 @@ impl Heap {
         Some(self)
     }
 
-    /// The same address space with the stack at `[start, end)`, which is always mapped (ADR 0029).
+    /// The same address space with the stack at `[start, end)`, which is always mapped.
     pub fn with_stack(mut self, start: u64, end: u64) -> Option<Heap> {
         if start >= end || start % PAGE != 0 || end % PAGE != 0 {
             return None;
@@ -163,13 +163,13 @@ impl Heap {
         Some(self)
     }
 
-    /// The memory a program's segments may take: from the floor to the break's limit (ADR 0032).
+    /// The memory a program's segments may take: from the floor to the break's limit.
     pub fn program_range(&self) -> (u64, u64) {
         (self.floor, self.brk_limit)
     }
 
     /// The same address space that also allows a program in `other`, a range below the window
-    /// that does not meet the current one (ADR 0045). `None` when it is not aligned, empty, above
+    /// that does not meet the current one. `None` when it is not aligned, empty, above
     /// the window's start or 4 GiB, or meets the current range.
     pub fn with_other_range(mut self, other: (u64, u64)) -> Option<Heap> {
         let current = (self.floor, self.brk_limit);
@@ -218,13 +218,13 @@ impl Heap {
     }
 
     /// The free 2 MiB block between the mappings' window and the stack, which neither the program
-    /// nor any mapping uses, if there is one: `execve` stages its arguments there (ADR 0032).
+    /// nor any mapping uses, if there is one: `execve` stages its arguments there.
     pub fn gap(&self) -> Option<u64> {
         let start = self.hi.div_ceil(BLOCK) * BLOCK;
         (self.hi != 0 && start.checked_add(BLOCK)? <= self.stack.start).then_some(start)
     }
 
-    /// Gives up the whole address space, as `execve` does (ADR 0032): every 2 MiB block that held
+    /// Gives up the whole address space, as `execve` does: every 2 MiB block that held
     /// a segment, the break, a mapping or the stack goes to `Memory::release`, each range rounded
     /// out to whole blocks, so nothing of the program is left. Nothing is mapped afterwards.
     pub fn release_all(&mut self, mem: &mut impl Memory) {
@@ -244,7 +244,7 @@ impl Heap {
         self.count = 0;
     }
 
-    /// The same address space, empty, with its break starting at `base` (ADR 0032): the window,
+    /// The same address space, empty, with its break starting at `base`: the window,
     /// the stack and the floor are kept. `None` when `base` is not below the break's limit.
     pub fn restart(&self, base: u64) -> Option<Heap> {
         let shared = self.lo == self.base && self.hi == self.brk_limit;
@@ -502,7 +502,7 @@ impl Heap {
         0
     }
 
-    /// `mprotect`: every protection is accepted on mapped memory and none is enforced (ADR 0027).
+    /// `mprotect`: every protection is accepted on mapped memory and none is enforced.
     pub fn mprotect(&self, addr: u64, len: u64, prot_bits: u64) -> i64 {
         if addr % PAGE != 0 {
             return -errno::EINVAL;
@@ -519,7 +519,7 @@ impl Heap {
     }
 
     /// `madvise`: `DONTNEED` and `FREE` leave the range mapped and reading as zero: its whole
-    /// blocks go back to the memory, and the pages at its edges are zeroed (ADR 0029).
+    /// blocks go back to the memory, and the pages at its edges are zeroed.
     pub fn madvise(&mut self, mem: &mut impl Memory, addr: u64, len: u64, advice_nr: u64) -> i64 {
         if addr % PAGE != 0 {
             return -errno::EINVAL;
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(heap.mprotect(BASE + SIZE, PAGE, 3), -errno::ENOMEM);
     }
 
-    /// ADR 0077: a record copied over one with more spans behaves as its source, and the spans
+    /// A record copied over one with more spans behaves as its source, and the spans
     /// left past its count are never seen.
     #[test]
     fn a_copy_over_a_larger_record_behaves_as_its_source() {

@@ -1,7 +1,0 @@
-adr = "pae9"
-date = 2026-12-13
-title = "A child that ends before execve releases its parent and keeps the parent's space"
-claims = ["c3"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/processes.rs::a_child_that_ends_before_execve_releases_its_parent_and_keeps_the_space"
-verdict = "pass"

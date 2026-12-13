@@ -1,7 +1,0 @@
-adr = "k3pn"
-date = 2026-12-13
-title = "setpgid refuses a target that is not the caller or its child, and a child in another session, as Linux does"
-claims = ["c3"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/groups.rs::setpgid_moves_the_caller_or_its_child_into_a_group_of_its_session"
-verdict = "pass"

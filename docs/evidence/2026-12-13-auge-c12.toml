@@ -1,7 +1,0 @@
-adr = "auge"
-date = 2026-12-13
-title = "The sentry's area starts above the thread stacks and ends below the physmap"
-claims = ["c12"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
-verdict = "pass"

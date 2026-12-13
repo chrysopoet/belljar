@@ -1,4 +1,4 @@
-//! Threads on the hypervisor (ADR 0030): each on a vCPU of its own, joined through the futex, and
+//! Threads on the hypervisor: each on a vCPU of its own, joined through the futex, and
 //! the world ended by any of them. Runs on macOS on Apple silicon. One VM per process, so the
 //! tests of this file take turns.
 
@@ -149,7 +149,7 @@ fn a_sleep_lasts_its_time() {
     assert!((0.020..1.0).contains(&secs), "{secs} s: {text}");
 }
 
-/// ADR 0050: a block the pool hands out again is zeroed before any thread can reach it. A thread
+/// A block the pool hands out again is zeroed before any thread can reach it. A thread
 /// that writes into a block while another thread's touch is backing it keeps what it wrote.
 #[test]
 fn a_write_into_a_block_another_thread_is_backing_is_kept() {
@@ -164,7 +164,7 @@ fn a_write_into_a_block_another_thread_is_backing_is_kept() {
     assert_eq!(field(&text, "lost"), 0, "no write is lost: {text}");
 }
 
-/// ADR 0081: with a second thread, a block used before is zeroed after the lock is let go, and the
+/// With a second thread, a block used before is zeroed after the lock is let go, and the
 /// race above still loses no write. A counts build shows the zeroing outside the lock.
 #[cfg(feature = "counts")]
 #[test]

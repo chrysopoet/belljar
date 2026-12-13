@@ -1,0 +1,228 @@
+area = "quality"
+needs = ["4bc4", "x397"]
+amends = ["4bc4", "x397"]
+
+[[claim]]
+id = "c1"
+text = "A world that starts on a kept platform begins with clear registers, even after a world that filled them"
+check = "test crates/belljar-hvf/tests/start.rs::a_world_after_one_that_filled_its_registers_starts_clear"
+
+[[claim]]
+id = "c2"
+text = "Programs run in turn at the same addresses each run their own code"
+check = "test crates/belljar-hvf/tests/start.rs::programs_in_turn_at_the_same_addresses_each_run_their_own_code"
+
+[[claim]]
+id = "c3"
+text = "A second world on the same platform gives the same output and status"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_second_world_on_the_same_platform_runs_clean"
+
+[[claim]]
+id = "c4"
+text = "A ring answer carries the same bytes as the ordinary call"
+check = "test crates/belljar-hvf/tests/ring.rs::the_ring_carries_the_same_bytes_as_the_ordinary_call"
+
+[[claim]]
+id = "c5"
+text = "The ring's host thread parks when idle, and calls still arrive after it has parked"
+check = "test crates/belljar-hvf/tests/ring.rs::the_host_thread_parks_when_idle_and_the_calls_still_arrive"
+
+[[claim]]
+id = "c6"
+text = "A request on the ring is claimed by exactly one answerer, even when answerers race"
+check = "test crates/belljar-ring/src/lib.rs::concurrent_claims_give_each_request_to_one_answerer"
+
+[[claim]]
+id = "c7"
+text = "The batch is remapped once it reaches the batch size"
+check = "test crates/belljar-hvf/src/batch.rs::the_batch_is_remapped_once_it_reaches_the_batch_size"
+
+[[claim]]
+id = "c8"
+text = "Writes below the batch size remap nothing"
+check = "test crates/belljar-hvf/src/batch.rs::writes_below_the_batch_size_remap_nothing"
+
+[[claim]]
+id = "c9"
+text = "A touched range is rounded out to whole host pages and kept inside the region"
+check = "test crates/belljar-hvf/src/mac.rs::a_range_is_rounded_out_to_host_pages_and_kept_in_the_region"
+
+[[claim]]
+id = "c10"
+text = "A freed block that is mapped again reads as zero"
+check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
+
+[[claim]]
+id = "c11"
+text = "The warm reserve of a world is 64 MiB"
+check = "test crates/belljar-hvf/tests/heap.rs::the_warm_reserve_of_a_world_is_64_mib"
+
+[[claim]]
+id = "c12"
+text = "A file's inode number is its entry number in the image, with its type and size"
+check = "test crates/belljar-linux/tests/answers.rs::fstat_and_newfstatat_give_the_type_size_and_entry_number"
+
+[[claim]]
+id = "c13"
+text = "A read-only mapping of a large image file reads the file's bytes"
+check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+
+[[claim]]
+id = "c14"
+text = "A mapping of an image file reads the same bytes as a read of it"
+check = "test crates/belljar-hvf/tests/filemap.rs::mapping_and_reading_give_the_same_bytes"
+
+[[claim]]
+id = "c15"
+text = "A write to a mapped image page leaves the image as it was"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_write_copies_one_page_and_leaves_the_image_as_it_was"
+
+[[claim]]
+id = "c16"
+text = "After a fork, each side sees only its own writes to a mapped file's pages"
+check = "test crates/belljar-hvf/tests/map_shift.rs::after_a_fork_each_side_sees_only_its_own_writes_to_the_files_pages"
+
+[[claim]]
+id = "c17"
+text = "A damaged image is refused before any world runs on it"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_with_damaged_structure_is_refused_before_anything_runs"
+
+[[claim]]
+id = "c18"
+text = "A lookup that finds nothing is recorded in the read set"
+check = "test crates/belljar-linux/tests/answers.rs::a_missing_path_is_enoent_and_a_miss_is_recorded"
+
+[[claim]]
+id = "c19"
+text = "A read set too small for its lookups says it is incomplete"
+check = "test crates/belljar-linux/tests/answers.rs::a_read_set_keeps_what_was_read_and_says_so_when_it_is_too_small"
+
+[[claim]]
+id = "c20"
+text = "A lookup relative to an open folder starts from that folder"
+check = "test crates/belljar-linux/tests/answers.rs::relative_paths_start_at_the_descriptor_folder"
+
+[[claim]]
+id = "c21"
+text = "A write past the layer's budget spills, and the written bytes read back unchanged"
+check = "test crates/belljar-hvf/tests/layer.rs::a_write_past_the_budget_spills_and_the_spilled_pages_cost_no_memory"
+
+[[claim]]
+id = "c22"
+text = "The ring is nine words inside the sentry's block, outside the program's range"
+check = "test crates/belljar-ring/src/lib.rs::the_layout_is_one_page_of_nine_words_in_the_sentrys_block"
+
+[[claim]]
+id = "c23"
+text = "A request is claimed once"
+check = "test crates/belljar-ring/src/lib.rs::a_request_is_claimed_once"
+
+[[claim]]
+id = "c24"
+text = "A write to descriptor 1 or 2 is carried by the ring"
+check = "test crates/belljar-ring/src/lib.rs::a_write_to_one_or_two_in_the_program_is_carried"
+
+[[claim]]
+id = "c25"
+text = "A request the ring does not carry is refused rather than guessed"
+check = "test crates/belljar-ring/src/lib.rs::a_request_outside_the_ring_carries_is_refused_not_guessed"
+
+[[claim]]
+id = "c26"
+text = "A malformed request is refused, and no request makes the ring panic"
+check = "test crates/belljar-ring/src/lib.rs::any_request_is_either_carried_or_refused_and_never_panics"
+
+[[claim]]
+id = "c27"
+text = "A program's write to the ring faults, with the ring on or off"
+check = "test crates/belljar-hvf/tests/ring.rs::a_program_cannot_forge_a_request_on_the_ring"
+
+[[claim]]
+id = "c28"
+text = "An idle world's ring thread is parked after the spin time, and a call still arrives"
+check = "test crates/belljar-hvf/tests/ring.rs::the_host_thread_parks_when_idle_and_the_calls_still_arrive"
+
+[[claim]]
+id = "c29"
+text = "The batch is remapped once it reaches the batch size, and a single write of that size is remapped at once"
+check = "test crates/belljar-hvf/src/batch.rs::a_single_write_of_the_batch_size_is_remapped_at_once"
+
+[[claim]]
+id = "c30"
+text = "Writes that stay below the batch size remap nothing"
+check = "test crates/belljar-hvf/src/batch.rs::writes_below_the_batch_size_remap_nothing"
+
+[[claim]]
+id = "c31"
+text = "Writes far apart share one span, which is remapped whole"
+check = "test crates/belljar-hvf/src/batch.rs::writes_far_apart_share_one_span"
+
+[[claim]]
+id = "c32"
+text = "An empty or out-of-region write touches nothing"
+check = "test crates/belljar-hvf/src/batch.rs::an_empty_or_outside_write_touches_nothing"
+
+[[claim]]
+id = "c33"
+text = "An empty range remaps nothing"
+check = "test crates/belljar-hvf/src/mac.rs::an_empty_range_remaps_nothing"
+
+[[claim]]
+id = "c34"
+text = "A world leaves no memory behind for the next world on the same platform"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"
+
+[[claim]]
+id = "c35"
+text = "Each count has its own name and unit, and all of them fit the result block"
+check = "test crates/belljar-linux/src/counts.rs::the_names_are_unique_and_fit_the_result_block"
+
+[[claim]]
+id = "c36"
+text = "A build without the counts feature keeps no count"
+check = "test crates/belljar-linux/src/counts.rs::a_build_without_the_feature_keeps_nothing"
+
+[[claim]]
+id = "c37"
+text = "A counts build adds to a count and keeps the largest value of a peak count"
+check = "test crates/belljar-linux/src/counts.rs::a_build_with_the_feature_adds_and_keeps_the_largest"
+
+[[claim]]
+id = "c38"
+text = "A build without the counts feature reports no counts"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_build_without_the_feature_reports_no_counts"
+
+[[claim]]
+id = "c39"
+text = "run --json output carries the fields its schema names, and the sentry's counts appear only in a counts build"
+check = "test crates/belljar-cli/tests/cli.rs::json_output_matches_the_schema_it_names"
+
+[[claim]]
+id = "c40"
+text = "The schema command's output equals its reviewed snapshot"
+check = "test crates/belljar-cli/tests/cli.rs::the_schema_is_the_reviewed_snapshot"
+
+[[claim]]
+id = "c41"
+text = "Only a vCPU that is in a run is asked for a sample, and only a stop that was asked for is counted as one"
+check = "test crates/belljar-hvf/src/sample.rs::only_a_vcpu_in_a_run_is_asked_and_only_an_asked_stop_is_a_sample"
+
+[[claim]]
+id = "c42"
+text = "A vCPU that has left its run is never asked for a sample"
+check = "test crates/belljar-hvf/src/sample.rs::a_vcpu_out_of_its_run_is_not_asked"
+
+[[claim]]
+id = "c43"
+text = "A profile counts each program counter with its exception level, and an ended sampler takes no further round"
+check = "test crates/belljar-hvf/src/sample.rs::the_profile_counts_each_place_and_ends_when_told"
+
+[[claim]]
+id = "c44"
+text = "A sampled world's profile counts both program and sentry places, and the sentry's link map names its functions"
+check = "test crates/belljar-hvf/tests/samples.rs::the_sampler_sees_the_program_and_the_sentry_in_its_functions"
+
+[[claim]]
+id = "c45"
+text = "A world run without a sampler gives no profile"
+check = "test crates/belljar-hvf/tests/samples.rs::without_a_sampler_there_is_no_profile"

@@ -237,7 +237,7 @@ fn json_output_matches_the_schema_it_names() {
         assert!(v["reads"].get(key).is_some(), "reads.{key}");
     }
     assert!(v["elapsed_ticks"].is_u64() && v["frequency_hz"].as_u64().unwrap() > 0);
-    // The sentry's counts are printed by a counts build only (ADR 0075), and the schema allows them.
+    // The sentry's counts are printed by a counts build only, and the schema allows them.
     if cfg!(feature = "counts") {
         assert!(
             v["counts"]["faults"].is_u64(),
@@ -297,7 +297,7 @@ fn the_schema_is_the_reviewed_snapshot() {
     );
 }
 
-/// ADR 0023: with `--layer`, the program's writes go to a new layer file, and the JSON output
+/// With `--layer`, the program's writes go to a new layer file, and the JSON output
 /// counts the spills.
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -393,7 +393,7 @@ fn a_missing_program_is_refused_with_its_own_code() {
     assert_eq!(stderr_json(&out)["code"], "program_unreadable");
 }
 
-/// ADR 0054: a layer file that is there is refused, and left as it was.
+/// A layer file that is there is refused, and left as it was.
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_layer_that_exists_is_refused_and_not_truncated() {
@@ -432,7 +432,7 @@ fn a_closed_output_is_exit_141() {
     assert!(matches!(status.code(), Some(0) | Some(141)), "{status:?}");
 }
 
-/// ADR 0057: the validator is a real check: an outcome without its status, one with a key the
+/// The validator is a real check: an outcome without its status, one with a key the
 /// schema does not name, and an error with a code the schema does not list are refused.
 #[test]
 fn the_schema_refuses_what_the_command_never_prints() {
@@ -467,7 +467,7 @@ fn the_schema_refuses_what_the_command_never_prints() {
     assert!(!errors.is_valid(&serde_json::json!({"code": "usage", "message": "m", "more": 1})));
 }
 
-/// ADR 0056: Ctrl-C during a run is exit 130 with the code `cancelled`, and leaves no layer
+/// Ctrl-C during a run is exit 130 with the code `cancelled`, and leaves no layer
 /// file. The program never ends on its own; the layer file is made before it starts, so once the
 /// file is there the signal meets a running world.
 #[test]

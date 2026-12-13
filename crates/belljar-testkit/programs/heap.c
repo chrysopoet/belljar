@@ -1,4 +1,4 @@
-/* Memory calls of the sentry (ADR 0010): each check prints its name and whether it held. The exit
+/* Memory calls of the sentry: each check prints its name and whether it held. The exit
    status is the number of checks that failed. */
 #include "sys.h"
 
@@ -42,13 +42,13 @@ void c_main(i64 argc, char **argv) {
     check("MADV_FREE is accepted", xmadvise(b, 4096, MADV_FREE) == 0);
     check("an unknown advice is EINVAL", xmadvise(b, 4096, 99) == -22);
 
-    /* Every protection is accepted and none is enforced (ADR 0027): the pages stay writable. */
+    /* Every protection is accepted and none is enforced: the pages stay writable. */
     check("mprotect to read-write is accepted", xmprotect(b, 4096, PROT_READ | PROT_WRITE) == 0);
     check("mprotect to read-only is accepted", xmprotect(b, 4096, PROT_READ) == 0);
     check("mmap with read-only gives an address", xmmap(4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1) > 0);
     check("a protection Linux does not have is EINVAL", xmprotect(b, 4096, 8) == -22);
 
-    /* A file mapping needs an open file (ADR 0026): descriptor 3 is not open. */
+    /* A file mapping needs an open file: descriptor 3 is not open. */
     check("a file mapping of a descriptor not open is EBADF", xmmap(4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, 3) == -9);
     check("a zero-length mapping is EINVAL", xmmap(0, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1) == -22);
 
@@ -63,7 +63,7 @@ void c_main(i64 argc, char **argv) {
     check("brk shrinks", xbrk(start) == start);
 
     /* A fixed mapping over whole written blocks reads as zero, and gives the blocks back to the
-       pool before anything touches them again (ADR 0080). */
+       pool before anything touches them again. */
     u64 big = 8UL << 20;
     unsigned char *w = (unsigned char *)xmmap(big, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
     check("an 8 MiB mapping gives an address", (i64)w > 0);

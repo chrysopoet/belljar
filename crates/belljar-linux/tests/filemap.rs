@@ -1,4 +1,4 @@
-//! `mmap` of a file (ADR 0026), against a real carboy image: a read-only mapping of a large image
+//! `mmap` of a file, against a real carboy image: a read-only mapping of a large image
 //! file is its bytes in the image; every other mapping of a file is a copy in the arena.
 
 use std::sync::atomic::AtomicU64;
@@ -193,7 +193,7 @@ fn a_mapping_that_cannot_be_the_image_is_a_copy() {
 
 #[test]
 fn a_large_file_whose_last_page_is_not_zero_is_a_copy() {
-    // An image made before carboy's ADR 0014: the bytes after the file are another's.
+    // An image made by an older carboy: the bytes after the file are another's.
     let mut bytes = image();
     let img = Image::open(&bytes).unwrap();
     let e = img.find(b"a/big.bin").unwrap().unwrap();
@@ -259,7 +259,7 @@ fn mmap_at(
     ret(s, nr::MMAP, [addr, len, prot, flags, fd, off])
 }
 
-/// A dynamic loader's mappings (ADR 0027): code mapped to run is the image's bytes in place; a
+/// A dynamic loader's mappings: code mapped to run is the image's bytes in place; a
 /// fixed mapping in the arena is a copy at that address; a fixed mapping where the image shows
 /// those bytes is that mapping; a fixed mapping elsewhere in the image is refused.
 #[test]
@@ -322,7 +322,7 @@ fn a_loaders_fixed_and_runnable_mappings() {
 }
 
 /// A private mapping of an image file away from the image's own address names the image's pages
-/// (ADR 0074): writable, longer than the file, or fixed in the arena. The slice memory copies
+///: writable, longer than the file, or fixed in the arena. The slice memory copies
 /// them, so the bytes show what the program reads, and its count shows they were named.
 #[test]
 fn a_private_mapping_away_from_the_image_names_the_images_pages() {
@@ -372,7 +372,7 @@ fn a_private_mapping_away_from_the_image_names_the_images_pages() {
     assert_eq!(s.memory().image_maps(), 3);
 }
 
-/// What cannot be named is copied, as before ADR 0074: a shared writable mapping, a small file
+/// What cannot be named is copied, as before: a shared writable mapping, a small file
 /// packed with others, and a file whose last page is not zero.
 #[test]
 fn a_mapping_that_cannot_name_the_images_pages_is_a_copy() {

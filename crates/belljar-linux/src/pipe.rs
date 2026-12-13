@@ -1,4 +1,4 @@
-//! Pipes (ADR 0033): 64 KiB each, in memory the program cannot reach, read and written as
+//! Pipes: 64 KiB each, in memory the program cannot reach, read and written as
 //! `pipe(7)` says. A call that must wait answers [`Step::Block`]: the caller waits on the host on
 //! the pipe's change counter, then asks the same call again.
 
@@ -6,13 +6,11 @@ use crate::fd::{O_CLOEXEC, O_NONBLOCK};
 use crate::{MAX_THREADS, Memory, Sentry, Slot, Step, Wait, Wake, errno, nr};
 
 /// The pipes a world may have at once: 1,024 descriptions, three of them the streams, hold no
-/// more than 510 whole pipes, and one more keeps the bits of the pipes and the poll word at 512
-/// (ADR 0069).
+/// more than 510 whole pipes, and one more keeps the bits of the pipes and the poll word at 512.
 pub const PIPES: usize = 511;
 /// The words of the bit set of the pipes and the poll word to wake.
 const WAKE_WORDS: usize = (PIPES + 1).div_ceil(64);
-/// The pipes whose buffers share one 2 MiB block, which the memory backs at the first of them
-/// (ADR 0063).
+/// The pipes whose buffers share one 2 MiB block, which the memory backs at the first of them.
 pub const PIPES_PER_BLOCK: usize = (2 << 20) / PIPE_SIZE;
 /// The bytes a pipe holds, Linux's default.
 pub const PIPE_SIZE: usize = 64 << 10;
@@ -74,14 +72,14 @@ impl Pipe {
 
 /// The pipes' state, and each thread's progress through a blocking write that waits partway. The
 /// pipes themselves are in the table apart from the sentry, where a pipe of zeroes is free; what
-/// every call may look at, the bits to wake and the poll word, is the sentry's own (ADR 0069).
+/// every call may look at, the bits to wake and the poll word, is the sentry's own.
 pub(crate) struct Pipes<'a> {
     pub(crate) pipes: &'a mut [Pipe; PIPES],
     written: [u32; MAX_THREADS],
     /// The pipes whose waiters must be woken, a bit each; bit [`PIPES`] is the word a `poll`
     /// waits on.
     wakes: Wakes,
-    /// What a `poll` that waits waits on (ADR 0040).
+    /// What a `poll` that waits waits on.
     poll: PollWord,
 }
 
@@ -296,7 +294,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return finish(self, 0);
         }
         if self.pipes.pipes[p].readers == 0 {
-            // A write with no reader is EPIPE, after a SIGPIPE (ADR 0039).
+            // A write with no reader is EPIPE, after a SIGPIPE.
             let answer = finish(self, if done > 0 { done as i64 } else { -EPIPE });
             if !signal {
                 return answer;
@@ -387,14 +385,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.any_changed();
     }
 
-    /// A pipe or an event counter changed: a `poll` that waits is woken (ADR 0040, ADR 0061).
+    /// A pipe or an event counter changed: a `poll` that waits is woken.
     pub(crate) fn any_changed(&mut self) {
         if self.pipes.poll.waiting {
             self.poll_changed();
         }
     }
 
-    /// Pipe `p`'s change counter, for an edge-triggered epoll entry (ADR 0061).
+    /// Pipe `p`'s change counter, for an edge-triggered epoll entry.
     pub(crate) fn pipe_seq(&self, p: usize) -> u32 {
         self.pipes.pipes[p].seq
     }
@@ -410,7 +408,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// A `poll` finds nothing ready: the thread waits for a change of any pipe, for `timeout_ns`
-    /// at most when given, then asks the same call again (ADR 0040).
+    /// at most when given, then asks the same call again.
     pub(crate) fn poll_wait(&mut self, timeout_ns: Option<u64>) -> Step {
         let poll = &mut self.pipes.poll;
         if poll.word == 0 {
@@ -447,7 +445,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.pipes.pipes[p].waiting()
     }
 
-    /// The `poll` events of an end of pipe `p` (ADR 0033): readable with bytes, hung up with no
+    /// The `poll` events of an end of pipe `p`: readable with bytes, hung up with no
     /// writer; writable with room, in error with no reader.
     pub(crate) fn pipe_events(&self, p: usize, write: bool) -> (bool, bool, bool) {
         let pipe = &self.pipes.pipes[p];
@@ -459,14 +457,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The next futex wake the caller carries out after a call, for a pipe that changed while a
-    /// thread waited on it (ADR 0033); one each, until `None`.
+    /// thread waited on it; one each, until `None`.
     #[inline]
     pub fn wake_due(&mut self) -> Option<Wake> {
         if self.pipes.wakes.is_empty() && !self.procs.waking() && !self.locks.waking() {
             return None;
         }
         let Some(p) = self.pipes.wakes.take() else {
-            // Then a process whose children changed (ADR 0034), then the locks (ADR 0066).
+            // Then a process whose children changed, then the locks.
             return match self.process_wake_due() {
                 Some(addr) => Some(Wake {
                     addr,

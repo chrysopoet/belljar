@@ -1,4 +1,4 @@
-/* Never ends on its own, for the cancel of a run (ADR 0056). `spin` loops in the program with
+/* Never ends on its own, for the cancel of a run. `spin` loops in the program with
    no call, so only a stop of its vCPU ends it; `sleep` sleeps in nanosleep, a wait on the host;
    `threads` starts two threads that spin while the first sleeps. */
 #include "clone.h"

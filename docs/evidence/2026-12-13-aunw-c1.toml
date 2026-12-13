@@ -1,7 +1,0 @@
-adr = "aunw"
-date = 2026-12-13
-title = "A process whose thread is still running is not reaped, and its parent's wait is answered only after the thread has stopped"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/processes.rs::a_process_with_threads_running_is_not_reaped_until_they_have_stopped"
-verdict = "pass"

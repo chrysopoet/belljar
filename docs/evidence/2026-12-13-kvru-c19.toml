@@ -1,7 +1,0 @@
-adr = "kvru"
-date = 2026-12-13
-title = "A cycle of record locks between two processes is refused with EDEADLK in a world"
-claims = ["c19"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/locks.rs::a_cycle_of_record_locks_is_edeadlk"
-verdict = "pass"

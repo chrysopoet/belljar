@@ -1,5 +1,5 @@
 /* Reads every file under the working directory twice, by mapping it or by reading it, and prints
- * one JSON line with the ticks of each pass (ADR 0026): `map_files [map|read]`, map by default.
+ * one JSON line with the ticks of each pass: `map_files [map|read]`, map by default.
  * Each pass touches every 8-byte word of every file, so both ways read the same bytes. With `map`,
  * each file is mapped read-only whole and unmapped after; with `read`, it is read into one
  * buffer of 1 MiB, so the copy's memory is that buffer. Exits 1 if a call fails. */

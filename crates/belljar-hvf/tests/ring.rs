@@ -1,4 +1,4 @@
-//! The ring for the sentry's writes (ADR 0021): the same bytes with the ring on as off, a host
+//! The ring for the sentry's writes: the same bytes with the ring on as off, a host
 //! thread that parks between bursts, a program that cannot forge a request, and the platform
 //! contract with the ring on. Runs on macOS on Apple silicon. One VM per process, so the tests of
 //! this file take turns.
@@ -77,7 +77,7 @@ fn the_host_thread_parks_when_idle_and_the_calls_still_arrive() {
     let _turn = turn();
     // A gap of 1 ms (24,000 ticks at 24 MHz) is far past the 5 us spin time: the thread parks and
     // stays parked, since a write does not start a burst. Each write is then the ordinary call,
-    // which the sentry makes when it finds the thread parked (ADR 0017, the sentry's path), so every write
+    // which the sentry makes when it finds the thread parked, so every write
     // still arrives, and the thread costs almost no CPU while it waits.
     let mut platform = HvfPlatform::new().expect("the hypervisor").with_ring(true);
     let out = platform

@@ -1,7 +1,0 @@
-adr = "55nn"
-date = 2026-12-13
-title = "A damaged image is refused before anything runs"
-claims = ["c14"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_with_damaged_structure_is_refused_before_anything_runs"
-verdict = "pass"

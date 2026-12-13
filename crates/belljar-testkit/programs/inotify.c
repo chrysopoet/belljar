@@ -1,4 +1,4 @@
-/* inotify in a world with a layer (ADR 0072). The first argument is the case:
+/* inotify in a world with a layer. The first argument is the case:
 
      watch        a thread makes, writes, closes, renames and removes a file in a watched folder
                   after 20 ms, while the first waits in a blocking `read` of the instance; the

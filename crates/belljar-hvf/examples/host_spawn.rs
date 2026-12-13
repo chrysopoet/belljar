@@ -1,6 +1,6 @@
 //! Prints what the testkit's `spawn bench M` prints, for the host: M starts of a program, each
 //! waited for, with `std::process::Command`, which is `posix_spawn` and `waitpid` on macOS, so
-//! the two are compared on the same work (ADR 0034). Ticks of a 24 MHz clock, as the guest's.
+//! the two are compared on the same work. Ticks of a 24 MHz clock, as the guest's.
 //!
 //!     host_spawn M [PROGRAM]      (PROGRAM: /usr/bin/true)
 

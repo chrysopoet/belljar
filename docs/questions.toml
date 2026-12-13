@@ -1,9 +1,10 @@
-# Questions the owner decides. An open question has no date; an answered one has a date and says
-# where the answer is recorded. Decisions only: what is built or to be built is in docs/plan.toml.
+# Questions, open and answered. Each is about one ADR (`adr`) or one plan item (`item`). An open
+# question has no date; an answered one has a date and says where the answer is recorded
+# (`answer_in`). Decisions only.
 
 [[question]]
 id = "Q1"
-concerns = "4bc4"
+adr = "4bc4"
 state = "open"
 text = '''
 **Whether macOS programs must run** (Swift, Xcode, programs that link Apple frameworks), through a Darwin interface on the same core. The owner decides; if they must, a spike first measures the system-call surface of `clang --version` and a small `cargo build`. Whether running the host's macOS programs under a sentry is allowed by Apple's licence is a question for a lawyer. (From ADR 4bc4.)
@@ -11,7 +12,7 @@ text = '''
 
 [[question]]
 id = "Q2"
-concerns = "4bc4"
+adr = "4bc4"
 state = "open"
 text = '''
 **Whether a world is a machine belljar defines** (`world/1`) in full, or only the rows spike 3 shows cheap. The owner decides after the spike. (From ADR 4bc4.)
@@ -19,104 +20,24 @@ text = '''
 
 [[question]]
 id = "Q3"
-concerns = "3ybz"
+adr = "zyq4"
 state = "open"
 text = '''
-**The footprint remap (decision 5).** The spike's footprint does not respond to the guest's writes, so it cannot show the second charge. The next measure reads the footprint of the VM's pages (or of the host's mapping of them) directly, and is recorded with ledgerbook. Until then the remap is not built. (From ADR 3ybz.)
-'''
-
-[[question]]
-id = "Q4"
-concerns = "3ybz"
-state = "open"
-text = '''
-**Implementation.** The spike is not product code. The product needs the ring as a port with a contract (the platform contract, and fakes that fail on demand), tests of the claim rule and of the park and wake rule, and a check that the layout table is the one the sentry uses. Those are the next PR. (From ADR 3ybz.)
+**The footprint remap.** The spike's footprint does not respond to the guest's writes, so it cannot show the second charge. The next measure reads the footprint of the VM's pages (or of the host's mapping of them) directly, and is recorded with ledgerbook. Until then the remap is not built. (From ADR zyq4.)
 '''
 
 [[question]]
 id = "Q5"
-concerns = "ddns"
+adr = "ddns"
 state = "open"
 text = '''
-Is the order above the owner's? It puts the region and threads before processes, because `cargo` and Node need threads and only the shells need `fork`. (From ADR ddns.)
-'''
-
-[[question]]
-id = "Q6"
-concerns = "7dp4"
-state = "open"
-text = '''
-Does the owner accept this order, processes first? (From ADR 7dp4.)
-'''
-
-[[question]]
-id = "Q7"
-concerns = "bssm"
-state = "open"
-text = '''
-Which order does the owner choose? (From ADR bssm.)
+Is the order of the items under "What is left, in this order" the owner's? (From ADR ddns.)
 '''
 
 [[question]]
 id = "Q8"
-concerns = "dyyp"
+adr = "ddns"
 state = "open"
 text = '''
-Which order does the owner choose, and how are gVisor's tests to be built and packed? (From ADR dyyp.)
-'''
-
-[[question]]
-id = "Q9"
-concerns = "nefy"
-state = "open"
-text = '''
-Which order does the owner choose? (From ADR nefy.)
-'''
-
-[[question]]
-id = "Q10"
-concerns = "af7k"
-state = "open"
-text = '''
-Which order does the owner choose, and is item 2 to go ahead on its carboy ADR, which is for carboy's owner? (From ADR af7k.)
-'''
-
-[[question]]
-id = "Q11"
-concerns = "k2q7"
-state = "open"
-text = '''
-Build ADR k2q7 now, as a piece, to meet the speed criterion of the faster-than-host goal and the RAM and disk limits it sets (option 1)? Or first measure what remains after ADR 798r with the profile (option 2 to 5's order is set by that measurement)? The AI model recommends building option 1 next, as proposed, with its own tests and criteria measured before approval. (From ADR k2q7.)
-'''
-
-[[question]]
-id = "Q12"
-concerns = "9skj"
-state = "open"
-text = '''
-Which dependency for the signal handler (item 1) and for the validator (item 2), or neither? The AI model recommends `libc` for the handler and the `jsonschema` crate as a dev-dependency. (From ADR 9skj.)
-'''
-
-[[question]]
-id = "Q13"
-concerns = "9skj"
-state = "open"
-text = '''
-Build ADR k2q7 next, or items 1 to 3 first? The AI model recommends items 1 to 3 first, as they are small, and then ADR k2q7. (From ADR 9skj.)
-'''
-
-[[question]]
-id = "Q14"
-concerns = "y7fh"
-state = "open"
-text = '''
-Does the owner approve ADRs 0056 and 0057? (From ADR y7fh.)
-'''
-
-[[question]]
-id = "Q15"
-concerns = "y7fh"
-state = "open"
-text = '''
-Build ADR k2q7 next, or the gate's userland from packs (ADR af7k, item 3) first? The AI model recommends ADR 8tu8, as ADR 9skj did, after the walk's gate is measured on a quiet machine. (From ADR y7fh.)
+How are gVisor's system-call tests and the Linux Test Project to be built as aarch64 Linux programs and packed for the `conformance` tool? (From ADR ddns.)
 '''

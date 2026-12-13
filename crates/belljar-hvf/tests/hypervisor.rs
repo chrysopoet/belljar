@@ -145,7 +145,7 @@ fn a_program_that_is_not_static_aarch64_is_refused_before_mapping() {
 
 #[test]
 fn an_image_damaged_in_place_after_a_passing_world_is_checked_again() {
-    // A world's image is checked once and then mapped without the check (ADR 0012): damage made
+    // A world's image is checked once and then mapped without the check: damage made
     // in place after that must still be refused, through the change of the file's time.
     let _turn = turn();
     let image = write_image(&readme_tree(), "damaged-after");
@@ -180,7 +180,7 @@ fn a_damaged_image_renamed_over_a_passing_one_is_checked_again() {
     ));
 }
 
-/// ADR 0014: a world writes markers into its stack, its heap and its data; the next world on the
+/// A world writes markers into its stack, its heap and its data; the next world on the
 /// same platform finds none of them, because each world gets a fresh, zeroed region. Fails if a
 /// region is ever kept and reused without being zeroed.
 #[test]
@@ -206,7 +206,7 @@ fn a_world_leaves_no_memory_for_the_next_one() {
     );
 }
 
-/// ADR 0013, decision 4: a world on another image gets that image, not the kept one.
+/// A world on another image gets that image, not the kept one.
 #[test]
 fn a_world_on_another_image_after_a_kept_one_reads_its_own() {
     let _turn = turn();

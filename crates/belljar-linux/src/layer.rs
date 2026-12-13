@@ -1,4 +1,4 @@
-//! The file calls of a world with a layer (ADR 0023): the program's writes go to a carboy layer
+//! The file calls of a world with a layer: the program's writes go to a carboy layer
 //! in memory the host gives, through carboy's own `Layer`, so this crate holds none of carboy's
 //! formats. Every path is resolved through the layer, which shows the image beneath it, and
 //! symlinks are followed here, with absolute targets taken from the world's root.
@@ -27,7 +27,7 @@ const NAME_MAX: usize = 255;
 /// A descriptor's path that is not in the pool: the image entry's, worked out when needed.
 pub(crate) const PATH_UNKNOWN: u16 = u16::MAX;
 
-/// The memory of a world's layer, which the host gives the sentry (ADR 0023).
+/// The memory of a world's layer, which the host gives the sentry.
 pub struct LayerZone<'a> {
     /// The layer, as carboy lays it out: the host made it empty with carboy before the run.
     pub mem: &'a mut [u8],
@@ -85,7 +85,7 @@ pub fn layer_errno(e: LayerError) -> i64 {
 
 /// A path on the sentry's stack: relative to the world's root, normalised, with no leading `/`.
 /// The root is the empty path. It is 4 KiB, so it is filled where its owner keeps it and never
-/// moved: every function that makes a path takes `&mut PathBuf` (ADR 0024).
+/// moved: every function that makes a path takes `&mut PathBuf`.
 pub(crate) struct PathBuf {
     /// Only the first `n` bytes are written; the rest is never read, so it is not cleared.
     b: core::mem::MaybeUninit<[u8; PATH_MAX]>,
@@ -205,14 +205,14 @@ const UTIME_NOW: i64 = (1 << 30) - 1;
 const UTIME_OMIT: i64 = (1 << 30) - 2;
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// Gives the sentry a layer for the program's writes (ADR 0023). Without one, the world is
+    /// Gives the sentry a layer for the program's writes. Without one, the world is
     /// read-only and every write is `EROFS`.
     pub fn with_layer(mut self, zone: LayerZone<'a>) -> Sentry<'a, M> {
         self.layer = Some(zone);
         self
     }
 
-    /// Runs `f` on the layer's memory and the image, as the host does to spill (ADR 0023). Gives
+    /// Runs `f` on the layer's memory and the image, as the host does to spill. Gives
     /// `None` for a world without a layer. For fakes and tests: a platform's host reaches the
     /// layer's memory through its own mapping.
     pub fn with_layer_memory<R>(
@@ -243,18 +243,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
         LayerView::open(zone.mem, &self.image).map_err(|_| errno::EIO)
     }
 
-    /// The image's own bytes for the file at `path`, when the layer has written none of them
-    /// (ADR 0052), so a mapping can use them in place of a copy.
+    /// The image's own bytes for the file at `path`, when the layer has written none of them,
+    /// so a mapping can use them in place of a copy.
     pub(crate) fn find_image_bytes_at(&self, path: &[u8]) -> Result<Option<&'a [u8]>, i64> {
         self.view()?.find_image_bytes(path).map_err(layer_errno)
     }
 
-    /// What `path` is through the layer, if it is anything (ADR 0072).
+    /// What `path` is through the layer, if it is anything.
     pub(crate) fn layer_stat(&self, path: &[u8]) -> Option<Stat> {
         self.view().ok()?.stat(path).ok()
     }
 
-    /// A change of `path` for inotify (ADR 0072), its number and kind read from the layer now.
+    /// A change of `path` for inotify, its number and kind read from the layer now.
     fn notify_path(&mut self, path: &[u8], child: u32, own: u32) {
         if !self.watching() {
             return;
@@ -265,7 +265,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The last close of description `d`, opened to write, of the file `number` at a path of
-    /// `len` bytes (ADR 0072).
+    /// `len` bytes.
     pub(crate) fn notify_closed_write(&mut self, d: usize, len: u16, number: carboy::Number) {
         let mut path = PathBuf::root();
         if len != PATH_UNKNOWN && self.desc_path(d, len, &mut path).is_ok() {
@@ -301,7 +301,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The path of the description `desc`, `len` bytes, from the pool. The path is kept at its
-    /// description's place, so every duplicate finds it (ADR 0033).
+    /// description's place, so every duplicate finds it.
     pub(crate) fn desc_path(&self, desc: usize, len: u16, out: &mut PathBuf) -> Result<(), i64> {
         let zone = self.layer.as_ref().ok_or(errno::EBADF)?;
         let at = desc * PATH_MAX;
@@ -560,7 +560,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 let count = usize::try_from(count).unwrap_or(usize::MAX);
                 // One lookup when the whole buffer is the program's, as it nearly always is; a
                 // buffer that is not is valid for the bytes the file still has, so its size is
-                // asked first (ADR 0024).
+                // asked first.
                 let out = match self.mem.bytes_mut(buf, count) {
                     Some(out) => out,
                     None => {
@@ -832,7 +832,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `faccessat` through the layer: what the path is now, for uid 0 (ADR 0027).
+    /// `faccessat` through the layer: what the path is now, for uid 0.
     pub(crate) fn l_faccessat(&mut self, dirfd: u64, addr: u64, mode: u64, at_flags: u64) -> i64 {
         if mode & !7 != 0 {
             return -errno::EINVAL;
@@ -1022,7 +1022,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `linkat`: a layer keeps no hard links, so a link is `EPERM` for a file that exists, which is
-    /// what Linux answers for a filesystem that has none, and a program copies (ADR 0043).
+    /// what Linux answers for a filesystem that has none, and a program copies.
     pub(crate) fn l_linkat(
         &mut self,
         olddir: u64,
@@ -1041,7 +1041,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `fchown`: every file of a world belongs to user 0 and group 0, so those, and `-1` for
-    /// "leave it", are accepted and change nothing; any other owner is `EPERM` (ADR 0043).
+    /// "leave it", are accepted and change nothing; any other owner is `EPERM`.
     pub(crate) fn l_fchown(&mut self, fd: u64, uid: u64, gid: u64) -> Result<i64, Flow> {
         self.slot(fd).map_err(Flow::Err)?;
         owner_kept(uid, gid)

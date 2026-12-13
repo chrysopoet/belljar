@@ -1,7 +1,0 @@
-adr = "5gf9"
-date = 2026-12-13
-title = "fchdir takes a folder descriptor and refuses the rest, and the folder keeps its description when the descriptor closes"
-claims = ["c6"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/cwd.rs::fchdir_takes_a_folder_descriptor_and_refuses_the_rest"
-verdict = "pass"

@@ -1,4 +1,4 @@
-//! An image over 1 GiB (ADR 0059): a world maps it whole, and a program reads a file that ends
+//! An image over 1 GiB: a world maps it whole, and a program reads a file that ends
 //! past the first GiB, by mapping it and by reading it, with the same bytes the host made. Opt-in:
 //! it writes an image of 1.25 GiB to the temporary folder, and removes it after.
 

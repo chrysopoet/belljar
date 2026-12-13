@@ -1,4 +1,4 @@
-//! Process groups and sessions (ADR 0062): each process has a group and a session, a child its
+//! Process groups and sessions: each process has a group and a session, a child its
 //! parent's, PID 1 leads both at the start. `setsid` and `setpgid` follow Linux's rules, and a
 //! signal or a wait that names a group finds its processes. No process has a controlling terminal:
 //! a world's output is captured.

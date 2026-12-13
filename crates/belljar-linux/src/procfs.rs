@@ -1,4 +1,4 @@
-//! The files of `/proc` about the machine (ADR 0067): `/proc/stat` and `/proc/cpuinfo`, made by the
+//! The files of `/proc` about the machine: `/proc/stat` and `/proc/cpuinfo`, made by the
 //! sentry from the world's own machine (its processors, its counter and its clock) each time they
 //! are read. A read writes the bytes of the asked range only, with no buffer for the whole file.
 
@@ -73,7 +73,7 @@ pub(crate) fn write_text(file: ProcFile, m: &Machine, out: &mut impl Write) -> f
             writeln!(out, "softirq 0 0 0 0 0 0 0 0 0 0 0")
         }
         ProcFile::Cpuinfo => {
-            // The processor the world defines: no optional feature, as `AT_HWCAP` is 0 (ADR 0027),
+            // The processor the world defines: no optional feature, as `AT_HWCAP` is 0,
             // and no implementer or part of a real one. BogoMIPS is Linux's for the counter.
             let bogo = m.frequency * 2 / 10_000;
             for c in 0..m.cpus {

@@ -1,4 +1,4 @@
-//! Measures the ring for the sentry's writes (ADR 0021), on this machine, and prints one JSON
+//! Measures the ring for the sentry's writes, on this machine, and prints one JSON
 //! object for ledgerbook. `ring burst` runs 100,000 writes back to back; `ring sparse` runs 2,000
 //! writes 20 us apart. Each run prints the guest's median time per write (in its own ticks, 24 MHz
 //! here), the host thread's CPU time and its wall time, and what the host thread did.
@@ -43,7 +43,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // `no-remap` is the control: the ring's writes are not remapped (ADR 0019), so the cost of the
+    // `no-remap` is the control: the ring's writes are not remapped, so the cost of the
     // remap is the difference between the two.
     let remap = std::env::args().nth(2).as_deref() != Some("no-remap");
     let mut platform = HvfPlatform::new()

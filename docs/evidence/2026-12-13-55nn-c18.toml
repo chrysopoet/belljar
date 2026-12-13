@@ -1,7 +1,0 @@
-adr = "55nn"
-date = 2026-12-13
-title = "A program that is not an executable is refused with exit status 2"
-claims = ["c18"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-cli/tests/cli.rs::a_program_that_is_not_an_executable_is_refused_with_exit_2"
-verdict = "pass"

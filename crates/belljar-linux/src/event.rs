@@ -1,10 +1,10 @@
-//! Event counters and epoll sets (ADR 0061). An event counter (`eventfd2`) is a 64-bit count a
+//! Event counters and epoll sets. An event counter (`eventfd2`) is a 64-bit count a
 //! write adds to and a read takes; an epoll set (`epoll_create1`, `epoll_ctl`, `epoll_pwait`,
 //! `epoll_pwait2`) is a list of descriptions a program waits on at once. Both are descriptions,
 //! so they are shared by duplicates and by `fork`, and closed with their last name.
 //!
 //! Neither has a wait word of its own: a call that must wait waits on the poll word that any change
-//! of a pipe or a counter moves (ADR 0040), and asks again.
+//! of a pipe or a counter moves, and asks again.
 
 use crate::fd::{O_CLOEXEC, O_NONBLOCK};
 use crate::{FDS, Memory, Sentry, Slot, Step, errno, nr};
@@ -296,7 +296,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `epoll_pwait` and `epoll_pwait2`: writes the entries of the set that are ready, up to
-    /// `max`, or waits for a change until `limit` (ADR 0040). The signal mask is not applied, as
+    /// `max`, or waits for a change until `limit`. The signal mask is not applied, as
     /// for `ppoll`.
     fn epoll_pwait(
         &mut self,

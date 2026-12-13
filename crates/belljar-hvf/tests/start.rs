@@ -1,4 +1,4 @@
-//! What a program starts with on the hypervisor (ADR 0036): every register clear, whatever an
+//! What a program starts with on the hypervisor: every register clear, whatever an
 //! earlier world on the same platform left in them; a thread with its parent's SIMD registers;
 //! and the code the host loaded, never an earlier world's at the same addresses. Runs on macOS on
 //! Apple silicon. One VM per process, so the tests of this file take turns.

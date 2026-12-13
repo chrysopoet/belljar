@@ -1,4 +1,4 @@
-//! The threads of a world's process (ADR 0030): `clone` of a thread, its ID and its end, and the
+//! The threads of a world's process: `clone` of a thread, its ID and its end, and the
 //! calls that wait (the futex and the sleeps). The sentry decides each one here; a call that must
 //! block, or start a vCPU, is a [`Step`] the caller carries out on the host, after it has let go
 //! of the sentry, so a thread that waits never holds up another.
@@ -9,7 +9,7 @@ use crate::{Memory, Sentry, Step, errno, nr, process::PID};
 /// The most threads a world runs at once: the vCPUs a VM may have.
 pub const MAX_THREADS: usize = 64;
 
-/// The process of a thread whose process ended while it ran (ADR 0034): its slot stays taken
+/// The process of a thread whose process ended while it ran: its slot stays taken
 /// until the caller has stopped it, so no new thread shares its sentry stack meanwhile.
 const ENDING: u8 = u8::MAX;
 
@@ -57,12 +57,12 @@ pub struct NewThread {
     pub stack: u64,
     /// The thread pointer (`TPIDR_EL0`), or `None` to keep the parent's.
     pub tls: Option<u64>,
-    /// The first thread of a process that `vfork` started (ADR 0034): the parent's call is asked
+    /// The first thread of a process that `vfork` started: the parent's call is asked
     /// again once the thread runs, and answers when the child lets go. A stack of 0 is the
     /// parent's own stack pointer.
     pub vfork: bool,
     /// The memory's name for the address space the thread runs, when it is the first thread of a
-    /// process that `fork` started (ADR 0038): a copy of its parent's, which the caller's vCPU
+    /// process that `fork` started: a copy of its parent's, which the caller's vCPU
     /// for the thread runs from the start. `None`: the parent's own space. A stack of 0 is the
     /// parent's own stack pointer, as for `vfork`.
     pub space: Option<u32>,
@@ -107,15 +107,15 @@ pub struct ThreadExit {
 #[derive(Clone, Copy)]
 struct Thread {
     tid: i64,
-    /// The process it belongs to (ADR 0034).
+    /// The process it belongs to.
     proc: u8,
     /// The child this thread started with `vfork` and waits for.
     vfork_child: Option<u8>,
     /// Where the thread's ID is cleared, and a waiter woken, when it ends.
     clear_tid: u64,
-    /// The thread's signal mask, its pending signals and its alternate stack (ADR 0039).
+    /// The thread's signal mask, its pending signals and its alternate stack.
     pub(crate) sig: crate::signal::ThreadSignals,
-    /// The monotonic time a `poll` that waits gives up at, or 0 (ADR 0040).
+    /// The monotonic time a `poll` that waits gives up at, or 0.
     pub(crate) poll_until: u64,
 }
 
@@ -125,7 +125,7 @@ pub(crate) struct Threads {
     current: usize,
     pub(crate) next_tid: i64,
     /// The slots of threads the host is starting, a bit each: not running yet, so a stop of their
-    /// process cannot reach them (ADR 0048).
+    /// process cannot reach them.
     starting: u64,
 }
 
@@ -266,7 +266,7 @@ impl Threads {
     }
 
     /// The thread that called `execve` keeps its ID and forgets its ID word, which belonged to
-    /// the program it replaced (ADR 0032).
+    /// the program it replaced.
     pub(crate) fn exec(&mut self) {
         if let Some(t) = self.current() {
             t.clear_tid = 0;
@@ -294,16 +294,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// Whether the thread in `slot` belongs to a process that has ended (ADR 0034): it must end
+    /// Whether the thread in `slot` belongs to a process that has ended: it must end
     /// without its call being answered.
     pub fn thread_ending(&self, slot: u32) -> bool {
         self.procs.many && self.threads.process_of(slot as usize) == Some(ENDING)
     }
 
     /// The threads in `slots`, a bit each, which were ending, have stopped: their slots are free,
-    /// and a process that waited for them ends (ADR 0047). A thread the host is still starting
+    /// and a process that waited for them ends. A thread the host is still starting
     /// keeps its slot: gives those slots, which the caller frees again once the host has
-    /// started the thread (ADR 0048). Gives 0 when every slot was dealt with.
+    /// started the thread. Gives 0 when every slot was dealt with.
     pub fn free_slots(&mut self, slots: u64) -> u64 {
         let starting = slots & self.threads.starting;
         let mut freed = 0;
@@ -317,14 +317,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
         starting
     }
 
-    /// The thread in `slot` is handed to the host to start (ADR 0048): until the host says it
+    /// The thread in `slot` is handed to the host to start: until the host says it
     /// runs, a stop of its process leaves its slot taken.
     pub fn thread_starting(&mut self, slot: u32) {
         self.threads.starting |= 1 << slot;
     }
 
     /// The host started the thread in `slot`. Gives the slot as a bit when its process ended
-    /// meanwhile: the caller has the host stop the thread (ADR 0048). The slot is freed by
+    /// meanwhile: the caller has the host stop the thread. The slot is freed by
     /// [`Sentry::free_slots`], called again by whoever ended the process. Gives 0 otherwise.
     pub fn thread_started(&mut self, slot: u32) -> u64 {
         self.threads.starting &= !(1 << slot);
@@ -345,11 +345,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             *s = None;
         }
         if p == Some(ENDING) {
-            // Its process ended while it started (ADR 0048): the end waited for this slot.
+            // Its process ended while it started: the end waited for this slot.
             self.stopped_slots(1 << slot);
             return;
         }
-        // The first thread of a process `vfork` started: the process is undone (ADR 0034).
+        // The first thread of a process `vfork` started: the process is undone.
         if let Some(p) = p.filter(|&p| usize::from(p) != self.procs.cur) {
             self.process_failed(usize::from(p));
         }
@@ -427,7 +427,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `clone` of a thread: the same memory, descriptors and handlers. A `clone` of a process is
-    /// not carried yet (ADR 0028, step 3).
+    /// not carried yet.
     fn clone_thread(&mut self, flags: u64, stack: u64, ptid: u64, tls: u64, ctid: u64) -> Step {
         if flags & THREAD_FLAGS != THREAD_FLAGS || flags & !(THREAD_FLAGS | THREAD_OPTIONS) != 0 {
             return Step::Return(-errno::ENOSYS);
@@ -478,7 +478,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// ends the world, as `exit_group` does.
     fn exit_thread(&mut self, status: i32) -> Step {
         if self.process_threads() <= 1 {
-            // The process's last thread: its end is the process's (ADR 0034), and PID 1's the
+            // The process's last thread: its end is the process's, and PID 1's the
             // world's.
             if self.procs.cur != 0 {
                 return self.exit_process(status);
@@ -501,7 +501,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The futex: a wait or a wake, private or shared alike; the host keys a wait by the process's
-    /// space and the address (ADR 0034).
+    /// space and the address.
     fn futex(&mut self, a: [u64; 6]) -> Step {
         let (addr, op) = (a[0], a[1]);
         let cmd = op & !(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME);
@@ -553,8 +553,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `nanosleep` and `clock_nanosleep`: the thread sleeps on the host. A signal cuts it short
-    /// (ADR 0039); the time left is not written.
+    /// `nanosleep` and `clock_nanosleep`: the thread sleeps on the host. A signal cuts it short;
+    /// the time left is not written.
     fn sleep(&mut self, clock: u64, flags: u64, req: u64) -> Step {
         if self.clock_of(clock).is_none() || flags & !TIMER_ABSTIME != 0 {
             return Step::Return(-errno::EINVAL);
@@ -568,9 +568,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// `ppoll`: a file or a device reads and writes at once, standard input is a closed pipe
     /// (`POLLHUP`), the output streams take writes, and a pipe, a socket, an event counter and an
-    /// epoll set are reported as they are (ADR 0033, ADR 0061). With nothing ready it waits for a
-    /// change until its limit (ADR 0040), with its signal mask in place of the thread's
-    /// (ADR 0065).
+    /// epoll set are reported as they are. With nothing ready it waits for a
+    /// change until its limit, with its signal mask in place of the thread's.
     fn ppoll(&mut self, fds: u64, nfds: u64, timeout: u64) -> Step {
         const POLLNVAL: u16 = 0x20;
         if nfds > crate::FDS as u64 * 4 {
@@ -606,7 +605,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `pselect6`: the descriptors below `nfds` named in each of the three sets, read as `ppoll`
-    /// reads them (ADR 0073). A set is read ready for `POLLIN`, a hang-up or an error, written
+    /// reads them. A set is read ready for `POLLIN`, a hang-up or an error, written
     /// ready for `POLLOUT` or an error, and nothing is ever an exception. A descriptor named and
     /// not open is `EBADF`. The sets are written back only with the answer, so a call that waits
     /// and is asked again reads what the program asked.
@@ -688,7 +687,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Runs `ppoll` or `pselect6`, and writes the time its limit at `timeout` had left into it
-    /// when the call returns, whatever its answer, as Linux does (ADR 0073). A limit the program
+    /// when the call returns, whatever its answer, as Linux does. A limit the program
     /// cannot write is left as it is, as on Linux.
     fn with_time_left(&mut self, timeout: u64, call: impl FnOnce(&mut Self) -> Step) -> Step {
         if timeout == 0 {
@@ -712,7 +711,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         step
     }
 
-    /// The end of a `poll` or an epoll wait that found `ready` (ADR 0040): answers them, or, with
+    /// The end of a `poll` or an epoll wait that found `ready`: answers them, or, with
     /// none, waits for a change of any pipe or counter until `limit`, from the call's first try
     /// (`None` for ever, `Some(0)` not at all). The call is made again after each wake, and the
     /// time it gives up at is kept in the thread meanwhile.

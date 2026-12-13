@@ -1,7 +1,0 @@
-adr = "me7t"
-date = 2026-12-13
-title = "run --json output carries the fields its schema names, and the sentry's counts appear only in a counts build"
-claims = ["c6"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-cli/tests/cli.rs::json_output_matches_the_schema_it_names"
-verdict = "pass"

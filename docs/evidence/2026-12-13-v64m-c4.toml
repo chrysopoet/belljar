@@ -1,7 +1,0 @@
-adr = "v64m"
-date = 2026-12-13
-title = "A sampled world's profile counts both program and sentry places, and the sentry's link map names its functions"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/samples.rs::the_sampler_sees_the_program_and_the_sentry_in_its_functions"
-verdict = "pass"

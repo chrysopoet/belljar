@@ -11,14 +11,14 @@ use std::path::PathBuf;
 /// `[dependencies]` sections, for any system.
 fn allowed(crate_name: &str) -> &'static [&'static str] {
     match crate_name {
-        // ADR 0001: the core depends on nothing.
+        // The core depends on nothing.
         "belljar" => &[],
-        // ADR 0007: the answers are no_std and read the image with carboy's core alone.
+        // The answers are no_std and read the image with carboy's core alone.
         "belljar-linux" => &["carboy"],
-        // ADR 0021: the ring's layout, shared by the sentry and the host, depends on nothing.
+        // The ring's layout, shared by the sentry and the host, depends on nothing.
         "belljar-ring" => &[],
         // The adapter runs the answers in the guest, and checks an image on the host.
-        // ADR 0023: carboy's core for the layer's capacity and the image the layer is made over.
+        // Carboy's core for the layer's capacity and the image the layer is made over.
         "belljar-hvf" => &[
             "belljar",
             "belljar-linux",

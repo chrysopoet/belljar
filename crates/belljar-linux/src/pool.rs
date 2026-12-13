@@ -1,7 +1,7 @@
-//! The world's memory as 2 MiB blocks (ADR 0029): a pool the sentry hands out to the program's
+//! The world's memory as 2 MiB blocks: a pool the sentry hands out to the program's
 //! address space when a block is first touched, takes back when nothing maps it, and gives back
-//! to the host when it has stayed free past the hold time above the warm reserve (ADR 0010,
-//! decision 4, moved here from the arena).
+//! to the host when it has stayed free past the hold time above the warm reserve (moved
+//! here from the arena).
 //!
 //! A block is *dirty* once the world has used it. The caller records each block `take` hands out
 //! where the host reads it after the world, and the host zeroes those blocks only, so a world
@@ -47,7 +47,7 @@ pub struct Pool {
     /// When each freed block last became free, in counter ticks. Read only where `freed` is set,
     /// so `reset` does not clear its 128 KiB.
     free_since: [u64; MAX_BLOCKS],
-    /// For each block, how many more address spaces than one map it after a `fork` (ADR 0038):
+    /// For each block, how many more address spaces than one map it after a `fork`:
     /// zero for a block one space holds. Only the blocks in use are read, and `reset` clears the
     /// pool's.
     shares: [u8; MAX_BLOCKS],
@@ -157,7 +157,7 @@ impl Pool {
         None
     }
 
-    /// Records that one more address space maps `block`, which is in use (ADR 0038). Every
+    /// Records that one more address space maps `block`, which is in use. Every
     /// holder gives the block back with [`Pool::free`], and the block is free when the last has.
     /// `false`, and nothing recorded, for a block not in use or one that 255 spaces already share.
     pub fn share(&mut self, block: u32) -> bool {
@@ -169,7 +169,7 @@ impl Pool {
         true
     }
 
-    /// Whether more than one address space maps `block` (ADR 0038).
+    /// Whether more than one address space maps `block`.
     pub fn is_shared(&self, block: u32) -> bool {
         (block as usize) < self.blocks && self.shares[block as usize] != 0
     }
@@ -193,7 +193,7 @@ impl Pool {
     }
 
     /// When `block` last became free, in counter ticks, or what that word held before this world
-    /// freed it (ADR 0083). A caller compares two readings: a block in use that is freed between
+    /// freed it. A caller compares two readings: a block in use that is freed between
     /// them reads differently after.
     pub fn freed_at(&self, block: u32) -> u64 {
         self.free_since.get(block as usize).copied().unwrap_or(0)

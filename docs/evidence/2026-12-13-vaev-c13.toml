@@ -1,7 +1,0 @@
-adr = "vaev"
-date = 2026-12-13
-title = "A signal ends another process at once, and its parent reads the signal from wait4"
-claims = ["c13"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/signals.rs::a_signal_ends_another_process_at_once_and_its_parent_reads_the_signal_from_wait4"
-verdict = "pass"

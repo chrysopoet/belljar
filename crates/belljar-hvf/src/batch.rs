@@ -1,11 +1,11 @@
-//! The batch of host pages a world's writes touched, remapped in one call (ADR 0022).
+//! The batch of host pages a world's writes touched, remapped in one call.
 //!
 //! This is the decision of when a remap is made, and it holds no platform call, so it is tested on
 //! every system. The platform makes the remap, and only where the guest is stopped.
 
 use crate::layout::HOST_PAGE;
 
-/// The span a batch is remapped in once it reaches this size (ADR 0022, decision 1).
+/// The span a batch is remapped in once it reaches this size.
 pub const REMAP_BATCH: usize = 256 << 10;
 
 /// A span of the region that the platform remaps: an offset from the region's start, and a length.

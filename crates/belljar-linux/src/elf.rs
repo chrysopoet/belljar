@@ -1,5 +1,5 @@
 //! A program's ELF file: its headers read and checked, the program and its interpreter placed in
-//! the program's memory, and the stack a program starts with (ADR 0027, ADR 0032). The host loads
+//! the program's memory, and the stack a program starts with. The host loads
 //! the first program with it, and the sentry every program `execve` names, so both follow one set
 //! of rules. It allocates nothing: each caller copies the bytes into its own memory.
 //!
@@ -333,7 +333,7 @@ pub struct Placed {
     pub aux: Aux,
 }
 
-/// Which of `ranges` `main` goes in (ADR 0045): a movable program in the first, a fixed one in
+/// Which of `ranges` `main` goes in: a movable program in the first, a fixed one in
 /// the one that holds its lowest segment. An empty range, `(0, 0)`, holds nothing.
 pub fn range_for(main: &Elf, ranges: &[(u64, u64)]) -> Result<(u64, u64), ElfError> {
     if main.movable {
@@ -421,7 +421,7 @@ pub fn stack_len<'s>(
 /// Writes a program's starting stack, the way Linux lays it out, into `out`, which is the guest's
 /// `[top - out.len(), top)`: `argc`, `argv`, `envp` and the auxiliary vector from the stack
 /// pointer up, then `AT_RANDOM`'s bytes, the platform, `execfn` and the strings. `args` and `env`
-/// are iterated twice. `AT_HWCAP` is 0, so a C library takes its plain routines (ADR 0027).
+/// are iterated twice. `AT_HWCAP` is 0, so a C library takes its plain routines.
 pub fn write_stack<'s, A, E>(
     out: &mut [u8],
     top: u64,

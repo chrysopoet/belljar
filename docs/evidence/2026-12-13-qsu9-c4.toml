@@ -1,7 +1,0 @@
-adr = "qsu9"
-date = 2026-12-13
-title = "A closed standard output ends the command with exit 0 or 141, never a panic"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-cli/tests/cli.rs::a_closed_output_is_exit_141"
-verdict = "pass"

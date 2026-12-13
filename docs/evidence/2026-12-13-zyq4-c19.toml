@@ -1,7 +1,0 @@
-adr = "zyq4"
-date = 2026-12-13
-title = "A read set too small for its lookups says it is incomplete"
-claims = ["c19"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/answers.rs::a_read_set_keeps_what_was_read_and_says_so_when_it_is_too_small"
-verdict = "pass"

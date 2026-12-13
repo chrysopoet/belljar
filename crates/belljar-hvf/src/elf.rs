@@ -1,5 +1,5 @@
 //! The first program: an aarch64 Linux ELF the caller gives, read, checked and placed with
-//! `belljar_linux::elf`, the rules the sentry's `execve` follows too (ADR 0027, ADR 0032). This
+//! `belljar_linux::elf`, the rules the sentry's `execve` follows too. This
 //! adapter gives the host's error type, and the interpreter's bytes from the image.
 
 use belljar::Error;
@@ -38,7 +38,7 @@ pub struct Program {
     pub entry: u64,
     /// What to load.
     pub segments: Vec<Segment>,
-    /// The memory the program was placed in: one of the ranges `load` was given (ADR 0045).
+    /// The memory the program was placed in: one of the ranges `load` was given.
     pub range: (u64, u64),
     /// The auxiliary vector's words about the program.
     pub aux: Aux,

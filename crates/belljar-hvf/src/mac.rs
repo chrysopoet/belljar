@@ -76,7 +76,7 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-// Mach, for the remap after a boundary call (ADR 0019).
+// Mach, for the remap after a boundary call.
 unsafe extern "C" {
     fn mach_vm_remap(
         target: u32,
@@ -100,7 +100,7 @@ const VM_FLAGS_FIXED_OVERWRITE: i32 = 0x4000;
 const VM_INHERIT_SHARE: u32 = 0;
 
 /// The host pages that cover `[at, at + len)` inside a region of `region_len` bytes, as a range of
-/// offsets: rounded out to the host's page size, and never past the region (ADR 0019, decision 1).
+/// offsets: rounded out to the host's page size, and never past the region.
 /// `None` when the range is empty.
 fn touched_pages(at: usize, len: usize, region_len: usize) -> Option<(usize, usize)> {
     let page = HOST_PAGE as usize;
@@ -114,16 +114,16 @@ fn touched_pages(at: usize, len: usize, region_len: usize) -> Option<(usize, usi
 }
 
 /// Remaps the host pages a boundary call just read onto themselves, so the host's second charge
-/// for them is removed (ADR 0019). Runs on the host thread that served the call, before the next
+/// for them is removed. Runs on the host thread that served the call, before the next
 /// call is answered.
-/// Remaps the span of a batch, or what a batch holds at the end of a world, onto itself (ADR 0022).
+/// Remaps the span of a batch, or what a batch holds at the end of a world, onto itself.
 /// Called only where the guest is stopped: at an exit of the vCPU, or inside a ring answer before
 /// `done`, when the guest waits. The guest never runs while a remap is made.
 pub(crate) fn remap_span(base: *mut u8, region_len: usize, span: Span) -> Result<(), Error> {
     remap_host_pages(base, region_len, span.start, span.len)
 }
 
-/// Remaps the host pages of `[at, at + len)` in the region at `base` onto themselves (ADR 0019).
+/// Remaps the host pages of `[at, at + len)` in the region at `base` onto themselves.
 /// Used by the vCPU's writes and by the ring's answers alike.
 pub(crate) fn remap_host_pages(
     base: *mut u8,
@@ -162,10 +162,10 @@ pub(crate) fn remap_host_pages(
 }
 
 /// `MADV_FREE_REUSABLE`: the host's pages may be taken back, and the process's footprint no longer
-/// counts them (ADR 0004, decision 5).
+/// counts them.
 const MADV_FREE_REUSABLE: i32 = 7;
-/// The warm reserve of a world: free memory kept mapped up to this, given back above it (ADR 0004,
-/// decision 5, the owner's choice of 2026-12-10).
+/// The warm reserve of a world: free memory kept mapped up to this, given back above it (the owner's
+/// choice of 2026-12-10).
 pub const WARM_RESERVE: u64 = 64 << 20;
 const BLOCK: u64 = 2 << 20;
 
@@ -174,7 +174,7 @@ const PROT_WRITE: i32 = 2;
 const MAP_PRIVATE: i32 = 2;
 const MAP_FIXED: i32 = 0x10;
 
-/// What a world's layer can hold (ADR 0023): rows, path bytes, extents and data pages. A constant
+/// What a world's layer can hold: rows, path bytes, extents and data pages. A constant
 /// of the adapter: what is not used costs nothing but the tables carboy clears when it makes the
 /// layer.
 pub const LAYER_CAPACITY: Capacity = Capacity {
@@ -187,11 +187,11 @@ pub const LAYER_CAPACITY: Capacity = Capacity {
 pub const LAYER_BUDGET: u32 = 4096;
 const MAP_ANON: i32 = 0x1000;
 const HV_MEMORY_READ: u64 = 1 << 0;
-/// Instruction fetch: the program runs code from the image's pages (ADR 0074).
+/// Instruction fetch: the program runs code from the image's pages.
 const HV_MEMORY_EXEC: u64 = 1 << 2;
 const HV_MEMORY_RWX: u64 = 0b111;
 const EXIT_EXCEPTION: u32 = 1;
-/// The run was stopped by `hv_vcpus_exit` (ADR 0030).
+/// The run was stopped by `hv_vcpus_exit`.
 const EXIT_CANCELED: u32 = 0;
 const EC_HVC64: u64 = 0x16;
 const EC_SHIFT: u32 = 26;
@@ -219,9 +219,9 @@ const CNTKCTL_EL1: u16 = 0xc708;
 const SP_EL1: u16 = 0xe208;
 const TPIDR_EL1: u16 = 0xc684;
 const TPIDR_EL0: u16 = 0xde82;
-/// Where the sentry copies the frame of a thread's `clone`, 256 bytes a slot (ADR 0030).
+/// Where the sentry copies the frame of a thread's `clone`, 256 bytes a slot.
 const CLONE_FRAMES: u64 = 0x4010_2000;
-/// The CPUs the program is told of (ADR 0030).
+/// The CPUs the program is told of.
 const CONTROL_CPUS: u64 = CONTROL + 120;
 /// How often the world's first thread stops the vCPUs still running once the world has ended.
 const STOP_EVERY: std::time::Duration = std::time::Duration::from_millis(1);
@@ -236,7 +236,7 @@ const ID_AA64MMFR1_EL1: u16 = 0xc039;
 /// 36-bit physical addresses.
 const TCR: u64 = 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (1 << 32);
 /// Fills `buf` with random bytes from the system, with `getentropy`, 256 bytes a call: opening
-/// `/dev/urandom` cost about 34 us of a world's start (ADR 0029).
+/// `/dev/urandom` cost about 34 us of a world's start.
 fn getrandom(buf: &mut [u8]) -> Result<(), Error> {
     for chunk in buf.chunks_mut(256) {
         // SAFETY: the chunk is valid for writes of its length, which is at most 256 bytes.
@@ -264,7 +264,7 @@ struct Mapping {
 }
 
 // SAFETY: a mapping is owned by one value. It moves to the clearing thread only after a world has
-// ended, and it comes back before the next world runs (ADR 0016, decision 4); no vCPU reads or
+// ended, and it comes back before the next world runs; no vCPU reads or
 // writes it while it is away.
 unsafe impl Send for Mapping {}
 
@@ -330,7 +330,7 @@ impl Drop for Mapping {
     }
 }
 
-/// A world's memory (ADR 0029): the sentry's block at `REGION_BASE` and the pool at `POOL_BASE`,
+/// A world's memory: the sentry's block at `REGION_BASE` and the pool at `POOL_BASE`,
 /// both mapped in the VM for the platform's life.
 struct Region {
     block: Mapping,
@@ -374,7 +374,7 @@ fn unmap_region(pool_len: usize) {
     }
 }
 
-/// The pool a world may use (ADR 0029): the machine's memory, up to `POOL_MAX`, in whole blocks.
+/// The pool a world may use: the machine's memory, up to `POOL_MAX`, in whole blocks.
 /// Only the blocks a program touches cost memory, so this is a limit and not a reservation.
 fn pool_len() -> u64 {
     let mut bytes = 0u64;
@@ -393,7 +393,7 @@ fn pool_len() -> u64 {
     bytes.min(POOL_MAX) / BLOCK * BLOCK
 }
 
-/// The pool blocks the dirty set in the sentry's block names, in order (ADR 0029).
+/// The pool blocks the dirty set in the sentry's block names, in order.
 fn dirty_blocks(block: &[u8], pool_blocks: u64) -> Vec<u64> {
     let at = (DIRTY - REGION_BASE) as usize;
     let mut out = Vec::new();
@@ -411,8 +411,8 @@ fn dirty_blocks(block: &[u8], pool_blocks: u64) -> Vec<u64> {
     out
 }
 
-/// Zeroes what a world used, and gives those pages back to the host (ADR 0016, decision 4; ADR
-/// 0029). The pool blocks the dirty set names are zeroed, then the whole sentry's block, which
+/// Zeroes what a world used, and gives those pages back to the host.
+/// The pool blocks the dirty set names are zeroed, then the whole sentry's block, which
 /// holds the dirty set: a pool block the world never used is still zero, as no table mapped it.
 /// The pages are released only after that, so whatever the host keeps or refills on the next
 /// touch is zero too.
@@ -422,7 +422,7 @@ fn clear(mut region: Region) -> Result<Region, Error> {
         let at = (b * BLOCK) as usize;
         let block = &mut region.pool.bytes_mut()[at..at + BLOCK as usize];
         // The sentry's own blocks hold little: only the pages that hold bytes are written, and
-        // the program's blocks, mostly written, are zeroed whole, which is cheaper (ADR 0084).
+        // the program's blocks, mostly written, are zeroed whole, which is cheaper.
         if is_sparse(region.block.bytes(), b) {
             zero_held(block)?;
         } else {
@@ -455,7 +455,7 @@ fn clear(mut region: Region) -> Result<Region, Error> {
     Ok(region)
 }
 
-/// Whether the sparse set in the sentry's block `block` names pool block `b` (ADR 0084).
+/// Whether the sparse set in the sentry's block `block` names pool block `b`.
 fn is_sparse(block: &[u8], b: u64) -> bool {
     let i = (SPARSE - REGION_BASE) as usize + (b / 64) as usize * 8;
     block
@@ -467,7 +467,7 @@ fn is_sparse(block: &[u8], b: u64) -> bool {
 const MINCORE_HELD: u8 = 0x1 | 0x20;
 
 /// Zeroes the host pages of `bytes`, an anonymous mapping, that may hold bytes: those `mincore`
-/// marks in memory or paged out (ADR 0084). Any other page of an anonymous mapping is the zero
+/// marks in memory or paged out. Any other page of an anonymous mapping is the zero
 /// page at its next touch, so writing it would only fault it in. `mincore` costs about as much as
 /// writing a block that is all in memory, so this is for blocks mostly untouched. `bytes` starts on
 /// a host page.
@@ -507,39 +507,39 @@ pub struct HvfPlatform {
     sctlr: u64,
     /// The free memory a world keeps mapped, in bytes (see [`WARM_RESERVE`]).
     warm_reserve: u64,
-    /// The images this platform has checked, by identity (ADR 0012, decision 1). A world whose
+    /// The images this platform has checked, by identity. A world whose
     /// image is listed here maps it without checking it again.
     checked: Vec<ImageKey>,
-    /// The image the VM maps now, kept while the next world uses the same one (ADR 0013, decision 4).
+    /// The image the VM maps now, kept while the next world uses the same one.
     image: Option<KeptImage>,
     /// The region the VM maps at `REGION_BASE` and `POOL_BASE`, zeroed and kept between worlds
-    /// (ADR 0016, decision 4; ADR 0029). `None` while a world runs or after a clear failed, and
+    /// `None` while a world runs or after a clear failed, and
     /// the next world maps a new one.
     region: Option<Region>,
-    /// The size of a world's pool (ADR 0029).
+    /// The size of a world's pool.
     pool_len: u64,
-    /// Whether a boundary call remaps the pages it read (ADR 0019). On by default; a measurement
+    /// Whether a boundary call remaps the pages it read. On by default; a measurement
     /// turns it off as its control.
     remap: bool,
-    /// The ring for the sentry's writes to descriptors 1 and 2 (ADR 0021). Off by default.
+    /// The ring for the sentry's writes to descriptors 1 and 2. Off by default.
     ring: bool,
-    /// What the last world's responder did, if the ring was on (ADR 0021).
+    /// What the last world's responder did, if the ring was on.
     last_ring: Option<crate::ring::Stats>,
     /// Called with the process's footprint at each step of a boundary write: `before-read`,
     /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
     probe: Option<fn(&'static str, u64)>,
-    /// The interval of the sampler, when a profile is asked for (ADR 0070).
+    /// The interval of the sampler, when a profile is asked for.
     sample_every: Option<std::time::Duration>,
     /// What the last world's sampler saw.
     last_profile: Option<crate::sample::Profile>,
     /// The thread that is zeroing the last world's region. The next world waits for it.
     clearing: Option<JoinHandle<Result<Region, Error>>>,
-    /// The kept vCPUs that run the threads a program starts, across worlds (ADR 0036). Dropped
+    /// The kept vCPUs that run the threads a program starts, across worlds. Dropped
     /// before the VM, which cannot be destroyed while a vCPU exists.
     spares: Option<Spares<Vcpu>>,
 }
 
-/// A vCPU kept with the host thread that made it (ADR 0036).
+/// A vCPU kept with the host thread that made it.
 struct Vcpu {
     id: u64,
     exit: *const ExitInfo,
@@ -660,7 +660,7 @@ impl Drop for HvfPlatform {
 
 impl Platform for HvfPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
-        // A cancel before the run ends it before anything is made (ADR 0056).
+        // A cancel before the run ends it before anything is made.
         if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
             return Err(Error::Cancelled);
         }
@@ -679,7 +679,7 @@ impl Platform for HvfPlatform {
             return Err(Error::ImageTooLarge { len });
         }
         // The host verifies the whole image once, before the first world maps it: a damaged image
-        // is refused. A later world maps the same unchanged file without the check (ADR 0012).
+        // is refused. A later world maps the same unchanged file without the check.
         let key = ImageKey::of(&meta);
         if !self.checked.contains(&key) {
             if let Err(e) = MappedImage::open(image_path) {
@@ -704,7 +704,7 @@ impl Platform for HvfPlatform {
             self.checked.push(key);
         }
         // The program is checked before the image is mapped: a file that is not one is refused
-        // first. Its interpreter, if it names one, is read from the image (ADR 0027).
+        // first. Its interpreter, if it names one, is read from the image.
         elf::check(&world.program)?;
         self.keep_image(&file, key, len)?;
         let (program, interp) = {
@@ -721,7 +721,7 @@ impl Platform for HvfPlatform {
             })?;
             (program, interp.map(<[u8]>::to_vec))
         };
-        // The image as carboy reads it, for the layer made over it (ADR 0023). It was checked.
+        // The image as carboy reads it, for the layer made over it. It was checked.
         let host_image =
             match &world.layer {
                 Some(_) => Some(MappedImage::open_unchecked(image_path).map_err(|e| {
@@ -770,7 +770,7 @@ impl Platform for HvfPlatform {
             }
         }
         // The region is cleared after the world, whether it ended or failed: the next world waits
-        // for the clear, so it reads only zeros (ADR 0016, decision 4).
+        // for the clear, so it reads only zeros.
         self.clearing = Some(std::thread::spawn(move || clear(region)));
         outcome
     }
@@ -806,8 +806,8 @@ impl HvfPlatform {
         Region::new(self.pool_len)
     }
 
-    /// Maps `file` in the VM at the image's address, unless the kept image is this one (ADR 0013,
-    /// decision 4). A different image is unmapped first, and dropped with its mapping.
+    /// Maps `file` in the VM at the image's address, unless the kept image is this one.
+    /// A different image is unmapped first, and dropped with its mapping.
     fn keep_image(&mut self, file: &File, key: ImageKey, len: u64) -> Result<(), Error> {
         if self.image.as_ref().is_some_and(|kept| kept.key == key) {
             return Ok(());
@@ -855,7 +855,7 @@ impl HvfPlatform {
         if let Some(layer) = layer.as_ref() {
             layer.write_control(region.block.bytes_mut());
         }
-        // The heap: from the program's segments, on a 2 MiB boundary, to the stack's reserve (ADR 0010).
+        // The heap: from the program's segments, on a 2 MiB boundary, to the stack's reserve.
         let loaded = program
             .segments
             .iter()
@@ -878,7 +878,7 @@ impl HvfPlatform {
         let cpus = (CONTROL_CPUS - REGION_BASE) as usize;
         region.block.bytes_mut()[cpus..cpus + 8].copy_from_slice(&host_cpus().to_le_bytes());
 
-        // The ring's flag (ADR 0021): 1 on, 0 off. The control block holds it at its own offset.
+        // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
         region.block.bytes_mut()[flag..flag + 8]
             .copy_from_slice(&u64::from(self.ring).to_le_bytes());
@@ -892,7 +892,7 @@ impl HvfPlatform {
             world.cancel.as_ref(),
         )?;
         if let Some(layer) = layer {
-            // The program has ended: the layer's file is written whole (ADR 0023).
+            // The program has ended: the layer's file is written whole.
             layer.flush()?;
         }
         let record = read_result(region.block.bytes())?;
@@ -935,7 +935,7 @@ struct Record {
     end: u64,
     frequency: u64,
     reads: ReadSummary,
-    /// The sentry's counts, when it kept them (ADR 0075).
+    /// The sentry's counts, when it kept them.
     counts: Option<Counts>,
 }
 
@@ -969,7 +969,7 @@ impl AsMut<[u8]> for GuestLayer {
     }
 }
 
-/// A world's layer on the host (ADR 0023): the mapping the VM sees at `LAYER_BASE`, which holds
+/// A world's layer on the host: the mapping the VM sees at `LAYER_BASE`, which holds
 /// the layer and then the descriptors' paths, and carboy's file of the layer over it.
 struct LayerHost<'i, 'a> {
     mapping: Mapping,
@@ -988,7 +988,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
         path: &std::path::Path,
         image: &'i carboy::Image<'a>,
     ) -> Result<LayerHost<'i, 'a>, Error> {
-        // A run makes its layer: a file that is there is refused, not truncated (ADR 0054).
+        // A run makes its layer: a file that is there is refused, not truncated.
         if std::fs::symlink_metadata(path).is_ok() {
             return Err(Error::LayerExists {
                 path: path.to_path_buf(),
@@ -1050,8 +1050,8 @@ impl<'i, 'a> LayerHost<'i, 'a> {
     }
 
     /// Spills the data pages the sentry names, then maps them back from the file, privately and
-    /// read-only, so they are clean file pages the world is not charged for (ADR 0004, decision
-    /// 15). The guest is stopped.
+    /// read-only, so they are clean file pages the world is not charged for.
+    /// The guest is stopped.
     /// Gives the bytes spilled.
     fn spill(&mut self, first: u64, count: u64) -> Result<u64, Error> {
         let path = self.file.path().to_path_buf();
@@ -1112,7 +1112,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
 
 /// Gives a block of the pool back to the host: unmapped from the VM, its host pages marked
 /// reusable, and mapped again, so the next touch is a fresh page. Refuses anything that is not a
-/// whole block of the pool (ADR 0029).
+/// whole block of the pool.
 fn give_back(region: &Region, addr: u64, len: u64) -> Result<(), Error> {
     let pool = POOL_BASE..POOL_BASE + region.pool.len as u64;
     if !pool.contains(&addr) || len != BLOCK || addr % BLOCK != 0 {
@@ -1170,7 +1170,7 @@ fn read_result(region: &[u8]) -> Result<Record, Error> {
     })
 }
 
-/// Makes code the host wrote at `bytes` visible to the guest's instruction fetches (ADR 0036): the
+/// Makes code the host wrote at `bytes` visible to the guest's instruction fetches: the
 /// data cache is cleaned to the point of unification and the instruction cache invalidated, by
 /// address, on every core. The guest's own invalidation at the program's start cannot clean a
 /// line that is dirty in the host core's data cache.
@@ -1179,8 +1179,8 @@ fn host_wrote_code(bytes: &mut [u8]) {
     unsafe { sys_icache_invalidate(bytes.as_mut_ptr().cast(), bytes.len()) };
 }
 
-/// Copies `bytes` to the program's address `va`, backing each block it covers (ADR 0029). With
-/// `code`, the copy is made visible to instruction fetches (ADR 0036).
+/// Copies `bytes` to the program's address `va`, backing each block it covers. With
+/// `code`, the copy is made visible to instruction fetches.
 fn poke(
     tables: &mut Tables<'_>,
     pool: &mut [u8],
@@ -1204,7 +1204,7 @@ fn poke(
 
 /// Puts the sentry, the control block, the tables, the program and its stack in the region; gives
 /// the program's stack pointer. The program's blocks are backed by the pool's first blocks, and
-/// the control block says how many, and how many tables are written (ADR 0029).
+/// the control block says how many, and how many tables are written.
 fn load_region(
     region: &mut Region,
     file: &[u8],
@@ -1234,9 +1234,9 @@ fn load_region(
         ]
         .concat(),
     );
-    // No layer unless the platform writes its words after this (ADR 0023).
+    // No layer unless the platform writes its words after this.
     block[control + 64..control + 104].fill(0);
-    // The wall clock at the run's start, which every clock the program reads counts from (ADR 0027).
+    // The wall clock at the run's start, which every clock the program reads counts from.
     let epoch_ns = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos().min(i64::MAX as u128) as u64);
@@ -1353,7 +1353,7 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
 /// Writes the program's arguments and its initial stack at the top of its stack, the way Linux
 /// lays out `argc`, `argv`, `envp` and `auxv` (`belljar_linux::elf::write_stack`, which the
 /// sentry's `execve` uses too). The environment is empty. Gives the stack pointer. The stack's
-/// top block is backed here; the rest is backed when the program touches it (ADR 0029).
+/// top block is backed here; the rest is backed when the program touches it.
 fn write_stack(
     tables: &mut Tables<'_>,
     pool: &mut [u8],
@@ -1400,14 +1400,14 @@ impl HvfPlatform {
         self
     }
 
-    /// The same platform with the remap after a boundary call on or off (ADR 0019). Off is the
+    /// The same platform with the remap after a boundary call on or off. Off is the
     /// control of a measurement: the host's second charge then stays.
     pub fn with_remap(mut self, on: bool) -> HvfPlatform {
         self.remap = on;
         self
     }
 
-    /// The same platform with the ring for the sentry's writes on or off (ADR 0021). On, a host
+    /// The same platform with the ring for the sentry's writes on or off. On, a host
     /// thread answers the writes while a burst lasts; off, every write is an ordinary call.
     pub fn with_ring(mut self, on: bool) -> HvfPlatform {
         self.ring = on;
@@ -1419,7 +1419,7 @@ impl HvfPlatform {
         self.last_ring
     }
 
-    /// The same platform with a sampler (ADR 0070): every `every`, each vCPU of a world that is in
+    /// The same platform with a sampler: every `every`, each vCPU of a world that is in
     /// a run is stopped for a moment and its program counter recorded. For profiles only: each
     /// sample costs the world an exit.
     pub fn with_samples(mut self, every: std::time::Duration) -> HvfPlatform {
@@ -1433,8 +1433,8 @@ impl HvfPlatform {
     }
 
     /// The same platform with a footprint probe, called at `before-read`, `read` and `remapped`
-    /// around each boundary write (ADR 0019), at `before-spill` and `spilled` around each spill of
-    /// a layer, and at `before-layer` and `layer-made` around making one (ADR 0023). For
+    /// around each boundary write, at `before-spill` and `spilled` around each spill of
+    /// a layer, and at `before-layer` and `layer-made` around making one. For
     /// measurements and tests only.
     pub fn with_footprint_probe(mut self, probe: fn(&'static str, u64)) -> HvfPlatform {
         self.probe = Some(probe);
@@ -1443,8 +1443,7 @@ impl HvfPlatform {
 
     /// Sets the registers of a run, then runs the world's threads until the program ends: the
     /// first on this platform's vCPU, here, and each one the program starts on a vCPU of its own,
-    /// on a host thread of its own (ADR 0030). A cancel ends the world as a fault does
-    /// (ADR 0056).
+    /// on a host thread of its own. A cancel ends the world as a fault does.
     fn step(
         &mut self,
         entry: u64,
@@ -1511,12 +1510,12 @@ impl HvfPlatform {
         let exit = self.exit;
         shared.crew.join(0, vcpu);
         // From here a cancel ends the world, with every vCPU that runs stopped; one made already
-        // ends it before the first instruction (ADR 0056).
+        // ends it before the first instruction.
         let watch = cancel.map(|c| {
             let crew = shared.crew.clone();
             c.watch(move || stop(&crew.finish(Err(Error::Cancelled))))
         });
-        // The sampler, on a thread of its own until the world ends (ADR 0070).
+        // The sampler, on a thread of its own until the world ends.
         let sampler = self
             .sample_every
             .zip(shared.samples.clone())
@@ -1546,7 +1545,7 @@ impl HvfPlatform {
             _ => None,
         };
         // Every thread has left the world; the kept vCPUs that ran them finish their jobs before
-        // `shared`, which the jobs borrow, goes (ADR 0036).
+        // `shared`, which the jobs borrow, goes.
         shared.jobs.wait_none();
         // Every thread has ended: stop the ring's thread before the output is taken, as it may
         // still be answering a request whose bytes are in `out`.
@@ -1567,7 +1566,7 @@ impl HvfPlatform {
     }
 }
 
-/// The jobs given to kept vCPUs in a world and not yet ended (ADR 0036). Held by each job, so a
+/// The jobs given to kept vCPUs in a world and not yet ended. Held by each job, so a
 /// job's last use of it outlives the world's `Shared`.
 #[derive(Default)]
 struct Jobs {
@@ -1603,12 +1602,12 @@ impl Drop for JobEnd {
     }
 }
 
-/// What the host threads of one world share (ADR 0030).
+/// What the host threads of one world share.
 struct Shared<'w, 'l, 'a, 'b> {
     spares: &'w Spares<Vcpu>,
     jobs: std::sync::Arc<Jobs>,
     region: &'w Region,
-    /// The image's mapping, as its address and length: file pages name it (ADR 0074).
+    /// The image's mapping, as its address and length: file pages name it.
     image: (usize, usize),
     layer: Mutex<Option<&'l mut LayerHost<'a, 'b>>>,
     out: std::sync::Arc<Mutex<Vec<u8>>>,
@@ -1616,7 +1615,7 @@ struct Shared<'w, 'l, 'a, 'b> {
     crew: Arc<Crew<Error>>,
     remap: bool,
     probe: Option<fn(&'static str, u64)>,
-    /// The world's samples, when a profile is asked for (ADR 0070).
+    /// The world's samples, when a profile is asked for.
     samples: Option<Arc<crate::sample::Samples>>,
     sctlr: u64,
     exits: AtomicU64,
@@ -1709,10 +1708,10 @@ unsafe fn set_system(vcpu: u64, sctlr: u64) -> Result<(), Error> {
     }
 }
 
-/// A thread the program started, as the parent's vCPU left it at `hvc #5` (ADR 0030).
+/// A thread the program started, as the parent's vCPU left it at `hvc #5`.
 struct Start {
     slot: u32,
-    /// The parent's address space, which the thread runs too (ADR 0034).
+    /// The parent's address space, which the thread runs too.
     ttbr0: u64,
     stack: u64,
     tls: u64,
@@ -1721,11 +1720,11 @@ struct Start {
     spsr: u64,
     fpcr: u64,
     fpsr: u64,
-    /// The parent's SIMD registers, which a thread starts with, as on Linux (ADR 0036).
+    /// The parent's SIMD registers, which a thread starts with, as on Linux.
     simd: [[u8; 16]; 32],
 }
 
-/// Starts the thread `t` on a kept vCPU, or on a new one when none waits (ADR 0036). Gives 0 once
+/// Starts the thread `t` on a kept vCPU, or on a new one when none waits. Gives 0 once
 /// it runs, or `-EAGAIN` when no vCPU could be had.
 fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
@@ -1792,7 +1791,7 @@ fn is_wait_word(addr: u64) -> bool {
 
 /// The key of a futex at `addr` for a vCPU whose `TTBR0_EL1` is `ttbr0`: the address with its
 /// space's ASID, so two processes that wait on the same address of their own memory do not meet
-/// (ADR 0034). A wait word of the sentry's block is the same word in every space.
+///. A wait word of the sentry's block is the same word in every space.
 fn futex_key(addr: u64, ttbr0: u64) -> u64 {
     if is_wait_word(addr) {
         addr
@@ -1802,7 +1801,7 @@ fn futex_key(addr: u64, ttbr0: u64) -> u64 {
 }
 
 /// The word a wait the sentry asked for compares: a wait word in the sentry's block, which the
-/// program cannot write (ADR 0033, ADR 0034), or a word of the program's memory, read through the
+/// program cannot write, or a word of the program's memory, read through the
 /// tables of the space `ttbr0` names.
 fn wait_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<u32> {
     if !is_wait_word(addr) {
@@ -1839,7 +1838,7 @@ fn program_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<
     Some(word.load(Ordering::SeqCst))
 }
 
-/// Runs one vCPU of the world until its thread ends, the world ends, or a fault (ADR 0030).
+/// Runs one vCPU of the world until its thread ends, the world ends, or a fault.
 unsafe fn serve(
     vcpu: u64,
     slot: u32,
@@ -1853,14 +1852,14 @@ unsafe fn serve(
         // SAFETY: the caller's vCPU, stopped on this thread.
         hv("hv_vcpu_set_reg", unsafe { hv_vcpu_set_reg(vcpu, X0, v) })
     };
-    // The vCPU's own writes, remapped in batches (ADR 0022).
+    // The vCPU's own writes, remapped in batches.
     let mut batch = TouchedBatch::default();
     let left = 'run: loop {
         if shared.crew.ending() {
             break Ok(Leave::Stopped);
         }
         // A thread whose process ended leaves when it runs the program, never inside the sentry,
-        // which may hold the sentry's lock; there it is stopped again later (ADR 0034).
+        // which may hold the sentry's lock; there it is stopped again later.
         // SAFETY: the caller's vCPU, stopped on this thread.
         if shared.crew.stopped(slot) && unsafe { get(vcpu, CPSR) } & 0xf == 0 {
             break Ok(Leave::Thread);
@@ -1878,7 +1877,7 @@ unsafe fn serve(
         // SAFETY: Hypervisor.framework keeps the exit information valid for the vCPU's life.
         let info = unsafe { &*exit };
         if info.reason == EXIT_CANCELED {
-            // A stop the sampler asked for is a sample: where the vCPU was (ADR 0070).
+            // A stop the sampler asked for is a sample: where the vCPU was.
             if let Some(samples) = shared.samples.as_ref().filter(|s| s.take_asked(slot)) {
                 // SAFETY: the caller's vCPU, stopped on this thread.
                 let (pc, cpsr) = unsafe { (get(vcpu, PC), get(vcpu, CPSR)) };
@@ -1903,13 +1902,13 @@ unsafe fn serve(
         let imm = info.syndrome & 0xffff;
         match imm {
             3 => {
-                // The sentry gives a block of the arena back to the host (ADR 0010).
+                // The sentry gives a block of the arena back to the host.
                 give_back(region, reg(0), reg(1))?;
                 set_x0(0)?;
                 continue;
             }
             4 => {
-                // The layer asks for a spill (ADR 0023). A world without a layer cannot ask.
+                // The layer asks for a spill. A world without a layer cannot ask.
                 let mut layer = shared.layer.lock().expect("the layer lock");
                 let Some(layer) = layer.as_deref_mut() else {
                     break Err(Error::GuestFault {
@@ -1930,7 +1929,7 @@ unsafe fn serve(
                 continue;
             }
             5 => {
-                // A thread to start (ADR 0030): the parent's registers are in the slot's frame.
+                // A thread to start: the parent's registers are in the slot's frame.
                 let new_slot = reg(0) as u32;
                 if new_slot == 0 || new_slot as usize >= belljar_linux::MAX_THREADS {
                     set_x0((-EINVAL) as u64)?;
@@ -1961,7 +1960,7 @@ unsafe fn serve(
                     *v = unsafe { get_simd(vcpu, q) }?;
                 }
                 // A forked process runs the copy of the parent's space that the sentry made
-                // (ADR 0038): its table must be one of the tables' range, with the ASID the
+                //: its table must be one of the tables' range, with the ASID the
                 // sentry names; the host trusts nothing else.
                 let ttbr0 = match reg(4) {
                     0 => ttbr0,
@@ -1989,7 +1988,7 @@ unsafe fn serve(
                 continue;
             }
             6 => {
-                // A call about this thread, made without the sentry's lock (ADR 0030).
+                // A call about this thread, made without the sentry's lock.
                 // SAFETY: the caller's vCPU, stopped on this thread.
                 let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
                 let answer: i64 = match reg(0) {
@@ -2038,14 +2037,14 @@ unsafe fn serve(
                     }
                     4 => {
                         // The other threads of a process that ended, a bit each by slot, are
-                        // stopped; the answer comes once none runs (ADR 0034).
+                        // stopped; the answer comes once none runs.
                         shared
                             .crew
                             .stop_slots(reg(1) & !(1u64 << slot), STOP_EVERY, stop);
                         0
                     }
                     5 => {
-                        // A signal was sent to the thread in this slot: its wait ends (ADR 0039).
+                        // A signal was sent to the thread in this slot: its wait ends.
                         shared.crew.interrupt(reg(1) as u32);
                         0
                     }
@@ -2071,13 +2070,13 @@ unsafe fn serve(
         }
         let call = reg(8);
         let args = [reg(0), reg(1), reg(2), reg(3), reg(4), reg(5)];
-        // The program's memory is read through the tables of the caller's space (ADR 0034).
+        // The program's memory is read through the tables of the caller's space.
         // SAFETY: the caller's vCPU, stopped on this thread.
         let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
         match call {
             nr::WRITE => {
                 // The sentry's ordinary write: the fallback, or a write the ring does not carry. A
-                // burst that starts here wakes the ring's thread (ADR 0021).
+                // burst that starts here wakes the ring's thread.
                 if let Some(r) = shared
                     .responder
                     .lock()
@@ -2087,7 +2086,7 @@ unsafe fn serve(
                     r.fallback();
                 }
                 // The sentry forwards only descriptors 1 and 2. The buffer is checked here too: it
-                // must be the program's backed memory (ADR 0029).
+                // must be the program's backed memory.
                 let (buf, len) = (args[1], args[2]);
                 let pieces = program_pieces(region, image, ttbr0, buf, len, false)?;
                 if let Some(probe) = probe {
@@ -2103,7 +2102,7 @@ unsafe fn serve(
                     probe("read", crate::footprint::process_footprint());
                 }
                 if remap {
-                    // The image is the host's file, not memory the world charged (ADR 0074).
+                    // The image is the host's file, not memory the world charged.
                     for p in pieces.iter().filter(|p| p.source == layout::Source::Pool) {
                         if let Some(span) = batch.touch(p.at, p.len, region.pool.len) {
                             remap_span(region.pool.ptr, region.pool.len, span)?;
@@ -2116,7 +2115,7 @@ unsafe fn serve(
                 set_x0(len)?;
             }
             nr::GETRANDOM => {
-                // The host's random bytes, into the program's memory (ADR 0027).
+                // The host's random bytes, into the program's memory.
                 let (buf, len) = (args[0], args[1].min(256 << 10));
                 let mut bytes = vec![0u8; len as usize];
                 getrandom(&mut bytes)?;
@@ -2139,7 +2138,7 @@ unsafe fn serve(
             }
             nr::WRITEV => {
                 // A gathered write to descriptor 1 or 2: each piece in turn, as one write
-                // (ADR 0027). The sentry forwards only those two descriptors.
+                //. The sentry forwards only those two descriptors.
                 let (iov, count) = (args[1], args[2]);
                 if count > 1024 {
                     set_x0((-EINVAL) as u64)?;
@@ -2178,7 +2177,7 @@ unsafe fn serve(
 }
 
 /// The pool's pieces of `[addr, addr + len)`, which must be the program's backed memory: a buffer
-/// the program names is checked by the host too, through the tables (ADR 0029).
+/// the program names is checked by the host too, through the tables.
 fn program_pieces(
     region: &Region,
     image: &[u8],
@@ -2209,7 +2208,7 @@ fn program_read(
     Ok(out)
 }
 
-/// The memories the host reads the program's memory from: the region's and the image (ADR 0074).
+/// The memories the host reads the program's memory from: the region's and the image.
 fn guest<'a>(region: &'a Region, image: &'a [u8]) -> layout::Guest<'a> {
     layout::Guest {
         block: region.block.bytes(),
@@ -2243,7 +2242,7 @@ unsafe fn get(vcpu: u64, reg: u32) -> u64 {
 mod clear_tests {
     use super::*;
 
-    /// ADR 0016, decision 4, and ADR 0029: a clear zeroes the sentry's block and every pool block
+    /// A clear zeroes the sentry's block and every pool block
     /// the dirty set names, and leaves a block the world did not use alone.
     #[test]
     fn a_clear_zeroes_the_block_and_the_dirty_pool_blocks() {
@@ -2254,7 +2253,7 @@ mod clear_tests {
         region.block.bytes_mut().fill(0xAA);
         let dirty = (DIRTY - REGION_BASE) as usize;
         region.block.bytes_mut()[dirty..dirty + 8].copy_from_slice(&0b0101u64.to_le_bytes());
-        // Block 2 is the sentry's own (ADR 0084): zeroed page by page where pages hold bytes.
+        // Block 2 is the sentry's own: zeroed page by page where pages hold bytes.
         let sparse = (SPARSE - REGION_BASE) as usize;
         region.block.bytes_mut()[sparse..sparse + 8].copy_from_slice(&0b0100u64.to_le_bytes());
         region.pool.bytes_mut().fill(0x55);
@@ -2276,7 +2275,7 @@ mod clear_tests {
         assert!(is_sparse(&set, 2) && !is_sparse(&set, 0) && !is_sparse(&set, 70));
     }
 
-    /// ADR 0084: the clear zeroes every page that holds bytes, and does not fault in a page the
+    /// The clear zeroes every page that holds bytes, and does not fault in a page the
     /// world never touched.
     #[test]
     fn a_clear_zeroes_the_held_pages_and_faults_in_no_other() {
@@ -2299,7 +2298,7 @@ mod clear_tests {
         assert!(marks.iter().all(|&m| m & MINCORE_HELD == 0), "{marks:?}");
     }
 
-    /// ADR 0016, decision 4: a clearing thread that fails is an error the caller sees, with its
+    /// A clearing thread that fails is an error the caller sees, with its
     /// own identity, and no panic reaches the caller.
     #[test]
     fn a_failed_clear_is_a_host_error_and_not_a_panic() {

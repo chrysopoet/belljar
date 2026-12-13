@@ -1,6 +1,6 @@
 //! The footprint of a read of a large image: mapping 64 MiB of it from its file and reading all of
-//! it in a world adds under 1 MiB of footprint to the process (ADR 0007's criterion, from ADR 0004
-//! decision 3). Its own file, because the footprint is the whole process's.
+//! it in a world adds under 1 MiB of footprint to the process (the criterion).
+//! Its own file, because the footprint is the whole process's.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 

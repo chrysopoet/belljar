@@ -1,7 +1,0 @@
-adr = "aunw"
-date = 2026-12-13
-title = "Children that end with a thread still running leave the memory of other processes as it was"
-claims = ["c2"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/fork.rs::a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get"
-verdict = "pass"

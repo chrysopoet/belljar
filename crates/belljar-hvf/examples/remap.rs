@@ -1,4 +1,4 @@
-//! Prints one ledgerbook run of the remap after a boundary call (ADR 0019): a program writes 56 MiB
+//! Prints one ledgerbook run of the remap after a boundary call: a program writes 56 MiB
 //! of its memory in one call, and the footprint is read before the host reads it, after the read,
 //! and after the remap. `--no-remap` is the control. `spec` runs it; a person may run it too:
 //! `cargo run --example remap`.

@@ -68,7 +68,7 @@ belljar: the program exited with status 0
 ## Explore further
 
 - **Commands and formats:** `belljar --help` shows the usage and the exit codes; `belljar schema` prints the JSON Schema of the `--json` output and of the error codes.
-- **Decisions:** the design is in [`docs/adr/`](docs/adr), starting with [ADR 0001](docs/adr/1-product/4bc4-belljar-product.md).
+- **Decisions:** the design is in [`docs/adr/`](docs/adr), starting with [ADR 4bc4](docs/adr/2026-12-09-124338-4bc4-belljar-product.md).
 - **Parts:** each crate in [`crates/`](crates) has its own README.
 
 ## License

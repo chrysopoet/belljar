@@ -390,7 +390,7 @@ fn run(
     };
     let mut argv = vec![program_path.as_bytes().to_vec()];
     argv.extend(args.into_iter().map(String::into_bytes));
-    // Ctrl-C cancels the run, which then leaves no layer file (ADR 0056).
+    // Ctrl-C cancels the run, which then leaves no layer file.
     let cancel = Cancel::new();
     if ctrl_c::cancel_on(&cancel).is_err() {
         return fail(Error::Host {
@@ -431,7 +431,7 @@ fn run(
     ExitCode::SUCCESS
 }
 
-/// Ctrl-C, as a cancel of the run (ADR 0056). The signal handler writes a byte to a
+/// Ctrl-C, as a cancel of the run. The signal handler writes a byte to a
 /// pipe, which is all a handler may safely do; a thread reads it and cancels. The handler is reset
 /// after the first signal, so a second Ctrl-C ends the command at once, as by default.
 #[cfg(unix)]

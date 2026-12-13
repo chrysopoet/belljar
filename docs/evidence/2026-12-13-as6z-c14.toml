@@ -1,7 +1,0 @@
-adr = "as6z"
-date = 2026-12-13
-title = "The null, zero, full and random devices answer as Linux does, and random bytes come from the host"
-claims = ["c14"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/answers.rs::the_devices_answer_as_linux_does_and_random_bytes_come_from_the_host"
-verdict = "pass"

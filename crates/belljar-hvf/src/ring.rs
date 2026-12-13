@@ -1,4 +1,4 @@
-//! The host's answer to the ring (ADR 0021, ADR 0018): a thread that serves the sentry's writes
+//! The host's answer to the ring: a thread that serves the sentry's writes
 //! while a burst lasts, and parks after the spin time, so an idle world costs no core.
 //!
 //! The thread claims each request by compare-and-swap, as the sentry does on its fallback
@@ -16,7 +16,7 @@ use crate::batch::TouchedBatch;
 use crate::layout::{self, PROGRAM, REGION_BASE, REGION_SIZE, STACK_END};
 use crate::mac::remap_span;
 
-/// How long the thread spins after its last request, before it parks (ADR 0017, the host's responder).
+/// How long the thread spins after its last request, before it parks.
 pub const SPIN: Duration = Duration::from_micros(5);
 
 /// The ring's words in the region, at the host's address of `RING`.
@@ -56,7 +56,7 @@ pub struct Stats {
     pub served: u64,
     /// Times the thread parked.
     pub parks: u64,
-    /// The thread's own CPU time, in nanoseconds, from its start to its stop (ADR 0021's gate of
+    /// The thread's own CPU time, in nanoseconds, from its start to its stop (the gate of
     /// 1% of a core is read from this).
     pub cpu_ns: u64,
 }
@@ -91,7 +91,7 @@ struct Shared {
     served: AtomicU64,
     parks: AtomicU64,
     cpu_ns: AtomicU64,
-    /// The pages the ring's writes touched, remapped in batches (ADR 0022). Only the answers touch
+    /// The pages the ring's writes touched, remapped in batches. Only the answers touch
     /// it, and `finish` flushes it, with the guest stopped.
     batch: Mutex<TouchedBatch>,
 }
@@ -109,7 +109,7 @@ pub struct Responder {
 
 impl Responder {
     /// Starts the thread for the guest memory `region`, whose output is `out`. `remap` says
-    /// whether the bytes it copies are remapped after (ADR 0019).
+    /// whether the bytes it copies are remapped after.
     pub fn start(region: Guest, out: Arc<Mutex<Vec<u8>>>, remap: bool) -> Responder {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
@@ -140,7 +140,7 @@ impl Responder {
     }
 
     /// Called when the sentry makes an ordinary write (the fallback): wakes the thread if this
-    /// fallback starts a burst (ADR 0017, the host's responder).
+    /// fallback starts a burst.
     pub fn fallback(&mut self) {
         let now = Instant::now();
         if self
@@ -190,7 +190,7 @@ impl Drop for Responder {
     }
 }
 
-/// The guest's memory on the host (ADR 0029): the sentry's block, which holds the ring and the
+/// The guest's memory on the host: the sentry's block, which holds the ring and the
 /// tables, and the pool, which holds the program's bytes.
 #[derive(Clone, Copy)]
 pub struct Guest {
@@ -200,7 +200,7 @@ pub struct Guest {
     pub pool: usize,
     /// The pool's length.
     pub pool_len: usize,
-    /// The host's address of the image's mapping, or 0 (ADR 0074).
+    /// The host's address of the image's mapping, or 0.
     pub image: usize,
     /// The image mapping's length.
     pub image_len: usize,
@@ -274,7 +274,7 @@ fn serve_until_stopped(
 }
 
 /// Answers the claimed request `seq`: a write is copied into `out`; anything else, or a write that
-/// does not check, is answered with `EIO` and never a crash (ADR 0017, a failure is an answer).
+/// does not check, is answered with `EIO` and never a crash.
 fn answer(
     words: RingWords,
     region: Guest,
@@ -285,11 +285,11 @@ fn answer(
 ) {
     let (nr, fd, buf, len) = ring::request(&words);
     let call = ring::write_call(nr, fd, buf, len, (PROGRAM.0, STACK_END)).ok();
-    // The tables say where the bytes are, in the pool or the image (ADR 0029, ADR 0074); a buffer
+    // The tables say where the bytes are, in the pool or the image; a buffer
     // not backed is refused.
     let memory = region.memory();
     let pieces = call.and_then(|c| {
-        // The sentry puts on the ring only the writes of the first address space (ADR 0034).
+        // The sentry puts on the ring only the writes of the first address space.
         layout::pieces(&memory, layout::TABLES, c.buf, c.len, false)
     });
     let result = match (call, pieces) {
@@ -301,9 +301,9 @@ fn answer(
                 sink.extend_from_slice(memory.bytes(piece));
             }
             drop(sink);
-            // The pages are remapped before `done`, while the guest waits (ADR 0022). A failed
+            // The pages are remapped before `done`, while the guest waits. A failed
             // remap is not a silent charge: the write is answered as failed. The image is the
-            // host's file, not memory the world charged (ADR 0074).
+            // host's file, not memory the world charged.
             let remapped = !remap || {
                 let mut b = batch.lock().expect("the batch lock");
                 pieces

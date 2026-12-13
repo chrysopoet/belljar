@@ -1,0 +1,83 @@
+area = "data"
+needs = ["4bc4", "zyq4", "x397", "jup3"]
+amends = ["x397"]
+
+[[claim]]
+id = "c1"
+text = "The layer zone is reachable by the sentry only, and nothing in it is executable"
+check = "test crates/belljar-hvf/src/layout.rs::the_layer_is_the_sentrys_alone"
+
+[[claim]]
+id = "c2"
+text = "A new file is written and read back through the layer"
+check = "test crates/belljar-linux/tests/layer.rs::a_new_file_is_written_and_read_back"
+
+[[claim]]
+id = "c3"
+text = "Exclusive create, truncate and append follow Linux"
+check = "test crates/belljar-linux/tests/layer.rs::create_exclusive_truncate_and_append_follow_linux"
+
+[[claim]]
+id = "c4"
+text = "Folders are made, listed and removed through the layer"
+check = "test crates/belljar-linux/tests/layer.rs::folders_are_made_listed_and_removed"
+
+[[claim]]
+id = "c5"
+text = "A rename refuses to replace an existing file when asked not to"
+check = "test crates/belljar-linux/tests/layer.rs::rename_moves_a_file_and_noreplace_refuses_an_existing_one"
+
+[[claim]]
+id = "c6"
+text = "Symlinks made in the layer are followed, and an absolute target resolves from the world's root"
+check = "test crates/belljar-linux/tests/layer.rs::symlinks_are_made_read_and_followed_from_the_worlds_root"
+
+[[claim]]
+id = "c7"
+text = "A sealed world refuses every change and still reads links"
+check = "test crates/belljar-linux/tests/layer.rs::a_sealed_world_refuses_every_change_and_reads_links"
+
+[[claim]]
+id = "c8"
+text = "Writing into a sealed zone is refused with a read-only error"
+check = "test crates/belljar-linux/tests/answers.rs::writing_a_sealed_zone_is_refused_with_erofs"
+
+[[claim]]
+id = "c9"
+text = "A large write is short, and the program's next call writes the rest"
+check = "test crates/belljar-linux/tests/layer.rs::a_large_write_is_short_and_the_rest_follows"
+
+[[claim]]
+id = "c10"
+text = "A write past the budget asks for a spill and changes nothing until the spill is done"
+check = "test crates/belljar-linux/tests/layer.rs::a_write_past_the_budget_asks_for_a_spill_and_changes_nothing"
+
+[[claim]]
+id = "c11"
+text = "A program writes a tree and the layer file holds it"
+check = "test crates/belljar-hvf/tests/layer.rs::a_program_writes_a_tree_and_the_layer_file_holds_it"
+
+[[claim]]
+id = "c12"
+text = "A run that fails leaves no layer file"
+check = "test crates/belljar-hvf/tests/layer.rs::a_run_that_fails_leaves_no_layer_file"
+
+[[claim]]
+id = "c13"
+text = "A run with a layer path writes the layer file"
+check = "test crates/belljar-cli/tests/cli.rs::a_run_with_a_layer_writes_the_layer_file"
+
+[[claim]]
+id = "c14"
+text = "A write past the layer's budget spills, and the written bytes read back unchanged"
+check = "test crates/belljar-hvf/tests/layer.rs::a_write_past_the_budget_spills_and_the_spilled_pages_cost_no_memory"
+
+[[claim]]
+id = "c15"
+text = "A symlink is followed to its file, whether its target is relative or absolute, and through a folder link"
+check = "test crates/belljar-linux/tests/layer.rs::symlinks_are_made_read_and_followed_from_the_worlds_root"
+
+[[claim]]
+id = "c16"
+text = "A read whose buffer runs past the program's memory gives the bytes the file has, not a fault"
+check = "test crates/belljar-linux/tests/layer.rs::a_read_past_the_programs_memory_gives_the_bytes_the_file_has"

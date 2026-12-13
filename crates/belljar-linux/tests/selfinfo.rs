@@ -1,4 +1,4 @@
-//! What a process may ask about itself and the small calls a build makes (ADR 0043):
+//! What a process may ask about itself and the small calls a build makes:
 //! `/proc/self/exe`, `getrusage`, `linkat` and `fchown`.
 
 mod rig;

@@ -1,4 +1,4 @@
-//! Processes (ADR 0034): `vfork` starts a child in its parent's space, `execve` gives it a space
+//! Processes: `vfork` starts a child in its parent's space, `execve` gives it a space
 //! of its own, its `exit_group` ends it alone, and `wait4` reaps it. The memory here is one slice,
 //! so these tests see which space a process runs and what each call answers; that the spaces
 //! hold different memory is tested on the hypervisor.
@@ -206,7 +206,7 @@ fn a_process_with_threads_running_is_not_reaped_until_they_have_stopped() {
         Step::ExitProcess(_)
     ));
     // The thread still runs in the child's memory, which another process could be given: the
-    // child has not ended for its parent, and its memory is still its own (ADR 0047).
+    // child has not ended for its parent, and its memory is still its own.
     s.on_thread(0);
     assert_eq!(
         wait4(&mut s, -1, 0, 1),
@@ -372,7 +372,7 @@ fn the_last_thread_of_a_child_ends_the_child_and_pid_1s_ends_the_world() {
 fn a_world_asks_for_the_spaces_records_only_when_a_process_needs_a_space() {
     let mut rig = Rig::new();
     let mut s = rig.sentry();
-    // One process, then a child sharing its space: no record is needed (ADR 0064).
+    // One process, then a child sharing its space: no record is needed.
     let (slot, _) = vfork(&mut s);
     s.on_thread(slot);
     assert!(matches!(
@@ -463,7 +463,7 @@ fn a_child_that_fails_to_start_is_undone() {
     );
 }
 
-// fork (ADR 0038). What the hypervisor adds, that the two spaces hold the same bytes until one
+// fork. What the hypervisor adds, that the two spaces hold the same bytes until one
 // writes, is tested in `belljar-hvf/tests/fork.rs`.
 
 const FORK: u64 = 17;

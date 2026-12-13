@@ -1,7 +1,0 @@
-adr = "gccq"
-date = 2026-12-13
-title = "Without a watch area an instance is refused with ENOMEM, and a world with no layer watches the image's files"
-claims = ["c2"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/inotify.rs::a_memory_with_no_area_refuses_an_instance_and_a_world_with_no_layer_watches_the_image"
-verdict = "pass"

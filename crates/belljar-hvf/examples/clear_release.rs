@@ -1,7 +1,7 @@
-//! What the clear after a world gives back (ADR 0036): runs a world that touches `MIB` MiB, and
+//! What the clear after a world gives back: runs a world that touches `MIB` MiB, and
 //! prints one JSON line with the process's footprint growth right after the world and once its
 //! clear has ended (1 s later). The clear zeroes the blocks from the host and marks them
-//! `MADV_FREE_REUSABLE` while the VM still maps them (ADR 0016, ADR 0029).
+//! `MADV_FREE_REUSABLE` while the VM still maps them.
 //!
 //!     clear_release MIB
 

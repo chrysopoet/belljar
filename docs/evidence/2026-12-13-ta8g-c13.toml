@@ -1,7 +1,0 @@
-adr = "ta8g"
-date = 2026-12-13
-title = "capget reports no capability to the program"
-claims = ["c13"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/events.rs::capget_reports_no_capability"
-verdict = "pass"

@@ -1,4 +1,4 @@
-//! Pipes and duplicates on the hypervisor (ADR 0033): a pipe in one thread, standard output
+//! Pipes and duplicates on the hypervisor: a pipe in one thread, standard output
 //! pointed at it and back, and bytes carried between two threads, each waiting for the other on
 //! the host. Runs on macOS on Apple silicon. One VM per process, so the tests take turns.
 
@@ -69,7 +69,7 @@ fn round_trips_between_two_threads_complete() {
 fn a_poll_waits_for_a_write_and_for_a_close_and_gives_up_on_time() {
     let _turn = turn();
     // A ppoll on a pipe with no limit waits for a thread that writes after 20 ms, then for its
-    // close; one with a limit and nothing to wait for answers 0 events after it (ADR 0040).
+    // close; one with a limit and nothing to wait for answers 0 events after it.
     assert_eq!(run(&["poll"]), (0, "poll ok\n".to_string()));
 }
 
@@ -78,7 +78,7 @@ fn a_select_waits_with_its_mask_and_gives_its_sets_and_time_back() {
     let _turn = turn();
     // pselect6 on a pipe with no limit waits for a thread that writes after 20 ms, then for its
     // close; with a limit and nothing to wait for it answers 0 after it, its set emptied and no
-    // time left; with a byte waiting it answers at once with nearly all its time left (ADR 0073).
+    // time left; with a byte waiting it answers at once with nearly all its time left.
     assert_eq!(run(&["select"]), (0, "select ok\n".to_string()));
 }
 
@@ -101,7 +101,7 @@ fn round_trips_that_wait_in_poll_complete() {
 #[test]
 fn pipes_in_every_block_of_their_buffers_keep_their_bytes() {
     let _turn = turn();
-    // 126 pipes, 252 descriptors: the buffers of four 2 MiB blocks, each filled (ADR 0063).
+    // 126 pipes, 252 descriptors: the buffers of four 2 MiB blocks, each filled.
     assert_eq!(run(&["many"]), (0, "many ok 126\n".to_string()));
 }
 

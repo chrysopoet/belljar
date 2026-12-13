@@ -1,7 +1,0 @@
-adr = "2qux"
-date = 2026-12-13
-title = "A new anonymous mapping is placed at the top of the arena"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
-verdict = "pass"

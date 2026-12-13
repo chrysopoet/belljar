@@ -1,4 +1,4 @@
-/* Pipes and duplicates in a world (ADR 0033). The first argument is the case:
+/* Pipes and duplicates in a world. The first argument is the case:
 
      self         a pipe in one thread: bytes written are read back; standard output pointed at
                   the pipe with dup2 and back; prints "got: through the pipe"
@@ -9,14 +9,14 @@
                   prints "poll ok"
      pollbench M  M round trips of one byte between two threads over two pipes, each waiting
                   in `ppoll` before it reads; prints {"round_trip","rounds","frequency"}
-     select       the poll case with `pselect6` (ADR 0073): a wait for a write, with a signal
+     select       the poll case with `pselect6`: a wait for a write, with a signal
                   mask, gives the read set back with the pipe in it; a limit with nothing to wait
                   for gives 0, the set emptied and the time left 0; prints "select ok"
      selectbench M  the pollbench case with each waiting in `pselect6`
      sockbench M  M round trips of one byte between two threads over a pair of connected
                   sockets, with `sendto` and `recvfrom`; prints {"round_trip","rounds","frequency"}
      many         126 pipes open at once, in every block of the pipes' buffers; 64 KiB written
-                  into each fills it, and every byte read back is its pipe's (ADR 0063); prints
+                  into each fills it, and every byte read back is its pipe's; prints
                   "many ok 126"
      bench M      M rounds of a 4 KiB write and read in one thread, then M round trips of one
                   byte between two threads over two pipes; prints

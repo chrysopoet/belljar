@@ -1,7 +1,0 @@
-adr = "8h9x"
-date = 2026-12-13
-title = "Cancelled maps to the code cancelled with exit 130, and every code is listed in the schema"
-claims = ["c6"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-cli/src/main.rs::the_codes_of_the_table_are_the_schemas_list"
-verdict = "pass"

@@ -1,7 +1,0 @@
-adr = "7mfs"
-date = 2026-12-13
-title = "A page that is unmapped or mapped over reads zero, and the pages beside it still show the file"
-claims = ["c9"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/map_shift.rs::pages_unmapped_or_mapped_over_read_zero"
-verdict = "pass"

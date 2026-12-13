@@ -52,7 +52,7 @@ void c_start(i64 *sp) {
 __asm__(".global _start\n_start:\n  mov x0, sp\n  bl c_start\n  brk #0\n");
 #endif
 
-/* Memory calls (ADR 0010), and the guest counter, which EL0 may read. */
+/* Memory calls, and the guest counter, which EL0 may read. */
 #define SYS_brk 214
 #define SYS_munmap 215
 #define SYS_mmap 222

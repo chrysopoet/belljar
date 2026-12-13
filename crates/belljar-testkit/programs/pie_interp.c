@@ -1,4 +1,4 @@
-/* A stand-in for a dynamic loader (ADR 0027): a position-independent program with no interpreter
+/* A stand-in for a dynamic loader: a position-independent program with no interpreter
    of its own. It checks the auxiliary vector a program with an interpreter is given, prints each
    check, and jumps to the program's entry with the stack as it found it, as a loader does. */
 #include "sys.h"

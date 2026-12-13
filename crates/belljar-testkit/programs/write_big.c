@@ -1,5 +1,5 @@
 /* Maps 56 MiB, touches every page, and writes it in one call, so the host reads all of it at a
-   boundary crossing (ADR 0019). The exit status is 0. */
+   boundary crossing. The exit status is 0. */
 #include "sys.h"
 
 #define SIZE (56UL << 20)

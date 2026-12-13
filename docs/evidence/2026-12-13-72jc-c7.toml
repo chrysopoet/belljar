@@ -1,7 +1,0 @@
-adr = "72jc"
-date = 2026-12-13
-title = "The close-on-exec mark is kept, set and cleared through F_GETFD and F_SETFD"
-claims = ["c7"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/exec.rs::the_close_on_exec_mark_is_kept_set_and_cleared"
-verdict = "pass"

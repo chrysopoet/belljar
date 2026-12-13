@@ -1,7 +1,0 @@
-adr = "p3p8"
-date = 2026-12-13
-title = "A program's memory is backed by a pool block only when first touched, and a block is backed once"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/src/layout.rs::a_program_block_is_backed_by_the_next_pool_block_once"
-verdict = "pass"

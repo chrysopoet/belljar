@@ -1,7 +1,0 @@
-adr = "7mfs"
-date = 2026-12-13
-title = "A fixed read-only mapping at a shifted address shows the file's bytes, zeros after its end, and costs no copy"
-claims = ["c7"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_at_a_shifted_address_shows_the_file_and_costs_no_copy"
-verdict = "pass"

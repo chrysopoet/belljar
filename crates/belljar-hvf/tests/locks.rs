@@ -1,4 +1,4 @@
-//! Locks between the processes of a world on the hypervisor (ADR 0066): a child waits for its
+//! Locks between the processes of a world on the hypervisor: a child waits for its
 //! parent's `flock` and record locks and takes them once they are let go, a cycle of record locks
 //! is `EDEADLK`, and a lock goes with the process that held it. Runs on macOS on Apple silicon.
 //! One VM per process, so the tests take turns.

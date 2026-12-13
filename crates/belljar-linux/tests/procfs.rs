@@ -1,4 +1,4 @@
-//! The files of `/proc` about the machine (ADR 0067): `/proc/stat` and `/proc/cpuinfo`, read
+//! The files of `/proc` about the machine: `/proc/stat` and `/proc/cpuinfo`, read
 //! through a descriptor in pieces, with Linux's answers to the other calls on them.
 
 mod rig;

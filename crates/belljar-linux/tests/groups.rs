@@ -1,4 +1,4 @@
-//! Process groups and sessions (ADR 0062): a child starts in its parent's, `setsid` and
+//! Process groups and sessions: a child starts in its parent's, `setsid` and
 //! `setpgid` follow Linux's rules, and `kill` and `wait4` find the processes of a group.
 
 mod rig;

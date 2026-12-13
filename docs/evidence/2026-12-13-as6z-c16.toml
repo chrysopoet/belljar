@@ -1,7 +1,0 @@
-adr = "as6z"
-date = 2026-12-13
-title = "faccessat answers by mode and refuses a write to a sealed world"
-claims = ["c16"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/answers.rs::faccessat_says_whether_a_path_exists_and_refuses_a_write_to_a_sealed_world"
-verdict = "pass"

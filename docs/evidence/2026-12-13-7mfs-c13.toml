@@ -1,7 +1,0 @@
-adr = "7mfs"
-date = 2026-12-13
-title = "Threads that read a fresh file mapping at once each see the file's bytes and keep their own write"
-claims = ["c13"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/map_shift.rs::threads_fault_on_the_same_slot_at_once"
-verdict = "pass"

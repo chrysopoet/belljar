@@ -1,7 +1,0 @@
-adr = "zyq4"
-date = 2026-12-13
-title = "After a fork, each side sees only its own writes to a mapped file's pages"
-claims = ["c16"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/map_shift.rs::after_a_fork_each_side_sees_only_its_own_writes_to_the_files_pages"
-verdict = "pass"

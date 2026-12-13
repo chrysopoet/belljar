@@ -1,4 +1,4 @@
-//! Locks between the processes of a world (ADR 0066): `flock`, `fcntl`'s record locks and its
+//! Locks between the processes of a world: `flock`, `fcntl`'s record locks and its
 //! open-file-description locks, kept in one table outside the sentry, with Linux's rules. A lock
 //! that must wait is a [`Step::Block`] on the lock word; any lock that goes or shrinks moves the
 //! word on, and its waiters ask again.
@@ -7,9 +7,9 @@ use crate::proc::MAX_PROCS;
 use crate::thread::MAX_THREADS;
 use crate::{Memory, PIPES, Sentry, Slot, Step, Wait, Wake, errno};
 
-/// The most locks a world holds at once (ADR 0066, decision 1).
+/// The most locks a world holds at once.
 pub const LOCKS: usize = 128;
-/// The wait word a lock waits on: after the processes' words, before the poll word (ADR 0066).
+/// The wait word a lock waits on: after the processes' words, before the poll word.
 pub(crate) const LOCK_WORD: usize = PIPES + MAX_PROCS;
 
 /// The last byte a lock can cover: Linux's `OFFSET_MAX`, which a length of 0 locks to.
@@ -108,12 +108,12 @@ impl Lock {
     }
 }
 
-/// The world's locks, kept in the table of processes (ADR 0066, decision 1): zeroes are valid, and
+/// The world's locks, kept in the table of processes: zeroes are valid, and
 /// only `Locks::used` of them count.
 pub(crate) struct Table {
     locks: [Lock; LOCKS],
     /// For each thread slot waiting for a record lock, the process it waits for, plus one; 0 for
-    /// none (decision 6).
+    /// none.
     waits_for: [u8; MAX_THREADS],
 }
 
@@ -292,7 +292,7 @@ impl<'a> Locks<'a> {
     }
 }
 
-/// The name a lock gives the file description `d` holds open (ADR 0066, decision 2): an entry's
+/// The name a lock gives the file description `d` holds open: an entry's
 /// number for a file or folder, a tagged index above 32 bits for anything else.
 fn file_of(d: usize, slot: &Slot) -> u64 {
     match *slot {
@@ -334,7 +334,7 @@ fn range(base: u64, l_start: i64, l_len: i64) -> Result<(u64, u64), i64> {
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// `flock(fd, op)` (ADR 0066, decision 3).
+    /// `flock(fd, op)`.
     pub(crate) fn flock(&mut self, fd: u64, op: u64) -> Step {
         let Some(d) = self.desc_index(fd) else {
             return Step::Return(-errno::EBADF);
@@ -397,7 +397,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// `fcntl`'s lock commands, `F_GETLK` to `F_OFD_SETLKW` (ADR 0066, decision 3).
+    /// `fcntl`'s lock commands, `F_GETLK` to `F_OFD_SETLKW`.
     pub(crate) fn record_lock(&mut self, fd: u64, cmd: u64, arg: u64) -> Step {
         let Some(d) = self.desc_index(fd) else {
             return Step::Return(-errno::EBADF);
@@ -522,7 +522,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Whether the calling process waiting for a record lock of process `holder` closes a cycle:
-    /// what `holder` waits for, and what that waits for, leads back to the caller (decision 6).
+    /// what `holder` waits for, and what that waits for, leads back to the caller.
     fn closes_a_cycle(&self, holder: usize) -> bool {
         let me = self.procs.cur;
         let mut q = holder;
@@ -546,7 +546,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The thread waits for a change of the locks; while it waits for a record lock of process
-    /// `holder`, its slot names it (decision 6).
+    /// `holder`, its slot names it.
     fn wait_for_lock(&mut self, holder: Option<usize>) -> Step {
         if self.locks.word == 0 {
             self.locks.word = self.mem.set_wait_word(LOCK_WORD, self.locks.seq);
@@ -592,7 +592,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Description `d` closed with its last descriptor: its `flock` and open-file-description
-    /// locks go (decision 7).
+    /// locks go.
     pub(crate) fn desc_locks_closed(&mut self, d: usize) {
         let owner = d as u16;
         if self
@@ -603,8 +603,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// Process `p` closed a descriptor of description `d`: its record locks on that file go
-    /// (decision 7).
+    /// Process `p` closed a descriptor of description `d`: its record locks on that file go.
     pub(crate) fn record_locks_closed(&mut self, d: usize, p: usize) {
         let Some(desc) = self.desc_at(d) else {
             return;

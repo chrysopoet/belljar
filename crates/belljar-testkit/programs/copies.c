@@ -1,4 +1,4 @@
-/* The sentry's copies at every alignment and length (ADR 0082).
+/* The sentry's copies at every alignment and length.
  *   copies read FILE  reads FILE, whose byte i is i * 7 % 253, from 16 offsets into 16 offsets of
  *                     a buffer, at lengths around 8, 64 and 4096, and checks every byte and the
  *                     64 bytes on each side, which the copy must leave alone.
@@ -6,7 +6,7 @@
  *                     block and the parent one of the first while the other still runs, so each
  *                     write copies a whole block; each side checks every byte of the 4 MiB.
  *   copies threads M  M rounds with a second thread alive, so the sentry takes its lock and copies
- *                     after it (ADR 0083): 8 MiB filled, a fork, the child's two threads write the
+ *                     after it: 8 MiB filled, a fork, the child's two threads write the
  *                     same 4 blocks at once while the parent writes them too; each side checks
  *                     every byte. The 8 MiB is unmapped each round.
  * Prints {"copies":N}. Exits 1 if a call fails, 3 for a wrong byte, 4 for a byte beside a copy that

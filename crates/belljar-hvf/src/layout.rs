@@ -1,6 +1,6 @@
 //! The guest's address space and its page tables. Pure: it writes bytes, and runs anywhere.
 //!
-//! Guest memory is two parts (ADR 0029): the sentry's block, 2 MiB at `REGION_BASE`, which holds
+//! Guest memory is two parts: the sentry's block, 2 MiB at `REGION_BASE`, which holds
 //! the sentry, its control and result blocks, its page tables and its stack; and the pool, 2 MiB
 //! blocks at `POOL_BASE` that back the program's address space, block by block, when it is first
 //! touched. The program sees its own addresses: its loaded segments and its break in `PROGRAM`,
@@ -24,35 +24,35 @@ pub const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end of the run.
 pub const RESULT: u64 = 0x4010_0100;
 /// The dirty set: one bit for each pool block the world used, set by the host for the blocks it
-/// loads and by the sentry for each it hands out (ADR 0029). The host zeroes those after a world.
+/// loads and by the sentry for each it hands out. The host zeroes those after a world.
 pub const DIRTY: u64 = 0x4010_1000;
 /// The sparse set, after the dirty set: one bit for each pool block the sentry backed for its own
 /// memory (a thread's stack, the pipes, the records, inotify's area, the table of processes), of
 /// which a world touches little. The host's clear zeroes those page by page, only where a page holds
-/// bytes, and every other dirty block whole (ADR 0084). A bit is a hint of speed: either way of
+/// bytes, and every other dirty block whole. A bit is a hint of speed: either way of
 /// zeroing leaves the block zero.
 pub const SPARSE: u64 = DIRTY + POOL_MAX / BLOCK / 8;
 /// The wait words, a 32-bit word each, which the sentry alone writes and the host reads for a
-/// wait: each pipe's change counter (ADR 0033), then each process's (ADR 0034), then the lock
-/// word (ADR 0066) and the poll word (ADR 0040).
+/// wait: each pipe's change counter, then each process's, then the lock
+/// word and the poll word.
 pub const WAIT_WORDS: u64 = 0x4010_6000;
 /// The end of the wait words.
 pub const WAIT_WORDS_END: u64 = WAIT_WORDS + 4 * belljar_linux::WAIT_WORDS as u64;
 /// The page tables: the level 1 table first, then level 2 tables, each 4 KiB, to `TABLES_END`:
-/// from after the wait words to the sentry's stack, 232 tables (ADR 0064).
+/// from after the wait words to the sentry's stack, 232 tables.
 pub const TABLES: u64 = 0x4010_8000;
 /// The end of the tables, where the sentry's stack begins.
 pub const TABLES_END: u64 = 0x401F_0000;
 /// The most tables a world has, the level 1 table among them.
 pub const MAX_TABLES: usize = ((TABLES_END - TABLES) / 0x1000) as usize;
-/// How far below its block's end each of the sentry's stacks starts (ADR 0071). A stack that
+/// How far below its block's end each of the sentry's stacks starts. A stack that
 /// starts at a 16 KiB boundary made an open and a close in a world 18% slower.
 pub const STACK_MARGIN: u64 = 1024;
 /// The top of the sentry's stack: in the 64 KiB below the sentry's block's end, [`STACK_MARGIN`]
 /// under it.
 pub const SENTRY_STACK_TOP: u64 = REGION_BASE + REGION_SIZE - STACK_MARGIN;
 /// The top of the sentry's stack for the thread in `slot`, 1 and up: in a pool block at `slot`
-/// blocks into [`SENTRY_AREA`], which only EL1 reaches (ADR 0030, ADR 0045), [`STACK_MARGIN`]
+/// blocks into [`SENTRY_AREA`], which only EL1 reaches, [`STACK_MARGIN`]
 /// under its end. The first thread's is [`SENTRY_STACK_TOP`].
 pub const fn thread_stack_top(slot: u32) -> u64 {
     SENTRY_AREA + (slot as u64 + 1) * BLOCK - STACK_MARGIN
@@ -61,37 +61,37 @@ pub const fn thread_stack_top(slot: u32) -> u64 {
 pub const POOL_BASE: u64 = 0x8_0000_0000;
 /// The largest pool: 32 GiB, which ends below the 36-bit physical address space.
 pub const POOL_MAX: u64 = 32 << 30;
-/// The program's loaded segments and its break (ADR 0029): a static program is linked here, a
+/// The program's loaded segments and its break: a static program is linked here, a
 /// position-independent one is placed at its start.
 pub const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);
 /// Where a program linked low goes, such as a non-position-independent one at 0x400000, below the
-/// sentry's block: its segments and break (ADR 0045). The first 2 MiB stay unbacked, so a null
+/// sentry's block: its segments and break. The first 2 MiB stay unbacked, so a null
 /// pointer faults.
 pub const PROGRAM_LOW: (u64, u64) = (0x20_0000, REGION_BASE);
 /// The sentry's own memory in every space's tables, which only EL1 reaches: the stacks of its
-/// threads, a block for each slot, and the pipes' block after them (ADR 0030, ADR 0033, ADR 0045).
+/// threads, a block for each slot, and the pipes' block after them.
 pub const SENTRY_AREA: u64 = 0x72_0000_0000;
 /// The top of the program's stack, and of its address space.
 pub const STACK_END: u64 = 0x70_0000_0000;
 /// The bottom of the stack: Linux's 8 MiB, which `prlimit64` reports.
 pub const STACK_START: u64 = STACK_END - (8 << 20);
 /// The window of the program's mappings, from the end of the image's range to below the stack and
-/// a free block under it (ADR 0059).
+/// a free block under it.
 pub const WINDOW: (u64, u64) = (IMAGE_BASE + IMAGE_MAX, STACK_START - BLOCK);
 /// Where the image is mapped, read-only, in the guest's physical and virtual addresses alike: from
-/// 4 GiB, below the pool (ADR 0059).
+/// 4 GiB, below the pool.
 pub const IMAGE_BASE: u64 = 0x1_0000_0000;
 /// The largest image a world maps: 16 level 1 entries, each a level 2 table of 2 MiB blocks, which
-/// every address space shares (ADR 0059).
+/// every address space shares.
 pub const IMAGE_MAX: u64 = 16 << 30;
-/// Where a world's layer and its descriptors' paths are mapped, for EL1 only (ADR 0023).
+/// Where a world's layer and its descriptors' paths are mapped, for EL1 only.
 pub const LAYER_BASE: u64 = 0xC000_0000;
 /// The most a layer and its paths take: one level 1 entry of 2 MiB blocks.
 pub const LAYER_MAX: u64 = 1 << 30;
 /// Where the pool is mapped for EL1 in every address space, with level 1 blocks of 1 GiB, so the
-/// sentry reaches any pool block from any space (ADR 0034).
+/// sentry reaches any pool block from any space.
 pub const PHYSMAP: u64 = 0x78_0000_0000;
-/// The ASID's bits in `TTBR0_EL1`: an address space's name (ADR 0034).
+/// The ASID's bits in `TTBR0_EL1`: an address space's name.
 pub const ASID_MASK: u64 = 0xffff << 48;
 /// Hypervisor.framework maps in units of the host's page, 16 KiB on Apple silicon.
 pub const HOST_PAGE: u64 = 16 << 10;
@@ -101,7 +101,7 @@ pub const BLOCK: u64 = 2 << 20;
 const BLOCK_DESC: u64 = 0b01;
 const TABLE_DESC: u64 = 0b11;
 const AF: u64 = 1 << 10;
-/// Not global: a program's entry is of its address space's ASID alone (ADR 0034).
+/// Not global: a program's entry is of its address space's ASID alone.
 pub const NG: u64 = 1 << 11;
 /// Inner shareable.
 const SH_INNER: u64 = 0b11 << 8;
@@ -109,7 +109,7 @@ const SH_INNER: u64 = 0b11 << 8;
 pub const AP_EL0: u64 = 1 << 6;
 /// Read-only for EL0 and EL1 both (AP[2]).
 const AP_RO: u64 = 1 << 7;
-/// A software bit: the block is shared by a `fork` and copied when written (ADR 0038). Read-only
+/// A software bit: the block is shared by a `fork` and copied when written. Read-only
 /// with it is the program's; read-only without it is the image's.
 pub const COW: u64 = 1 << 55;
 /// Not run at EL1.
@@ -134,13 +134,13 @@ const SCTLR_RES1: u64 = 0x30d0_0800;
 const SCTLR_EIS_EOS: u64 = (1 << 22) | (1 << 11);
 /// M (the MMU), C, I, nTWI and nTWE; UCT (15) and UCI (26), so a program reads `CTR_EL0` and
 /// cleans and invalidates caches by address, as on Linux, which a JIT does after it writes code
-/// (ADR 0061). A (alignment checks) stays 0: the sentry loads unaligned.
+///. A (alignment checks) stays 0: the sentry loads unaligned.
 const SCTLR_ON: u64 = 1 | (1 << 2) | (1 << 12) | (1 << 15) | (1 << 16) | (1 << 18) | (1 << 26);
 
 /// The guest's SCTLR_EL1, for a vCPU whose ID_AA64MMFR1_EL1 is `mmfr1`.
 ///
 /// Where the CPU has FEAT_ExS (the field ExS, bits 47 to 44, is not 0), a system call's entry to
-/// the sentry and its return are not context-synchronizing events (ADR 0009): a call costs about
+/// the sentry and its return are not context-synchronizing events: a call costs about
 /// 21 ns, against 34 ns with both. The sentry writes no system register while it answers a call,
 /// so nothing it does needs them; a sentry that writes one must follow it with `isb`. Without
 /// FEAT_ExS the two bits are RES1 and stay set.
@@ -204,7 +204,7 @@ impl<'a> Tables<'a> {
             });
         }
         // Only the level 1 table is zeroed here, and each level 2 table as it is made: zeroing the
-        // whole range would touch 448 KiB the clear released (ADR 0029).
+        // whole range would touch 448 KiB the clear released.
         let l1 = in_block(TABLES);
         region[l1..l1 + 0x1000].fill(0);
         let mut tables = Tables {
@@ -216,7 +216,7 @@ impl<'a> Tables<'a> {
         // The sentry's block: EL1 reads, writes and runs it; EL0 has no access to it.
         tables.put(SENTRY_BASE, block(SENTRY_BASE, UXN))?;
         // The image: read-only for both; the program may run it, as a library's code mapped from
-        // it runs in place (ADR 0027); the sentry never does.
+        // it runs in place; the sentry never does.
         for i in 0..image_len.div_ceil(BLOCK) {
             let addr = IMAGE_BASE + i * BLOCK;
             tables.put(addr, block(addr, AP_EL0 | AP_RO | PXN))?;
@@ -226,7 +226,7 @@ impl<'a> Tables<'a> {
             let addr = LAYER_BASE + i * BLOCK;
             tables.put(addr, block(addr, PXN | UXN))?;
         }
-        // The physmap: each GiB of the pool, for EL1 alone, which nothing runs (ADR 0034).
+        // The physmap: each GiB of the pool, for EL1 alone, which nothing runs.
         for i in 0..(pool_blocks * BLOCK).div_ceil(1 << 30).min(POOL_MAX >> 30) {
             let at = l1 + (((PHYSMAP >> 30) + i) as usize) * 8;
             write(tables.region, at, block(POOL_BASE + (i << 30), PXN | UXN));
@@ -301,7 +301,7 @@ impl<'a> Tables<'a> {
 
 /// Whether `ttbr0` names an address space the sentry may have made: a level 1 table in the
 /// tables' range, whose ASID is not zero (the first space's) and is at most the most processes of
-/// a world (ADR 0038).
+/// a world.
 pub fn is_space(ttbr0: u64) -> bool {
     let (table, asid) = (ttbr0 & !ASID_MASK, ttbr0 >> 48);
     (TABLES..TABLES_END).contains(&table)
@@ -309,7 +309,7 @@ pub fn is_space(ttbr0: u64) -> bool {
         && (1..=belljar_linux::MAX_PROCS as u64).contains(&asid)
 }
 
-/// Where the host finds a world's program memory (ADR 0029, ADR 0074): the sentry's block, which
+/// Where the host finds a world's program memory: the sentry's block, which
 /// holds the level 1 and level 2 tables, the pool, which holds the program's blocks and the level 3
 /// tables, and the image, which file pages name.
 #[derive(Clone, Copy)]
@@ -327,7 +327,7 @@ pub struct Guest<'a> {
 pub enum Source {
     /// The pool: the program's own memory.
     Pool,
-    /// The image, read-only: a file page (ADR 0074) or the image's own range (ADR 0026).
+    /// The image, read-only: a file page or the image's own range.
     Image,
 }
 
@@ -353,21 +353,21 @@ impl<'a> Guest<'a> {
     }
 }
 
-/// A level 3 table's page entry (ADR 0074).
+/// A level 3 table's page entry.
 const PAGE_DESC: u64 = 0b11;
-/// A software bit: the page is the image's, read-only (ADR 0074).
+/// A software bit: the page is the image's, read-only.
 pub const FILE: u64 = 1 << 56;
 /// A page of the guest.
 const PAGE: u64 = 0x1000;
 
 /// Where the program's address `va` lies, and how many bytes from it lie there in a row, if the
-/// tables of the space whose level 1 table is `l1` (its `TTBR0_EL1`, ADR 0034) map it to the
+/// tables of the space whose level 1 table is `l1` (its `TTBR0_EL1`) map it to the
 /// program's memory: a block of the pool, a page of the pool or of the image through a level 3
-/// table in the pool (ADR 0074), or the image's own range. A table outside the tables' range or
+/// table in the pool, or the image's own range. A table outside the tables' range or
 /// the pool, an entry that is not the program's, or an address outside the pool or the image gives
 /// `None`: the host trusts the tables only as far as they point into the pool or the image. A block
 /// or a page a `fork` shares is the program's for a read, and not for a write: `write` is for the
-/// host's own writes into the program's memory, which the sentry made writable first (ADR 0038).
+/// host's own writes into the program's memory, which the sentry made writable first.
 /// The image is never written.
 pub fn translate(guest: &Guest<'_>, l1: u64, va: u64, write: bool) -> Option<(Source, u64, u64)> {
     let image_len = guest.image.len() as u64;
@@ -513,13 +513,12 @@ mod tests {
     #[test]
     fn the_wait_words_lie_in_free_words_of_the_sentrys_block() {
         // After the clone frames (64 slots of 256 bytes from 0x4010_2000), before the tables,
-        // and outside the program's memory, so no futex of the program reaches them (ADR 0033,
-        // ADR 0034).
+        // and outside the program's memory, so no futex of the program reaches them.
         const { assert!(WAIT_WORDS >= 0x4010_2000 + 64 * 256 && WAIT_WORDS_END <= TABLES) };
         assert!(!in_program(WAIT_WORDS) && !in_program(WAIT_WORDS_END - 4));
     }
 
-    /// ADR 0071: no sentry stack starts at a 16 KiB boundary, the hypervisor's page, and each
+    /// No sentry stack starts at a 16 KiB boundary, the hypervisor's page, and each
     /// starts inside its own stack's block, 16-byte aligned.
     #[test]
     fn no_sentry_stack_starts_at_a_16_kib_boundary() {
@@ -537,7 +536,7 @@ mod tests {
         }
     }
 
-    /// ADR 0034: the pool is mapped for EL1 at the physmap, a level 1 block for each GiB.
+    /// The pool is mapped for EL1 at the physmap, a level 1 block for each GiB.
     #[test]
     fn the_physmap_maps_each_gib_of_the_pool_for_the_sentry_alone() {
         let mut region = region();
@@ -561,7 +560,7 @@ mod tests {
         const { assert!(PHYSMAP > STACK_END && PHYSMAP + POOL_MAX <= 1 << 39) };
     }
 
-    /// ADR 0034: translation follows the level 1 table it is given, which must be a table.
+    /// Translation follows the level 1 table it is given, which must be a table.
     #[test]
     fn translation_follows_the_space_of_the_vcpu_that_asked() {
         let mut region = region();
@@ -606,7 +605,7 @@ mod tests {
         let first = entry(&region, IMAGE_BASE);
         assert_eq!(first & AP_RO, AP_RO, "the image is read-only");
         assert_eq!(first & PXN, PXN, "the sentry never runs the image");
-        assert_eq!(first & UXN, 0, "the program may run the image (ADR 0027)");
+        assert_eq!(first & UXN, 0, "the program may run the image");
         assert_eq!(first & ADDRESS, IMAGE_BASE);
         assert_eq!(
             entry(&region, IMAGE_BASE + 2 * BLOCK) & ADDRESS,
@@ -620,7 +619,7 @@ mod tests {
         );
     }
 
-    /// ADR 0029: the program's blocks are backed by the pool, in order, and marked dirty.
+    /// The program's blocks are backed by the pool, in order, and marked dirty.
     #[test]
     fn a_program_block_is_backed_by_the_next_pool_block_once() {
         let mut region = region();
@@ -745,7 +744,7 @@ mod tests {
         );
     }
 
-    /// ADR 0074: a slot that is a level 3 table in the pool is followed a page at a time; a file
+    /// A slot that is a level 3 table in the pool is followed a page at a time; a file
     /// page and the image's own range are pieces of the image, read and never written.
     #[test]
     fn translation_follows_a_level_3_table_into_the_pool_and_the_image() {
@@ -837,7 +836,7 @@ mod tests {
             ]
         );
         assert_eq!(guest.bytes(pieces[1]), [7, 7]);
-        // The image's own range, where a mapping at the image's address lies (ADR 0026).
+        // The image's own range, where a mapping at the image's address lies.
         assert_eq!(
             super::translate(&guest, TABLES, IMAGE_BASE + 0x10, false),
             Some((Source::Image, 0x10, 0x5000 - 0x10))
@@ -899,7 +898,7 @@ mod tests {
         }
     }
 
-    /// ADR 0023: the layer is mapped for the sentry only, and never run; no layer, no table.
+    /// The layer is mapped for the sentry only, and never run; no layer, no table.
     #[test]
     fn the_layer_is_the_sentrys_alone() {
         let mut region = region();
@@ -927,7 +926,7 @@ mod tests {
         ));
     }
 
-    /// ADR 0059: an image of 16 GiB is mapped whole, block by block, with a level 2 table for each
+    /// An image of 16 GiB is mapped whole, block by block, with a level 2 table for each
     /// GiB, and nothing past it; one over 1 GiB by a byte takes a second table.
     #[test]
     fn an_image_of_sixteen_gib_is_mapped_whole() {
@@ -970,7 +969,7 @@ mod tests {
             assert!(IMAGE_BASE % (1 << 30) == 0 && IMAGE_BASE + IMAGE_MAX == WINDOW.0);
             assert!(IMAGE_BASE + IMAGE_MAX <= POOL_BASE);
             assert!(PROGRAM_LOW.0 < PROGRAM_LOW.1 && PROGRAM_LOW.1 <= REGION_BASE);
-            // 64 threads' stacks after the first block, then the pipes' blocks (ADR 0063).
+            // 64 threads' stacks after the first block, then the pipes' blocks.
             let pipe_blocks = belljar_linux::PIPES.div_ceil(belljar_linux::PIPES_PER_BLOCK) as u64;
             assert!(
                 STACK_END <= SENTRY_AREA && SENTRY_AREA + (65 + pipe_blocks) * BLOCK <= PHYSMAP

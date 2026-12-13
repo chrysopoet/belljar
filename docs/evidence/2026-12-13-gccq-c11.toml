@@ -1,7 +1,0 @@
-adr = "gccq"
-date = 2026-12-13
-title = "A closed instance leaves no watch behind for a later instance"
-claims = ["c11"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/inotify.rs::a_closed_instance_leaves_no_watch"
-verdict = "pass"

@@ -1,7 +1,0 @@
-adr = "55nn"
-date = 2026-12-13
-title = "The root help shows the run command's usage"
-claims = ["c19"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-cli/tests/cli.rs::help_and_version_exit_0"
-verdict = "pass"

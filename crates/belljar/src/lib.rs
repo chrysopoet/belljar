@@ -31,17 +31,16 @@ use std::sync::{Arc, Mutex};
 /// A world: the program to run and the zones it may read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct World {
-    /// The program, an aarch64 Linux executable: static, or with an interpreter in the image
-    /// (ADR 0027).
+    /// The program, an aarch64 Linux executable: static, or with an interpreter in the image.
     pub program: Vec<u8>,
     /// Its arguments, the first being its name.
     pub args: Vec<Vec<u8>>,
     /// The sealed read zone: a carboy image. The program sees it as its root.
     pub image: Option<PathBuf>,
     /// The layer the run writes, over the image: a carboy layer file made new at this path
-    /// (ADR 0023). Without one, the world is read-only and every write is `EROFS`.
+    ///. Without one, the world is read-only and every write is `EROFS`.
     pub layer: Option<PathBuf>,
-    /// What ends the run from outside it (ADR 0056): once cancelled, the run ends with
+    /// What ends the run from outside it: once cancelled, the run ends with
     /// [`Error::Cancelled`] and leaves no layer file.
     pub cancel: Option<Cancel>,
 }
@@ -59,7 +58,7 @@ impl World {
     }
 
     /// Lets `cancel` end the run: once it is cancelled, before or during the run, the run ends
-    /// with [`Error::Cancelled`] and leaves no layer file (ADR 0056).
+    /// with [`Error::Cancelled`] and leaves no layer file.
     pub fn cancelled_by(mut self, cancel: &Cancel) -> World {
         self.cancel = Some(cancel.clone());
         self
@@ -84,7 +83,7 @@ impl World {
     }
 }
 
-/// A handle that ends a run from outside it, such as on Ctrl-C or at a time limit (ADR 0056).
+/// A handle that ends a run from outside it, such as on Ctrl-C or at a time limit.
 ///
 /// Clones share one state. It is cancelled once and stays cancelled. A platform watches it while a
 /// world runs: a cancel ends the world as a fault would, and the run gives
@@ -202,11 +201,11 @@ pub struct Outcome {
     pub elapsed_ticks: u64,
     /// The counter's frequency, in ticks per second.
     pub frequency_hz: u64,
-    /// The spills of the layer to its file during the run: 0 without a layer (ADR 0023).
+    /// The spills of the layer to its file during the run: 0 without a layer.
     pub spills: u64,
     /// The bytes those spills wrote to the layer's file.
     pub spilled_bytes: u64,
-    /// What the sentry counted, when the build keeps its counts (`counts` feature, ADR 0075);
+    /// What the sentry counted, when the build keeps its counts (`counts` feature);
     /// `None` otherwise.
     pub counts: Option<Counts>,
 }
@@ -245,7 +244,7 @@ pub enum Error {
         /// What failed, as carboy names it.
         reason: String,
     },
-    /// The image is larger than the guest's address space for an image, 16 GiB (ADR 0059).
+    /// The image is larger than the guest's address space for an image, 16 GiB.
     ImageTooLarge {
         /// Its length in bytes.
         len: u64,
@@ -255,13 +254,13 @@ pub enum Error {
         /// The file.
         path: PathBuf,
     },
-    /// The layer's file could not be made or written (ADR 0023). A run that fails leaves no
+    /// The layer's file could not be made or written. A run that fails leaves no
     /// layer file.
     LayerUnwritable {
         /// The file.
         path: PathBuf,
     },
-    /// The layer's file is already there: a run makes its layer and never replaces a file (ADR 0054).
+    /// The layer's file is already there: a run makes its layer and never replaces a file.
     LayerExists {
         /// The file.
         path: PathBuf,
@@ -272,13 +271,12 @@ pub enum Error {
         path: PathBuf,
     },
     /// The program is not an aarch64 Linux executable that belljar loads: a static one, a
-    /// position-independent one, or one with an interpreter (ADR 0027).
+    /// position-independent one, or one with an interpreter.
     NotAarch64Program {
         /// What is wrong with it.
         reason: &'static str,
     },
-    /// The program names an interpreter that the image does not hold, or no image is given
-    /// (ADR 0027).
+    /// The program names an interpreter that the image does not hold, or no image is given.
     InterpreterNotFound {
         /// The interpreter's path, as the program names it.
         path: String,
@@ -305,7 +303,7 @@ pub enum Error {
         code: i32,
     },
     /// The world's [`Cancel`] was cancelled, and the run ended before its program did. It leaves
-    /// no layer file (ADR 0056).
+    /// no layer file.
     Cancelled,
     /// No platform on this system runs worlds.
     NoPlatform,

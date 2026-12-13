@@ -1,7 +1,0 @@
-adr = "he3x"
-date = 2026-12-13
-title = "pselect6 refuses a negative count, a time of a billion nanoseconds or more, and sets or times the program cannot read, and a named descriptor that is not open is EBADF"
-claims = ["c1"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/pipes.rs::a_select_refuses_what_linux_refuses"
-verdict = "pass"

@@ -1,7 +1,0 @@
-adr = "9up4"
-date = 2026-12-13
-title = "Jobs at once each get a vCPU, up to the limit"
-claims = ["c6"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/src/spares.rs::jobs_at_once_make_a_spare_each_up_to_the_limit"
-verdict = "pass"

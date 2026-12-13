@@ -1,7 +1,0 @@
-adr = "rncn"
-date = 2026-12-13
-title = "A rename refuses to replace an existing file when asked not to"
-claims = ["c5"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/layer.rs::rename_moves_a_file_and_noreplace_refuses_an_existing_one"
-verdict = "pass"

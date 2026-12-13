@@ -1,5 +1,5 @@
 //! Prints one ledgerbook run: the host's read of every file under a folder, the work `map_files
-//! read` does in a world (ADR 0026), so the two are compared on the same work. Each file is read
+//! read` does in a world, so the two are compared on the same work. Each file is read
 //! into one buffer of 1 MiB and every 8-byte word is summed the same way.
 //!
 //!     host_read FOLDER

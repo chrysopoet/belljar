@@ -1,7 +1,0 @@
-adr = "5gf9"
-date = 2026-12-13
-title = "A forked child has its parent's working folder and umask, and changes its own"
-claims = ["c7"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/cwd.rs::a_fork_child_has_its_parents_working_folder_and_umask_and_changes_its_own"
-verdict = "pass"

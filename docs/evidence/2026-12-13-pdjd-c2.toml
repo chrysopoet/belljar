@@ -1,7 +1,0 @@
-adr = "pdjd"
-date = 2026-12-13
-title = "Waiters on the highest pipes and on the poll word are woken in order"
-claims = ["c2"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/pipes.rs::waiters_on_the_last_pipes_and_on_the_poll_word_are_woken_in_order"
-verdict = "pass"

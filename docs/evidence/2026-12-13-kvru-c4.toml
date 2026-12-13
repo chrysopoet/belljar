@@ -1,7 +1,0 @@
-adr = "kvru"
-date = 2026-12-13
-title = "A flock lock belongs to its open description, so a forked child shares it until the last descriptor of that description closes"
-claims = ["c4"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/locks.rs::a_flock_lock_is_the_descriptions_so_a_forked_child_shares_it_until_the_last_close"
-verdict = "pass"

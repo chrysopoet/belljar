@@ -1,4 +1,4 @@
-/* Threads in a world (ADR 0030): raw `clone` with the flags glibc's pthread_create passes, joined
+/* Threads in a world: raw `clone` with the flags glibc's pthread_create passes, joined
    through the cleared ID word and the futex, as a C library does. The first argument is the case:
 
      sum N K      N threads each make K calls the sentry answers and add 1 to a shared counter K
@@ -20,7 +20,7 @@
                   block, backing it, while the second writes a word at the block's end, after a
                   delay that changes each round; the word is checked once both are done. The
                   blocks are let go of each round, so the next backs a block used before
-                  (ADR 0050); prints {"rounds","lost"}
+                  prints {"rounds","lost"}
 
    The exit status is 0, or the number of the check that failed. */
 #include "clone.h"

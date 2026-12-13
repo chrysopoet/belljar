@@ -1,7 +1,0 @@
-adr = "rncn"
-date = 2026-12-13
-title = "Exclusive create, truncate and append follow Linux"
-claims = ["c3"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-linux/tests/layer.rs::create_exclusive_truncate_and_append_follow_linux"
-verdict = "pass"

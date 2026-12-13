@@ -1,7 +1,0 @@
-adr = "4bc4"
-date = 2026-12-13
-title = "A write to the sentry's own memory ends the run as a fault"
-claims = ["c8"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
-verdict = "pass"

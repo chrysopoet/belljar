@@ -1,4 +1,4 @@
-/* The registers a program starts with, and a world's residue in them (ADR 0036). Reads every
+/* The registers a program starts with, and a world's residue in them. Reads every
    general register, v0 to v31, TPIDR_EL0, FPCR and FPSR before anything uses them, and prints which
    are not zero as JSON: {"x":MASK,"v":MASK,"tpidr":N,"fpcr":N,"fpsr":N}, a bit per register.
 

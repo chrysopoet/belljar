@@ -1,4 +1,4 @@
-/* A test program's place in the guest: its segments at 0x400000, the address a non-position-independent program is linked at (ADR 0045). */
+/* A test program's place in the guest: its segments at 0x400000, the address a non-position-independent program is linked at. */
 ENTRY(_start)
 SECTIONS
 {

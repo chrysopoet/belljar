@@ -1,4 +1,4 @@
-/* Event counters, epoll sets and a JIT's cache instructions in a world (ADR 0061). The first
+/* Event counters, epoll sets and a JIT's cache instructions in a world. The first
    argument is the case:
 
      wait         a thread adds to an event counter after 20 ms while the first waits for it in

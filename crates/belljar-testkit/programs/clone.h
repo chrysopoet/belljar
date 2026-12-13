@@ -1,4 +1,4 @@
-/* Threads for the test programs (ADR 0030): raw `clone` with the flags glibc's pthread_create
+/* Threads for the test programs: raw `clone` with the flags glibc's pthread_create
    passes, joined through the cleared ID word and the futex, as a C library does. */
 #ifndef BELLJAR_CLONE_H
 #define BELLJAR_CLONE_H

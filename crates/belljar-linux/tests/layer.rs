@@ -1,6 +1,6 @@
-//! The file calls of a world with a layer (ADR 0023), against a real carboy image and a real
+//! The file calls of a world with a layer, against a real carboy image and a real
 //! carboy layer in memory: writes, folders, renames, symlinks, the spill protocol, and the calls of
-//! a sealed world that ADR 0023 adds.
+//! a sealed world.
 
 use std::sync::atomic::AtomicU64;
 
@@ -684,7 +684,7 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                     assert!(count > 0, "seed {seed}: a spill of no pages");
                     spills += 1;
                 }
-                // A thread call the host carries out (ADR 0030).
+                // A thread call the host carries out.
                 Step::Block(_)
                 | Step::Start(_)
                 | Step::Wait(_)
@@ -693,7 +693,7 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                 | Step::ExitThread(_)
                 | Step::ExitProcess(_)
                 | Step::Stop(_) => {}
-                // A random path that names a program replaces the one running (ADR 0032).
+                // A random path that names a program replaces the one running.
                 Step::Exec(_) => {}
                 Step::ExecFailed => panic!("seed {seed}: an execve failed past its checks"),
             }
@@ -707,7 +707,7 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
 }
 
 /// A read whose count runs past the program's memory is answered from the file's size: the bytes
-/// the file still has fit, so it is not `EFAULT` (ADR 0024).
+/// the file still has fit, so it is not `EFAULT`.
 #[test]
 fn a_read_past_the_programs_memory_gives_the_bytes_the_file_has() {
     let mut r = Rig::new(64);
@@ -735,7 +735,7 @@ fn a_read_past_the_programs_memory_gives_the_bytes_the_file_has() {
     );
 }
 
-/// After a change, a mapping of a file is a copy read through the layer (ADR 0026).
+/// After a change, a mapping of a file is a copy read through the layer.
 #[test]
 fn a_mapping_after_a_change_is_a_copy_through_the_layer() {
     let mut r = Rig::new(64);
@@ -762,7 +762,7 @@ fn a_mapping_after_a_change_is_a_copy_through_the_layer() {
 
 /// After a change to another file, a read-only mapping of a large file the layer has not written
 /// is its bytes in the image, with no copy, for a descriptor opened before the change and one
-/// opened after; once the file is written, a mapping is a copy that shows the write (ADR 0052).
+/// opened after; once the file is written, a mapping is a copy that shows the write.
 #[test]
 fn a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change() {
     const PROT_READ: u64 = 1;

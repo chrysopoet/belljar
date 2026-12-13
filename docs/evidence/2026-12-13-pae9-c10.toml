@@ -1,7 +1,0 @@
-adr = "pae9"
-date = 2026-12-13
-title = "Each gibibyte of the pool is mapped for the sentry alone"
-claims = ["c10"]
-commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-run = "test crates/belljar-hvf/src/layout.rs::the_physmap_maps_each_gib_of_the_pool_for_the_sentry_alone"
-verdict = "pass"

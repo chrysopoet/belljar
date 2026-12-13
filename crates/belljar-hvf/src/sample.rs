@@ -1,4 +1,4 @@
-//! A profile of a world: where its vCPUs are, seen at an interval (ADR 0070).
+//! A profile of a world: where its vCPUs are, seen at an interval.
 //!
 //! A host thread asks every vCPU that is in a run to stop, at each interval; the vCPU's own
 //! thread, the only one that may read its registers, records its program counter and its
