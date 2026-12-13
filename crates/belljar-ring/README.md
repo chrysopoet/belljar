@@ -1,6 +1,6 @@
 # belljar-ring
 
-The layout of the ring that the sentry writes write requests into and the host answers from, shared by both sides so it is written once ([ADR 0021](../../docs/adr/0021-the-ring-in-the-sentrys-block.md)).
+The layout of the ring that the sentry writes write requests into and the host answers from, shared by both sides so it is written once ([ADR 0020](../../docs/adr/0020-the-ring-in-the-sentrys-block.md)).
 
 - **Depends on:** nothing. It is `no_std` and uses `core` only, so the guest's sentry and the host adapter can both take it.
 - **Owns:** the word offsets of the ring, the control field that turns it on, the claim rule (a request is claimed by compare-and-swap from `seq - 1` to `seq`), and the decoding of a write request with its checks (`write_call`, `request`).
