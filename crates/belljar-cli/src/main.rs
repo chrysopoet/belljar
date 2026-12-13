@@ -79,7 +79,7 @@ const SCHEMA: &str = r#"{
         "counts": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The sentry's counts, in a counts build only (`counts` feature, ADR 0075); absent otherwise",
+          "description": "The sentry's counts, in a counts build only (`counts` feature, ADR zyq4); absent otherwise",
           "required": [__COUNT_NAMES__],
           "properties": {__COUNT_PROPERTIES__}
         }

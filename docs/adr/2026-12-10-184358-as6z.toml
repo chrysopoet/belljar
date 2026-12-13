@@ -114,7 +114,7 @@ check = "test crates/belljar-linux/src/heap.rs::the_loaded_segments_below_the_ba
 
 [[claim]]
 id = "c23"
-text = "A fixed mapping in the image is the file's own address or ENOSYS, a fixed mapping in the arena is a copy, and NOREPLACE over pages in use is EEXIST"
+text = "A fixed mapping of an image file is the file's own address or, elsewhere, the image's pages named at the address asked (ADR tu5k), a fixed mapping in the arena is a copy, and NOREPLACE over pages in use is EEXIST"
 check = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
 
 [[claim]]

@@ -101,6 +101,8 @@ How the gates are measured:
 
 24. **The gate's root is composed from the packs, by the caller, into one image.** The userland pack is the root, the Rust pack's `cargo/` and `rustup/` go under `/usr/local`, and the projects under `/work`. Each pack is checked against its digest by keeping it in potion's store first, and the folder is packed by carboy. belljar gains no code for it: a world runs one image, and composing packs is its caller's work.
 25. **The gate is measured** as a cold `cargo build --release --offline` of three projects on the host and in a world with a layer, interleaved, 10 runs each; and 100 cold builds of carboy in a row, each of which must end 0. The same world checks that `sh -c`, `ls` and `git status` from the userland pack run, with no guest image. The footprint of the build is not part of the gate.
+    - **The gate counts every run.** A run that fails is a failure. The gate's script does not retry, because a retry would report a gate met while a program of the world is given a wrong command line.
+    - **A change to the call path is measured first.** The walk's gate is measured on a quiet machine before the next change to the call path, since a loaded machine says nothing about a gate that sits near its limit.
 
 ### Measurement tools
 
