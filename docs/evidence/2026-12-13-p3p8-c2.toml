@@ -1,0 +1,7 @@
+adr = "p3p8"
+date = 2026-12-13
+title = "A touch of an address nothing maps is the program's fault"
+claims = ["c2"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/heap.rs::a_touch_of_an_address_nothing_maps_is_the_programs_fault"
+verdict = "pass"

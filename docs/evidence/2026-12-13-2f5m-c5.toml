@@ -1,0 +1,7 @@
+adr = "2f5m"
+date = 2026-12-13
+title = "The wait words lie after the clone frames and before the page tables, outside the program's memory"
+claims = ["c5"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/src/layout.rs::the_wait_words_lie_in_free_words_of_the_sentrys_block"
+verdict = "pass"

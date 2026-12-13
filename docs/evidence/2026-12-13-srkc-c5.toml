@@ -1,0 +1,7 @@
+adr = "srkc"
+date = 2026-12-13
+title = "A thread's exit clears its ID word, and the last thread's exit ends the world"
+claims = ["c5"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/threads.rs::a_thread_end_clears_its_id_word_and_the_last_end_ends_the_world"
+verdict = "pass"

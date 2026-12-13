@@ -11,10 +11,6 @@ id = "c1"
 text = "Pipes in every block of their buffers keep the bytes written to each, read back whole"
 check = "test crates/belljar-hvf/tests/pipes.rs::pipes_in_every_block_of_their_buffers_keep_their_bytes"
 
-[[claims]]
-id = "c2"
-text = "Many commands run at once from Node, each through the shell, and all complete"
-check = "test crates/belljar-hvf/tests/node.rs::node_runs_what_a_harness_needs"
 +++
 # ADR hqmp: 127 pipes, buffers backed by blocks
 

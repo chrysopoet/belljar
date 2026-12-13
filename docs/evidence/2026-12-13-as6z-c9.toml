@@ -1,0 +1,7 @@
+adr = "as6z"
+date = 2026-12-13
+title = "The stack holds argc, argv, envp and the auxiliary vector"
+claims = ["c9"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/src/elf.rs::the_stack_holds_argc_argv_envp_and_the_auxiliary_vector"
+verdict = "pass"

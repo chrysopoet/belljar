@@ -7,5 +7,5 @@ Part of the [ADR index](../README.md). Read the table from the top: each ADR com
 <!-- adr-index:start -->
 | ADR | Title | Status | Relations |
 |---|---|---|---|
-| [4bc4](4bc4-belljar-product.md) | belljar: a process VM with no guest kernel | Proposed |  |
+| [4bc4](4bc4-belljar-product.md) | belljar: a process VM with no guest kernel | Built |  |
 <!-- adr-index:end -->

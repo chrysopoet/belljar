@@ -1,0 +1,7 @@
+adr = "72jc"
+date = 2026-12-13
+title = "The execve auxiliary vector's AT_EXECFN names the program's path, not argv[0]"
+claims = ["c9"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/src/elf.rs::the_stack_holds_argc_argv_envp_and_the_auxiliary_vector"
+verdict = "pass"

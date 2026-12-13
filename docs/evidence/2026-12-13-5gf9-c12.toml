@@ -1,0 +1,7 @@
+adr = "5gf9"
+date = 2026-12-13
+title = "A working folder is inherited, changed by a child alone, and used by a relative execve"
+claims = ["c12"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/fork.rs::a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative_execve"
+verdict = "pass"

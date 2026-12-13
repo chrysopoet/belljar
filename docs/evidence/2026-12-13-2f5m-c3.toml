@@ -1,0 +1,7 @@
+adr = "2f5m"
+date = 2026-12-13
+title = "A world asks for a space's records only once a fork makes a space of its own"
+claims = ["c3"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/processes.rs::a_world_asks_for_the_spaces_records_only_when_a_process_needs_a_space"
+verdict = "pass"

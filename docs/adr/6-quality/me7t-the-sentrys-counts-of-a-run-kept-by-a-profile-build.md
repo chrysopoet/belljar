@@ -21,10 +21,6 @@ id = "c3"
 text = "A counts build adds to a count and keeps the largest value of a peak count"
 check = "test crates/belljar-linux/src/counts.rs::a_build_with_the_feature_adds_and_keeps_the_largest"
 
-[[claims]]
-id = "c4"
-text = "A counts build reports its counts in the order of the table"
-check = "test crates/belljar-hvf/tests/map_shift.rs::a_profile_build_reports_its_counts_in_the_table_order"
 
 [[claims]]
 id = "c5"

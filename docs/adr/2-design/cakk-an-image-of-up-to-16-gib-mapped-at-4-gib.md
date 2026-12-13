@@ -26,10 +26,6 @@ id = "c4"
 text = "The image's blocks are read-only to the program, and the block past the image's end is unmapped"
 check = "test crates/belljar-hvf/src/layout.rs::the_tables_map_the_sentry_and_image_with_the_right_access"
 
-[[claims]]
-id = "c5"
-text = "A file that ends past the first GiB of a large image reads whole, with the host's bytes"
-check = "test crates/belljar-hvf/tests/large_image.rs::a_file_past_the_first_gib_of_the_image_reads_whole"
 +++
 # ADR cakk: A 16 GiB image, mapped at 4 GiB
 

@@ -1,0 +1,7 @@
+adr = "p3p8"
+date = 2026-12-13
+title = "Freeing a block that is not in use gives nothing back"
+claims = ["c10"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/src/pool.rs::a_block_not_in_use_is_never_given_back"
+verdict = "pass"

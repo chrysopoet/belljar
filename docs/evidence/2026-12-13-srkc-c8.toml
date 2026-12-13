@@ -1,0 +1,7 @@
+adr = "srkc"
+date = 2026-12-13
+title = "A futex hands a word between two threads, and a freed slot starts a thread again"
+claims = ["c8"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/threads.rs::a_futex_hands_a_word_between_two_threads_and_a_thread_starts_again_in_a_freed_slot"
+verdict = "pass"

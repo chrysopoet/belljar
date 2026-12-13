@@ -1,0 +1,7 @@
+adr = "8h9x"
+date = 2026-12-13
+title = "A cancel calls each watcher once, a second cancel does nothing, and a watcher added after a cancel is called at once"
+claims = ["c1"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar/src/lib.rs::a_cancel_calls_each_watcher_once_and_a_watcher_after_it_at_once"
+verdict = "pass"

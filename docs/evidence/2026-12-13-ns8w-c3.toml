@@ -1,0 +1,7 @@
+adr = "ns8w"
+date = 2026-12-13
+title = "A world leaves no memory behind for the next world on the same platform"
+claims = ["c3"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"
+verdict = "pass"

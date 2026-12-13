@@ -1,0 +1,7 @@
+adr = "qsu9"
+date = 2026-12-13
+title = "A layer file that exists is refused with its own code, and its bytes are left unchanged"
+claims = ["c6"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-cli/tests/cli.rs::a_layer_that_exists_is_refused_and_not_truncated"
+verdict = "pass"

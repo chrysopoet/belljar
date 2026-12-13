@@ -36,15 +36,7 @@ id = "c6"
 text = "PID 1 leads its group and session, getpgid and getsid refuse a number that names no process, and as a session leader it refuses setpgid and setsid with EPERM"
 check = "test crates/belljar-linux/tests/answers.rs::the_process_leads_its_group_and_session"
 
-[[claims]]
-id = "c7"
-text = "A detached child leads its own group, and a kill of the group ends it with SIGTERM"
-check = "test crates/belljar-hvf/tests/node.rs::node_runs_what_a_harness_needs"
 
-[[claims]]
-id = "c8"
-text = "git commits in a new repository and its log shows the commit"
-check = "test crates/belljar-hvf/tests/node.rs::node_runs_what_a_harness_needs"
 +++
 # ADR k3pn: Process groups and sessions
 

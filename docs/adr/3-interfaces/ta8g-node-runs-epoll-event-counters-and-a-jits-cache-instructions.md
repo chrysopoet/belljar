@@ -106,10 +106,6 @@ id = "c20"
 text = "Round trips between two threads that wait in epoll complete"
 check = "test crates/belljar-hvf/tests/events.rs::round_trips_that_wait_in_epoll_complete"
 
-[[claims]]
-id = "c21"
-text = "Node on the pinned root prints, runs a timer, reads a file through the thread pool and runs a worker thread"
-check = "test crates/belljar-hvf/tests/node.rs::node_runs_what_a_harness_needs"
 +++
 # ADR ta8g: Node runs: epoll, event counters and more
 

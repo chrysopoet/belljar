@@ -1,0 +1,7 @@
+adr = "ta8g"
+date = 2026-12-13
+title = "A description that closes leaves every set, a duplicate keeps the entry, and at most 32 sets exist"
+claims = ["c10"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/events.rs::a_closed_description_leaves_every_set_and_a_closed_set_is_free_again"
+verdict = "pass"

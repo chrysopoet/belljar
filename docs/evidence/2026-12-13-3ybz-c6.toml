@@ -1,0 +1,7 @@
+adr = "3ybz"
+date = 2026-12-13
+title = "A malformed request is refused, and no request makes the ring panic"
+claims = ["c6"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-ring/src/lib.rs::any_request_is_either_carried_or_refused_and_never_panics"
+verdict = "pass"

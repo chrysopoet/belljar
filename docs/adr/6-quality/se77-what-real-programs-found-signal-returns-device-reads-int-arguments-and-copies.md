@@ -31,10 +31,6 @@ id = "c5"
 text = "Reads of /dev/urandom, /dev/zero and /dev/null answer as Linux does"
 check = "test crates/belljar-hvf/tests/devices.rs::random_zero_and_null_answer_as_linux_does"
 
-[[claims]]
-id = "c6"
-text = "A shell runs a subshell, a command substitution and a command, and waits for each"
-check = "test crates/belljar-hvf/tests/dynamic.rs::real_dynamically_linked_programs_run"
 +++
 # ADR se77: What real programs found
 

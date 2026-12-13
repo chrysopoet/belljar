@@ -1,0 +1,7 @@
+adr = "7mfs"
+date = 2026-12-13
+title = "Code mapped from an image file runs from the image with no copy, and a fixed mapping of bytes the image already holds keeps its address"
+claims = ["c3"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "55nn"
+date = 2026-12-13
+title = "A pointer outside the program or into the image is refused as a bad address"
+claims = ["c9"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/answers.rs::pointers_outside_the_program_or_into_the_image_are_efault"
+verdict = "pass"

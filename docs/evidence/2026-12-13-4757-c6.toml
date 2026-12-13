@@ -1,0 +1,7 @@
+adr = "4757"
+date = 2026-12-13
+title = "munmap refuses a misaligned address and a range outside the arena"
+claims = ["c6"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/src/heap.rs::munmap_refuses_a_misaligned_address_and_a_range_outside_the_window"
+verdict = "pass"

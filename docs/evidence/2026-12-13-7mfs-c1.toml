@@ -1,0 +1,7 @@
+adr = "7mfs"
+date = 2026-12-13
+title = "A private mapping of an image file is the image's own pages at any address, with zeros past the file's last page"
+claims = ["c1"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/filemap.rs::a_private_mapping_away_from_the_image_names_the_images_pages"
+verdict = "pass"

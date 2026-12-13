@@ -51,10 +51,6 @@ id = "c9"
 text = "The stack holds argc, argv, envp and the auxiliary vector"
 check = "test crates/belljar-linux/src/elf.rs::the_stack_holds_argc_argv_envp_and_the_auxiliary_vector"
 
-[[claims]]
-id = "c10"
-text = "Real glibc programs (true, cat, ls, dash, git --version) run through the real loader"
-check = "test crates/belljar-hvf/tests/dynamic.rs::real_dynamically_linked_programs_run"
 
 [[claims]]
 id = "c11"

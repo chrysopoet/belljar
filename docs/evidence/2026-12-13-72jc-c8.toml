@@ -1,0 +1,7 @@
+adr = "72jc"
+date = 2026-12-13
+title = "A duplicate takes the close-on-exec mark its call asks for"
+claims = ["c8"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/exec.rs::a_duplicate_takes_the_mark_its_call_asks_for"
+verdict = "pass"

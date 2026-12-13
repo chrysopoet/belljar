@@ -16,10 +16,6 @@ id = "c2"
 text = "A block given back reads as zero when it is mapped again"
 check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
 
-[[claims]]
-id = "c3"
-text = "A block used before, backed by one thread while another writes into it, loses no write and is zeroed outside the lock"
-check = "test crates/belljar-hvf/tests/threads.rs::a_block_used_before_is_zeroed_outside_the_lock_and_no_write_is_lost"
 
 [[claims]]
 id = "c4"

@@ -1,0 +1,7 @@
+adr = "7mfs"
+date = 2026-12-13
+title = "The host's walk of program memory follows a level 3 table and answers a file page with the image's own bytes"
+claims = ["c16"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/src/layout.rs::translation_follows_a_level_3_table_into_the_pool_and_the_image"
+verdict = "pass"

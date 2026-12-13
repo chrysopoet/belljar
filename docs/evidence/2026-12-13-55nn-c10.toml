@@ -1,0 +1,7 @@
+adr = "55nn"
+date = 2026-12-13
+title = "A path longer than the path limit is refused as too long"
+claims = ["c10"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/answers.rs::a_path_longer_than_path_max_is_enametoolong"
+verdict = "pass"

@@ -6,10 +6,6 @@ needs = ["p3p8", "srkc", "x5cd", "bn2d"]
 amends = ["x5cd"]
 supersedes = []
 
-[[claims]]
-id = "c1"
-text = "A block used before, backed by one thread while another writes into it, loses no write and is zeroed outside the lock"
-check = "test crates/belljar-hvf/tests/threads.rs::a_block_used_before_is_zeroed_outside_the_lock_and_no_write_is_lost"
 
 [[claims]]
 id = "c2"

@@ -1,0 +1,7 @@
+adr = "2f5m"
+date = 2026-12-13
+title = "A fork that runs out of page tables leaves its parent as it was"
+claims = ["c7"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/tests/fork.rs::a_fork_that_runs_out_of_tables_leaves_the_parent_as_it_was"
+verdict = "pass"

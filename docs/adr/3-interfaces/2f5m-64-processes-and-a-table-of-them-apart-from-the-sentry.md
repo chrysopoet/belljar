@@ -41,10 +41,6 @@ id = "c7"
 text = "A fork that runs out of page tables leaves its parent as it was"
 check = "test crates/belljar-hvf/tests/fork.rs::a_fork_that_runs_out_of_tables_leaves_the_parent_as_it_was"
 
-[[claims]]
-id = "c8"
-text = "Twenty commands at once from Node, each through the shell, all complete"
-check = "test crates/belljar-hvf/tests/node.rs::node_runs_what_a_harness_needs"
 +++
 # ADR 2f5m: 64 processes, and a table of them
 

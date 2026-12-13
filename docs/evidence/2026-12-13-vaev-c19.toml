@@ -1,0 +1,7 @@
+adr = "vaev"
+date = 2026-12-13
+title = "A poll cut short by a signal is EINTR and forgets its time"
+claims = ["c19"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/signals.rs::a_poll_cut_short_by_a_signal_is_eintr_and_forgets_its_time"
+verdict = "pass"

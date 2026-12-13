@@ -1,0 +1,7 @@
+adr = "dpam"
+date = 2026-12-13
+title = "The standard streams close like any descriptor, the lowest free number is taken, and a write to a duplicate of a standard stream goes to the host as that stream's write"
+claims = ["c4"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-linux/tests/pipes.rs::the_standard_streams_close_and_take_another_file"
+verdict = "pass"

@@ -1,0 +1,7 @@
+adr = "ns8w"
+date = 2026-12-13
+title = "A clear that fails is reported as a host error, and no panic reaches the caller"
+claims = ["c2"]
+commit = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+run = "test crates/belljar-hvf/src/mac.rs::a_failed_clear_is_a_host_error_and_not_a_panic"
+verdict = "pass"
