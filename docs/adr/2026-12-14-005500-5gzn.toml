@@ -1,0 +1,17 @@
+area = "interfaces"
+needs = ["dpam", "cp5n"]
+
+[[claim]]
+id = "c1"
+text = "A scripted turn runs its tool calls in a world, records each call's status, signal, error and output, runs the calls after a failed one, and exits 1 when a call failed"
+check = "test crates/belljar-hvf/tests/node.rs::node_runs_a_scripted_turn_of_tool_calls"
+
+[[claim]]
+id = "c2"
+text = "The same plan gives the same transcript on each run in a world"
+check = "test crates/belljar-hvf/tests/node.rs::node_gives_the_same_transcript_for_the_same_plan"
+
+[[claim]]
+id = "c3"
+text = "A turn of 200 tool calls, each a fork and exec, takes in a world no more wall time than the same turn in Docker's container of the same root"
+check = "measurement belljar-step-6m-turn"
