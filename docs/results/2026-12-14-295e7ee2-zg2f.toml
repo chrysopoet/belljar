@@ -1,0 +1,26 @@
+commit = "295e7ee2dd73a5b663f56de2b538c2476bdb342f"
+date = 2026-12-14
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::waitid_reports_an_ended_child_in_a_siginfo_and_reaps_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::waitid_with_wnowait_leaves_the_child_to_be_waited_for_again"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::waitid_with_nohang_gives_zero_and_a_zeroed_siginfo"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::waitid_reports_a_child_killed_by_a_signal_as_cld_killed"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::waitid_refuses_what_linux_refuses"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/node.rs::node_spawns_a_missing_program_and_gets_its_error"
+verdict = "pass"
