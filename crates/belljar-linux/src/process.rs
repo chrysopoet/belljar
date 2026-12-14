@@ -104,11 +104,20 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // Restartable sequences need the kernel to rewrite a thread's state on preemption;
             // the C library goes on without them.
             nr::RSEQ => -errno::ENOSYS,
+            // A descriptor for a process needs a kernel's; Go waits with `wait4` and signals with
+            // `kill` without one.
+            nr::PIDFD_OPEN | nr::PIDFD_SEND_SIGNAL => -errno::ENOSYS,
             // io_uring needs a kernel's queues; libuv falls back to epoll and its thread pool.
             nr::IO_URING_SETUP | nr::IO_URING_ENTER | nr::IO_URING_REGISTER => -errno::ENOSYS,
             // A program that copies a file falls back to `read` and `write` on `ENOSYS`, as the
             // standard library of Rust and `cp` do.
             nr::COPY_FILE_RANGE | nr::SENDFILE | nr::SPLICE => -errno::ENOSYS,
+            // No file system of a world reserves space ahead: Go's linker goes on without it, as
+            // on a file system that has no `fallocate`.
+            nr::FALLOCATE => match self.slot(a[0]) {
+                Ok(_) => -errno::ENOTSUP,
+                Err(e) => -e,
+            },
             nr::PRLIMIT64 => self.prlimit(a[0], a[1], a[2], a[3]),
             nr::UNAME => self.uname(a[0]),
             nr::CAPGET => self.capget(a[0], a[1]),

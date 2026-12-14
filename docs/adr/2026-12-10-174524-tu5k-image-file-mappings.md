@@ -6,6 +6,7 @@
 - The image is mapped at `0x1_0000_0000` in the world, read-only, and the program can read all of it at EL0 ([ADR x397](2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md)). A mapping that points into it exposes nothing new.
 - carboy starts a file of 16 KiB or more on a 16 KiB boundary, and the rest of the file's last 4 KiB page is zero, so such a file can be mapped with no copy; carboy decides that, and belljar asks for it. Images made before that rule do not have the zeros.
 - The program's memory is named in 2 MiB blocks ([ADR 2qux](2026-12-10-105108-2qux-guest-memory.md)). The guest's own tables use a 4 KiB granule, so a level 3 entry can name any 4 KiB page of the image at any virtual address. Hypervisor.framework's 16 KiB page is the second stage and does not limit this.
+- Go's linker writes its output through a `MAP_SHARED` writable mapping of the file, after `fallocate` (which it skips on `EOPNOTSUPP`) and `ftruncate`. It maps the file again, larger, after `munmap`, and expects the bytes it wrote before to be in the file. A failed `mmap` ends the link (checked 2026-12-14, Go 1.27.4's `cmd/link`).
 - A dynamic loader places a library's segments with `MAP_FIXED` at a distance from the file's offset that differs between segments. The image's single mapping can show a file's bytes only at the file's own distance, so a block-sized granule makes each such segment a copy. Copies made under the sentry's lock hold up every other vCPU.
 
 ## Decision
@@ -27,13 +28,23 @@
 
 - A mapping that cannot be the image's address and cannot name the image's pages is a copy: a small file, a file of an older image whose last page is not zero, a file the layer wrote, a shared writable mapping, a mapping with `PROT_WRITE` of the image's own address. The sentry takes anonymous pages from the arena and copies the file's bytes into them. The rest reads as zero.
 - A copy is writable even when only `PROT_READ` was asked. A write changes only the program's own copy, as `MAP_PRIVATE` would after its copy on write, where Linux would fault. This is a documented platform difference.
-- What stays refused, each with its own errno: `PROT_EXEC` or `MAP_FIXED` that no rule below allows (`ENOSYS`), a folder (`ENODEV`), a descriptor that is not open (`EBADF`), a length of 0 (`EINVAL`).
+- What stays refused, each with its own errno: a shared writable mapping of a file opened to read alone (`EACCES`, as on Linux; every file of a sealed world is), `PROT_EXEC` or `MAP_FIXED` that no rule below allows (`ENOSYS`), a folder (`ENODEV`), a descriptor that is not open (`EBADF`), a length of 0 (`EINVAL`).
+
+### A shared writable mapping is written back to the file
+
+- A shared writable mapping of a file of the layer is a copy, as above, that the sentry records in a table of 16 (`belljar-linux/src/shared.rs`): its address space, its range, the file's offset and the description it maps, which it holds open, so the descriptor may be closed. A 17th is `ENOMEM`, and the copy is unmapped.
+- **Its bytes reach the file when the mapping is written back:** at `munmap` of any part of it, at a fixed mapping over it, at `msync`, and before the process's memory goes at `execve` or at the end of the last process in its address space. Only the bytes up to the file's size are written, as Linux keeps none past it.
+- **The write-back comes before the call, and is made again with it.** A write-back that asks for a spill changes no entry, and the call goes to the host as a spill and is made again, so the same bytes are written. The part of a mapping that `munmap` takes leaves the table; a cut in the middle leaves two entries.
+- **`msync` writes back and keeps the mapping.** With no shared mapping it is 0 for mapped memory, `ENOMEM` for memory nothing maps and `EINVAL` for an address not on a page.
+- `mremap` of a shared writable mapping is `ENOSYS`: the mapping's entry would not follow it.
+- **Not carried, and said so:** a read of the file through `read` while the mapping lives shows the file as it was at the last write-back, where Linux shows the mapping's bytes at once. A `fork`'s child has the mapping as its own copy, not shared with the parent, and its writes reach no file. A process ended by a signal, or a world ended with its first process, does not write back.
+- `fallocate` of an open descriptor is `EOPNOTSUPP`, as on a file system that has none: Go's linker goes on without it. A closed one is `EBADF`.
 
 ### A private mapping names the image's pages wherever it is placed
 
 - When `file_mmap` would copy a file's bytes from the image, it asks the memory to name them instead (`Memory::map_image`). This covers a fixed mapping at another address, and a mapping longer than the file's last page. The file conditions above stay. Pages past the file's last page are anonymous and zero.
 - A mapping that fits in the file and is not fixed is still the image's own address and costs no table.
-- A shared writable mapping, a file the layer wrote, and a memory that cannot name pages (the default of `Memory::map_image`) are copies.
+- A shared writable mapping, a file the layer wrote, and a memory that cannot name pages (the default of `Memory::map_image`) are copies; a shared writable one is written back (above).
 
 ### A 2 MiB slot is a block or a table
 
@@ -69,6 +80,7 @@
 - The sentry's memory code has two granules. Every path that names a block (backing, zeroing, give-back, fork, a space's end, the host's walk) knows a slot that is a table.
 - A table block costs 2 MiB of the pool until the world ends. It replaces a copy of the mapping, which costs more.
 - Tables for the same library are made again in each process.
+- Go's linker writes its output in a world. Each write-back of a mapping copies its bytes into the layer, the whole mapping and not only the pages written: a 2.5 MiB program is written once at each `munmap`.
 - `madvise(DONTNEED)` on a private file mapping reads as zero after, as a copy did. Linux reads the file's bytes again.
 - Behaviour on Linux and Windows is not verified: the sentry runs only on Hypervisor.framework. The limit of 64 table blocks is not reached by any test or build.
 
@@ -80,6 +92,9 @@
 - **Map the image a second time, 64 KiB further, so a 2 MiB block can show a shifted segment.** It works only for segments with the same shift, needs one mapping per shift, and still needs a table where a segment ends inside a block. Rejected.
 - **A faster linker in the world** (`lld` for GNU `ld`). It changes the toolchain being measured, not belljar. Rejected.
 - **Copy each library once and share the copy between processes.** It costs memory for bytes the image already holds and needs a rule for when a copy goes stale. Rejected.
+- **A shared writable mapping as a private copy, never written back.** Simple, but Go's linker wrote a program of zeros with no error. Replaced on 2026-12-14.
+- **Write back only the pages the program wrote.** Less copied, but the sentry would need a dirty bit for each page of a copy. Rejected for now: a whole write-back costs a 2.5 MiB copy per link.
+- **Name the layer's pages in the mapping, so its writes are the file's.** No write-back, and reads through `read` see the writes, but the layer's pages are not mapped into the program's memory, and a spill moves them. Rejected.
 - **Keep the layer answer on the descriptor, worked out at open.** A write after the open would have to clear it on every descriptor of the file. Rejected.
 - **Copy each page of a file mapping at its first touch instead of naming the image.** Each touched page would still be a copy and a fault. Rejected.
 - **Copy only the 4 KiB page at a write after a `fork`, not the whole slot block.** It needs a block for each side and a count for each page. Rejected: a `fork` followed by `execve`, the common case, writes few blocks.

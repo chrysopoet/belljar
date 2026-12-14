@@ -641,6 +641,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.mem.enter_space(theirs);
         }
         if self.procs.procs[p].drop_space.is_some() {
+            self.forget_shared_space();
             self.heap.release_all(&mut self.mem);
             self.heap = Heap::EMPTY;
         }

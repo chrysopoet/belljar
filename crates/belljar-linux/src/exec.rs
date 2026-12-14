@@ -350,6 +350,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         match space {
             Some(new) => self.move_to_space(new, heap),
             None => {
+                self.forget_shared_space();
                 self.heap.release_all(&mut self.mem);
                 self.heap = heap;
             }

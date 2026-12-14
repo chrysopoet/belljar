@@ -575,3 +575,8 @@ check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_names_the_feature
 id = "c115"
 text = "A dynamic program whose PT_INTERP lies past its first 4 KiB runs through its interpreter"
 check = "test crates/belljar-linux/tests/exec.rs::a_dynamic_program_whose_interpreter_path_is_past_its_head_runs"
+
+[[claim]]
+id = "c116"
+text = "pidfd_open and pidfd_send_signal are ENOSYS, so a program goes on without process descriptors"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"

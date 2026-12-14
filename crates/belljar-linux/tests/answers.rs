@@ -733,6 +733,24 @@ fn the_process_is_one_process_of_uid_0_with_fixed_limits_and_name() {
         ret(&mut s, nr::RSEQ, [0x1000, 32, 0, 0, 0, 0]),
         -errno::ENOSYS
     );
+    // A file system with no `fallocate`, for a descriptor that is open; a closed one is EBADF.
+    assert_eq!(
+        ret(&mut s, nr::FALLOCATE, [1, 0, 0, 4096, 0, 0]),
+        -errno::ENOTSUP
+    );
+    assert_eq!(
+        ret(&mut s, nr::FALLOCATE, [99, 0, 0, 4096, 0, 0]),
+        -errno::EBADF
+    );
+    // Go checks for process descriptors and goes on without them.
+    assert_eq!(
+        ret(&mut s, nr::PIDFD_OPEN, [1, 0, 0, 0, 0, 0]),
+        -errno::ENOSYS
+    );
+    assert_eq!(
+        ret(&mut s, nr::PIDFD_SEND_SIGNAL, [3, 0, 0, 0, 0, 0]),
+        -errno::ENOSYS
+    );
     assert_eq!(ret(&mut s, nr::PRLIMIT64, [0, 3, 0, limit, 0, 0]), 0);
     assert_eq!(u64_at(&at(&s, limit, 16), 0), 8 << 20, "an 8 MiB stack");
     assert_eq!(

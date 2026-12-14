@@ -238,7 +238,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             .saturating_add(ns.min(i64::MAX as u128) as i64)
     }
 
-    fn view(&self) -> Result<LayerView<'_, '_, 'a>, i64> {
+    pub(crate) fn view(&self) -> Result<LayerView<'_, '_, 'a>, i64> {
         let zone = self.layer.as_ref().ok_or(errno::EROFS)?;
         LayerView::open(zone.mem, &self.image).map_err(|_| errno::EIO)
     }

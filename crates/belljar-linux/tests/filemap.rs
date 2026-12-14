@@ -372,15 +372,18 @@ fn a_private_mapping_away_from_the_image_names_the_images_pages() {
     assert_eq!(s.memory().image_maps(), 3);
 }
 
-/// What cannot be named is copied, as before: a shared writable mapping, a small file
-/// packed with others, and a file whose last page is not zero.
+/// What cannot be named is copied, as before: a small file packed with others, and a file whose
+/// last page is not zero. A shared writable mapping of a file opened to read alone is `EACCES`, as
+/// on Linux: every file of a sealed world is.
 #[test]
 fn a_mapping_that_cannot_name_the_images_pages_is_a_copy() {
     let mut r = Rig::new(image());
     let mut s = r.sentry();
     let fd = open(&mut s, BIG, 0);
-    let shared = mmap(&mut s, 40_000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    assert_eq!(s.memory().bytes(shared as u64, 40_000).unwrap(), &big()[..]);
+    assert_eq!(
+        mmap(&mut s, 40_000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0),
+        -errno::EACCES
+    );
     let small = open(&mut s, SMALL, 0);
     let m = mmap(&mut s, 10, PROT_READ | PROT_WRITE, MAP_PRIVATE, small, 0);
     assert_eq!(s.memory().bytes(m as u64, 10).unwrap(), b"small file");

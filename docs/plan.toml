@@ -217,10 +217,10 @@ design = '''
 '''
 
 [[item]]
-id = "programs-linked-at-64-kib"
+id = "more-threads-than-vcpus"
 horizon = "later"
-title = "Start a static program linked at 0x10000, as Go's are"
-adr = ["x397"]
+title = "Run a program whose threads pass the 64 vCPUs of a VM, as go build's default parallelism does"
+adr = ["srkc"]
 design = '''
-Go's toolchain and every program it builds are static and linked at `0x10000` (Linux's lowest address for a mapping, 64 KiB), and `execve` of one is `ENOEXEC`: ADR x397 carries no program linked below 2 MiB. It needs the low range to start at 64 KiB with the pages below it unmapped, so a null pointer still faults, which the 2 MiB blocks of the program's tables do not give; ADR x397 is rewritten, which is the owner's decision. Until then potion's Go pack is shown in a container (organisation measurement `potion-step-7-go-criterion`). Done when `go build` and the program it builds run in a world of potion's userland and Go packs.
+A world has at most 64 threads, one vCPU each, the limit of a Hypervisor.framework VM (ADR srkc). `go build` runs one compile for each CPU the world is told of (15 on the developer's Mac), each with threads of its own, so a `clone` is `EAGAIN` and the build fails; `-p 4` fits (measurement `belljar-go-criterion`), `-p 8` does not. Two ways, each a decision for the owner: tell a program fewer CPUs than the host has, so it sizes its pools to fit, or run more threads than vCPUs, a scheduler in the sentry that shares a vCPU between threads waiting in calls. Done when `go build` with no `-p` builds the criterion's program in a world.
 '''

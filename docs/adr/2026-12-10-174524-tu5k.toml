@@ -53,7 +53,7 @@ check = "test crates/belljar-linux/tests/filemap.rs::a_private_mapping_away_from
 
 [[claim]]
 id = "c11"
-text = "A shared mapping of an image file is a copy and does not name the image's pages"
+text = "A small file's mapping, and a mapping of a file whose last page is not zero, are copies and name no image pages"
 check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_name_the_images_pages_is_a_copy"
 
 [[claim]]
@@ -93,7 +93,7 @@ check = "test crates/belljar-linux/tests/filemap.rs::a_private_mapping_away_from
 
 [[claim]]
 id = "c19"
-text = "A shared writable mapping of an image file is a copy, and it names no image pages"
+text = "A shared writable mapping of a file opened to read alone is EACCES"
 check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_name_the_images_pages_is_a_copy"
 
 [[claim]]
@@ -190,3 +190,33 @@ check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer
 id = "c38"
 text = "A mapping of a file the layer holds bytes of is a copy that shows those bytes"
 check = "test crates/belljar-linux/tests/layer.rs::a_mapping_after_a_change_is_a_copy_through_the_layer"
+
+[[claim]]
+id = "c39"
+text = "A shared writable mapping's writes are in the file after munmap, up to the file's size, and a larger mapping made again shows them"
+check = "test crates/belljar-linux/tests/layer.rs::a_shared_writable_mapping_is_written_back_at_munmap"
+
+[[claim]]
+id = "c40"
+text = "msync writes back and keeps the mapping, a closed descriptor keeps it, and msync with no mapping answers for the memory alone"
+check = "test crates/belljar-linux/tests/layer.rs::msync_writes_back_and_a_closed_descriptor_keeps_the_mapping"
+
+[[claim]]
+id = "c41"
+text = "A part of a shared mapping unmapped is written back and leaves, the rest stays shared, a cut in the middle leaves two, and a file opened to read alone has none"
+check = "test crates/belljar-linux/tests/layer.rs::a_part_unmapped_is_written_back_and_the_rest_stays_shared"
+
+[[claim]]
+id = "c42"
+text = "A write-back past the layer's budget asks for a spill and changes no entry, and munmap made again writes every byte"
+check = "test crates/belljar-linux/tests/layer.rs::a_write_back_past_the_budget_spills_and_munmap_is_made_again"
+
+[[claim]]
+id = "c43"
+text = "In a world with a layer and a second thread, a shared writable mapping over written memory shows the file, and a write through it is in the file after munmap"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_copy_mapped_over_written_memory_shows_the_file_with_threads"
+
+[[claim]]
+id = "c44"
+text = "fallocate of an open descriptor is EOPNOTSUPP and of a closed one EBADF"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
