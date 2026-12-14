@@ -31,8 +31,9 @@ global_asm!(include_str!("memcpy.S"));
 
 /// The program's loaded segments and its break.
 const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);
-/// Where a program linked low goes, below the sentry's block.
-const PROGRAM_LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+/// Where a program linked low goes, below the sentry's block: from 64 KiB, so a program linked at
+/// 0x10000 starts, while the pages below stay unmapped and a null pointer faults.
+const PROGRAM_LOW: (u64, u64) = (0x1_0000, 0x4000_0000);
 /// The sentry's own memory in the program's tables, which only EL1 reaches and every space shares:
 /// the threads' stacks, a block a slot, and the pipes' block after them.
 const SENTRY_AREA: u64 = 0x72_0000_0000;
@@ -141,6 +142,11 @@ const PAGE_ATTRS: u64 = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG;
 const FILE: u64 = 1 << 56;
 /// The attributes of a page that names the image's.
 const FILE_ATTRS: u64 = PAGE_ATTRS | AP_RO | FILE;
+/// A software mark on an invalid page entry: a page below `PROGRAM_LOW`, which stays unmapped, so
+/// no slot's block fills it.
+const GUARD: u64 = 1 << 58;
+/// The pages at the address space's start that stay unmapped, in the first block's level 3 table.
+const GUARD_PAGES: u64 = PROGRAM_LOW.0 / PAGE;
 /// The most pool blocks a world cuts into level 3 tables: 32,768 tables.
 const L3_BLOCKS: usize = 64;
 /// The tables of a block.
@@ -499,17 +505,23 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     }
     let e = entry(va, true)?;
     // SAFETY: the entry lies in a table of the sentry's block.
-    let desc = unsafe { core::ptr::read_volatile(e) };
+    let mut desc = unsafe { core::ptr::read_volatile(e) };
     if desc & 0b11 == BLOCK_DESC {
         LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
         return Some(());
+    }
+    if block_va == 0 && desc & 0b11 != TABLE_DESC {
+        // The first block is always a slot, so its guard pages stay unmapped.
+        guard_first_block(e as u64)?;
+        desc = read_entry(e as u64);
     }
     if desc & 0b11 == TABLE_DESC {
         // A slot that is a level 3 table: a page that names nothing gets the slot's
         // block. The slot is remembered as backed only once it has its block, when every page
         // names something.
         let l3 = physmap_of(desc & ADDRESS);
-        let page = read_entry(page_entry(l3, va));
+        // A guard page stands for the block: its first page that may be mapped.
+        let page = read_entry(page_entry(l3, va.max(PROGRAM_LOW.0)));
         if page & 0b11 != PAGE_DESC {
             fill_slot(l3)?;
         } else if page & FILE != 0 {
@@ -573,7 +585,7 @@ enum Backing {
 /// to the caller to zero while it is still the caller's alone.
 fn back_fault(va: u64) -> Backing {
     let block_va = va / BLOCK * BLOCK;
-    if !deferred(slot()).holds || LAST_BACKED.load(Ordering::Relaxed) == block_va + 1 {
+    if !deferred(slot()).holds || LAST_BACKED.load(Ordering::Relaxed) == block_va + 1 || block_va == 0 {
         return Backing::Done(back(va));
     }
     let Some(e) = entry(va, true) else {
@@ -624,7 +636,7 @@ fn finish_fault(far: u64, block: u64) -> u64 {
         free_block(block as u32);
         return 1;
     };
-    if read_entry(e as u64) & 0b11 != 0b00 {
+    if read_entry(e as u64) & 0b11 != 0b00 || far < BLOCK {
         free_block(block as u32);
         return if back(far).is_some() { 0 } else { 1 };
     }
@@ -960,10 +972,51 @@ fn page_entry(l3: u64, va: u64) -> u64 {
     l3 + ((va >> 12) & 511) * 8
 }
 
+/// Whether page entry `p` names nothing and is not a guard page: a slot's block fills it.
+fn empty_page(p: u64) -> bool {
+    p & 0b11 != PAGE_DESC && p & GUARD == 0
+}
+
+/// Whether page entry `p` names a page of its slot's block.
+fn block_page(p: u64) -> bool {
+    p & 0b11 == PAGE_DESC && p & FILE == 0
+}
+
+/// Makes the level 2 entry `e` of the first block a slot whose level 3 table leaves the pages below
+/// `PROGRAM_LOW` unmapped: a block it named has its other pages named in the table, with its
+/// attributes. `None` when no table can be had; the entry is then as it was.
+fn guard_first_block(e: u64) -> Option<u64> {
+    let ipa = take_l3()?;
+    let l3 = physmap_of(ipa);
+    let desc = read_entry(e);
+    for i in 0..512 {
+        let page = if i < GUARD_PAGES {
+            GUARD
+        } else if desc & 0b11 == BLOCK_DESC {
+            ((desc & ADDRESS) + i * PAGE) | (desc & !(ADDRESS | 0b11)) | PAGE_DESC
+        } else {
+            0
+        };
+        write_entry(l3 + i * 8, page);
+    }
+    L3_LIVE.store(true, Ordering::Relaxed);
+    LAST_BACKED.store(0, Ordering::Relaxed);
+    if desc & 0b11 == BLOCK_DESC {
+        write_entry(e, 0);
+        forget_page(0);
+    }
+    // SAFETY: the table is written before the walker can see it.
+    unsafe { asm!("dsb ishst", options(nostack)) };
+    write_entry(e, ipa | TABLE_DESC);
+    // SAFETY: the walker sees the new entry after this.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    Some(l3)
+}
+
 /// The slot's block of the level 3 table `l3` and the attributes its pages carry, if it has one:
 /// every page that is not a file's names the block's page at its own offset.
 fn slot_block(l3: u64) -> Option<(u64, u64)> {
-    (0..512).map(|i| read_entry(l3 + i * 8)).find(|&e| e & 0b11 == PAGE_DESC && e & FILE == 0).map(|e| (block_of(e), e & !ADDRESS))
+    (0..512).map(|i| read_entry(l3 + i * 8)).find(|&e| block_page(e)).map(|e| (block_of(e), e & !ADDRESS))
 }
 
 /// The pages of the slot whose entries in the level 3 table `l3` name something, a bit each.
@@ -1030,7 +1083,7 @@ fn fill_slot(l3: u64) -> Option<u64> {
     unsafe { asm!("dsb ishst", options(nostack)) };
     for i in 0..512 {
         let e = l3 + i * 8;
-        if read_entry(e) & 0b11 != PAGE_DESC {
+        if empty_page(read_entry(e)) {
             write_entry(e, (POOL_BASE + block * BLOCK + i * PAGE) | PAGE_ATTRS);
         }
     }
@@ -1054,7 +1107,7 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
     if !pool().is_shared(block as u32) {
         for i in 0..512 {
             let e = read_entry(l3 + i * 8);
-            if e & FILE == 0 {
+            if block_page(e) {
                 write_entry(l3 + i * 8, (e & ADDRESS) | mine);
             }
         }
@@ -1076,14 +1129,14 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
     // removed, then they name the copy.
     let mut mask = [0u64; 8];
     for i in 0..512 {
-        if read_entry(l3 + i * 8) & FILE == 0 {
+        if block_page(read_entry(l3 + i * 8)) {
             write_entry(l3 + i * 8, 0);
             mask[(i / 64) as usize] |= 1 << (i % 64);
         }
     }
     forget_pages(slot_va, &mask);
     for i in 0..512 {
-        if read_entry(l3 + i * 8) & 0b11 != PAGE_DESC {
+        if empty_page(read_entry(l3 + i * 8)) {
             write_entry(l3 + i * 8, (POOL_BASE + copy * BLOCK + i * PAGE) | mine);
         }
     }
@@ -1099,7 +1152,10 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
 /// pool has no block left.
 fn make_page_writable(l3: u64, va: u64) -> Option<()> {
     let pe = page_entry(l3, va);
-    if read_entry(pe) & 0b11 != PAGE_DESC {
+    if read_entry(pe) & GUARD != 0 {
+        return None;
+    }
+    if empty_page(read_entry(pe)) {
         fill_slot(l3)?;
     }
     let desc = read_entry(pe);
@@ -1144,7 +1200,7 @@ fn copy_file_page(pe: u64, va: u64, block: u64) -> Option<()> {
 fn back_pages(l3: u64, lo: u64, hi: u64) -> Option<()> {
     let mut at = lo / PAGE * PAGE;
     while at < hi {
-        if read_entry(page_entry(l3, at)) & 0b11 != PAGE_DESC {
+        if empty_page(read_entry(page_entry(l3, at))) {
             return fill_slot(l3).map(drop);
         }
         at += PAGE;
@@ -1244,6 +1300,8 @@ fn map_image_pages(addr: u64, image_addr: u64, len: u64) -> Option<()> {
         let desc = read_entry(e);
         let l3 = if desc & 0b11 == TABLE_DESC {
             physmap_of(desc & ADDRESS)
+        } else if slot_va == 0 {
+            guard_first_block(e)?
         } else {
             let ipa = take_l3()?;
             let l3 = physmap_of(ipa);
@@ -1422,7 +1480,10 @@ impl Memory for GuestMemory {
     }
 
     fn release(&mut self, addr: u64, len: u64) {
-        if !in_program(addr, len) {
+        // A release of whole blocks may start at the first block's start, below the program's
+        // memory, whose guard pages name nothing.
+        let (lo, hi) = (addr.max(PROGRAM_LOW.0), addr.saturating_add(len));
+        if addr >= BLOCK && lo != addr || hi <= lo || !in_program(lo, hi - lo) {
             return;
         }
         let mut at = addr.div_ceil(BLOCK) * BLOCK;
@@ -1630,7 +1691,7 @@ impl Memory for GuestMemory {
                         }
                         for k in 0..512 {
                             let p = read_entry(mine + k * 8);
-                            if p & FILE == 0 {
+                            if block_page(p) {
                                 write_entry(mine + k * 8, p | AP_RO | COW);
                                 write_entry(copy + k * 8, p | AP_RO | COW);
                             }
@@ -1820,6 +1881,12 @@ extern "C" fn sentry_start() {
     // The table of processes, in a block of its own.
     if back_as(PROCESSES_VA, STACK_ATTRS).is_none() {
         fault();
+    }
+    // A program the host loaded in the first block: the block becomes a slot with its guard pages.
+    if let Some(e) = entry(0, false) {
+        if read_entry(e as u64) & 0b11 == BLOCK_DESC && guard_first_block(e as u64).is_none() {
+            fault();
+        }
     }
     // The program's segments lie below the break, from the program memory's start.
     // A program the host loaded below the sentry's block has its break there too.

@@ -1290,7 +1290,9 @@ fn load_region(
         // Every block of the segment is backed, its zero-filled tail too.
         let mut at = seg.vaddr / BLOCK * BLOCK;
         while at < end {
-            tables.back(at)?;
+            // The segment's own address in its first block, which may start below the program's
+            // memory: a program at 0x10000 is in the first block.
+            tables.back(at.max(seg.vaddr))?;
             at += BLOCK;
         }
         poke(

@@ -647,7 +647,7 @@ mod tests {
     use std::vec::Vec;
 
     const HIGH: (u64, u64) = (0x4020_0000, 0x8000_0000);
-    const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+    const LOW: (u64, u64) = (0x1_0000, 0x4000_0000);
     const WIN: (u64, u64) = (0x1_0000_0000, 0x6F_0000_0000);
 
     fn two_ranges() -> Heap {

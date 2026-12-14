@@ -150,9 +150,9 @@ pub const FOREVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/forever.elf
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const LOCKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locks.elf"));
 
-/// The programs `exit_status`, `heap`, `threads`, `fork`, `exec` and `args` linked at 0x400000, as
-/// a program built without `-pie` is, below the sentry's block: the name is the
-/// source's. The same code as the programs above, at another address.
+/// The programs `exit_status`, `heap`, `threads`, `fork`, `exec`, `args` and `fault` linked at
+/// 0x10000, as Go links its programs, below the sentry's block: the name is the source's. The
+/// same code as the programs above, at another address.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const LOW_PROGRAMS: &[(&str, &[u8])] = &[
     (
@@ -178,6 +178,10 @@ pub const LOW_PROGRAMS: &[(&str, &[u8])] = &[
     (
         "args",
         include_bytes!(concat!(env!("OUT_DIR"), "/args_low.elf")),
+    ),
+    (
+        "fault",
+        include_bytes!(concat!(env!("OUT_DIR"), "/fault_low.elf")),
     ),
 ];
 

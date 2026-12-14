@@ -640,13 +640,18 @@ mod tests {
 
     #[test]
     fn a_fixed_program_goes_in_the_range_of_its_lowest_segment_and_a_movable_one_in_the_first() {
-        const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+        const LOW: (u64, u64) = (0x1_0000, 0x4000_0000);
         let ranges = [MEM, LOW];
         let at = |kind, vaddr| whole(&elf(kind, vaddr, None)).unwrap();
         assert_eq!(range_for(&at(ET_EXEC, 0x40_0000), &ranges), Ok(LOW));
+        assert_eq!(
+            range_for(&at(ET_EXEC, 0x1_0000), &ranges),
+            Ok(LOW),
+            "Go's address"
+        );
         assert_eq!(range_for(&at(ET_EXEC, MEM.0), &ranges), Ok(MEM));
         assert_eq!(range_for(&at(ET_DYN, 0), &ranges), Ok(MEM));
-        for outside in [0x1000, 0x1F_F000, 0x4000_0000] {
+        for outside in [0x1000, 0xF000, 0x4000_0000] {
             assert_eq!(
                 range_for(&at(ET_EXEC, outside), &ranges),
                 Err(ElfError::SegmentOutside),

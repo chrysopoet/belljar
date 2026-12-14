@@ -49,9 +49,17 @@ const PROGRAMS: &[&str] = &[
     "locks",
 ];
 
-/// The programs built a second time, linked at 0x400000 (`programs/low.ld`) to `<name>_low.elf`:
-/// a program below the sentry's block.
-const LOW_PROGRAMS: &[&str] = &["exit_status", "heap", "threads", "fork", "exec", "args"];
+/// The programs built a second time, linked at 0x10000 (`programs/low.ld`) to `<name>_low.elf`:
+/// a program below the sentry's block, in its first 2 MiB, where Go links its programs.
+const LOW_PROGRAMS: &[&str] = &[
+    "exit_status",
+    "heap",
+    "threads",
+    "fork",
+    "exec",
+    "args",
+    "fault",
+];
 
 /// The position-independent programs: an interpreter, and a program that names it by
 /// the path [`INTERP_PATH`]. Each is built with its entry and its interpreter, if any.

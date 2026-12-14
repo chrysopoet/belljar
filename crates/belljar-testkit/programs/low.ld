@@ -1,8 +1,8 @@
-/* A test program's place in the guest: its segments at 0x400000, the address a non-position-independent program is linked at. */
+/* A test program's place in the guest: its segments at 0x10000, the lowest address a program may be linked at, where Go links its programs. */
 ENTRY(_start)
 SECTIONS
 {
-    . = 0x00400000;
+    . = 0x00010000;
     .text : { *(.text*) }
     .rodata : { *(.rodata*) }
     .data : { *(.data*) }
