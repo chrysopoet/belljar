@@ -1,0 +1,6 @@
+commit = "e3c37d2ca5f39a7b7d4f74971ddb7704833e4968"
+date = 2026-12-14
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::a_dynamic_program_whose_interpreter_path_is_past_its_head_runs"
+verdict = "pass"
