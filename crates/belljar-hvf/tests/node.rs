@@ -10,6 +10,10 @@ use belljar::{Platform, World};
 use belljar_hvf::HvfPlatform;
 use std::sync::{Mutex, MutexGuard};
 
+/// The harness that runs a turn's tool calls, and the plan the tests below give it.
+const TURN_JS: &str = include_str!("harness/turn.js");
+const PLAN: &str = r#"{"turns":[{"calls":[{"sh":"echo hi"},{"sh":"echo a; exit 3"},{"argv":["/usr/bin/nope"]}]},{"repeat":2,"calls":[{"argv":["/usr/bin/true"]}]}]}"#;
+
 /// The root with Node, and its digest, which `make-root.sh` prints.
 const ROOT: &str = "/tmp/belljar-6h/node.img";
 const ROOT_DIGEST: &str = "52d5ebbae6dc3924ef3fb82d0910426316799aa6c56fd916a231978d2bc2e0cc";
@@ -40,6 +44,11 @@ fn node_with(platform: &mut HvfPlatform, program: &[u8], args: &[&str]) -> (i32,
 /// Runs `node -e script` in a world with a layer; its status and output.
 fn node(platform: &mut HvfPlatform, program: &[u8], script: &str) -> (i32, String) {
     node_with(platform, program, &["/usr/bin/node", "-e", script])
+}
+
+/// The harness of `tests/harness/turn.js`, run on a plan in a world: its status and output.
+fn run_turn(platform: &mut HvfPlatform, program: &[u8], plan: &str) -> (i32, String) {
+    node_with(platform, program, &["/usr/bin/node", "-e", TURN_JS, plan])
 }
 
 /// Node's binary from the pinned root: its bytes, after the root's digest is checked.
@@ -155,4 +164,41 @@ fn node_spawns_a_missing_program_and_gets_its_error() {
         node(&mut platform, &program, script),
         (0, "ENOENT null\n3\n".to_string())
     );
+}
+
+/// A scripted turn runs its calls in a world: each call's status, signal, error and output are
+/// recorded, the calls after a failed one run, and the run exits 1 because a call failed.
+#[test]
+#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+fn node_runs_a_scripted_turn_of_tool_calls() {
+    let _turn = turn();
+    let program = node_program();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    assert_eq!(
+        run_turn(&mut platform, &program, PLAN),
+        (
+            1,
+            concat!(
+                r#"{"turns":[[{"status":0,"signal":null,"error":null,"stdout":"hi\n"},"#,
+                r#"{"status":3,"signal":null,"error":null,"stdout":"a\n"},"#,
+                r#"{"status":null,"signal":null,"error":"ENOENT"}],"#,
+                r#"[{"status":0,"signal":null,"error":null,"stdout":""},"#,
+                r#"{"status":0,"signal":null,"error":null,"stdout":""}]]}"#,
+                "\n",
+                "turns: 2, calls: 5, failed: 2\n",
+            )
+            .to_string()
+        )
+    );
+}
+
+/// The same plan gives the same transcript on each run.
+#[test]
+#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+fn node_gives_the_same_transcript_for_the_same_plan() {
+    let _turn = turn();
+    let program = node_program();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let first = run_turn(&mut platform, &program, PLAN);
+    assert_eq!(run_turn(&mut platform, &program, PLAN), first);
 }
