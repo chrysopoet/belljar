@@ -478,6 +478,10 @@ pub const PATH_MAX: usize = 4096;
 /// open, Linux's default soft limit. A multiple of 64, for the bit sets of
 /// descriptors.
 pub const FDS: usize = 1024;
+
+/// The most bytes of the world's input one `read` of standard input asks the host for: a
+/// read asks for at most this, so the host copies a bounded answer.
+pub const INPUT_READ: u64 = 64 << 10;
 /// The size of `struct stat` on aarch64.
 pub const STAT_SIZE: usize = 128;
 
@@ -1119,6 +1123,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         let ok = match nr {
             nr::WRITE => self.buffer(args[1], args[2]),
+            nr::READ => self.buffer_mut(args[1], args[2]),
             nr::GETRANDOM => self.buffer_mut(args[0], args[1]),
             nr::WRITEV if args[2] <= 1024 => {
                 self.buffer(args[1], args[2] * 16)

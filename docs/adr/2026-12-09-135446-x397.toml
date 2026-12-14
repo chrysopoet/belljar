@@ -230,3 +230,8 @@ check = "command ledgerbook compare --measurement belljar-go-1-hot-path-gate --o
 id = "c46"
 text = "A world's start is not slower after the change than before it (belljar's main), within the noise of ten runs"
 check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --observation median_ns --a head --b work --require-not-worse work"
+
+[[claim]]
+id = "c47"
+text = "A cold `cargo test --no-run` of a Rust workspace, in a world whose image holds its toolchain, records every miss in the read set's buffer on macOS"
+check = "command ledgerbook summary --measurement belljar-misses --group cargo-test-cold --require-passed --require-median-at-most misses=8191"

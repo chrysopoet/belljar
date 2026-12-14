@@ -1,5 +1,6 @@
 //! A caller of belljar: it runs a program over a tree in a world, reads the output and the read
-//! set back, asks for a run that cannot happen, and ends a run at a time limit of its own. Only the library crates, never the command.
+//! set back, asks for a run that cannot happen, ends a run at a time limit of its own, and starts a
+//! swarm from clones of a running world. Only the library crates, never the command.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -67,4 +68,43 @@ fn a_caller_ends_a_run_at_its_own_time_limit() {
         .cancelled_by(&limit);
     assert_eq!(platform.run(&world), Err(Error::Cancelled));
     timer.join().expect("the timer");
+}
+
+/// A caller keeps a world where its program waits for its standard input, then starts a swarm:
+/// clones of that world, each given its own input, in processes or one after another.
+#[test]
+fn a_caller_keeps_a_running_world_and_starts_clones_of_it() {
+    let _turn = turn();
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.file(b"a.txt", b"x");
+    let dir = std::env::temp_dir().join(format!("belljar-consumer-clone-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let image = dir.join("tree.img");
+    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("image");
+
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let warm = World::new(belljar_testkit::PAUSE.to_vec())
+        .image(&image)
+        .args(vec![b"pause".to_vec(), b"4".to_vec()]);
+    let snapshot = platform
+        .snapshot(&warm, &dir.join("warm.snapshot"))
+        .expect("the world is kept");
+    assert_eq!(snapshot.output, b"ready 4\n");
+    for k in 1..=3u8 {
+        let input = format!("w {k} t").into_bytes();
+        let out = platform
+            .run(&World::clone_of(&snapshot.path).image(&image).input(input))
+            .expect("a clone runs");
+        let text = String::from_utf8_lossy(&out.output).to_string();
+        assert_eq!(out.status, 0, "{text}");
+        assert!(
+            text.ends_with("read 5\n"),
+            "each clone reads its own input: {text}"
+        );
+    }
+    assert!(matches!(
+        platform.run(&World::clone_of(dir.join("missing")).image(&image)),
+        Err(Error::SnapshotUnreadable { .. })
+    ));
+    std::fs::remove_dir_all(&dir).expect("clean up");
 }

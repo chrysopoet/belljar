@@ -160,3 +160,8 @@ check = "command ledgerbook summary --measurement belljar-packs-reliability --re
 id = "c48"
 text = "In the build gate's world of potion's packs, `sh -c`, `ls` and `git status` from the userland pack run, with no guest image"
 check = "command ledgerbook summary --measurement belljar-packs-userland --require-passed"
+
+[[claim]]
+id = "c49"
+text = "The whole read of ws-100000 in a world is faster than the host's read of the same tree from its folder with its own calls, both warm, with spreads that do not overlap"
+check = "command ledgerbook compare --measurement belljar-whole-read-host --observation total_ms --a host --b world --require-better world"

@@ -101,6 +101,9 @@ const RESULT: u64 = 0x4010_0100;
 const MAGIC_CONTROL: u64 = 0x424a_4354_524c_0001;
 /// The host's wall clock at the run's start, in nanoseconds since the Unix epoch.
 const CONTROL_EPOCH: u64 = CONTROL + 56;
+/// 1 when the world is deterministic (ADR h5d2), then the memory it is told of, in bytes.
+const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
+const CONTROL_RAM: u64 = CONTROL + 152;
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
 /// Bits for the read set: one for each entry of an image of up to 2^20 entries.
 const BITS_WORDS: usize = 1 << 14;
@@ -167,6 +170,14 @@ static THREADS_LIVE: AtomicU64 = AtomicU64::new(1);
 /// The thread slots that may have a signal due, a bit each, which the sentry keeps: a
 /// thread whose bit is clear learns that no signal is due without taking the lock.
 static SIGNAL_SLOTS: AtomicU64 = AtomicU64::new(0);
+/// Whether the world is deterministic: its clocks then count the run's own time (ADR h5d2).
+static DETERMINISTIC: AtomicBool = AtomicBool::new(false);
+/// A deterministic world's counter: a microsecond of ticks for each call, and the time each
+/// sleep and each wait that timed out asked for. Its threads take turns, so the order of its
+/// changes is the run's.
+static RUN_TICKS: AtomicU64 = AtomicU64::new(0);
+/// The ticks of a microsecond.
+static TICKS_PER_US: AtomicU64 = AtomicU64::new(1);
 
 struct Guard(u64);
 
@@ -1508,8 +1519,13 @@ impl Memory for GuestMemory {
 
     fn measure_ram(&self) -> Option<Ram> {
         let pool = pool();
-        let total = pool.blocks() as u64 * BLOCK;
-        Some(Ram { total, free: total - pool.count_used() as u64 * BLOCK })
+        let used = pool.count_used() as u64 * BLOCK;
+        // A deterministic world is told of a fixed memory, whatever the machine has.
+        let total = match read_u64(CONTROL_RAM) {
+            0 => pool.blocks() as u64 * BLOCK,
+            fixed => fixed,
+        };
+        Some(Ram { total, free: total.saturating_sub(used) })
     }
 
     /// The records' block, backed for EL1 only when a process first needs a space of its own.
@@ -1823,6 +1839,36 @@ fn ticks() -> u64 {
     v
 }
 
+/// The counter the world's clocks read at a call: the guest's, or in a deterministic world the
+/// run's own, which moves a microsecond each call.
+fn clock_ticks() -> u64 {
+    if DETERMINISTIC.load(Ordering::Relaxed) {
+        let step = TICKS_PER_US.load(Ordering::Relaxed);
+        RUN_TICKS.fetch_add(step, Ordering::Relaxed) + step
+    } else {
+        ticks()
+    }
+}
+
+/// In a deterministic world, moves its counter on by `ns` nanoseconds: a sleep or a wait's time
+/// limit that ran out.
+fn pass_time(ns: u64) {
+    if DETERMINISTIC.load(Ordering::Relaxed) {
+        let t = (u128::from(ns) * u128::from(frequency()) / 1_000_000_000).min(u128::from(u64::MAX / 2)) as u64;
+        RUN_TICKS.fetch_add(t, Ordering::Relaxed);
+    }
+}
+
+/// A futex wait on the host, which moves a deterministic world's counter on when its time limit
+/// ran out. Gives the host's answer.
+fn host_wait(addr: u64, value: u32, bitset: u32, timeout_ns: Option<u64>) -> u64 {
+    let answer = host_thread_call(0, [addr, u64::from(value), u64::from(bitset), timeout_ns.unwrap_or(u64::MAX)]);
+    if let Some(ns) = timeout_ns.filter(|_| answer as i64 == -errno::ETIMEDOUT) {
+        pass_time(ns);
+    }
+    answer
+}
+
 fn frequency() -> u64 {
     let v: u64;
     // SAFETY: reading the counter frequency has no effect.
@@ -1937,10 +1983,15 @@ extern "C" fn sentry_start() {
             paths: pool,
         });
     }
-    // The wall clock, from the host's time at the start of the run.
+    // The wall clock, from the host's time at the start of the run; in a deterministic world a
+    // fixed date, and the run's own counter from 0.
+    let deterministic = read_u64(CONTROL_DETERMINISTIC) == 1;
+    DETERMINISTIC.store(deterministic, Ordering::Relaxed);
+    RUN_TICKS.store(0, Ordering::Relaxed);
+    TICKS_PER_US.store((frequency() / 1_000_000).max(1), Ordering::Relaxed);
     let clock = Clock {
         epoch_ns: read_u64(CONTROL_EPOCH) as i64,
-        start: ticks(),
+        start: if deterministic { 0 } else { ticks() },
         frequency: frequency(),
     };
     let state = STATE.0.get();
@@ -2041,7 +2092,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         } else if sentry.thread_ending(slot) {
             Step::ExitThread(ThreadExit { status: 0, clear_tid: 0 })
         } else {
-            sentry.at(ticks());
+            sentry.at(clock_ticks());
             sentry.syscall(f[8], args)
         };
         // The layer asks for a spill: the host writes those pages to the layer's file
@@ -2138,7 +2189,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         }
     };
     if let Step::Block(w) = later {
-        host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), w.timeout_ns.unwrap_or(u64::MAX)]);
+        host_wait(w.addr, w.value, w.bitset, w.timeout_ns);
         continue;
     }
     if let Step::ExitProcess(e) = later {
@@ -2179,7 +2230,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             }
         },
         // A wait that a signal ended with none due is a wake the program may see.
-        Step::Wait(w) => match host_thread_call(0, [w.addr, u64::from(w.value), u64::from(w.bitset), w.timeout_ns.unwrap_or(u64::MAX)]) {
+        Step::Wait(w) => match host_wait(w.addr, w.value, w.bitset, w.timeout_ns) {
             r if r as i64 == -errno::EINTR && !signal_due(slot) => 0,
             r => r,
         },
@@ -2279,8 +2330,15 @@ fn sleep(slot: u32, ns: u64) -> u64 {
     let mut left = ns;
     loop {
         let answer = host_thread_call(2, [left, 0, 0, 0]);
+        if answer == 0 {
+            pass_time(left);
+        }
         if answer as i64 != -errno::EINTR || signal_due(slot) {
             return answer;
+        }
+        // A deterministic world's sleep cut short spent none of its own time.
+        if DETERMINISTIC.load(Ordering::Relaxed) {
+            continue;
         }
         let spent = (u128::from(ticks().wrapping_sub(start)) * 1_000_000_000 / u128::from(frequency)) as u64;
         left = ns.saturating_sub(spent);

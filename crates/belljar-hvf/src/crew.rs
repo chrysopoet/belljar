@@ -1,7 +1,14 @@
 //! What the host keeps for a world's threads: which vCPUs run, the futex waits and the
 //! sleeps, and the world's end, which stops them all. It knows nothing of a hypervisor, so it is
 //! tested on every system.
+//!
+//! A deterministic world takes turns (ADR h5d2): one thread runs at a time, and it gives the turn
+//! on only where it waits, sleeps or ends. The next is the oldest thread made ready (started,
+//! woken or signalled by the one that ran); when none is, the wait or sleep whose time limit is
+//! nearest on a clock of the turns' own ends, as if its time ran out. Nothing real-time decides
+//! the order, so the same world runs its threads in the same order every time.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -36,9 +43,92 @@ pub enum SleepEnd {
 
 struct Waiter {
     id: u64,
+    slot: u32,
     addr: u64,
     bitset: u32,
     woken: bool,
+}
+
+/// The turns of a deterministic world.
+#[derive(Default)]
+struct Turns {
+    /// The thread whose turn it is.
+    holder: Option<u32>,
+    /// The threads made ready, oldest first.
+    ready: VecDeque<u32>,
+    /// The threads that wait or sleep, a bit each.
+    blocked: u64,
+    /// The waits and sleeps with a time limit: its end on the turns' clock, the order it began
+    /// in, and its slot.
+    timed: Vec<(u64, u64, u32)>,
+    /// The threads whose time limit ended their wait or sleep, a bit each.
+    timed_out: u64,
+    /// The turns' clock, in nanoseconds: moved to a time limit when one ends a wait.
+    now_ns: u64,
+    /// The order of the next timed wait.
+    next: u64,
+}
+
+impl Turns {
+    /// Makes `slot` ready: it runs after the threads made ready before it.
+    fn ready(&mut self, slot: u32) {
+        self.blocked &= !bit(slot);
+        self.timed.retain(|&(_, _, t)| t != slot);
+        if !self.ready.contains(&slot) {
+            self.ready.push_back(slot);
+        }
+    }
+
+    /// `slot` waits or sleeps, for `limit` nanoseconds when it has one, and gives up its turn.
+    fn block(&mut self, slot: u32, limit: Option<u64>) {
+        self.blocked |= bit(slot);
+        if let Some(ns) = limit {
+            let order = self.next;
+            self.next += 1;
+            self.timed
+                .push((self.now_ns.saturating_add(ns), order, slot));
+        }
+        if self.holder == Some(slot) {
+            self.holder = None;
+        }
+        self.hand_on();
+    }
+
+    /// `slot` no longer waits: a wake, a signal or the end of its wait reached it.
+    fn unblock(&mut self, slot: u32) {
+        self.blocked &= !bit(slot);
+        self.timed.retain(|&(_, _, t)| t != slot);
+        self.timed_out &= !bit(slot);
+    }
+
+    /// `slot` left: it is in no queue, and holds no turn.
+    fn leave(&mut self, slot: u32) {
+        self.unblock(slot);
+        self.ready.retain(|&t| t != slot);
+        if self.holder == Some(slot) {
+            self.holder = None;
+        }
+        self.hand_on();
+    }
+
+    /// When no thread holds the turn, gives it to the oldest ready one, or else ends the wait
+    /// whose time limit is nearest.
+    fn hand_on(&mut self) {
+        if self.holder.is_some() {
+            return;
+        }
+        if let Some(slot) = self.ready.pop_front() {
+            self.holder = Some(slot);
+            return;
+        }
+        if let Some(&(end, order, slot)) = self.timed.iter().min() {
+            self.timed.retain(|&(_, o, _)| o != order);
+            self.now_ns = self.now_ns.max(end);
+            self.blocked &= !bit(slot);
+            self.timed_out |= bit(slot);
+            self.holder = Some(slot);
+        }
+    }
 }
 
 struct State<E> {
@@ -48,6 +138,8 @@ struct State<E> {
     next_id: u64,
     /// How the world ended, once it has: a status, or the error that stopped it.
     end: Option<Result<i32, E>>,
+    /// The turns, when the world is deterministic.
+    turns: Option<Turns>,
 }
 
 /// A world's threads, shared by the host threads that run its vCPUs.
@@ -72,6 +164,7 @@ impl<E> Default for Crew<E> {
                 waiters: Vec::new(),
                 next_id: 0,
                 end: None,
+                turns: None,
             }),
             cond: Condvar::new(),
             ended: AtomicBool::new(false),
@@ -93,6 +186,27 @@ impl<E> Crew<E> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Makes the world's threads take turns, before the first of them joins.
+    pub fn take_turns(&self) {
+        self.lock().turns = Some(Turns::default());
+    }
+
+    /// Waits for the turn of the thread in `slot`, when the world takes turns. Returns at once
+    /// otherwise, and when the world is ending or the thread was stopped: a stopped thread runs
+    /// without the turn, to the place where it leaves.
+    pub fn take_turn(&self, slot: u32) {
+        let mut s = self.lock();
+        loop {
+            let Some(turns) = s.turns.as_ref() else {
+                return;
+            };
+            if turns.holder == Some(slot) || s.end.is_some() || self.stopped(slot) {
+                return;
+            }
+            s = self.cond.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
     /// Records that `vcpu` runs the thread in `slot`, once the vCPU that ran the slot before has
     /// left: an ended thread lets go of its slot just before it leaves, and the two must not share
     /// the slot's sentry stack. Gives false, and records nothing, when the world is already
@@ -108,6 +222,11 @@ impl<E> Crew<E> {
         self.stopped.fetch_and(!bit(slot), Ordering::AcqRel);
         self.signalled.fetch_and(!bit(slot), Ordering::AcqRel);
         s.running.push((slot, vcpu));
+        // The thread that started it waits for this join, so the order is the starter's.
+        if let Some(turns) = s.turns.as_mut() {
+            turns.ready(slot);
+            turns.hand_on();
+        }
         true
     }
 
@@ -149,8 +268,12 @@ impl<E> Crew<E> {
     /// A signal was sent to the thread in `slot` while it waits, or is about to: its
     /// wait or sleep ends, as `Interrupted`, once.
     pub fn interrupt(&self, slot: u32) {
-        let _s = self.lock();
+        let mut s = self.lock();
         self.signalled.fetch_or(bit(slot), Ordering::AcqRel);
+        if let Some(turns) = s.turns.as_mut().filter(|t| t.blocked & bit(slot) != 0) {
+            turns.ready(slot);
+            turns.hand_on();
+        }
         self.cond.notify_all();
     }
 
@@ -169,6 +292,9 @@ impl<E> Crew<E> {
     pub fn leave(&self, slot: u32) {
         let mut s = self.lock();
         s.running.retain(|&(t, _)| t != slot);
+        if let Some(turns) = s.turns.as_mut() {
+            turns.leave(slot);
+        }
         drop(s);
         self.cond.notify_all();
     }
@@ -229,7 +355,8 @@ impl<E> Crew<E> {
 
     /// A futex wait: when `read` gives `value`, sleeps until a wake on `addr` with a bit in
     /// `bitset`, the timeout, or the world's end. `read` runs under the crew's lock, so a wake made
-    /// after the word changed is never missed.
+    /// after the word changed is never missed. When the world takes turns, the timeout is the
+    /// turns' (see the module), and the thread gives up its turn while it waits.
     pub fn wait(
         &self,
         slot: u32,
@@ -257,10 +384,19 @@ impl<E> Crew<E> {
         s.next_id += 1;
         s.waiters.push(Waiter {
             id,
+            slot,
             addr,
             bitset,
             woken: false,
         });
+        let turns = s.turns.is_some();
+        if let Some(t) = s.turns.as_mut() {
+            t.block(
+                slot,
+                timeout.map(|d| d.as_nanos().min(u128::from(u64::MAX)) as u64),
+            );
+            self.cond.notify_all();
+        }
         let end = loop {
             let at = s.waiters.iter().position(|w| w.id == id);
             if at.is_none_or(|i| s.waiters[i].woken) {
@@ -272,7 +408,13 @@ impl<E> Crew<E> {
             if self.take_signalled(slot) {
                 break WaitEnd::Interrupted;
             }
-            s = match deadline {
+            if s.turns
+                .as_ref()
+                .is_some_and(|t| t.timed_out & bit(slot) != 0)
+            {
+                break WaitEnd::TimedOut;
+            }
+            s = match deadline.filter(|_| !turns) {
                 None => self.cond.wait(s).unwrap_or_else(|e| e.into_inner()),
                 Some(d) => {
                     let now = Instant::now();
@@ -287,6 +429,9 @@ impl<E> Crew<E> {
             };
         };
         s.waiters.retain(|w| w.id != id);
+        if let Some(t) = s.turns.as_mut() {
+            t.unblock(slot);
+        }
         end
     }
 
@@ -295,14 +440,21 @@ impl<E> Crew<E> {
     pub fn wake(&self, addr: u64, count: u32, bitset: u32) -> u32 {
         let mut s = self.lock();
         let mut woken = 0;
-        for w in s.waiters.iter_mut() {
+        let State { waiters, turns, .. } = &mut *s;
+        for w in waiters.iter_mut() {
             if woken == count {
                 break;
             }
             if !w.woken && w.addr == addr && w.bitset & bitset != 0 {
                 w.woken = true;
                 woken += 1;
+                if let Some(t) = turns.as_mut() {
+                    t.ready(w.slot);
+                }
             }
+        }
+        if let Some(t) = turns.as_mut() {
+            t.hand_on();
         }
         drop(s);
         if woken > 0 {
@@ -312,23 +464,38 @@ impl<E> Crew<E> {
     }
 
     /// Sleeps for `d`, or until the world's end, the thread in `slot` is stopped, or a signal is
-    /// sent to it. A time past what the clock can count lasts until one of those.
+    /// sent to it. A time past what the clock can count lasts until one of those. When the world
+    /// takes turns, the sleep is on the turns' clock and gives up the turn (see the module).
     pub fn sleep(&self, slot: u32, d: Duration) -> SleepEnd {
         let deadline = Instant::now().checked_add(d);
         let mut s = self.lock();
-        loop {
+        let turns = s.turns.is_some();
+        if let Some(t) = s.turns.as_mut() {
+            t.block(
+                slot,
+                deadline.map(|_| d.as_nanos().min(u128::from(u64::MAX)) as u64),
+            );
+            self.cond.notify_all();
+        }
+        let end = loop {
             if s.end.is_some() || self.stopped(slot) {
-                return SleepEnd::Ended;
+                break SleepEnd::Ended;
             }
             if self.take_signalled(slot) {
-                return SleepEnd::Interrupted;
+                break SleepEnd::Interrupted;
             }
-            s = match deadline {
+            if s.turns
+                .as_ref()
+                .is_some_and(|t| t.timed_out & bit(slot) != 0)
+            {
+                break SleepEnd::Done;
+            }
+            s = match deadline.filter(|_| !turns) {
                 None => self.cond.wait(s).unwrap_or_else(|e| e.into_inner()),
                 Some(d) => {
                     let now = Instant::now();
                     if now >= d {
-                        return SleepEnd::Done;
+                        break SleepEnd::Done;
                     }
                     self.cond
                         .wait_timeout(s, d - now)
@@ -336,7 +503,11 @@ impl<E> Crew<E> {
                         .0
                 }
             };
+        };
+        if let Some(t) = s.turns.as_mut() {
+            t.unblock(slot);
         }
+        end
     }
 }
 
@@ -534,5 +705,95 @@ mod tests {
             crew.sleep(2, Duration::from_secs(60)),
             SleepEnd::Interrupted
         );
+    }
+
+    /// A thread of a world that takes turns: waits for its turn, runs `body`, and leaves.
+    fn turn_thread(
+        crew: &Arc<Crew<()>>,
+        slot: u32,
+        log: &Arc<Mutex<Vec<u32>>>,
+        body: impl FnOnce(&Crew<()>) + Send + 'static,
+    ) -> std::thread::JoinHandle<()> {
+        let (crew, log) = (crew.clone(), log.clone());
+        std::thread::spawn(move || {
+            crew.take_turn(slot);
+            body(&crew);
+            crew.take_turn(slot);
+            log.lock().unwrap().push(slot);
+            crew.leave(slot);
+        })
+    }
+
+    #[test]
+    fn turns_run_threads_in_the_order_they_were_made_ready_and_sleeps_on_their_own_clock() {
+        for _ in 0..20 {
+            let crew = Arc::new(Crew::<()>::default());
+            crew.take_turns();
+            assert!(crew.join(0, 100));
+            crew.take_turn(0);
+            for slot in 1..=3 {
+                assert!(crew.join(slot, 100 + u64::from(slot)));
+            }
+            let log = Arc::new(Mutex::new(Vec::new()));
+            // Each sleeps a time the reverse of its start: the nearest limit ends first.
+            let ms = [0, 30, 10, 20];
+            let threads: Vec<_> = (1..=3u32)
+                .map(|slot| {
+                    let d = Duration::from_millis(ms[slot as usize]);
+                    turn_thread(&crew, slot, &log, move |c| {
+                        assert_eq!(c.sleep(slot, d), SleepEnd::Done);
+                    })
+                })
+                .collect();
+            // The first thread gives up its turn for a long sleep, so the others run and sleep,
+            // and each ends at its own limit, never at the clock on the wall.
+            let start = Instant::now();
+            assert_eq!(crew.sleep(0, Duration::from_secs(60)), SleepEnd::Done);
+            for t in threads {
+                t.join().unwrap();
+            }
+            assert_eq!(*log.lock().unwrap(), vec![2, 3, 1]);
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "no sleep is real"
+            );
+        }
+    }
+
+    #[test]
+    fn a_woken_thread_runs_after_the_one_that_woke_it_gives_up_its_turn() {
+        for _ in 0..20 {
+            let crew = Arc::new(Crew::<()>::default());
+            crew.take_turns();
+            assert!(crew.join(0, 100));
+            crew.take_turn(0);
+            assert!(crew.join(1, 101));
+            assert!(crew.join(2, 102));
+            let log = Arc::new(Mutex::new(Vec::new()));
+            // Thread 1 waits on a word with no limit; thread 2 waits with a limit that ends.
+            let one = turn_thread(&crew, 1, &log, |c| {
+                assert_eq!(
+                    c.wait(1, 0x10, 0, u32::MAX, None, || Some(0)),
+                    WaitEnd::Woken
+                );
+            });
+            let two = turn_thread(&crew, 2, &log, |c| {
+                let limit = Some(Duration::from_secs(5));
+                assert_eq!(
+                    c.wait(2, 0x20, 0, u32::MAX, limit, || Some(0)),
+                    WaitEnd::TimedOut
+                );
+            });
+            // Thread 0 lets both block, then wakes thread 1 and ends: 1 runs before 2's limit.
+            assert_eq!(crew.sleep(0, Duration::from_millis(1)), SleepEnd::Done);
+            while crew.wake(0x10, 1, u32::MAX) == 0 {
+                // Thread 1 has not begun its wait yet: thread 0 sleeps again, on the turns' clock.
+                assert_eq!(crew.sleep(0, Duration::from_millis(1)), SleepEnd::Done);
+            }
+            crew.leave(0);
+            one.join().unwrap();
+            two.join().unwrap();
+            assert_eq!(*log.lock().unwrap(), vec![1, 2]);
+        }
     }
 }

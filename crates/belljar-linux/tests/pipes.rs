@@ -299,9 +299,12 @@ fn the_standard_streams_close_and_take_another_file() {
         "the input"
     );
     assert_eq!(
-        ret(&mut s, nr::READ, [0, buf, 4, 0, 0, 0]),
-        0,
-        "the input is at its end"
+        s.syscall(nr::READ, [0, buf, 4, 0, 0, 0]),
+        Step::Forward {
+            nr: nr::READ,
+            args: [0, buf, 4, 0, 0, 0]
+        },
+        "the input is the host's"
     );
     // Closing 1 frees it; the next descriptor takes it; writes to 1 reach the file.
     assert_eq!(ret(&mut s, nr::CLOSE, [1, 0, 0, 0, 0, 0]), 0);

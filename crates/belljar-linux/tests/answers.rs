@@ -955,9 +955,20 @@ fn the_standard_streams_are_pipes_and_the_working_folder_is_the_root() {
     assert_eq!(ret(&mut s, nr::FSTAT, [1, st, 0, 0, 0, 0]), 0);
     assert_eq!(u32_at(&at(&s, st, STAT_SIZE), 16) & 0o170000, S_IFIFO);
     assert_eq!(
-        ret(&mut s, nr::READ, [0, buf, 16, 0, 0, 0]),
-        0,
-        "the input is empty"
+        s.syscall(nr::READ, [0, buf, 16, 0, 0, 0]),
+        Step::Forward {
+            nr: nr::READ,
+            args: [0, buf, 16, 0, 0, 0]
+        },
+        "the host gives the input"
+    );
+    assert_eq!(
+        s.syscall(nr::READ, [0, buf, 1 << 30, 0, 0, 0]),
+        Step::Forward {
+            nr: nr::READ,
+            args: [0, buf, belljar_linux::INPUT_READ, 0, 0, 0]
+        },
+        "a read of the input asks for a bounded answer"
     );
     assert_eq!(
         ret(&mut s, nr::CLOSE, [1, 0, 0, 0, 0, 0]),

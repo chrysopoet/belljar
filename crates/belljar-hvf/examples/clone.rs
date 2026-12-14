@@ -1,0 +1,329 @@
+//! Measures clones of a running world (ADR pn7j). Each mode prints one JSON line.
+//!
+//!     clone gate  [--image IMAGE] --mib M --write W [--clones N] [--gap MS]
+//!     clone swarm [--image IMAGE] --mib M --write W --count N [--fresh]
+//!     clone child --image IMAGE --snapshot FILE --input TEXT [--fresh M]
+//!     clone tool  --image IMAGE --snapshot FILE --input TEXT [--fresh] -- PROGRAM ARGS...
+//!
+//! `gate` keeps a world of `pause M` (M MiB filled) on one kept platform, then makes `N` clones,
+//! each `MS` (20) after the last, and times each clone's whole `run` with no input, so its
+//! program ends at once: the median is the time a clone takes to be made, run and end. Then one
+//! clone writes `W` MiB and sleeps, and its footprint over the idle platform's is read meanwhile:
+//! `charged_mib` against `written_mib`.
+//!
+//! `swarm` keeps the same world, then starts `N` processes of this program (`child`), each with
+//! its own platform, running one clone that writes `W` MiB and sleeps 2 s. While all sleep it sums
+//! their footprints. With `--fresh`, each child runs `pause M` from its start instead, the world a
+//! clone saves. `tool` times a clone of a world of any program kept at its read of standard input,
+//! such as an interpreter with its modules loaded (the snapshot is made with `--keep` the first
+//! time), or with `--fresh` the same program run whole with the input.
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+fn main() {
+    eprintln!("clone: the measurement needs macOS on Apple silicon");
+    std::process::exit(1);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mode = args.first().map(String::as_str).unwrap_or("");
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let number = |name: &str, default: u64| {
+        flag(name).map_or(default, |v| {
+            v.parse()
+                .unwrap_or_else(|_| panic!("{name} needs a number"))
+        })
+    };
+    // `gate` and `swarm` run `pause`, which reads no file: without `--image` they make a small
+    // image of their own, and remove it at the end.
+    let made = flag("--image").is_none() && matches!(mode, "gate" | "swarm");
+    let image = match flag("--image") {
+        Some(path) => std::path::PathBuf::from(path),
+        None if made => mac::small_image(),
+        None => panic!("--image IMAGE"),
+    };
+    match mode {
+        "gate" => mac::gate(
+            &image,
+            number("--mib", 64),
+            number("--write", 8),
+            number("--clones", 51),
+            number("--gap", 20),
+        ),
+        "swarm" => mac::swarm(
+            &image,
+            number("--mib", 64),
+            number("--write", 1),
+            number("--count", 1),
+            args.iter().any(|a| a == "--fresh"),
+        ),
+        "child" => mac::child(
+            &image,
+            flag("--snapshot").map(std::path::PathBuf::from),
+            flag("--input").unwrap_or_default(),
+            flag("--fresh").map(|m| m.parse().expect("--fresh needs a number")),
+        ),
+        "tool" => {
+            let program: Vec<String> = args
+                .iter()
+                .skip_while(|a| *a != "--")
+                .skip(1)
+                .cloned()
+                .collect();
+            mac::tool(
+                &image,
+                std::path::Path::new(&flag("--snapshot").expect("--snapshot FILE")),
+                flag("--input").unwrap_or_default(),
+                args.iter().any(|a| a == "--fresh"),
+                &program,
+            )
+        }
+        other => panic!("unknown mode {other:?}: gate, swarm, child or tool"),
+    }
+    if made {
+        let _ = std::fs::remove_file(&image);
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod mac {
+    use std::io::{BufRead, BufReader};
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use belljar::{Platform, World};
+    use belljar_hvf::HvfPlatform;
+    use belljar_hvf::footprint::process_footprint;
+
+    const MIB: f64 = (1u64 << 20) as f64;
+
+    /// A carboy image of one small file, in the temporary directory.
+    pub fn small_image() -> PathBuf {
+        let mut tree = carboy_testkit::FakeTree::new();
+        tree.file(b"README.md", b"a world kept and cloned\n");
+        let path = std::env::temp_dir().join(format!("belljar-clone-{}.img", std::process::id()));
+        std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write the image");
+        path
+    }
+
+    fn pause(image: &Path, mib: u64) -> World {
+        World::new(belljar_testkit::PAUSE.to_vec())
+            .image(image)
+            .args(vec![b"pause".to_vec(), mib.to_string().into_bytes()])
+    }
+
+    fn snapshot_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "belljar-clone-{}-{tag}.snapshot",
+            std::process::id()
+        ))
+    }
+
+    fn load() -> String {
+        let out = Command::new("sysctl").args(["-n", "vm.loadavg"]).output();
+        out.ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.split_whitespace().nth(1).map(str::to_string))
+            .unwrap_or_else(|| "0".into())
+    }
+
+    pub fn gate(image: &Path, mib: u64, write: u64, clones: u64, gap: u64) {
+        let mut platform = HvfPlatform::new().expect("the hypervisor");
+        let path = snapshot_path("gate");
+        let snap = platform
+            .snapshot(&pause(image, mib), &path)
+            .expect("the world is kept");
+        let clone = |input: &str| {
+            World::clone_of(&path)
+                .image(image)
+                .input(input.as_bytes().to_vec())
+        };
+        // The first clone checks the snapshot's digest, once for the platform.
+        let first = Instant::now();
+        let out = platform.run(&clone("")).expect("the first clone");
+        let first_us = first.elapsed().as_secs_f64() * 1e6;
+        let mut ok = out.status == 0 && out.output == b"read 0\n";
+        let mut times = Vec::new();
+        for _ in 0..clones {
+            std::thread::sleep(Duration::from_millis(gap));
+            let t = Instant::now();
+            let out = platform.run(&clone("")).expect("a clone");
+            times.push(t.elapsed().as_secs_f64() * 1e6);
+            ok &= out.status == 0 && out.output == b"read 0\n";
+        }
+        times.sort_by(f64::total_cmp);
+        // The charge: the footprint of a clone that wrote `write` MiB and sleeps, over the idle
+        // platform's.
+        std::thread::sleep(Duration::from_millis(200));
+        let idle = process_footprint();
+        let sampler = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            process_footprint()
+        });
+        let input = format!("w {write} s 800");
+        let out = platform.run(&clone(&input)).expect("the writing clone");
+        let during = sampler.join().expect("the sampler");
+        ok &= out.status == 0;
+        let _ = std::fs::remove_file(&path);
+        let charged = (during as f64 - idle as f64) / MIB;
+        println!(
+            "{{\"clone_us\":{:.1},\"clone_min_us\":{:.1},\"clone_max_us\":{:.1},\"first_clone_us\":{:.1},\"snapshot_mib\":{:.2},\"charged_mib\":{:.3},\"written_mib\":{},\"charge_over_written_mib\":{:.3},\"idle_mib\":{:.2},\"load_1m\":{},\"passed\":{}}}",
+            times[times.len() / 2],
+            times[0],
+            times[times.len() - 1],
+            first_us,
+            snap.memory as f64 / MIB,
+            charged,
+            write,
+            charged - write as f64,
+            idle as f64 / MIB,
+            load(),
+            ok
+        );
+    }
+
+    /// The physical footprint of the process `pid`, as the kernel counts it.
+    fn footprint_of(pid: u32) -> u64 {
+        #[repr(C)]
+        struct RusageInfoV4 {
+            uuid: [u8; 16],
+            words: [u64; 32],
+        }
+        unsafe extern "C" {
+            fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut RusageInfoV4) -> i32;
+        }
+        const RUSAGE_INFO_V4: i32 = 4;
+        // `ri_phys_footprint` is the 8th word after the UUID in every version of the struct.
+        const PHYS_FOOTPRINT: usize = 7;
+        let mut info = RusageInfoV4 {
+            uuid: [0; 16],
+            words: [0; 32],
+        };
+        // SAFETY: the kernel fills a struct of version 4's size, which this one has room for.
+        let code = unsafe { proc_pid_rusage(pid as i32, RUSAGE_INFO_V4, &mut info) };
+        assert_eq!(code, 0, "proc_pid_rusage");
+        info.words[PHYS_FOOTPRINT]
+    }
+
+    pub fn swarm(image: &Path, mib: u64, write: u64, count: u64, fresh: bool) {
+        let path = snapshot_path("swarm");
+        let memory = {
+            let mut platform = HvfPlatform::new().expect("the hypervisor");
+            let snap = platform
+                .snapshot(&pause(image, mib), &path)
+                .expect("the world is kept");
+            snap.memory
+        };
+        let me = std::env::current_exe().expect("this program");
+        let input = format!("w {write} s 2000");
+        let mut children = Vec::new();
+        for _ in 0..count {
+            let mut cmd = Command::new(&me);
+            cmd.args(["child", "--image"])
+                .arg(image)
+                .args(["--input", &input]);
+            if fresh {
+                cmd.args(["--fresh", &mib.to_string()]);
+            } else {
+                cmd.arg("--snapshot").arg(&path);
+            }
+            let child = cmd
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("a child");
+            children.push(child);
+        }
+        // Each child says `started` when its clone or world is under way.
+        let mut lines = Vec::new();
+        for child in &mut children {
+            let mut reader = BufReader::new(child.stdout.take().expect("its output"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("a line");
+            assert_eq!(line.trim(), "started", "the child started");
+            lines.push(reader);
+        }
+        // The world writes its MiB in milliseconds, then sleeps 2 s: read every footprint meanwhile.
+        std::thread::sleep(Duration::from_millis(700));
+        let total: u64 = children.iter().map(|c| footprint_of(c.id())).sum();
+        let mut ok = true;
+        for (mut child, mut reader) in children.into_iter().zip(lines) {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("its result");
+            ok &= line.trim() == "ok";
+            ok &= child.wait().map(|s| s.success()).unwrap_or(false);
+        }
+        let _ = std::fs::remove_file(&path);
+        println!(
+            "{{\"clones\":{count},\"fresh\":{fresh},\"total_mib\":{:.2},\"per_clone_mib\":{:.2},\"snapshot_mib\":{:.2},\"written_mib\":{write},\"load_1m\":{},\"passed\":{ok}}}",
+            total as f64 / MIB,
+            total as f64 / MIB / count as f64,
+            memory as f64 / MIB,
+            load()
+        );
+    }
+
+    pub fn child(image: &Path, snapshot: Option<PathBuf>, input: String, fresh: Option<u64>) {
+        let mut platform = HvfPlatform::new().expect("the hypervisor");
+        let world = match (&snapshot, fresh) {
+            (Some(path), None) => {
+                // A first clone with no input checks the snapshot's digest before the measured one.
+                let warm = World::clone_of(path).image(image);
+                platform.run(&warm).expect("the first clone");
+                std::thread::sleep(Duration::from_millis(100));
+                World::clone_of(path).image(image)
+            }
+            (None, Some(mib)) => pause(image, mib),
+            _ => panic!("--snapshot FILE or --fresh MIB"),
+        };
+        println!("started");
+        let out = platform
+            .run(&world.input(input.into_bytes()))
+            .expect("the world runs");
+        println!("{}", if out.status == 0 { "ok" } else { "failed" });
+    }
+
+    pub fn tool(image: &Path, snapshot: &Path, input: String, fresh: bool, program: &[String]) {
+        let (exe, args) = program.split_first().expect("-- PROGRAM ARGS...");
+        let bytes = std::fs::read(exe).expect("the program");
+        let mut platform = HvfPlatform::new().expect("the hypervisor");
+        let whole = World::new(bytes)
+            .image(image)
+            .args(program.iter().map(|a| a.as_bytes().to_vec()).collect());
+        let _ = args;
+        if !snapshot.exists() {
+            platform
+                .snapshot(&whole, snapshot)
+                .expect("the world is kept");
+        }
+        let world = if fresh {
+            whole.input(input.clone().into_bytes())
+        } else {
+            World::clone_of(snapshot)
+                .image(image)
+                .input(input.clone().into_bytes())
+        };
+        // A first run warms the platform, the image's check and the snapshot's digest.
+        let first = platform.run(&world).expect("the first run");
+        std::thread::sleep(Duration::from_millis(50));
+        let t = Instant::now();
+        let out = platform.run(&world).expect("the run");
+        let run_ms = t.elapsed().as_secs_f64() * 1e3;
+        let memory = std::fs::metadata(snapshot).map(|m| m.len()).unwrap_or(0);
+        println!(
+            "{{\"run_ms\":{run_ms:.3},\"fresh\":{fresh},\"status\":{},\"output\":{:?},\"snapshot_file_mib\":{:.2},\"load_1m\":{},\"passed\":{}}}",
+            out.status,
+            String::from_utf8_lossy(&out.output),
+            memory as f64 / MIB,
+            load(),
+            out.status == 0 && out.output == first.output
+        );
+    }
+}

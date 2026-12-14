@@ -1,0 +1,6 @@
+commit = "fab29b46bfda7802523b0c86e2b5cfcc24307605"
+date = 2026-12-14
+
+[[result]]
+check = "command ledgerbook compare --measurement belljar-whole-read-host --observation total_ms --a host --b world --require-better world"
+verdict = "pass"

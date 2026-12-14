@@ -84,6 +84,18 @@ pub const COPIES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/copies.elf")
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const MAP_SHIFT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_shift.elf"));
 
+/// A world to clone: `pause MIB` fills MIB MiB, prints `ready MIB` and reads its standard input,
+/// where a snapshot keeps it; then `r` prints a checksum of the memory, `w K` writes its first K
+/// MiB, `s MS` sleeps and `t` prints the guest's ticks (listed in `programs/pause.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PAUSE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pause.elf"));
+
+/// Prints what a deterministic world fixes (ADR h5d2): its clocks, random bytes, `AT_RANDOM`, the
+/// CPUs and memory it is told of, and the lines of four threads that sleep and race on a counter;
+/// `determinism counter` reads the counter register itself (listed in `programs/determinism.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const DETERMINISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/determinism.elf"));
+
 /// Maps `MIB` MiB, touches each page, and prints the touch's ticks as JSON; `touch_big MIB u`
 /// reads an address nothing maps, which must fault.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -251,15 +263,18 @@ use std::collections::VecDeque;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use belljar::Cancel;
-use belljar::{Error, Outcome, Platform, ReadSummary, World};
+use belljar::{Error, Outcome, Platform, ReadSummary, Snapshot, World};
 
 /// A platform that gives back what it is told, and fails on demand: the test double of the port.
 /// Each `run` takes the next scripted answer; a run with none left is an error the test sees.
 #[derive(Default)]
 pub struct ScriptedPlatform {
     answers: VecDeque<Result<Outcome, Error>>,
+    snapshot_answers: VecDeque<Result<Snapshot, Error>>,
     /// Each world the platform was asked to run, in order.
     pub runs: Vec<World>,
+    /// Each world the platform was asked to keep, with the path asked for, in order.
+    pub snapshots: Vec<(World, std::path::PathBuf)>,
 }
 
 impl ScriptedPlatform {
@@ -271,6 +286,12 @@ impl ScriptedPlatform {
     /// Queues the answer of the next run.
     pub fn then(mut self, answer: Result<Outcome, Error>) -> ScriptedPlatform {
         self.answers.push_back(answer);
+        self
+    }
+
+    /// Queues the answer of the next snapshot.
+    pub fn then_snapshot(mut self, answer: Result<Snapshot, Error>) -> ScriptedPlatform {
+        self.snapshot_answers.push_back(answer);
         self
     }
 
@@ -296,6 +317,15 @@ impl Platform for ScriptedPlatform {
         self.answers.pop_front().unwrap_or(Err(Error::Host {
             call: "no scripted answer",
         }))
+    }
+
+    fn snapshot(&mut self, world: &World, path: &std::path::Path) -> Result<Snapshot, Error> {
+        self.snapshots.push((world.clone(), path.to_path_buf()));
+        self.snapshot_answers
+            .pop_front()
+            .unwrap_or(Err(Error::Host {
+                call: "no scripted answer",
+            }))
     }
 }
 
@@ -364,6 +394,73 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
     assert_eq!(kept, b"keep me", "and left as it was");
 
     check_cancels(platform, image);
+    check_clones(platform, image);
+
+    // A deterministic world (ADR h5d2) gives the same output each time.
+    let det = World::new(DETERMINISM.to_vec())
+        .image(image)
+        .deterministic(3);
+    let first = platform.run(&det).expect("a deterministic world runs");
+    assert_eq!(first.status, 0);
+    assert_eq!(
+        platform.run(&det).expect("again").output,
+        first.output,
+        "the same deterministic world gives the same output"
+    );
+}
+
+/// Clones of a running world (ADR pn7j): a clone goes on from where its world waited, with its own
+/// input, and gives what the whole run gives after the wait; another clone does not see its writes.
+/// A platform set up so that it keeps no world (such as one with the ring on) refuses with
+/// `SnapshotRefused` and writes nothing.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_clones(platform: &mut dyn Platform, image: &std::path::Path) {
+    let path =
+        std::env::temp_dir().join(format!("belljar-contract-{}.snapshot", std::process::id()));
+    let pause = || {
+        World::new(PAUSE.to_vec())
+            .image(image)
+            .args(vec![b"pause".to_vec(), b"2".to_vec()])
+    };
+    let kept = match platform.snapshot(&pause(), &path) {
+        Err(Error::SnapshotRefused { .. }) => {
+            assert!(!path.exists(), "a refused snapshot writes nothing");
+            return;
+        }
+        kept => kept.expect("the world is kept"),
+    };
+    assert_eq!(kept.output, b"ready 2\n", "the output before the wait");
+    let whole = platform
+        .run(&pause().input(b"w 1 r".to_vec()))
+        .expect("the world from its start");
+    let writer = platform
+        .run(&World::clone_of(&path).image(image).input(b"w 1 r".to_vec()))
+        .expect("a clone");
+    let reader = platform
+        .run(&World::clone_of(&path).image(image).input(b"r".to_vec()))
+        .expect("another clone");
+    let fresh = platform
+        .run(&pause().input(b"r".to_vec()))
+        .expect("the world from its start, reading");
+    let _ = std::fs::remove_file(&path);
+    let after = |out: &[u8]| [&b"ready 2\n"[..], out].concat();
+    assert_eq!(
+        after(&writer.output),
+        whole.output,
+        "a clone gives what the whole run gives after the wait"
+    );
+    assert_eq!(
+        after(&reader.output),
+        fresh.output,
+        "a clone starts from the snapshot, not from another clone's writes"
+    );
+    assert!(
+        matches!(
+            platform.run(&World::clone_of(&path).image(image)),
+            Err(Error::SnapshotUnreadable { .. })
+        ),
+        "a snapshot that is not there is refused"
+    );
 }
 
 /// The cancel of a run: a cancel before or during a run ends it with

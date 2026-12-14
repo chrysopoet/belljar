@@ -1,0 +1,53 @@
+# The memory of 1, 10 and 50 clones of a running world of 64 MiB (ADR pn7j), each in its own
+# process with its own platform, each writing 1 MiB, against as many worlds run from their start.
+# The footprints are summed while every clone sleeps. Run from the repository's root:
+#   ledgerbook spec run crates/belljar-hvf/examples/clone-swarm.toml
+spec = 1
+measurement = "belljar-clone-swarm"
+setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone"]
+group = "{cell}-{count}"
+repeat = 5
+order = "interleaved"
+timeout = "2m"
+
+[grid]
+count = [1, 10, 50]
+
+[[cell]]
+name = "clones"
+command = ["target/release/examples/clone", "swarm", "--mib", "64", "--write", "1", "--count", "{count}"]
+
+[[cell]]
+name = "fresh"
+command = ["target/release/examples/clone", "swarm", "--mib", "64", "--write", "1", "--count", "{count}", "--fresh"]
+
+[conditions_from]
+commit = ["git", "rev-parse", "--short", "HEAD"]
+
+[[observe]]
+name = "total_mib"
+pointer = "/total_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "per_clone_mib"
+pointer = "/per_clone_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "snapshot_mib"
+pointer = "/snapshot_mib"
+unit = "MiB"
+
+[[observe]]
+name = "load_1m"
+pointer = "/load_1m"
+unit = "load"
+
+[[observe]]
+name = "checked"
+pointer = "/passed"
+kind = "flag"
+equals = true
