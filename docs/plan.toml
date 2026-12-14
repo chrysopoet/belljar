@@ -39,21 +39,11 @@ The aim is a build faster than the host's with less memory. The options, each me
 '''
 
 [[item]]
-id = "mincore"
-horizon = "next"
-title = "Answer mincore"
-adr = ["as6z"]
-after = ["build-speed-footprint"]
-design = '''
-`mincore`, which the sentry does not answer.
-'''
-
-[[item]]
 id = "cheaper-lock-vdso"
 horizon = "next"
 title = "A cheaper lock, then a vDSO for the clocks"
 adr = ["zyq4", "srkc"]
-after = ["mincore"]
+after = ["build-speed-footprint"]
 design = '''
 A cheaper lock: calls that touch no shared state (`getpid`, `gettid`, the clocks) skip the sentry's lock. Then a vDSO that takes the clocks out of the sentry, with the guest's counter and its virtual timer's offset measured against the host's.
 '''

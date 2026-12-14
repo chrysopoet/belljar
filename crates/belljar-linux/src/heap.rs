@@ -14,7 +14,7 @@ use crate::errno;
 pub const PAGE: u64 = 4096;
 /// `len` rounded up to whole pages, or `None` when that overflows: a length from the program is
 /// untrusted, and an overflow must be an errno, never a panic.
-fn page_span(len: u64) -> Option<u64> {
+pub(crate) fn page_span(len: u64) -> Option<u64> {
     Some(len.checked_add(PAGE - 1)? / PAGE * PAGE)
 }
 
@@ -502,13 +502,19 @@ impl Heap {
         0
     }
 
+    /// Whether every byte of `[addr, addr + len)` is mapped: a loaded segment or what
+    /// [`Heap::covers`] covers.
+    pub fn maps(&self, addr: u64, len: u64) -> bool {
+        self.in_loaded(addr, len) || self.covers(addr, len)
+    }
+
     /// `mprotect`: every protection is accepted on mapped memory and none is enforced.
     pub fn mprotect(&self, addr: u64, len: u64, prot_bits: u64) -> i64 {
         if addr % PAGE != 0 {
             return -errno::EINVAL;
         }
         let span = page_span(len).unwrap_or(u64::MAX);
-        if !self.in_loaded(addr, span) && !self.covers(addr, span) {
+        if !self.maps(addr, span) {
             return -errno::ENOMEM;
         }
         if prot_bits & !prot::ALL == 0 {
