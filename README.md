@@ -4,7 +4,7 @@ belljar runs an untrusted Linux program in a hardware-isolated process with no g
 
 Part of the [chrysopoet](https://github.com/chrysopoet) family.
 
-Stage: incubating (the interface may still change).
+Stage: incubating.
 
 It is verified in behaviour on macOS on Apple silicon only; Linux and Windows are not verified.
 

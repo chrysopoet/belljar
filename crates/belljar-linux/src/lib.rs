@@ -177,6 +177,8 @@ pub mod nr {
     pub const PREAD64: u64 = 67;
     /// `pwrite64`.
     pub const PWRITE64: u64 = 68;
+    /// `pwritev(fd, iov, iovcnt, offset)`.
+    pub const PWRITEV: u64 = 70;
     /// `readlinkat`.
     pub const READLINKAT: u64 = 78;
     /// `fsync`.
@@ -279,6 +281,8 @@ pub mod nr {
     pub const GETGID: u64 = 176;
     /// `getegid()`.
     pub const GETEGID: u64 = 177;
+    /// `getgroups(size, list)`.
+    pub const GETGROUPS: u64 = 158;
     /// `gettid()`.
     pub const GETTID: u64 = 178;
     /// `prlimit64(pid, resource, new, old)`.
@@ -811,6 +815,7 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::WRITEV,
     nr::PREAD64,
     nr::PWRITE64,
+    nr::PWRITEV,
     nr::LSEEK,
     nr::FSTAT,
     nr::GETDENTS64,
@@ -1175,7 +1180,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
             nr::PREAD64 => self.pread(args[0], args[1], args[2], args[3]),
             nr::READLINKAT => self.readlinkat(args[0], args[1], args[2], args[3]),
-            nr::WRITE | nr::PWRITE64 => -errno::EBADF,
+            nr::WRITE | nr::PWRITE64 | nr::PWRITEV => -errno::EBADF,
             // A world without a layer is sealed: every change is refused.
             nr::MKDIRAT
             | nr::UNLINKAT
@@ -1250,6 +1255,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::WRITE => self.write_node(a[0], a[1], a[2], None),
             nr::PWRITE64 if (a[3] as i64) < 0 => Err(Flow::Err(errno::EINVAL)),
             nr::PWRITE64 => self.write_node(a[0], a[1], a[2], Some(a[3])),
+            // A vector to a file; a write to a standard stream goes on to the host, and a
+            // positional one to a descriptor that is no file is `ESPIPE`, as for `pwrite64`.
+            nr::WRITEV if self.is_node(a[0]) => self.write_vector(a[0], a[1], a[2], None),
+            nr::PWRITEV if (a[3] as i64) < 0 => Err(Flow::Err(errno::EINVAL)),
+            nr::PWRITEV if self.is_node(a[0]) => self.write_vector(a[0], a[1], a[2], Some(a[3])),
+            nr::PWRITEV => match self.slot(a[0]) {
+                Ok(_) => Err(Flow::Err(errno::ESPIPE)),
+                Err(e) => Err(Flow::Err(e)),
+            },
             nr::LSEEK => Ok(self.l_lseek(a[0], a[1] as i64, a[2])),
             nr::GETDENTS64 => Ok(self.l_getdents(a[0], a[1], a[2])),
             nr::FSTAT => Ok(self.l_fstat(a[0], a[1])),
