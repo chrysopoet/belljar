@@ -101,6 +101,47 @@ fn a_dynamic_program_gets_its_interpreter_from_the_layer() {
     assert_eq!(aux(&pairs, AT_BASE), base);
 }
 
+/// A program whose `PT_INTERP` lies past its first 4 KiB, as a linker that appends a segment
+/// leaves it (python-build-standalone's CPython has it 70 MB in): Linux reads the path there, and so
+/// does belljar. Before, it was `ENOEXEC`.
+#[test]
+fn a_dynamic_program_whose_interpreter_path_is_past_its_head_runs() {
+    let mut rig = Rig::new();
+    let mut program = elf(3, 0, &[1; 64], 0, Some(b"/bin/ld.so"));
+    let far = program.len() as u64 + 0x2000;
+    program[120 + 8..120 + 16].copy_from_slice(&far.to_le_bytes());
+    program[0x200..0x200 + 10].fill(0);
+    program.resize(far as usize, 0);
+    program.extend_from_slice(b"/bin/ld.so\0");
+    let loader = elf(3, 0x100, &[2; 64], 0, None);
+    let (pbuf, ppath) = (rig.put(&program), rig.cstr(b"/bin/dyn"));
+    let (lbuf, lpath) = (rig.put(&loader), rig.cstr(b"/bin/ld.so"));
+    let argv = rig.vector(&[b"dyn"]);
+    let mut s = rig.sentry();
+    write_file(&mut s, ppath, pbuf, program.len(), 0o755);
+    write_file(&mut s, lpath, lbuf, loader.len(), 0o755);
+    let start = exec(&mut s, ppath, argv, 0).expect("execve");
+    let base = PROGRAM_BASE + (2 << 20);
+    assert_eq!(start.entry, base + 0x100, "it starts in the interpreter");
+    assert_eq!(s.memory().bytes(base + 0x100, 64).unwrap(), &[2; 64]);
+}
+
+/// The path read from past the head is checked as one in it is: a NUL inside it is `ENOEXEC`.
+#[test]
+fn a_damaged_interpreter_path_past_the_head_is_enoexec() {
+    let mut rig = Rig::new();
+    let mut program = elf(3, 0, &[1; 64], 0, Some(b"/bin/ld.so"));
+    let far = program.len() as u64 + 0x2000;
+    program[120 + 8..120 + 16].copy_from_slice(&far.to_le_bytes());
+    program.resize(far as usize, 0);
+    program.extend_from_slice(b"/bin\0d.so\0");
+    let (pbuf, ppath) = (rig.put(&program), rig.cstr(b"/bin/dyn"));
+    let argv = rig.vector(&[b"dyn"]);
+    let mut s = rig.sentry();
+    write_file(&mut s, ppath, pbuf, program.len(), 0o755);
+    assert_eq!(exec(&mut s, ppath, argv, 0), Err(errno::ENOEXEC));
+}
+
 #[test]
 fn a_script_runs_through_its_interpreter_with_linuxs_arguments() {
     let mut rig = Rig::new();

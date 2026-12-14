@@ -100,6 +100,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             // File mappings take a descriptor and an offset from the program.
             nr::MMAP,
             nr::MUNMAP,
+            nr::MREMAP,
             nr::MPROTECT,
             nr::MADVISE,
             // The calls of a dynamically linked program's start-up.
@@ -329,7 +330,14 @@ fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {
             &mut table,
         )
         .with_heap(heap);
-        let calls = [nr::BRK, nr::MMAP, nr::MUNMAP, nr::MPROTECT, nr::MADVISE];
+        let calls = [
+            nr::BRK,
+            nr::MMAP,
+            nr::MUNMAP,
+            nr::MREMAP,
+            nr::MPROTECT,
+            nr::MADVISE,
+        ];
         let mut now = 0u64;
         for _ in 0..2_000 {
             now += cases.below(1000);

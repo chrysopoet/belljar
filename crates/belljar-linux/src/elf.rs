@@ -26,7 +26,8 @@ pub const PAGE: u64 = 4096;
 /// The most loadable segments a file may have. A program or a C library's loader has two to four.
 pub const MAX_SEGMENTS: usize = 16;
 /// The bytes of a file read before its headers are checked: the ELF header and its program
-/// headers must lie in them, and so must the interpreter's path.
+/// headers must lie in them. The interpreter's path may lie anywhere in the file, as on Linux:
+/// past these bytes, the caller reads it at [`Elf::interpreter_at`].
 pub const HEAD: usize = 4096;
 
 const AT_NULL: u64 = 0;
@@ -71,7 +72,7 @@ pub enum ElfError {
     HeadersOutOfRange,
     /// A segment's bytes lie past the file's end, or it has more in the file than in memory.
     SegmentOutOfFile,
-    /// The interpreter's path is empty, too long, holds a NUL or lies past the bytes read.
+    /// The interpreter's path is empty, longer than [`INTERP_MAX`] or holds a NUL.
     BadInterpreterPath,
     /// No loadable segment.
     NoLoadableSegment,
@@ -134,8 +135,8 @@ pub struct Elf {
     phoff: u64,
     phnum: u64,
     phdr: Option<u64>,
-    /// The interpreter's path, as its offset and length (without the NUL) in the bytes read.
-    interp: Option<(usize, usize)>,
+    /// The interpreter's path, as its offset and length (with its NUL) in the file.
+    interp: Option<(u64, usize)>,
     segments: [Segment; MAX_SEGMENTS],
     count: usize,
 }
@@ -210,16 +211,14 @@ pub fn read(head: &[u8], file_len: u64) -> Result<Elf, ElfError> {
         }
         match kind {
             PT_INTERP => {
-                if filesz == 0 || filesz > INTERP_MAX || bytes_end > head.len() as u64 {
+                if filesz == 0 || filesz > INTERP_MAX {
                     return Err(ElfError::BadInterpreterPath);
                 }
-                let path = &head[offset as usize..bytes_end as usize];
-                // The path ends with its NUL, which is not part of it.
-                let path = path.strip_suffix(&[0]).unwrap_or(path);
-                if path.is_empty() || path.contains(&0) {
-                    return Err(ElfError::BadInterpreterPath);
+                // A path in the bytes read is checked now; one past them when the caller reads it.
+                if let Some(bytes) = head.get(offset as usize..bytes_end as usize) {
+                    interpreter_path(bytes)?;
                 }
-                elf.interp = Some((offset as usize, path.len()));
+                elf.interp = Some((offset, filesz as usize));
             }
             PT_PHDR => elf.phdr = Some(vaddr),
             PT_LOAD => {
@@ -259,10 +258,18 @@ impl Elf {
         &self.segments[..self.count]
     }
 
-    /// The interpreter's path, borrowed from `head`, the bytes this was read from.
+    /// The interpreter's path, borrowed from `head`, the first bytes of the file this was read
+    /// from, when they hold it. A path past them is read at [`Elf::interpreter_at`].
     pub fn interpreter<'h>(&self, head: &'h [u8]) -> Option<&'h [u8]> {
         let (at, len) = self.interp?;
-        head.get(at..at + len)
+        let bytes = head.get(usize::try_from(at).ok()?..usize::try_from(at).ok()? + len)?;
+        interpreter_path(bytes).ok()
+    }
+
+    /// Where the interpreter's path lies in the file: its offset and its length with the NUL, at
+    /// most [`INTERP_MAX`]. The bytes read there are checked with [`interpreter_path`].
+    pub fn interpreter_at(&self) -> Option<(u64, usize)> {
+        self.interp
     }
 
     /// The lowest page and the end of the loaded segments, before placing.
@@ -303,6 +310,16 @@ impl Elf {
         };
         vaddr.checked_add(bias)
     }
+}
+
+/// The interpreter's path in the bytes of its `PT_INTERP`, without the NUL that ends it: refused
+/// when it is empty, longer than [`INTERP_MAX`] or holds another NUL.
+pub fn interpreter_path(bytes: &[u8]) -> Result<&[u8], ElfError> {
+    let path = bytes.strip_suffix(&[0]).unwrap_or(bytes);
+    if path.is_empty() || bytes.len() > INTERP_MAX as usize || path.contains(&0) {
+        return Err(ElfError::BadInterpreterPath);
+    }
+    Ok(path)
 }
 
 /// What a program's interpreter reads from the auxiliary vector about the program.
@@ -691,12 +708,39 @@ mod tests {
         );
     }
 
+    /// A linker may put `PT_INTERP`'s bytes anywhere in the file, as python-build-standalone's
+    /// CPython does, 70 MB in; Linux reads them there, and so does belljar.
     #[test]
-    fn an_interpreter_path_past_the_bytes_read_is_refused() {
+    fn an_interpreter_path_past_the_bytes_read_is_found_in_the_file() {
         let f = elf(ET_DYN, 0, Some(b"/lib/ld.so"));
+        let main = read(&f[..0x204], f.len() as u64).expect("the headers are in the bytes read");
+        assert_eq!(main.interpreter(&f[..0x204]), None, "not in the bytes read");
+        assert_eq!(main.interpreter_at(), Some((0x200, 11)));
         assert_eq!(
-            read(&f[..0x204], f.len() as u64).err(),
-            Some(ElfError::BadInterpreterPath)
+            interpreter_path(&f[0x200..0x200 + 11]),
+            Ok(&b"/lib/ld.so"[..])
+        );
+        assert_eq!(main.interpreter(&f), Some(&b"/lib/ld.so"[..]));
+    }
+
+    #[test]
+    fn an_empty_or_damaged_interpreter_path_is_refused() {
+        assert_eq!(interpreter_path(b"\0"), Err(ElfError::BadInterpreterPath));
+        assert_eq!(interpreter_path(b""), Err(ElfError::BadInterpreterPath));
+        assert_eq!(
+            interpreter_path(b"/lib\0/ld.so\0"),
+            Err(ElfError::BadInterpreterPath)
+        );
+        assert_eq!(
+            interpreter_path(&[b'a'; 4097]),
+            Err(ElfError::BadInterpreterPath)
+        );
+        let mut f = elf(ET_DYN, 0, Some(b"/lib/ld.so"));
+        f[0x203] = 0;
+        assert_eq!(
+            whole(&f).err(),
+            Some(ElfError::BadInterpreterPath),
+            "checked when in the bytes read"
         );
     }
 
