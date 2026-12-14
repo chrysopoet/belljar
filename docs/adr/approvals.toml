@@ -14,11 +14,6 @@ date = 2026-12-14
 digest = "ce64412c3cb364dfeb47fcee1107622a4e05199cf2c8228cdbe6f8d781543d11"
 
 [[approval]]
-id = "2qux"
-date = 2026-12-14
-digest = "bc4f1274f65faed45e53e4a6982be69605742e284026b85d33f19ed1a18f1c0a"
-
-[[approval]]
 id = "jup3"
 date = 2026-12-14
 digest = "acef8bfc2af0d288c7e2e9347045c13c66b2020f4948e0c427239012713e614f"
@@ -34,19 +29,9 @@ date = 2026-12-14
 digest = "897df760115072e376d2f012974ee776285f55dd884afa9ddc4559ed56ef2600"
 
 [[approval]]
-id = "as6z"
-date = 2026-12-14
-digest = "ee16c1f97f5c3bfc9b85178e66703e39b57c054c81249b25f371c25004add59f"
-
-[[approval]]
 id = "srkc"
 date = 2026-12-14
 digest = "5e13e172fa442c2cddefc853940d77de3a18acc1e3eb8d292f9d6cef29ac3dd1"
-
-[[approval]]
-id = "dpam"
-date = 2026-12-14
-digest = "c092c14074c2f43b3c8a24626fdc03aab1d495f4f98473b855b1f4a3fc025beb"
 
 [[approval]]
 id = "qsu9"
@@ -62,3 +47,18 @@ digest = "16f60cd20c6630cc1f85b276806a79c41a675653180fec1b655fc3ffc381bde4"
 id = "5gzn"
 date = 2026-12-14
 digest = "34ca5c7d3eff25a44250c33a3a104f1e939b8652dfeeaf2295ebbc9848b27be1"
+
+[[approval]]
+id = "as6z"
+date = 2026-12-14
+digest = "9d62fcf120b69afbb0d67af515e14b7dd33c36dd7153bf5ab4160647f67d020c"
+
+[[approval]]
+id = "dpam"
+date = 2026-12-14
+digest = "22e36a30b791e8cf67a03b6887a77516c0c54abc5aadcde6f87b40e2b45d4522"
+
+[[approval]]
+id = "2qux"
+date = 2026-12-14
+digest = "48bea4f82b48705ab04ca32225a130048e0cefa05ad102ff6e87eb8334622b66"
