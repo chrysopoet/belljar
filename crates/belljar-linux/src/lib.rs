@@ -209,6 +209,8 @@ pub mod nr {
     pub const EXIT_GROUP: u64 = 94;
     /// `munmap`.
     pub const MUNMAP: u64 = 215;
+    /// `mremap(old_address, old_size, new_size, flags, new_address)`.
+    pub const MREMAP: u64 = 216;
     /// `brk`.
     pub const BRK: u64 = 214;
     /// `mmap`.
@@ -1169,6 +1171,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::MMAP => self.heap_mmap(args[0], args[1], args[2], args[3], args[4], args[5]),
             nr::MUNMAP if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
             nr::MUNMAP => self.heap.munmap(&mut self.mem, args[0], args[1]),
+            // A mapping of an image file stays where the image is.
+            nr::MREMAP if self.in_image(args[0], args[1]) => -errno::ENOSYS,
+            nr::MREMAP => self
+                .heap
+                .mremap(&mut self.mem, args[0], args[1], args[2], args[3])
+                .map_or_else(|e| -e, |a| a as i64),
             nr::MPROTECT if self.in_image(args[0], args[1]) => match args[2] & heap::prot::WRITE {
                 0 => self.image_range_call(args[0]),
                 _ => -errno::ENOSYS,

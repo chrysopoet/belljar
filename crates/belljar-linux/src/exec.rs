@@ -247,9 +247,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 file = interp;
                 from = flags::AT_FDCWD;
             };
-            let interp = match main_elf
-                .interpreter(self.mem.bytes(stage, elf::HEAD).ok_or(errno::EFAULT)?)
-            {
+            // The interpreter's path lies in the head, or anywhere else in the file: then it is
+            // read into the interpreter's head, which its own head replaces once it is found.
+            let raw = match main_elf.interpreter_at() {
+                Some((offset, len)) if offset + len as u64 > elf::HEAD as u64 => {
+                    let at = stage + HEAD_INTERP as u64;
+                    let out = self.mem.bytes_mut(at, len).ok_or(errno::EFAULT)?;
+                    let path = main_path.as_bytes();
+                    if read_exe(&self.image, self.layer.as_ref(), main, path, offset, out)? != len {
+                        return Err(errno::ENOEXEC);
+                    }
+                    let bytes = self.mem.bytes(at, len).ok_or(errno::EFAULT)?;
+                    Some(elf::interpreter_path(bytes).map_err(|_| errno::ENOEXEC)?)
+                }
+                _ => main_elf.interpreter(self.mem.bytes(stage, elf::HEAD).ok_or(errno::EFAULT)?),
+            };
+            let interp = match raw {
                 Some(raw) => {
                     let exe = self
                         .find_exe(flags::AT_FDCWD, raw, &mut interp_path)

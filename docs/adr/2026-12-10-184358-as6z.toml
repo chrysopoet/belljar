@@ -570,3 +570,8 @@ check = "test crates/belljar-linux/src/caps.rs::features_that_need_the_kernel_ar
 id = "c114"
 text = "/proc/cpuinfo names the features told, in Linux's order"
 check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_names_the_features_the_world_tells_of"
+
+[[claim]]
+id = "c115"
+text = "A dynamic program whose PT_INTERP lies past its first 4 KiB runs through its interpreter"
+check = "test crates/belljar-linux/tests/exec.rs::a_dynamic_program_whose_interpreter_path_is_past_its_head_runs"

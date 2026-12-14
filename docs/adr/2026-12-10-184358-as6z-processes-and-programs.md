@@ -21,7 +21,7 @@ Facts that limit the design:
 
 1. **One loader, shared by the host and the sentry** (`belljar-linux/src/elf.rs`, `no_std`, allocating nothing). It reads the ELF headers, places the program and its interpreter, and lays out the stack. The host uses it for the first program and the sentry for every `execve`; each copies the bytes into its own memory.
    - `ET_EXEC` is placed at its addresses. `ET_DYN` is placed at the start of program memory (`0x4020_0000`). A file has at most 16 loadable segments.
-   - A `PT_INTERP` names a path read from the image, through its links (40 at most, as any path in the world resolves). The interpreter is placed at the next 2 MiB boundary after the program, and the world starts at its entry.
+   - A `PT_INTERP` names a path read from the image, wherever its bytes lie in the program's file, as on Linux (a linker may append them after the segments), through its links (40 at most, as any path in the world resolves). The interpreter is placed at the next 2 MiB boundary after the program, and the world starts at its entry.
    - A program that names an interpreter the image does not hold, or a run with no image, is `Error::InterpreterNotFound { path }`, code `interpreter_not_found`, exit 2.
    - A file that is not an aarch64 program is `Error::NotAarch64Program`, code `not_aarch64_program`, before the image is mapped.
    - Program headers are checked at the boundary: every segment is inside program memory, and sizes and offsets are inside the file. Any damaged file is loaded or refused, and never panics.

@@ -50,6 +50,15 @@ pub mod map {
     /// Not backed by a file; without it, the mapping is of a file.
     pub const ANONYMOUS: u64 = 0x20;
 }
+/// `mremap` flags.
+pub mod remap {
+    /// The mapping may move when it cannot grow where it is.
+    pub const MAYMOVE: u64 = 1;
+    /// To the address given: not supported.
+    pub const FIXED: u64 = 2;
+    /// Leave the old range mapped: not supported.
+    pub const DONTUNMAP: u64 = 4;
+}
 /// `madvise` advice, as Linux numbers it.
 pub mod advice {
     /// No special treatment.
@@ -502,6 +511,76 @@ impl Heap {
         0
     }
 
+    /// `mremap` of a mapping in the window: a smaller one gives back its tail; a larger one grows
+    /// where it is when the pages after it are free, or, with [`remap::MAYMOVE`], moves to a new
+    /// place with its bytes, and the old range is no longer mapped. Gives the mapping's address.
+    /// `MREMAP_FIXED` and `MREMAP_DONTUNMAP` are `ENOSYS`.
+    pub fn mremap(
+        &mut self,
+        mem: &mut impl Memory,
+        addr: u64,
+        old_len: u64,
+        new_len: u64,
+        flags: u64,
+    ) -> Result<u64, i64> {
+        if flags & !(remap::MAYMOVE | remap::FIXED | remap::DONTUNMAP) != 0
+            || addr % PAGE != 0
+            || new_len == 0
+        {
+            return Err(errno::EINVAL);
+        }
+        if flags & (remap::FIXED | remap::DONTUNMAP) != 0 {
+            return Err(errno::ENOSYS);
+        }
+        let old_span = page_span(old_len).ok_or(errno::EINVAL)?;
+        let new_span = page_span(new_len).ok_or(errno::ENOMEM)?;
+        let old_end = addr.checked_add(old_span).ok_or(errno::EFAULT)?;
+        // Linux takes an old length of 0 as a second mapping of shared memory, which no mapping
+        // here is.
+        if old_span == 0 {
+            return Err(errno::EINVAL);
+        }
+        if addr < self.lo || old_end > self.hi || !self.covers(addr, old_span) {
+            return Err(errno::EFAULT);
+        }
+        if new_span <= old_span {
+            if new_span < old_span {
+                self.remove(addr + new_span, old_end)?;
+                self.release_unused(mem, addr + new_span, old_end);
+            }
+            return Ok(addr);
+        }
+        if let Some(new_end) = addr.checked_add(new_span)
+            && new_end <= self.hi
+            && !self.in_use(old_end, new_end)
+        {
+            mem.zero(old_end, (new_end - old_end) as usize)
+                .ok_or(errno::ENOMEM)?;
+            self.insert(old_end, new_end)?;
+            return Ok(addr);
+        }
+        if flags & remap::MAYMOVE == 0 {
+            return Err(errno::ENOMEM);
+        }
+        let at = self.find(new_span).ok_or(errno::ENOMEM)?;
+        mem.zero(at, new_span as usize).ok_or(errno::ENOMEM)?;
+        let mut page = [0u8; PAGE as usize];
+        for off in (0..old_span).step_by(PAGE as usize) {
+            page.copy_from_slice(mem.bytes(addr + off, PAGE as usize).ok_or(errno::EFAULT)?);
+            mem.bytes_mut(at + off, PAGE as usize)
+                .ok_or(errno::ENOMEM)?
+                .copy_from_slice(&page);
+        }
+        self.remove(addr, old_end)?;
+        if let Err(e) = self.insert(at, at + new_span) {
+            // Putting back what was just taken out needs no span more than there was.
+            let _ = self.insert(addr, old_end);
+            return Err(e);
+        }
+        self.release_unused(mem, addr, old_end);
+        Ok(at)
+    }
+
     /// Whether every byte of `[addr, addr + len)` is mapped: a loaded segment or what
     /// [`Heap::covers`] covers.
     pub fn maps(&self, addr: u64, len: u64) -> bool {
@@ -783,6 +862,129 @@ mod tests {
         assert!(heap.covers(a, PAGE) && heap.covers(a + 2 * PAGE, PAGE));
         assert!(!heap.covers(a + PAGE, PAGE));
         assert!(!heap.covers(a, 3 * PAGE));
+    }
+
+    fn fill(mem: &mut Mem, at: u64, len: u64) {
+        for (i, b) in mem
+            .bytes_mut(at, len as usize)
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            *b = (i % 251) as u8;
+        }
+    }
+
+    fn filled(mem: &Mem, at: u64, len: u64) -> bool {
+        mem.bytes(at, len as usize)
+            .unwrap()
+            .iter()
+            .enumerate()
+            .all(|(i, b)| *b == (i % 251) as u8)
+    }
+
+    #[test]
+    fn mremap_shrinks_in_place_and_gives_back_the_tail() {
+        let (mut heap, mut mem) = arena();
+        let at = heap.mmap(&mut mem, 0, 4 * PAGE, 3, anon()).unwrap();
+        assert_eq!(heap.mremap(&mut mem, at, 4 * PAGE, PAGE, 0), Ok(at));
+        assert!(heap.covers(at, PAGE));
+        assert!(
+            !heap.covers(at + PAGE, PAGE),
+            "the tail is no longer mapped"
+        );
+    }
+
+    #[test]
+    fn mremap_grows_in_place_when_the_pages_after_are_free() {
+        let (mut heap, mut mem) = arena();
+        let below = heap.mmap(&mut mem, 0, 4 * PAGE, 3, anon()).unwrap();
+        let at = heap.mmap(&mut mem, 0, 2 * PAGE, 3, anon()).unwrap();
+        assert_eq!(at + 2 * PAGE, below, "placed from the top down");
+        heap.munmap(&mut mem, below, 4 * PAGE);
+        fill(&mut mem, at, 2 * PAGE);
+        mem.bytes_mut(below, 1).unwrap()[0] = 0xEE;
+        assert_eq!(heap.mremap(&mut mem, at, 2 * PAGE, 5 * PAGE, 0), Ok(at));
+        assert!(filled(&mem, at, 2 * PAGE), "the bytes stay");
+        assert!(
+            mem.bytes(at + 2 * PAGE, (3 * PAGE) as usize)
+                .unwrap()
+                .iter()
+                .all(|b| *b == 0),
+            "the new pages are zero"
+        );
+        assert!(heap.covers(at, 5 * PAGE));
+    }
+
+    #[test]
+    fn mremap_moves_with_its_bytes_only_when_it_may() {
+        let (mut heap, mut mem) = arena();
+        let at = heap.mmap(&mut mem, 0, 2 * PAGE, 3, anon()).unwrap();
+        // The first mapping is at the top of the window, so it cannot grow where it is.
+        fill(&mut mem, at, 2 * PAGE);
+        assert_eq!(
+            heap.mremap(&mut mem, at, 2 * PAGE, 8 * PAGE, 0),
+            Err(errno::ENOMEM),
+            "no room after it, and not allowed to move"
+        );
+        assert!(filled(&mem, at, 2 * PAGE), "a refusal changes nothing");
+        let moved = heap
+            .mremap(&mut mem, at, 2 * PAGE, 8 * PAGE, remap::MAYMOVE)
+            .unwrap();
+        assert_ne!(moved, at);
+        assert!(filled(&mem, moved, 2 * PAGE), "the bytes moved with it");
+        assert!(
+            mem.bytes(moved + 2 * PAGE, (6 * PAGE) as usize)
+                .unwrap()
+                .iter()
+                .all(|b| *b == 0)
+        );
+        assert!(heap.covers(moved, 8 * PAGE));
+        assert!(!heap.covers(at, PAGE), "the old range is no longer mapped");
+    }
+
+    #[test]
+    fn mremap_refuses_what_linux_refuses_and_what_is_not_supported() {
+        let (mut heap, mut mem) = arena();
+        let at = heap.mmap(&mut mem, 0, 2 * PAGE, 3, anon()).unwrap();
+        let mut call = |addr, old, new, flags| heap.mremap(&mut mem, addr, old, new, flags);
+        assert_eq!(
+            call(at + 1, PAGE, 2 * PAGE, 0),
+            Err(errno::EINVAL),
+            "misaligned"
+        );
+        assert_eq!(call(at, PAGE, 0, 0), Err(errno::EINVAL), "no new length");
+        assert_eq!(call(at, 0, PAGE, 1), Err(errno::EINVAL), "a shared copy");
+        assert_eq!(
+            call(at, PAGE, 2 * PAGE, 8),
+            Err(errno::EINVAL),
+            "an unknown flag"
+        );
+        assert_eq!(
+            call(at, PAGE, 2 * PAGE, 3),
+            Err(errno::ENOSYS),
+            "MREMAP_FIXED"
+        );
+        assert_eq!(
+            call(at, PAGE, PAGE, 5),
+            Err(errno::ENOSYS),
+            "MREMAP_DONTUNMAP"
+        );
+        assert_eq!(
+            call(at, 3 * PAGE, 4 * PAGE, 1),
+            Err(errno::EFAULT),
+            "past the mapping"
+        );
+        assert_eq!(
+            call(BASE, PAGE, 2 * PAGE, 1),
+            Err(errno::EFAULT),
+            "outside the window"
+        );
+        assert_eq!(
+            call(at, u64::MAX, PAGE, 1),
+            Err(errno::EINVAL),
+            "a length that overflows"
+        );
     }
 
     #[test]

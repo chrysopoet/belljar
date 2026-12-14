@@ -51,7 +51,7 @@ digest = "34ca5c7d3eff25a44250c33a3a104f1e939b8652dfeeaf2295ebbc9848b27be1"
 [[approval]]
 id = "as6z"
 date = 2026-12-14
-digest = "9d62fcf120b69afbb0d67af515e14b7dd33c36dd7153bf5ab4160647f67d020c"
+digest = "f4d956dae8ab2a501f0df89e9a7fc87d6495d5d28c5d4a6a41297b3294661f24"
 
 [[approval]]
 id = "dpam"
@@ -61,4 +61,4 @@ digest = "22e36a30b791e8cf67a03b6887a77516c0c54abc5aadcde6f87b40e2b45d4522"
 [[approval]]
 id = "2qux"
 date = 2026-12-14
-digest = "48bea4f82b48705ab04ca32225a130048e0cefa05ad102ff6e87eb8334622b66"
+digest = "4406ab798e2ce12a9c6bbeb1be68864ff7e000eab0920f537962379482d4f6a4"
