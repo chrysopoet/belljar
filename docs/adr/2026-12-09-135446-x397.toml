@@ -223,6 +223,10 @@ check = "command ledgerbook summary --measurement belljar-go-criterion --require
 
 [[claim]]
 id = "c45"
-text = "A cold build of carboy in a world and a world's start, measured against belljar's main before the change (head) and after it (work), pass in every run; the comparison of their medians is read with ledgerbook compare, not required by a check"
-check = "command ledgerbook summary --measurement belljar-go-1-hot-path-gate --require-passed"
+text = "A cold build of carboy in a world is not slower after the change than before it (belljar's main), within the noise of ten runs"
+check = "command ledgerbook compare --measurement belljar-go-1-hot-path-gate --observation wall_time --a head-carboy --b work-carboy --require-not-worse work-carboy"
 
+[[claim]]
+id = "c46"
+text = "A world's start is not slower after the change than before it (belljar's main), within the noise of ten runs"
+check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --observation median_ns --a head --b work --require-not-worse work"
