@@ -93,23 +93,23 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 [[item]]
 id = "node-harness"
 horizon = "later"
-title = "Step 6: the Node harness"
+title = "The Node harness"
 adr = ["4bc4", "dpam"]
 design = '''
-Node runs in a world (ADR dpam). What is left is a harness on Node, from its trace: a turn runs, and a tool call (`fork` and `exec`) is measured.
+Node runs in a world (ADR dpam). What is left is a harness on Node, from its trace: a turn runs, and a tool call (`fork` and `exec`) is measured. Root item `belljar-tier` waits for this.
 '''
 
 [[item]]
 id = "clone"
 horizon = "later"
-title = "Step 7: clone"
+title = "Clone"
 adr = ["4bc4", "zyq4"]
 design = '''
 After a probe of sharing host memory between two machines without stale pages. It is designed for the cost per branch and for hard limits.
 
 A running world is cloned by copy-on-write of the sentry's address spaces and a copy of its layer's index, so a clone starts from the same warm state. A clone maps a snapshot of the world's memory from a file, privately, and is charged exactly the pages it writes. carboy keeps the snapshot in its file of extents, with a digest, and stores and names the bytes as it does a layer's, knowing nothing of a VM; the registers, the memory map and the meaning of each range are belljar's. The core's port gains `clone` of a world.
 
-The claim to test: a clone of a running world in milliseconds, with little memory for each clone. Gate: a clone of 64 MiB is made in under 1 ms and charged within 1 MiB of what it writes. Recorded: the time to clone a world with a warm toolchain, and the memory of 1, 10 and 50 clones.
+The claim to test: a clone of a running world in milliseconds, with little memory for each clone. Gate: a clone of 64 MiB is made in under 1 ms and charged within 1 MiB of what it writes. Recorded: the time to clone a world with a warm toolchain, and the memory of 1, 10 and 50 clones. Root item `swarms-and-default` waits for this.
 '''
 
 [[item]]
@@ -127,10 +127,10 @@ Before a pooled world runs a program, the adapter asks the host to read ahead th
 [[item]]
 id = "deterministic-replay"
 horizon = "later"
-title = "Step 8: a deterministic mode and replay"
+title = "A deterministic mode and replay"
 adr = ["4bc4"]
 design = '''
-A deterministic scheduler and a recorded log of boundary calls, so a run replays exactly. It costs parallelism, so it is a mode, on demand: the sentry schedules more threads than the VM has vCPUs, CPU features are a baseline for each architecture, and the processor count and memory size are fixed values. Done when the same run twice gives the same output digest.
+A deterministic scheduler and a recorded log of boundary calls, so a run replays exactly. It costs parallelism, so it is a mode, on demand: the sentry schedules more threads than the VM has vCPUs, CPU features are a baseline for each architecture, and the processor count and memory size are fixed values. Done when the same run twice gives the same output digest. Root item `swarms-and-default` waits for this.
 '''
 
 [[item]]
@@ -176,7 +176,7 @@ horizon = "later"
 title = "The KVM and Windows platforms"
 adr = ["4bc4"]
 design = '''
-Step 9: the crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified.
+The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Root item `other-systems` runs it on real machines.
 '''
 
 [[item]]
