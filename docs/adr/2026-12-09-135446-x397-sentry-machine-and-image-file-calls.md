@@ -11,7 +11,7 @@ belljar runs a Linux program with no guest kernel. A small program, the sentry, 
 - The host Mac has SME2 and no SVE. Hypervisor.framework accepts an ID-register mask on a vCPU, and the guest reads back what it was given, even a feature the host lacks. A claimed SVE instruction faults on this host.
 - carboy's core crate is `no_std`, allocates nothing, never calls the host and reads an image in place. carboy decides what a read is, how a path is hashed and resolved, and when a layer spills. The sentry links it.
 - A world's read of an image is dominated by the system calls of the guest: a trap into the sentry and the sentry's answer. A call that crosses to the host is too slow for the read of a large tree, so the read must be answered in the guest. The ring for the crossings that remain, and the gates, are in [ADR zyq4](2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md).
-- Debian's compilers, and every program built with `-static -no-pie`, are linked at 0x400000.
+- Debian's compilers, and every program built with `-static -no-pie`, are linked at 0x400000. Go's programs, `go` itself and what it builds, are static and linked at 0x10000 (checked 2026-12-14, Go 1.27.4 for `arm64`).
 - The sentry is built soft-float, so a call never touches the program's SIMD registers.
 - The precompiled `memcpy` of the target's standard library is built for strict alignment and copies 8 bytes a step. The sentry's copies (a fork's 2 MiB block, a file page, a read) run under its lock.
 
@@ -66,12 +66,13 @@ The sentry answers the file calls from the image or its own state, with no exit,
 
 ### Programs linked low
 
-- **There are two program ranges.** `PROGRAM` is the range above the sentry's block, from `0x4020_0000` to `0x8000_0000`. `PROGRAM_LOW` is `0x20_0000` to `0x4000_0000`, below the block, with the first 2 MiB left unbacked so a null pointer still faults.
+- **There are two program ranges.** `PROGRAM` is the range above the sentry's block, from `0x4020_0000` to `0x8000_0000`. `PROGRAM_LOW` is `0x1_0000` to `0x4000_0000`, below the block, from 64 KiB, where Go links its programs.
+- **The pages below 64 KiB stay unmapped, so a null pointer still faults.** The first 2 MiB block is always a level 3 table ([ADR tu5k](2026-12-10-174524-tu5k-image-file-mappings.md)'s slot) whose first 16 pages are invalid entries with a software mark, `GUARD` (bit 58), which no slot's block fills. The sentry makes the block such a table wherever it would name it: when the program's memory there is first backed, at a fault, at a file mapping, and at the start, where the host's first program in the block is a block entry the sentry turns into a table that names the same pages. A release of the whole block takes the table, and the next backing makes it again. A touch below 64 KiB is outside the program's memory, so it is the program's fault, as before.
 - **A fixed program (`ET_EXEC`) goes in the range that holds its lowest segment.** A movable one (`ET_DYN`) goes in `PROGRAM`. Its interpreter is placed after it, on the next 2 MiB boundary, in the same range. A fixed program whose lowest segment is in neither range, or whose segments leave the range, is `ENOEXEC` (on the host, `SegmentOutside`). `belljar_linux::elf::range_for` makes the choice, so the host's first load and the sentry's `execve` follow one rule.
 - **The break starts above the program in its range and ends at the range's limit.** For the low range that is `0x4000_0000`, so at most about 1 GiB. The heap keeps the other range, lists both higher first, and an `execve` from a program in one range to a program in the other moves the heap. A second range that meets the first or the window is refused.
 - **`in_program` accepts both ranges,** in the sentry and in the host's layout. A pointer in the sentry's block is not a program pointer.
 - **The sentry's own area is at `SENTRY_AREA`, `0x72_0000_0000`,** above the program's stack and below the physmap, in a level 1 entry of its own that every space shares, reached by EL1 only. The thread in a `slot` has its stack in the block `slot` blocks in. The pipes' blocks follow the 64 slots (`SENTRY_AREA + 64 * BLOCK`). Level 1 entry 0 is an entry of the program like any other: a `fork` copies it, and a space that ends gives it back.
-- **Not carried:** a program linked below 2 MiB (such as `0x10000`) or in the sentry's block.
+- **Not carried:** a program linked below 64 KiB, or in the sentry's block.
 
 ### The sentry's stacks
 
@@ -95,7 +96,7 @@ The sentry answers the file calls from the image or its own state, with no exit,
 - The image is mapped from its file, so a read adds no footprint of its own, and a world maps a toolchain and a userland in one image, up to 16 GiB.
 - The guest binary needs the `aarch64-unknown-none-softfloat` target and a nested cargo build. `belljar-sentry` is outside the workspace, so the workspace's checks do not build it: `crosscheck` and the step checks build it by name.
 - A world whose memory is sparse pays whole 16 KiB pages. The sentry's allocator keeps memory dense, which is where the default stage 2 is fastest, and memory is mapped in 16 KiB units, which matches it.
-- A program built the usual way, without `-pie`, runs, and so does one that `execve`s one: the compiler programs, Go's static binaries, a `cargo build`'s link. A low program's break is at most about 1 GiB, and its segments and interpreter must fit below the sentry's block. A write from a low buffer to descriptor 1 or 2 does not use the ring.
+- A program built the usual way, without `-pie`, runs, and so does one that `execve`s one: the compiler programs, Go's static programs at `0x10000`, a `cargo build`'s link. The first 2 MiB block costs a level 3 table whenever it is backed. A low program's break is at most about 1 GiB, and its segments and interpreter must fit below the sentry's block. A write from a low buffer to descriptor 1 or 2 does not use the ring.
 - The sentry's own memory is at an address no program can name.
 - The sentry keeps a function of the standard library written in assembly. It counts on every address being Normal memory: a device mapping in the sentry's tables would need its own copy.
 - A cost that follows the stack's place, and no code, can come back unseen. The calls' benchmark against the last release is what finds it.
@@ -123,6 +124,8 @@ The sentry answers the file calls from the image or its own state, with no exit,
 - **Verify image content in belljar.** Rejected: the format and its digests are carboy's.
 - **Build `belljar-sentry` in the workspace.** Rejected: `cargo test --workspace` would depend on a target's linker.
 - **One program range from `0x20_0000` to `0x8000_0000`.** Rejected: it contains the sentry's block, so a pointer into it would pass `in_program`.
+- **Start the low range at 2 MiB, with the first block left unbacked.** No table for the first block, and a null pointer faulted as well, but Go's programs, at `0x10000`, did not start. Replaced on 2026-12-14.
+- **Mark the guard pages without EL0 access instead of invalid.** A permission fault for a null pointer instead of a translation fault, but every rewrite of a slot's attributes would have to keep the mark. Rejected.
 - **Leave the stacks and pipes in the first GiB and put the low range after them.** Rejected: a program at `0x400000` would be below it, and that is the default to support.
 - **Per-process range checks in `in_program`.** Rejected: one more load on every call that checks a pointer, and `in_program` has no heap.
 - **Refuse programs linked low.** Rejected: the C driver cannot be changed without a different gcc, and Go's static programs would still not run.

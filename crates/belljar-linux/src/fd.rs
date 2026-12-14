@@ -235,6 +235,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
+    /// Holds description `d` open for something other than a descriptor, such as a mapping;
+    /// `release_desc` lets go of it.
+    pub(crate) fn hold_desc(&mut self, d: usize) {
+        if let Some(desc) = self.desc_at_mut(d) {
+            desc.refs += 1;
+        }
+    }
+
     /// Makes `new` a name of description `d`, closing what `new` named before.
     fn name_again(&mut self, d: usize, new: usize, cloexec: bool) {
         if let Some(desc) = self.desc_at_mut(d) {

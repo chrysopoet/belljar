@@ -216,11 +216,3 @@ design = '''
 `coreutils_and_bash_from_a_userland_pack_run` pins the image of userland 2026.12.10, which potion no longer plans (it pins one set at a time, now 2026.12.14, each package by its SHA-256). The test is repinned to the image of 2026.12.14, digest 65f44f315a3867509cb3dd01115a1b5ec6f2e1e51f87e988c0f9c16676b16967, which the organisation's potion measurements keep in their store.
 '''
 
-[[item]]
-id = "programs-linked-at-64-kib"
-horizon = "later"
-title = "Start a static program linked at 0x10000, as Go's are"
-adr = ["x397"]
-design = '''
-Go's toolchain and every program it builds are static and linked at `0x10000` (Linux's lowest address for a mapping, 64 KiB), and `execve` of one is `ENOEXEC`: ADR x397 carries no program linked below 2 MiB. It needs the low range to start at 64 KiB with the pages below it unmapped, so a null pointer still faults, which the 2 MiB blocks of the program's tables do not give; ADR x397 is rewritten, which is the owner's decision. Until then potion's Go pack is shown in a container (organisation measurement `potion-step-7-go-criterion`). Done when `go build` and the program it builds run in a world of potion's userland and Go packs.
-'''

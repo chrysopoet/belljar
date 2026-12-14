@@ -974,3 +974,163 @@ fn a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change() {
     assert_eq!(mapped[0], b'!');
     assert_eq!(&mapped[1..], &big[1..]);
 }
+
+const PROT_RW: u64 = 3;
+const MAP_SHARED: u64 = 1;
+
+/// A shared writable mapping of a file the program opened to write: its writes reach the file at
+/// `munmap`, as Go's linker writes its output, and the next mapping of the file shows them, up to
+/// the file's size and no further.
+#[test]
+fn a_shared_writable_mapping_is_written_back_at_munmap() {
+    let mut r = Rig::new(256);
+    let p = r.path("out.bin");
+    let buf = r.area(64);
+    let mut s = r.sentry_with_arena();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR | O_TRUNC, 0o755) as u64;
+    assert_eq!(ret(&mut s, nr::FTRUNCATE, [fd, 10_000, 0, 0, 0, 0]), 0);
+    let addr = ret(&mut s, nr::MMAP, [0, 10_000, PROT_RW, MAP_SHARED, fd, 0]) as u64;
+    s.memory_mut()
+        .bytes_mut(addr, 4)
+        .unwrap()
+        .copy_from_slice(b"\x7fELF");
+    s.memory_mut()
+        .bytes_mut(addr + 9_996, 4)
+        .unwrap()
+        .copy_from_slice(b"tail");
+    // Past the file's size, within the last page: kept by no file, as on Linux.
+    s.memory_mut()
+        .bytes_mut(addr + 10_000, 4)
+        .unwrap()
+        .copy_from_slice(b"lost");
+    assert_eq!(ret(&mut s, nr::MUNMAP, [addr, 10_000, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::PREAD64, [fd, buf, 4, 0, 0, 0]), 4);
+    assert_eq!(s.memory().bytes(buf, 4), Some(&b"\x7fELF"[..]));
+    assert_eq!(ret(&mut s, nr::PREAD64, [fd, buf, 64, 9_996, 0, 0]), 4);
+    assert_eq!(s.memory().bytes(buf, 4), Some(&b"tail"[..]));
+    // Mapped again larger, as Go's linker does: the bytes written before are there.
+    assert_eq!(ret(&mut s, nr::FTRUNCATE, [fd, 20_000, 0, 0, 0, 0]), 0);
+    let again = ret(&mut s, nr::MMAP, [0, 20_000, PROT_RW, MAP_SHARED, fd, 0]) as u64;
+    assert_eq!(s.memory().bytes(again, 4), Some(&b"\x7fELF"[..]));
+    assert_eq!(s.memory().bytes(again + 10_000, 4), Some(&[0u8; 4][..]));
+}
+
+/// `msync` writes back and keeps the mapping; a write after it reaches the file at `munmap`. The
+/// descriptor may be closed while the mapping lives. Without a mapping, `msync` of mapped memory
+/// is 0, and of memory nothing maps `ENOMEM`.
+#[test]
+fn msync_writes_back_and_a_closed_descriptor_keeps_the_mapping() {
+    let mut r = Rig::new(256);
+    let p = r.path("out.bin");
+    let buf = r.area(64);
+    let mut s = r.sentry_with_arena();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644) as u64;
+    assert_eq!(ret(&mut s, nr::FTRUNCATE, [fd, 4096, 0, 0, 0, 0]), 0);
+    let addr = ret(&mut s, nr::MMAP, [0, 4096, PROT_RW, MAP_SHARED, fd, 0]) as u64;
+    assert_eq!(ret(&mut s, nr::CLOSE, [fd, 0, 0, 0, 0, 0]), 0);
+    s.memory_mut()
+        .bytes_mut(addr, 3)
+        .unwrap()
+        .copy_from_slice(b"one");
+    assert_eq!(ret(&mut s, nr::MSYNC, [addr, 4096, 4, 0, 0, 0]), 0);
+    let read = openat(&mut s, p, O_RDONLY, 0) as u64;
+    assert_eq!(ret(&mut s, nr::PREAD64, [read, buf, 3, 0, 0, 0]), 3);
+    assert_eq!(s.memory().bytes(buf, 3), Some(&b"one"[..]));
+    s.memory_mut()
+        .bytes_mut(addr, 3)
+        .unwrap()
+        .copy_from_slice(b"two");
+    assert_eq!(ret(&mut s, nr::MUNMAP, [addr, 4096, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::PREAD64, [read, buf, 3, 0, 0, 0]), 3);
+    assert_eq!(s.memory().bytes(buf, 3), Some(&b"two"[..]));
+    // No mapping left: msync answers for the memory alone.
+    assert_eq!(
+        ret(&mut s, nr::MSYNC, [addr, 4096, 4, 0, 0, 0]),
+        -errno::ENOMEM
+    );
+    assert_eq!(
+        ret(&mut s, nr::MSYNC, [addr + 1, 4096, 4, 0, 0, 0]),
+        -errno::EINVAL
+    );
+}
+
+/// A part of a mapping unmapped is written back and leaves; the rest stays shared, and a cut in
+/// the middle leaves two. A file opened to read alone has no shared writable mapping.
+#[test]
+fn a_part_unmapped_is_written_back_and_the_rest_stays_shared() {
+    let mut r = Rig::new(256);
+    let p = r.path("out.bin");
+    let buf = r.area(64);
+    let mut s = r.sentry_with_arena();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644) as u64;
+    assert_eq!(ret(&mut s, nr::FTRUNCATE, [fd, 4 * 4096, 0, 0, 0, 0]), 0);
+    let addr = ret(&mut s, nr::MMAP, [0, 4 * 4096, PROT_RW, MAP_SHARED, fd, 0]) as u64;
+    for i in 0..4u64 {
+        s.memory_mut().bytes_mut(addr + i * 4096, 1).unwrap()[0] = b'a' + i as u8;
+    }
+    // The second page goes: it is written, the first, third and fourth stay mapped.
+    assert_eq!(ret(&mut s, nr::MUNMAP, [addr + 4096, 4096, 0, 0, 0, 0]), 0);
+    let byte = |s: &mut Sentry<'_, SliceMemory<'_>>, at: u64| {
+        assert_eq!(ret(s, nr::PREAD64, [fd, buf, 1, at, 0, 0]), 1);
+        s.memory().bytes(buf, 1).unwrap()[0]
+    };
+    assert_eq!(byte(&mut s, 4096), b'b');
+    assert_eq!(byte(&mut s, 0), 0, "not written back yet");
+    s.memory_mut().bytes_mut(addr + 3 * 4096, 1).unwrap()[0] = b'z';
+    assert_eq!(ret(&mut s, nr::MUNMAP, [addr, 4 * 4096, 0, 0, 0, 0]), 0);
+    assert_eq!(
+        [byte(&mut s, 0), byte(&mut s, 8192), byte(&mut s, 12288)],
+        [b'a', b'c', b'z']
+    );
+    let ro = openat(&mut s, p, O_RDONLY, 0) as u64;
+    assert_eq!(
+        ret(&mut s, nr::MMAP, [0, 4096, PROT_RW, MAP_SHARED, ro, 0]),
+        -errno::EACCES
+    );
+}
+
+/// A write-back past the layer's budget asks for a spill and changes no entry: `munmap` made again
+/// once the host has spilled writes the mapping and ends it.
+#[test]
+fn a_write_back_past_the_budget_spills_and_munmap_is_made_again() {
+    let mut r = Rig::new(2);
+    let p = r.path("out.bin");
+    let buf = r.area(64);
+    let mut s = r.sentry_with_arena();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644) as u64;
+    let len = PAGE as u64;
+    assert_eq!(ret(&mut s, nr::FTRUNCATE, [fd, 4 * len, 0, 0, 0, 0]), 0);
+    let mut spills = 0;
+    for i in 0..4u64 {
+        let addr = ret(&mut s, nr::MMAP, [0, len, PROT_RW, MAP_SHARED, fd, i * len]) as u64;
+        s.memory_mut()
+            .bytes_mut(addr, len as usize)
+            .unwrap()
+            .fill(b'a' + i as u8);
+        loop {
+            match s.syscall(nr::MUNMAP, [addr, len, 0, 0, 0, 0]) {
+                Step::Spill { first, count } => {
+                    spills += 1;
+                    // Nothing ended: the mapping's bytes are still the program's.
+                    assert_eq!(s.memory().bytes(addr, 1), Some(&[b'a' + i as u8][..]));
+                    s.with_layer_memory(|mem, image| {
+                        Layer::reopen(mem, image, 2)
+                            .unwrap()
+                            .spilled(first, count)
+                            .unwrap();
+                    });
+                }
+                Step::Return(0) => break,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    assert!(spills >= 1, "the budget of two pages asked for a spill");
+    for i in 0..4u64 {
+        assert_eq!(
+            ret(&mut s, nr::PREAD64, [fd, buf, 1, i * len + len - 1, 0, 0]),
+            1
+        );
+        assert_eq!(s.memory().bytes(buf, 1), Some(&[b'a' + i as u8][..]));
+    }
+}

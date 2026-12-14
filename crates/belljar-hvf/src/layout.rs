@@ -64,10 +64,14 @@ pub const POOL_MAX: u64 = 32 << 30;
 /// The program's loaded segments and its break: a static program is linked here, a
 /// position-independent one is placed at its start.
 pub const PROGRAM: (u64, u64) = (0x4020_0000, 0x8000_0000);
-/// Where a program linked low goes, such as a non-position-independent one at 0x400000, below the
-/// sentry's block: its segments and break. The first 2 MiB stay unbacked, so a null
-/// pointer faults.
-pub const PROGRAM_LOW: (u64, u64) = (0x20_0000, REGION_BASE);
+/// Where a program linked low goes, such as a non-position-independent one at 0x400000 or Go's at
+/// 0x10000, below the sentry's block: its segments and break. The pages below 64 KiB stay
+/// unmapped, so a null pointer faults: the sentry makes the first block a level 3 table.
+pub const PROGRAM_LOW: (u64, u64) = (0x1_0000, REGION_BASE);
+/// The most CPUs a world is told of. A world has at most 64 threads, one vCPU each, and a program
+/// sizes its processes and threads by the CPUs it is told of: `go build` runs one compile for each,
+/// and each compile has threads of its own. At 15 CPUs `go build` ran out of threads.
+pub const WORLD_CPUS: u64 = 4;
 /// The sentry's own memory in every space's tables, which only EL1 reaches: the stacks of its
 /// threads, a block for each slot, and the pipes' block after them.
 pub const SENTRY_AREA: u64 = 0x72_0000_0000;

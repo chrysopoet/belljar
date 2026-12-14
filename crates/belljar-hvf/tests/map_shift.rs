@@ -164,8 +164,25 @@ fn a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block() {
 }
 
 /// With the sentry's lock taken, a copy of a file mapped over a written range shows the
-/// file: the range's zeroing, kept for after the lock, is done before the copy, not after it.
+/// file: the range's zeroing, kept for after the lock, is done before the copy, not after it. The
+/// copy is a shared writable mapping, in a world with a layer, and a write through it is in the
+/// file after `munmap`.
 #[test]
 fn a_copy_mapped_over_written_memory_shows_the_file_with_threads() {
-    assert_eq!(run("copy"), (0, "copy ok\n".to_string()));
+    let _turn = turn();
+    let layer = image().with_extension(format!("copy-{}.layer", std::process::id()));
+    let world = World::new(MAP_SHIFT.to_vec())
+        .image(image())
+        .layer(&layer)
+        .args(vec![b"map_shift".to_vec(), b"copy".to_vec()]);
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform.run(&world).expect("the world runs");
+    let _ = std::fs::remove_file(&layer);
+    assert_eq!(
+        (
+            out.status,
+            String::from_utf8_lossy(&out.output).into_owned()
+        ),
+        (0, "copy ok\n".to_string())
+    );
 }

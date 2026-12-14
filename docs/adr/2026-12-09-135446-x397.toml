@@ -103,7 +103,7 @@ check = "test crates/belljar-linux/src/elf.rs::a_fixed_program_goes_in_the_range
 
 [[claim]]
 id = "c21"
-text = "A fixed program linked at 0x400000 goes in the low range, a movable one in the first range, and an address below both or in the gap between them is refused"
+text = "A fixed program linked at 0x400000 or 0x10000 goes in the low range, a movable one in the first range, and an address below both or in the gap between them is refused"
 check = "test crates/belljar-hvf/src/elf.rs::a_fixed_program_goes_where_its_lowest_segment_is_and_a_movable_one_in_the_first_range"
 
 [[claim]]
@@ -128,22 +128,22 @@ check = "test crates/belljar-linux/src/heap.rs::a_restart_moves_to_the_other_ran
 
 [[claim]]
 id = "c26"
-text = "A program linked at 0x400000 runs and ends with its status, as the same code above the block does"
-check = "test crates/belljar-hvf/tests/low.rs::a_program_linked_at_0x400000_runs_and_ends_with_its_status"
+text = "A program linked at 0x10000 runs and ends with its status, as the same code above the block does"
+check = "test crates/belljar-hvf/tests/low.rs::a_program_linked_at_0x10000_runs_and_ends_with_its_status"
 
 [[claim]]
 id = "c27"
-text = "A program linked at 0x400000 has a working break and mappings"
+text = "A program linked at 0x10000 has a working break and mappings"
 check = "test crates/belljar-hvf/tests/low.rs::a_low_program_has_a_break_and_mappings"
 
 [[claim]]
 id = "c28"
-text = "A program linked at 0x400000 runs eight threads and its own checks pass"
+text = "A program linked at 0x10000 runs eight threads and its own checks pass"
 check = "test crates/belljar-hvf/tests/low.rs::a_low_program_runs_threads_whose_sentry_stacks_are_in_the_sentry_area"
 
 [[claim]]
 id = "c29"
-text = "A fork of a program linked at 0x400000 leaves each side seeing only its own writes"
+text = "A fork of a program linked at 0x10000 leaves each side seeing only its own writes"
 check = "test crates/belljar-hvf/tests/low.rs::a_low_program_forks_and_each_side_sees_only_its_own_writes"
 
 [[claim]]
@@ -210,3 +210,23 @@ check = "test crates/belljar-linux/tests/answers.rs::a_read_set_keeps_what_was_r
 id = "c42"
 text = "A lookup relative to an open folder starts from that folder"
 check = "test crates/belljar-linux/tests/answers.rs::relative_paths_start_at_the_descriptor_folder"
+
+[[claim]]
+id = "c43"
+text = "A read below 64 KiB is the program's fault, for a program the host loaded at 0x10000 and for one an execve loaded, and the program's own first page at 0x10000 reads"
+check = "test crates/belljar-hvf/tests/low.rs::a_read_below_64_kib_is_the_programs_fault_and_its_own_first_page_reads"
+
+[[claim]]
+id = "c44"
+text = "go builds a program with goroutines and crypto/sha256 and the program runs, in a belljar world whose root is potion's userland and Go packs alone"
+check = "command ledgerbook summary --measurement belljar-go-criterion --condition build=default-parallelism --require-passed"
+
+[[claim]]
+id = "c45"
+text = "A cold build of carboy in a world is not slower after the change than before it (belljar's main), within the noise of ten runs"
+check = "command ledgerbook compare --measurement belljar-go-1-hot-path-gate --observation wall_time --a head-carboy --b work-carboy --require-not-worse work-carboy"
+
+[[claim]]
+id = "c46"
+text = "A world's start is not slower after the change than before it (belljar's main), within the noise of ten runs"
+check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --observation median_ns --a head --b work --require-not-worse work"

@@ -1,6 +1,6 @@
-//! A program linked low, at 0x400000 as a program built without `-pie` is, below the sentry's
-//! block: it starts, grows its break, runs threads and forks, and `execve` moves
-//! between it and a program above the block, in both directions. Runs on macOS on Apple silicon.
+//! A program linked low, at 0x10000 as Go links its programs, below the sentry's block: it
+//! starts, grows its break, runs threads and forks, and `execve` moves between it and a program
+//! above the block, in both directions; the pages below 64 KiB stay unmapped. Runs on macOS on Apple silicon.
 //! One VM per process, so the tests take turns.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -34,12 +34,14 @@ fn image() -> PathBuf {
         "bin/exec_low",
         "bin/args_low",
         "bin/fork_low",
+        "bin/fault_low",
     ];
     tree.file(b"bin/exec", EXEC);
     tree.file(b"bin/args", ARGS);
     tree.file(b"bin/exec_low", low("exec"));
     tree.file(b"bin/args_low", low("args"));
     tree.file(b"bin/fork_low", low("fork"));
+    tree.file(b"bin/fault_low", low("fault"));
     let source = WithModes::new(tree, &names);
     let sink = MemSink::new();
     carboy::build::snapshot_with(&source, &sink, 1).expect("a snapshot");
@@ -52,7 +54,9 @@ fn run(program: &[u8], argv: &[&str]) -> (i32, String) {
         .image(image())
         .args(argv.iter().map(|a| a.as_bytes().to_vec()).collect());
     let mut platform = HvfPlatform::new().expect("the platform");
-    let out = platform.run(&world).expect("the world runs");
+    let out = platform
+        .run(&world)
+        .unwrap_or_else(|e| panic!("{argv:?}: {e:?}"));
     (
         out.status,
         String::from_utf8_lossy(&out.output).into_owned(),
@@ -60,7 +64,7 @@ fn run(program: &[u8], argv: &[&str]) -> (i32, String) {
 }
 
 #[test]
-fn a_program_linked_at_0x400000_runs_and_ends_with_its_status() {
+fn a_program_linked_at_0x10000_runs_and_ends_with_its_status() {
     let _turn = turn();
     assert_eq!(
         run(low("exit_status"), &["exit_status"]),
@@ -121,4 +125,35 @@ fn execve_goes_from_a_low_program_to_one_above_and_back() {
         (0, args.to_string()),
         "low to low"
     );
+}
+
+#[test]
+fn a_read_below_64_kib_is_the_programs_fault_and_its_own_first_page_reads() {
+    let _turn = turn();
+    for at in [0u64, 0x8, 0xfff8] {
+        let mut platform = HvfPlatform::new().expect("the platform");
+        let world = World::new(low("fault").to_vec())
+            .image(image())
+            .args(vec![b"fault".to_vec(), at.to_string().into_bytes()]);
+        match platform.run(&world) {
+            Err(belljar::Error::GuestFault { far, .. }) => assert_eq!(far, at),
+            other => panic!("a read of {at:#x} must fault, got {other:?}"),
+        }
+    }
+    // The same after `execve` from a program above the block, whose first block the sentry makes.
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let world = World::new(EXEC.to_vec()).image(image()).args(
+        ["/bin/exec", "/bin/fault_low", "fault", "8"]
+            .iter()
+            .map(|a| a.as_bytes().to_vec())
+            .collect(),
+    );
+    match platform.run(&world) {
+        Err(belljar::Error::GuestFault { far, .. }) => assert_eq!(far, 8),
+        other => panic!("a read of 0x8 after execve must fault, got {other:?}"),
+    }
+    // One VM per process: this one goes before the next is made.
+    drop(platform);
+    // The program's own first page, at 0x10000, reads: the world ends with the byte as status.
+    run(low("fault"), &["fault", "65536"]);
 }

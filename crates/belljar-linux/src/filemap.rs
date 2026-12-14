@@ -34,7 +34,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(errno::EINVAL);
         }
         let fixed = flags & (map::FIXED | map::FIXED_NOREPLACE) != 0;
+        let shared_write = flags & map::SHARED != 0 && prot_bits & prot::WRITE != 0;
         let (number, source) = match self.slot(fd)? {
+            // A file opened to read alone, as every file of a sealed world is, cannot be written
+            // through a shared mapping.
+            Slot::File { .. } | Slot::Node { write: false, .. } if shared_write => {
+                return Err(errno::EACCES);
+            }
             Slot::File { number, .. } => (number, Source::Image(self.image_bytes(number)?)),
             Slot::Node { folder: true, .. }
             | Slot::Folder { .. }
@@ -81,9 +87,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(errno::ENOSYS);
         }
         let place = fixed.then_some((addr, flags & map::FIXED != 0));
-        // A shared mapping that may be written is a copy: its writes would have to reach the file.
-        let named = flags & map::SHARED == 0 || prot_bits & prot::WRITE == 0;
-        self.copy_mapping(fd, source, offset, len, place, named)
+        // A shared mapping that may be written is a copy, whose writes are written back to the
+        // file (`shared`).
+        let at = self.copy_mapping(fd, source, offset, len, place, !shared_write)?;
+        if shared_write {
+            let d = self.desc_index(fd).ok_or(errno::EBADF)?;
+            if let Err(e) = self.add_shared(d, at, len, offset) {
+                self.heap.munmap(&mut self.mem, at, len);
+                return Err(e);
+            }
+        }
+        Ok(at)
     }
 
     /// The file's start in the image and the end of its last page, when the image shows the file

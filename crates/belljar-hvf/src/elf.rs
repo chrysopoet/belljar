@@ -168,10 +168,12 @@ mod tests {
 
     #[test]
     fn a_fixed_program_goes_where_its_lowest_segment_is_and_a_movable_one_in_the_first_range() {
-        const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+        const LOW: (u64, u64) = (0x1_0000, 0x4000_0000);
         let ranges = [MEM, LOW];
         let (fixed, _) = load(&elf(2, 0x40_0000, None), &ranges, |_| unreachable!()).expect("low");
         assert_eq!((fixed.range, fixed.segments[0].vaddr), (LOW, 0x40_0000));
+        let (go, _) = load(&elf(2, 0x1_0000, None), &ranges, |_| unreachable!()).expect("64 KiB");
+        assert_eq!((go.range, go.segments[0].vaddr), (LOW, 0x1_0000));
         let (fixed, _) = load(&elf(2, MEM.0, None), &ranges, |_| unreachable!()).expect("high");
         assert_eq!(fixed.range, MEM);
         let (movable, _) = load(&elf(3, 0, None), &ranges, |_| unreachable!()).expect("movable");
@@ -187,7 +189,7 @@ mod tests {
 
     #[test]
     fn a_dynamic_program_linked_low_has_its_interpreter_after_it_in_the_same_range() {
-        const LOW: (u64, u64) = (0x20_0000, 0x4000_0000);
+        const LOW: (u64, u64) = (0x1_0000, 0x4000_0000);
         let interp = elf(3, 0x10, None);
         let main = elf(2, 0x40_0000, Some(b"/lib/ld.so"));
         let (p, _) = load(&main, &[MEM, LOW], |_| Ok(&interp[..])).expect("low dynamic");

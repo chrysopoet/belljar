@@ -1,0 +1,6 @@
+commit = "0470f54f38f00bb2ee80b869f586864bce99e212"
+date = 2026-12-14
+
+[[result]]
+check = "test crates/belljar-hvf/src/mac.rs::a_world_is_told_of_at_most_world_cpus"
+verdict = "pass"

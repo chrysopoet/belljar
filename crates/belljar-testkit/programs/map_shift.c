@@ -37,6 +37,7 @@
 #include "clone.h"
 
 #define SYS_pread64 67
+#define O_RDWR 2
 #define SYS_pipe2 59
 #define SYS_wait4 260
 #define SYS_sysinfo 179
@@ -277,7 +278,10 @@ static void copy_waiter(struct thread *t) {
 
 static void copy_case(void) {
     if (spawn(0, copy_waiter) <= 0) xexit(1);
-    i64 fd = open_big();
+    /* Opened to write, in a world with a layer: a shared writable mapping is a copy whose
+       writes reach the file. */
+    i64 fd = xopen(AT_FDCWD, "/d/big.bin", O_RDWR);
+    if (fd < 0) xexit(90);
     /* 4 MiB written, then a 1 MiB hole in its first block, so the hole's block stays backed. */
     i64 w = xmmap(4UL << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
     if (w < 0 && w > -4096) xexit(2);
@@ -288,6 +292,11 @@ static void copy_case(void) {
     if (at != hole) xexit(4);
     for (u64 i = 0; i < (1UL << 20); i += 997)
         if (((char *)at)[i] != pat(i)) xexit(5);
+    /* A write through the mapping is in the file after munmap. */
+    ((char *)at)[7] = '#';
+    if (xmunmap((void *)at, 1UL << 20) != 0) xexit(6);
+    char b = 0;
+    if (sc(SYS_pread64, fd, (i64)&b, 1, 7, 0, 0) != 1 || b != '#') xexit(7);
     copy_done = 1;
     futex(&copy_done, FUTEX_WAKE, 1);
     join(0);

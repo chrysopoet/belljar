@@ -66,6 +66,7 @@ mod proc;
 mod process;
 mod procfs;
 mod selfinfo;
+mod shared;
 pub mod signal;
 mod socket;
 pub mod thread;
@@ -137,6 +138,10 @@ pub mod nr {
     pub const CLONE: u64 = 220;
     /// `clone3`.
     pub const CLONE3: u64 = 435;
+    /// `pidfd_open(pid, flags)`, answered `ENOSYS`.
+    pub const PIDFD_OPEN: u64 = 434;
+    /// `pidfd_send_signal(pidfd, sig, info, flags)`, answered `ENOSYS`.
+    pub const PIDFD_SEND_SIGNAL: u64 = 424;
     /// `getcwd`.
     pub const GETCWD: u64 = 17;
     /// `chdir(path)`.
@@ -169,6 +174,10 @@ pub mod nr {
     pub const RENAMEAT: u64 = 38;
     /// `ftruncate`.
     pub const FTRUNCATE: u64 = 46;
+    /// `msync(addr, len, flags)`.
+    pub const MSYNC: u64 = 227;
+    /// `fallocate(fd, mode, offset, len)`, answered `EOPNOTSUPP` for an open descriptor.
+    pub const FALLOCATE: u64 = 47;
     /// `fchmod`.
     pub const FCHMOD: u64 = 52;
     /// `fchmodat`.
@@ -774,6 +783,8 @@ pub struct Sentry<'a, M: Memory> {
     layer: Option<LayerZone<'a>>,
     /// The changes made to the layer in this world.
     changes: u64,
+    /// The shared writable mappings of the layer's files, written back to them.
+    shared: shared::Shared,
     /// The wall clock, read from the guest counter.
     clock: Clock,
     /// The world's threads.
@@ -963,6 +974,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             now: 0,
             layer: None,
             changes: 0,
+            shared: shared::Shared::default(),
             clock: Clock::default(),
             threads: thread::Threads::new(),
             cpus: 1,
@@ -1057,6 +1069,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // A descriptor is an `int`: Linux reads the low 32 bits, and a C library may leave the
         // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c.
         truncate_int_args(nr, &mut args);
+        // A shared mapping of a file is written back before a call ends, moves or syncs it.
+        if let Some(step) = self.shared_before(nr, args) {
+            return step;
+        }
         // The calls about the process, its standard streams and its devices are the same in every
         // world.
         if proc::is_proc_call(nr) {
@@ -1185,6 +1201,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::MADVISE if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
             nr::MADVISE => self.heap_madvise(args[0], args[1], args[2]),
             nr::MINCORE => self.mincore(args[0], args[1], args[2]),
+            // With no shared mapping of a file there is nothing to write: `shared_before` answers
+            // when there is one.
+            nr::MSYNC if args[0] % heap::PAGE != 0 => -errno::EINVAL,
+            nr::MSYNC if !self.heap.covers(args[0], args[1].max(1)) => -errno::ENOMEM,
+            nr::MSYNC => 0,
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
             nr::PREAD64 => self.pread(args[0], args[1], args[2], args[3]),
             nr::READLINKAT => self.readlinkat(args[0], args[1], args[2], args[3]),

@@ -1,0 +1,6 @@
+commit = "1b36be47ac3d74c3448fdab6a81d3df4e59614a1"
+date = 2026-12-14
+
+[[result]]
+check = "command ledgerbook summary --measurement belljar-go-1-hot-path-gate --require-passed"
+verdict = "pass"

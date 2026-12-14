@@ -22,7 +22,7 @@ use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
     PROGRAM_LOW, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START,
-    SPARSE, STACK_END, TABLES, Tables,
+    SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
 };
 use crate::spares::Spares;
 
@@ -900,7 +900,7 @@ impl HvfPlatform {
         );
 
         let cpus = (CONTROL_CPUS - REGION_BASE) as usize;
-        region.block.bytes_mut()[cpus..cpus + 8].copy_from_slice(&host_cpus().to_le_bytes());
+        region.block.bytes_mut()[cpus..cpus + 8].copy_from_slice(&world_cpus().to_le_bytes());
         let caps = (CONTROL_CAPS - REGION_BASE) as usize;
         region.block.bytes_mut()[caps..caps + 16].copy_from_slice(
             &[self.caps.hwcap, self.caps.hwcap2]
@@ -940,6 +940,11 @@ impl HvfPlatform {
             counts: record.counts,
         })
     }
+}
+
+/// The CPUs a world is told of: the host's, at most [`WORLD_CPUS`].
+pub fn world_cpus() -> u64 {
+    host_cpus().min(WORLD_CPUS)
 }
 
 /// The CPUs the host has, from `hw.activecpu`; 1 when it cannot say.
@@ -1290,7 +1295,9 @@ fn load_region(
         // Every block of the segment is backed, its zero-filled tail too.
         let mut at = seg.vaddr / BLOCK * BLOCK;
         while at < end {
-            tables.back(at)?;
+            // The segment's own address in its first block, which may start below the program's
+            // memory: a program at 0x10000 is in the first block.
+            tables.back(at.max(seg.vaddr))?;
             at += BLOCK;
         }
         poke(
@@ -2271,6 +2278,14 @@ unsafe fn get(vcpu: u64, reg: u32) -> u64 {
 #[cfg(test)]
 mod clear_tests {
     use super::*;
+
+    /// A world is told of the host's CPUs, at most `WORLD_CPUS`, and at least one.
+    #[test]
+    fn a_world_is_told_of_at_most_world_cpus() {
+        let n = world_cpus();
+        assert!((1..=WORLD_CPUS).contains(&n), "{n}");
+        assert_eq!(n, host_cpus().min(WORLD_CPUS));
+    }
 
     /// A clear zeroes the sentry's block and every pool block
     /// the dirty set names, and leaves a block the world did not use alone.
