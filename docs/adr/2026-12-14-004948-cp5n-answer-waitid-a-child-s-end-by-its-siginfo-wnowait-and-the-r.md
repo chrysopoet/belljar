@@ -23,8 +23,6 @@ Facts that limit the decision:
 
 The reaping that `wait4` and `waitid` share is one function in `proc.rs`, so a change to a reap is made in one place.
 
-**Not done in this ADR:** `mincore` (the other call of the plan's item) is not answered here; no path of the defect needs it. It stays in the item.
-
 ## Consequences
 
 - A spawn of a missing program works in a world: libuv reports `ENOENT` (or the child's status 127 through `waitid`) as it does on Linux, and a shell's `wait` returns.
