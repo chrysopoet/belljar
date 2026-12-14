@@ -29,6 +29,23 @@ const WNOHANG: u64 = 1;
 /// The options `wait4` accepts: `WNOHANG`, `WUNTRACED`, `WCONTINUED`, `__WNOTHREAD`, `__WALL`
 /// and `__WCLONE`. No child stops or continues, as a world has no job control.
 const WAIT_OPTIONS: u64 = 1 | 2 | 8 | 0x2000_0000 | 0x4000_0000 | 0x8000_0000;
+/// `waitid`'s `which` values, and its options beyond `wait4`'s: `WEXITED` and `WNOWAIT`.
+const P_ALL: u64 = 0;
+const P_PID: u64 = 1;
+const P_PGID: u64 = 2;
+const WSTOPPED: u64 = 2;
+const WEXITED: u64 = 4;
+const WCONTINUED: u64 = 8;
+const WNOWAIT: u64 = 0x0100_0000;
+/// The options `waitid` accepts: `WNOHANG`, `WSTOPPED`, `WEXITED`, `WCONTINUED`, `WNOWAIT`, and
+/// the thread and clone flags `wait4` accepts.
+const WAITID_OPTIONS: u64 =
+    WNOHANG | WSTOPPED | WEXITED | WCONTINUED | WNOWAIT | (0x2000_0000 | 0x4000_0000 | 0x8000_0000);
+/// `siginfo_t` on aarch64, and the `si_code` values of an exited and a killed child.
+const SIGINFO_SIZE: usize = 128;
+const CLD_EXITED: i32 = 1;
+const CLD_KILLED: i32 = 2;
+const SIGCHLD_NUM: i32 = 17;
 /// No child to wait for.
 const ECHILD: i64 = 10;
 /// `struct rusage` on aarch64.
@@ -198,7 +215,7 @@ impl<'a> Procs<'a> {
 pub(crate) fn is_proc_call(nr: u64) -> bool {
     matches!(
         nr,
-        nr::CLONE | nr::WAIT4 | nr::EXIT_GROUP | nr::GETPID | nr::GETPPID
+        nr::CLONE | nr::WAIT4 | nr::WAITID | nr::EXIT_GROUP | nr::GETPID | nr::GETPPID
     )
 }
 
@@ -254,6 +271,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::CLONE if a[0] & CLONE_VFORK != 0 => self.vfork(a[0], a[1]),
             nr::CLONE if a[0] & CLONE_VM == 0 => self.fork(a[0], a[1], a[2], a[3], a[4]),
             nr::WAIT4 => self.wait4(a[0] as i64, a[1], a[2], a[3]),
+            nr::WAITID => self.waitid(a[0], a[1] as i32 as i64, a[2], a[3], a[4]),
             nr::EXIT_GROUP if self.procs.cur != 0 => self.exit_process(a[0] as i32),
             nr::GETPID => Step::Return(self.pids().0),
             nr::GETPPID => Step::Return(self.pids().1),
@@ -635,6 +653,49 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.raise_child(p, wait_status);
     }
 
+    /// The first child of the caller that `select` picks and has ended, with its wait status,
+    /// and whether any child is picked at all. The children `wait4` and `waitid` look at.
+    fn ended_child(
+        &self,
+        me: usize,
+        select: impl Fn(&Proc) -> bool,
+    ) -> (bool, Option<(usize, i32)>) {
+        let mut any = false;
+        for (q, proc) in self.procs.procs.iter().enumerate() {
+            if q != me
+                && proc.state != State::Free
+                && usize::from(proc.parent) == me
+                && select(proc)
+            {
+                any = true;
+                if let State::Ended(code) = proc.state {
+                    return (true, Some((q, code)));
+                }
+            }
+        }
+        (any, None)
+    }
+
+    /// Reaps the ended child `q`: its space goes back, and its slot is free. Returns its record.
+    fn reap(&mut self, q: usize) -> Proc {
+        let reaped = self.procs.procs[q];
+        if let Some(space) = reaped.drop_space {
+            let id = self.procs.spaces[usize::from(space)].id;
+            self.mem.drop_space(id);
+        }
+        self.procs.procs[q].state = State::Free;
+        reaped
+    }
+
+    /// Writes `rusage` as zeroes, when the program asked for it.
+    fn zero_rusage(&mut self, rusage: u64) -> Option<()> {
+        if rusage == 0 {
+            return Some(());
+        }
+        self.mem.bytes_mut(rusage, RUSAGE_SIZE)?.fill(0);
+        Some(())
+    }
+
     /// `wait4`: reaps an ended child, or waits for one.
     fn wait4(&mut self, pid: i64, status: u64, options: u64, rusage: u64) -> Step {
         if options & !WAIT_OPTIONS != 0 {
@@ -643,27 +704,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let me = self.procs.cur;
         // -1 is any child, 0 a child in the caller's group, below -1 one in that group.
         let group = self.procs.procs[me].pgid;
-        let matches = |q: &Proc| {
-            q.state != State::Free
-                && usize::from(q.parent) == me
-                && match pid {
-                    -1 => true,
-                    0 => q.pgid == group,
-                    _ if pid < -1 => q.pgid == -pid,
-                    _ => q.pid == pid,
-                }
-        };
-        let mut any = false;
-        let mut ended = None;
-        for (q, proc) in self.procs.procs.iter().enumerate() {
-            if q != me && matches(proc) {
-                any = true;
-                if let State::Ended(code) = proc.state {
-                    ended = Some((q, code));
-                    break;
-                }
-            }
-        }
+        let (any, ended) = self.ended_child(me, |q| match pid {
+            -1 => true,
+            0 => q.pgid == group,
+            _ if pid < -1 => q.pgid == -pid,
+            _ => q.pid == pid,
+        });
         let Some((q, code)) = ended else {
             return match (any, options & WNOHANG != 0) {
                 (false, _) => Step::Return(-ECHILD),
@@ -677,19 +723,76 @@ impl<'a, M: Memory> Sentry<'a, M> {
             };
             out.copy_from_slice(&(code as u32).to_le_bytes());
         }
-        if rusage != 0 {
-            let Some(out) = self.mem.bytes_mut(rusage, RUSAGE_SIZE) else {
+        if self.zero_rusage(rusage).is_none() {
+            return Step::Return(-errno::EFAULT);
+        }
+        Step::Return(self.reap(q).pid)
+    }
+
+    /// `waitid(which, upid, infop, options, rusage)`: as `wait4`, with the child's end written as
+    /// a `siginfo`, and `WNOWAIT` to leave the child to be waited for again.
+    fn waitid(&mut self, which: u64, upid: i64, info: u64, options: u64, rusage: u64) -> Step {
+        if !matches!(which, P_ALL | P_PID | P_PGID)
+            || options & !WAITID_OPTIONS != 0
+            || options & (WEXITED | WSTOPPED | WCONTINUED) == 0
+        {
+            return Step::Return(-errno::EINVAL);
+        }
+        let me = self.procs.cur;
+        // P_PGID with 0 is the caller's group.
+        let group = match (which, upid) {
+            (P_PGID, 0) => self.procs.procs[me].pgid,
+            _ => upid,
+        };
+        let (any, ended) = self.ended_child(me, |q| match which {
+            P_PID => q.pid == upid,
+            P_PGID => q.pgid == group,
+            _ => true,
+        });
+        let Some((q, code)) = ended else {
+            if !any {
+                return Step::Return(-ECHILD);
+            }
+            if options & WNOHANG == 0 {
+                return self.block_on_process(me);
+            }
+            if info != 0 {
+                let Some(out) = self.mem.bytes_mut(info, SIGINFO_SIZE) else {
+                    return Step::Return(-errno::EFAULT);
+                };
+                out.fill(0);
+            }
+            return Step::Return(0);
+        };
+        let child = self.procs.procs[q];
+        // A status word: an exit's status is in bits 8 to 15, a signal's number in bits 0 to 6.
+        let (si_code, si_status) = if code & 0x7f == 0 {
+            (CLD_EXITED, (code >> 8) & 0xff)
+        } else {
+            (CLD_KILLED, code & 0x7f)
+        };
+        if info != 0 {
+            let Some(out) = self.mem.bytes_mut(info, SIGINFO_SIZE) else {
                 return Step::Return(-errno::EFAULT);
             };
             out.fill(0);
+            let fields = [
+                (0, SIGCHLD_NUM),
+                (8, si_code),
+                (16, child.pid as i32),
+                (24, si_status),
+            ];
+            for (at, value) in fields {
+                out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
         }
-        let reaped = self.procs.procs[q];
-        if let Some(space) = reaped.drop_space {
-            let id = self.procs.spaces[usize::from(space)].id;
-            self.mem.drop_space(id);
+        if self.zero_rusage(rusage).is_none() {
+            return Step::Return(-errno::EFAULT);
         }
-        self.procs.procs[q].state = State::Free;
-        Step::Return(reaped.pid)
+        if options & WNOWAIT == 0 {
+            self.reap(q);
+        }
+        Step::Return(0)
     }
 
     /// For `execve`: when another process runs this one's space, a new space for it,

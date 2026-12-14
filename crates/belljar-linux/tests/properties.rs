@@ -118,6 +118,7 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
             // Processes: a vfork, a fork, a wait, an exit of a child, from random threads.
             nr::CLONE,
             nr::WAIT4,
+            nr::WAITID,
             nr::GETPPID,
             // Locks between processes, their `struct flock` random bytes.
             nr::FLOCK,

@@ -8,20 +8,27 @@
 
 use belljar::{Platform, World};
 use belljar_hvf::HvfPlatform;
+use std::sync::{Mutex, MutexGuard};
 
 /// The root with Node, and its digest, which `make-root.sh` prints.
 const ROOT: &str = "/tmp/belljar-6h/node.img";
 const ROOT_DIGEST: &str = "52d5ebbae6dc3924ef3fb82d0910426316799aa6c56fd916a231978d2bc2e0cc";
 
-/// Runs `node -e script` in a world with a layer; its status and output.
-fn node(platform: &mut HvfPlatform, program: &[u8], script: &str) -> (i32, String) {
+/// One test at a time: Hypervisor.framework allows one VM per process.
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs `node` with `args` in a world with a layer; its status and output.
+fn node_with(platform: &mut HvfPlatform, program: &[u8], args: &[&str]) -> (i32, String) {
     let layer = std::env::temp_dir().join(format!("belljar-node-{}.layer", std::process::id()));
     let _ = std::fs::remove_file(&layer);
-    let argv = ["/usr/bin/node", "-e", script];
     let world = World::new(program.to_vec())
         .image(ROOT)
         .layer(&layer)
-        .args(argv.iter().map(|a| a.as_bytes().to_vec()).collect());
+        .args(args.iter().map(|a| a.as_bytes().to_vec()).collect());
     let out = platform.run(&world).expect("the world runs");
     let _ = std::fs::remove_file(&layer);
     (
@@ -30,9 +37,13 @@ fn node(platform: &mut HvfPlatform, program: &[u8], script: &str) -> (i32, Strin
     )
 }
 
-#[test]
-#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
-fn node_runs_what_a_harness_needs() {
+/// Runs `node -e script` in a world with a layer; its status and output.
+fn node(platform: &mut HvfPlatform, program: &[u8], script: &str) -> (i32, String) {
+    node_with(platform, program, &["/usr/bin/node", "-e", script])
+}
+
+/// Node's binary from the pinned root: its bytes, after the root's digest is checked.
+fn node_program() -> Vec<u8> {
     let Ok(bytes) = std::fs::read(ROOT) else {
         panic!("no {ROOT}: run the organisation's measurements/belljar/step-6h/make-root.sh first");
     };
@@ -43,7 +54,14 @@ fn node_runs_what_a_harness_needs() {
         .find(b"usr/bin/node")
         .expect("a lookup")
         .expect("node in the root");
-    let program = image.content(&entry).expect("its bytes").to_vec();
+    image.content(&entry).expect("its bytes").to_vec()
+}
+
+#[test]
+#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+fn node_runs_what_a_harness_needs() {
+    let _turn = turn();
+    let program = node_program();
     let mut platform = HvfPlatform::new().expect("the platform");
     let cases = [
         ("console.log(1 + 1)", "2\n"),
@@ -122,4 +140,19 @@ fn node_runs_what_a_harness_needs() {
             "{script}"
         );
     }
+}
+
+/// A spawn of a program the root does not hold: libuv's child fails its `execve`, and libuv reaps
+/// it with `waitid`, so the spawn answers `ENOENT` and the world goes on.
+#[test]
+#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+fn node_spawns_a_missing_program_and_gets_its_error() {
+    let _turn = turn();
+    let program = node_program();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let script = "const r = require('child_process').spawnSync('/bin/nope'); console.log(r.error.code, r.status); console.log(require('child_process').spawnSync('/bin/sh', ['-c', 'exit 3']).status)";
+    assert_eq!(
+        node(&mut platform, &program, script),
+        (0, "ENOENT null\n3\n".to_string())
+    );
 }
