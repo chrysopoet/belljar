@@ -28,9 +28,8 @@ horizon = "next"
 title = "The speed and the footprint of the build"
 adr = ["tu5k", "rncn"]
 design = '''
-The aim is a build faster than the host's with less memory. The options, each measured before it is built:
+The aim is a build faster than the host's with less memory. The build is already faster (ledgerbook measurement `belljar-step-6y-hwcap`: carboy's cold build 1059 ms in a world against 1464 ms on the host, medians), and its tree's peak footprint is three times the host's (978 MiB against 318 MiB). A counts build of the same build shows where it goes: a pool peak of 500 blocks (1000 MiB), of which only 2 are table blocks; 1123 blocks zeroed whole on reuse (3.9 GB of zeroing), 1549 blocks backed. So the footprint is the program's anonymous memory in 2 MiB blocks, and giving table blocks back saves at most 4 MiB: that option is dropped. The next measurement splits the peak by what each block holds (stacks, heaps, small mappings) before an option is chosen. The options, each measured before it is built:
 
-- Give a table block back once all its tables are free (ADR tu5k).
 - Take only the touched 4 KiB pages of anonymous memory in a slot that is a table (ADR tu5k).
 - Share a library's tables across processes, by placing it at the same address in every space (ADR tu5k).
 - A lookup of one name in a folder from a cursor, so a read through a layer closes the rest of its gap with a sealed read. It needs a change of carboy's interface, and is worth it only if a build's measurement shows the opens matter (ADR rncn).
