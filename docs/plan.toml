@@ -207,3 +207,11 @@ title = "Move gate-all's status check from `build.sh` to ledgerbook"
 design = '''
 The host cells print no run JSON, so `equals` needs the host path changed first.
 '''
+
+[[item]]
+id = "userland-pack-test"
+horizon = "later"
+title = "Run the userland pack test against potion's current userland image"
+design = '''
+`coreutils_and_bash_from_a_userland_pack_run` pins the image of userland 2026.12.10, which potion no longer plans (it pins one set at a time, now 2026.12.14, each package by its SHA-256). The test is repinned to the image of 2026.12.14, digest 65f44f315a3867509cb3dd01115a1b5ec6f2e1e51f87e988c0f9c16676b16967, which the organisation's potion measurements keep in their store.
+'''

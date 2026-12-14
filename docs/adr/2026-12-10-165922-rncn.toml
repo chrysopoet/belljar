@@ -90,3 +90,8 @@ check = "test crates/belljar-cli/tests/cli.rs::a_layer_that_exists_is_refused_an
 id = "c18"
 text = "Every platform refuses a layer file that exists and leaves it as it was"
 check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+
+[[claim]]
+id = "c19"
+text = "A vector write that passes the budget spills, or is short, and writes each byte once"
+check = "test crates/belljar-linux/tests/layer.rs::a_vector_write_past_the_budget_spills_or_is_short_and_writes_each_byte_once"

@@ -424,6 +424,175 @@ fn a_write_past_the_budget_asks_for_a_spill_and_changes_nothing() {
     );
 }
 
+/// The vector `[(base, len)…]` as `struct iovec`s in the program's memory.
+fn iovec(r: &mut Rig, pieces: &[(u64, u64)]) -> u64 {
+    let bytes: Vec<u8> = pieces
+        .iter()
+        .flat_map(|(base, len)| base.to_le_bytes().into_iter().chain(len.to_le_bytes()))
+        .collect();
+    r.put(&bytes)
+}
+
+#[test]
+fn writev_writes_its_pieces_in_order_and_moves_the_offset_once() {
+    let mut r = Rig::new(64);
+    let p = r.path("log.txt");
+    let (a, b) = (r.put(b"abc"), r.put(b"defg"));
+    let iov = iovec(&mut r, &[(a, 3), (b, 0), (b, 4)]);
+    let buf = r.area(64);
+    let mut s = r.sentry();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644);
+    assert_eq!(ret(&mut s, nr::WRITEV, [fd as u64, iov, 3, 0, 0, 0]), 7);
+    assert_eq!(ret(&mut s, nr::WRITEV, [fd as u64, iov, 1, 0, 0, 0]), 3);
+    assert_eq!(
+        ret(&mut s, nr::LSEEK, [fd as u64, 0, 1, 0, 0, 0]),
+        10,
+        "the offset"
+    );
+    assert_eq!(ret(&mut s, nr::LSEEK, [fd as u64, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(read_all(&mut s, fd, buf), b"abcdefgabc");
+}
+
+#[test]
+fn pwritev_writes_at_its_offset_and_leaves_the_file_offset() {
+    let mut r = Rig::new(64);
+    let p = r.path("README.md");
+    let (a, b) = (r.put(b"HE"), r.put(b"LL"));
+    let iov = iovec(&mut r, &[(a, 2), (b, 2)]);
+    let buf = r.area(64);
+    let mut s = r.sentry();
+    let fd = openat(&mut s, p, O_RDWR, 0);
+    assert_eq!(ret(&mut s, nr::PWRITEV, [fd as u64, iov, 2, 0, 0, 0]), 4);
+    assert_eq!(
+        ret(&mut s, nr::LSEEK, [fd as u64, 0, 1, 0, 0, 0]),
+        0,
+        "unmoved"
+    );
+    assert_eq!(read_all(&mut s, fd, buf), b"HELLo\n");
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [fd as u64, iov, 1, 6, 0, 0]),
+        2,
+        "past the end"
+    );
+    let again = openat(&mut s, p, O_RDONLY, 0);
+    assert_eq!(read_all(&mut s, again, buf), b"HELLo\nHE");
+}
+
+#[test]
+fn an_appending_writev_goes_to_the_end() {
+    let mut r = Rig::new(64);
+    let p = r.path("README.md");
+    let a = r.put(b"!!");
+    let iov = iovec(&mut r, &[(a, 2)]);
+    let buf = r.area(64);
+    let mut s = r.sentry();
+    let fd = openat(&mut s, p, O_WRONLY | O_APPEND, 0);
+    assert_eq!(ret(&mut s, nr::WRITEV, [fd as u64, iov, 1, 0, 0, 0]), 2);
+    let rd = openat(&mut s, p, O_RDONLY, 0);
+    assert_eq!(read_all(&mut s, rd, buf), b"hello\n!!");
+}
+
+#[test]
+fn a_vector_write_refuses_what_linux_refuses() {
+    let mut r = Rig::new(64);
+    let p = r.path("x");
+    let a = r.put(b"x");
+    let iov = iovec(&mut r, &[(a, 1)]);
+    let bad = iovec(&mut r, &[(a, 1), (0x10, 4)]);
+    let ro = r.path("README.md");
+    let mut s = r.sentry();
+    let fd = openat(&mut s, p, O_CREAT | O_RDWR, 0o644) as u64;
+    assert_eq!(
+        ret(&mut s, nr::WRITEV, [fd, iov, 1025, 0, 0, 0]),
+        -errno::EINVAL,
+        "UIO_MAXIOV"
+    );
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [fd, iov, 1, -1i64 as u64, 0, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [fd, bad, 2, 0, 0, 0]),
+        1,
+        "the bytes before a fault"
+    );
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [fd, 0x10, 1, 0, 0, 0]),
+        -errno::EFAULT
+    );
+    let rd = openat(&mut s, ro, O_RDONLY, 0) as u64;
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [rd, iov, 1, 0, 0, 0]),
+        -errno::EBADF,
+        "read-only"
+    );
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [40, iov, 1, 0, 0, 0]),
+        -errno::EBADF,
+        "not open"
+    );
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [1, iov, 1, 0, 0, 0]),
+        -errno::ESPIPE,
+        "a stream"
+    );
+}
+
+#[test]
+fn a_vector_write_past_the_budget_spills_or_is_short_and_writes_each_byte_once() {
+    let mut r = Rig::new(2);
+    let p = r.path("big");
+    let data = r.area(PAGE);
+    let iov = iovec(&mut r, &[(data, PAGE as u64), (data, PAGE as u64)]);
+    let st = r.area(128);
+    let mut s = r.sentry();
+    let fd = openat(&mut s, p, O_CREAT | O_WRONLY, 0o644) as u64;
+    let (mut spills, mut short, mut total) = (0, 0, 0i64);
+    while total < 4 * PAGE as i64 {
+        match s.syscall(nr::WRITEV, [fd, iov, 2, 0, 0, 0]) {
+            Step::Spill { first, count } => {
+                spills += 1;
+                s.with_layer_memory(|mem, image| {
+                    Layer::reopen(mem, image, 2)
+                        .unwrap()
+                        .spilled(first, count)
+                        .unwrap();
+                });
+            }
+            Step::Return(n) => {
+                assert!(n == PAGE as i64 || n == 2 * PAGE as i64, "got {n}");
+                short += i32::from(n == PAGE as i64);
+                total += n;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(spills >= 1, "the budget of two pages asked for a spill");
+    assert!(
+        short >= 1,
+        "a spill after the first piece made the write short"
+    );
+    assert_eq!(
+        size_of(&mut s, fd as i64, st),
+        total as u64,
+        "every byte written once"
+    );
+}
+
+#[test]
+fn a_sealed_world_refuses_pwritev() {
+    let mut r = Rig::new(64);
+    let p = r.path("README.md");
+    let a = r.put(b"x");
+    let iov = iovec(&mut r, &[(a, 1)]);
+    let mut s = r.sealed();
+    let fd = openat(&mut s, p, O_RDONLY, 0) as u64;
+    assert_eq!(
+        ret(&mut s, nr::PWRITEV, [fd, iov, 1, 0, 0, 0]),
+        -errno::EBADF
+    );
+}
+
 #[test]
 fn a_large_write_is_short_and_the_rest_follows() {
     let mut r = Rig::new(512);
@@ -549,6 +718,7 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
         nr::WRITE,
         nr::PREAD64,
         nr::PWRITE64,
+        nr::PWRITEV,
         nr::LSEEK,
         nr::GETDENTS64,
         nr::FSTAT,
@@ -653,6 +823,7 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                             | nr::WRITE
                             | nr::PREAD64
                             | nr::PWRITE64
+                            | nr::PWRITEV
                             | nr::GETDENTS64
                             | nr::FSTAT
                     ) {

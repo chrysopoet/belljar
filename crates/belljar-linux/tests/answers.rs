@@ -716,6 +716,16 @@ fn the_process_is_one_process_of_uid_0_with_fixed_limits_and_name() {
     assert_eq!(ret(&mut s, nr::GETUID, [0; 6]), 0);
     assert_eq!(ret(&mut s, nr::GETEGID, [0; 6]), 0);
     assert_eq!(
+        ret(&mut s, nr::GETGROUPS, [0; 6]),
+        0,
+        "no supplementary group"
+    );
+    assert_eq!(ret(&mut s, nr::GETGROUPS, [16, 0x1000, 0, 0, 0, 0]), 0);
+    assert_eq!(
+        ret(&mut s, nr::GETGROUPS, [u32::MAX as u64, 0x1000, 0, 0, 0, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(
         ret(&mut s, nr::SET_ROBUST_LIST, [0x1000, 24, 0, 0, 0, 0]),
         0
     );

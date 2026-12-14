@@ -94,6 +94,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 false => -errno::EBADF,
             },
             nr::GETUID | nr::GETEUID | nr::GETGID | nr::GETEGID => 0,
+            // The process has no supplementary group, so nothing is written and the count is 0;
+            // a negative size is `EINVAL`, as Linux gives. npm asks at start.
+            nr::GETGROUPS => match (a[0] as i32) < 0 {
+                true => -errno::EINVAL,
+                false => 0,
+            },
             nr::SET_ROBUST_LIST => 0,
             // Restartable sequences need the kernel to rewrite a thread's state on preemption;
             // the C library goes on without them.

@@ -660,6 +660,71 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(n as i64)
     }
 
+    /// Whether `fd` names a file or a folder of the world.
+    pub(crate) fn is_node(&self, fd: u64) -> bool {
+        matches!(self.slot(fd), Ok(Slot::Node { .. }))
+    }
+
+    /// Writes the pieces of the vector `iov` (`count` pairs of base and length) to the file `fd`
+    /// names, at `at` or at its offset, as one write: each piece goes where the last ended, and a
+    /// short piece ends the write. A spill asked before any byte is written is the call's, and it
+    /// is made again with nothing changed; an error or a spill after some bytes are written gives
+    /// the bytes written, a short write. The offset moves once, at the end.
+    pub(crate) fn write_vector(
+        &mut self,
+        fd: u64,
+        iov: u64,
+        count: u64,
+        at: Option<u64>,
+    ) -> Result<i64, Flow> {
+        if count > crate::pipe::UIO_MAXIOV {
+            return Err(Flow::Err(errno::EINVAL));
+        }
+        let mut path = PathBuf::root();
+        let Slot::Node { append, offset, .. } = self.node(fd, &mut path).map_err(Flow::Err)? else {
+            return Err(Flow::Err(errno::EBADF));
+        };
+        let start = match at {
+            Some(at) => at,
+            None if append => self.node_size(fd).map_err(Flow::Err)?,
+            None => offset,
+        };
+        let mut done = 0u64;
+        for i in 0..count {
+            let Some(pair) = self.mem.bytes(iov + i * 16, 16) else {
+                return if done > 0 {
+                    Ok(done as i64)
+                } else {
+                    Err(Flow::Err(errno::EFAULT))
+                };
+            };
+            let base = u64::from_le_bytes(pair[..8].try_into().unwrap_or_default());
+            let len = u64::from_le_bytes(pair[8..].try_into().unwrap_or_default());
+            if len == 0 {
+                continue;
+            }
+            match self.write_node(fd, base, len, Some(start + done)) {
+                Ok(n) => {
+                    done += n as u64;
+                    if (n as u64) < len {
+                        break;
+                    }
+                }
+                // Bytes are written: a later piece's error, or its spill, makes the write short,
+                // and the program writes the rest. Made again after a spill, the call would
+                // write its first pieces over pages already spilled, and spill again.
+                Err(_) if done > 0 => break,
+                Err(e) => return Err(e),
+            }
+        }
+        if at.is_none() {
+            if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
+                *offset = start + done;
+            }
+        }
+        Ok(done as i64)
+    }
+
     /// The size of the file `fd` names now, through the layer.
     pub(crate) fn node_size(&self, fd: u64) -> Result<u64, i64> {
         let mut path = PathBuf::root();
