@@ -59,16 +59,6 @@ A cheaper lock: calls that touch no shared state (`getpid`, `gettid`, the clocks
 '''
 
 [[item]]
-id = "at-hwcap"
-horizon = "next"
-title = "AT_HWCAP from the vCPU"
-adr = ["as6z"]
-after = ["cheaper-lock-vdso"]
-design = '''
-`AT_HWCAP` from the vCPU, so a C library can pick its fast routines. It is 0 now.
-'''
-
-[[item]]
 id = "enforced-protections"
 horizon = "later"
 title = "Protections enforced, a thread's guard page among them"
@@ -82,7 +72,7 @@ id = "conformance"
 horizon = "next"
 title = "Conformance against Linux"
 adr = ["4bc4"]
-after = ["at-hwcap"]
+after = ["cheaper-lock-vdso"]
 blocked_by = ["Q8"]
 design = '''
 gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.

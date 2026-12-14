@@ -51,6 +51,7 @@ pub(crate) struct Machine {
     pub(crate) processes: u64,
     /// The counter's frequency, in ticks per second.
     pub(crate) frequency: u64,
+    pub(crate) caps: crate::caps::Caps,
 }
 
 /// Writes `file`'s text for `machine` to `out`.
@@ -73,13 +74,17 @@ pub(crate) fn write_text(file: ProcFile, m: &Machine, out: &mut impl Write) -> f
             writeln!(out, "softirq 0 0 0 0 0 0 0 0 0 0 0")
         }
         ProcFile::Cpuinfo => {
-            // The processor the world defines: no optional feature, as `AT_HWCAP` is 0,
-            // and no implementer or part of a real one. BogoMIPS is Linux's for the counter.
+            // The processor the world defines: the features `AT_HWCAP` tells of, and no
+            // implementer or part of a real one. BogoMIPS is Linux's for the counter.
             let bogo = m.frequency * 2 / 10_000;
             for c in 0..m.cpus {
                 writeln!(out, "processor\t: {c}")?;
                 writeln!(out, "BogoMIPS\t: {}.{:02}", bogo / 100, bogo % 100)?;
-                writeln!(out, "Features\t:")?;
+                write!(out, "Features\t:")?;
+                for name in m.caps.names() {
+                    write!(out, " {name}")?;
+                }
+                writeln!(out)?;
                 writeln!(out, "CPU implementer\t: 0x00")?;
                 writeln!(out, "CPU architecture: 8")?;
                 writeln!(out, "CPU variant\t: 0x0")?;
@@ -149,6 +154,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // Linux counts every `clone` since its start, threads too: the IDs given so far.
             processes: (self.threads.next_tid - crate::PID) as u64,
             frequency: clock.frequency,
+            caps: self.caps,
         }
     }
 
@@ -252,6 +258,10 @@ mod tests {
         uptime_ticks: 250,
         processes: 3,
         frequency: 24_000_000,
+        caps: crate::caps::Caps {
+            hwcap: 0b1_0000_0011,
+            hwcap2: 0,
+        },
     };
 
     fn text(file: ProcFile) -> std::string::String {
@@ -278,6 +288,19 @@ mod tests {
         assert!(t.starts_with("processor\t: 0\nBogoMIPS\t: 48.00\n"));
         assert!(t.contains("\n\nprocessor\t: 1\n"));
         assert!(t.ends_with("CPU revision\t: 0\n\n"));
+    }
+
+    #[test]
+    fn proc_cpuinfo_names_the_features_the_world_tells_of() {
+        let t = text(ProcFile::Cpuinfo);
+        assert_eq!(t.matches("\nFeatures\t: fp asimd atomics\n").count(), 2);
+        let none = Machine {
+            caps: crate::caps::Caps::default(),
+            ..M
+        };
+        let mut t = Text(std::string::String::new());
+        write_text(ProcFile::Cpuinfo, &none, &mut t).unwrap();
+        assert!(t.0.contains("\nFeatures\t:\n"), "{}", t.0);
     }
 
     #[test]

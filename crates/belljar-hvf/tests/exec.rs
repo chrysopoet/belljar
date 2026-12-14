@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use belljar::{Platform, World};
 use belljar_hvf::HvfPlatform;
-use belljar_testkit::{ARGS, CAT, EXEC};
+use belljar_testkit::{ARGS, AUXV, CAT, EXEC};
 use carboy_testkit::{FakeTree, MemSink};
 use modes::WithModes;
 
@@ -30,10 +30,14 @@ fn image() -> PathBuf {
     tree.file(b"bin/exec", EXEC);
     tree.file(b"bin/args", ARGS);
     tree.file(b"bin/cat", CAT);
+    tree.file(b"bin/auxv", AUXV);
     tree.file(b"bin/script", b"#!/bin/args -s\n");
     tree.file(b"bin/noexec", ARGS);
     tree.file(b"hello.txt", b"hello from the image\n");
-    let source = WithModes::new(tree, &["bin/exec", "bin/args", "bin/cat", "bin/script"]);
+    let source = WithModes::new(
+        tree,
+        &["bin/exec", "bin/args", "bin/cat", "bin/auxv", "bin/script"],
+    );
     let sink = MemSink::new();
     carboy::build::snapshot_with(&source, &sink, 1).expect("a snapshot");
     std::fs::write(&path, sink.into_bytes()).expect("write image");
@@ -124,5 +128,32 @@ fn a_refused_execve_is_an_errno_and_the_program_goes_on() {
         (status, text.as_str()),
         (4, "execve refused: 13\n"),
         "a file of mode 0644"
+    );
+}
+
+#[test]
+fn a_program_is_told_the_vcpus_features_at_its_start_and_after_execve() {
+    let _turn = turn();
+    let image = image();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let caps = platform.caps();
+    // Every Apple silicon vCPU has floating point, Advanced SIMD and the LSE atomics.
+    for bit in [0, 1, 8] {
+        assert_ne!(caps.hwcap & (1 << bit), 0, "AT_HWCAP bit {bit}");
+    }
+    let want = format!("hwcap: {}\nhwcap2: {}\n", caps.hwcap, caps.hwcap2);
+    let first = platform
+        .run(&World::new(AUXV.to_vec()).image(&image))
+        .expect("the world runs");
+    assert_eq!(
+        String::from_utf8_lossy(&first.output),
+        want,
+        "the host's stack"
+    );
+    let (status, text) = run(&mut platform, &image, &["/bin/exec", "/bin/auxv", "auxv"]);
+    assert_eq!(
+        (status, text.as_str()),
+        (0, want.as_str()),
+        "the sentry's execve"
     );
 }

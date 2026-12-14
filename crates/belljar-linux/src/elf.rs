@@ -316,6 +316,10 @@ pub struct Aux {
     pub entry: u64,
     /// `AT_BASE`: where the interpreter is placed; 0 for a program with none.
     pub base: u64,
+    /// `AT_HWCAP`: the processor features the world tells of (`crate::caps`); 0 when placed.
+    pub hwcap: u64,
+    /// `AT_HWCAP2`.
+    pub hwcap2: u64,
 }
 
 /// A program and its interpreter, placed.
@@ -364,6 +368,8 @@ pub fn place(main: &Elf, interp: Option<&Elf>, memory: (u64, u64)) -> Result<Pla
         phnum: main.phnum,
         entry: main_entry,
         base: 0,
+        hwcap: 0,
+        hwcap2: 0,
     };
     let Some(interp) = interp else {
         return Ok(Placed {
@@ -421,7 +427,7 @@ pub fn stack_len<'s>(
 /// Writes a program's starting stack, the way Linux lays it out, into `out`, which is the guest's
 /// `[top - out.len(), top)`: `argc`, `argv`, `envp` and the auxiliary vector from the stack
 /// pointer up, then `AT_RANDOM`'s bytes, the platform, `execfn` and the strings. `args` and `env`
-/// are iterated twice. `AT_HWCAP` is 0, so a C library takes its plain routines.
+/// are iterated twice.
 pub fn write_stack<'s, A, E>(
     out: &mut [u8],
     top: u64,
@@ -502,11 +508,11 @@ where
         (AT_GID, 0),
         (AT_EGID, 0),
         (AT_PLATFORM, platform_at),
-        (AT_HWCAP, 0),
+        (AT_HWCAP, aux.hwcap),
         (AT_CLKTCK, 100),
         (AT_SECURE, 0),
         (AT_RANDOM, random_at),
-        (AT_HWCAP2, 0),
+        (AT_HWCAP2, aux.hwcap2),
         (AT_EXECFN, execfn_at),
         (AT_NULL, 0),
     ] {
@@ -729,6 +735,8 @@ mod tests {
             phnum: 2,
             entry: 3,
             base: 4,
+            hwcap: 0x103,
+            hwcap2: 0x1,
         };
         let s = write_stack(
             &mut out,
@@ -762,6 +770,8 @@ mod tests {
         }
         assert_eq!(found[&AT_ENTRY], 3);
         assert_eq!(found[&AT_BASE], 4);
+        assert_eq!(found[&AT_HWCAP], 0x103, "the features the world tells of");
+        assert_eq!(found[&AT_HWCAP2], 0x1);
         assert_eq!(found[&AT_RANDOM], s.random_at);
         let i = (s.random_at - floor) as usize;
         assert_eq!(&out[i..i + 16], &[7; 16]);

@@ -46,6 +46,7 @@
 
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
+pub mod caps;
 pub mod counts;
 mod cwd;
 mod device;
@@ -771,6 +772,8 @@ pub struct Sentry<'a, M: Memory> {
     threads: thread::Threads,
     /// The CPUs the program is told it may run on.
     cpus: u32,
+    /// The processor features the program is told of.
+    caps: caps::Caps,
     /// The thread slots whose waits a signal must cut short, a bit each.
     interrupts: u64,
     /// The thread slots that may have a signal due, a bit each: a call of any other asks nothing
@@ -954,6 +957,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             clock: Clock::default(),
             threads: thread::Threads::new(),
             cpus: 1,
+            caps: caps::Caps {
+                hwcap: 0,
+                hwcap2: 0,
+            },
             interrupts: 0,
             sig_check: 0,
             sig_word: None,
@@ -976,6 +983,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// the host's, so a program sizes its threads to the machine.
     pub fn with_cpus(mut self, cpus: u32) -> Sentry<'a, M> {
         self.cpus = cpus.clamp(1, 64);
+        self
+    }
+
+    /// The same sentry, telling each program it starts of the processor features `caps`, in its
+    /// `AT_HWCAP` and `AT_HWCAP2` and in `/proc/cpuinfo`. None by default.
+    pub fn with_caps(mut self, caps: caps::Caps) -> Sentry<'a, M> {
+        self.caps = caps;
         self
     }
 
