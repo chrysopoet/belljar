@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, World};
+use std::path::Path;
+
+use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World};
 use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
 use carboy::layer::Capacity;
-use carboy_fs::{LayerFile, MappedImage};
+use carboy_fs::{ExtentFile, LayerFile, MappedImage};
 
 use crate::batch::{Span, TouchedBatch};
 use crate::crew::{Crew, SleepEnd, WaitEnd};
@@ -24,6 +26,7 @@ use crate::layout::{
     PROGRAM_LOW, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START,
     SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
 };
+use crate::snapshot::{self, State};
 use crate::spares::Spares;
 
 /// The sentry, a flat binary built by `build.rs`.
@@ -79,6 +82,7 @@ unsafe extern "C" {
 
 // Mach, for the remap after a boundary call.
 unsafe extern "C" {
+    fn mach_absolute_time() -> u64;
     fn mach_vm_remap(
         target: u32,
         address: *mut u64,
@@ -341,6 +345,9 @@ impl Drop for Mapping {
 struct Region {
     block: Mapping,
     pool: Mapping,
+    /// The ranges a clone maps privately from its snapshot's file, by guest address and length:
+    /// the clear replaces them with fresh memory instead of zeroing them.
+    from_file: Vec<(u64, u64)>,
 }
 
 impl Region {
@@ -362,7 +369,89 @@ impl Region {
                 return Err(e);
             }
         }
-        Ok(Region { block, pool })
+        Ok(Region {
+            block,
+            pool,
+            from_file: Vec::new(),
+        })
+    }
+
+    /// Whether the guest address `ipa` lies in a range mapped from a snapshot.
+    fn in_file(&self, ipa: u64) -> bool {
+        self.from_file
+            .iter()
+            .any(|&(at, len)| (at..at + len).contains(&ipa))
+    }
+
+    /// The host's mapping of the guest address `ipa`, in the sentry's block or the pool, for `len`
+    /// bytes; `None` outside them.
+    fn host(&self, ipa: u64, len: u64) -> Option<*mut u8> {
+        let inside = |base: u64, m: &Mapping| {
+            (ipa >= base && ipa.checked_add(len)? <= base + m.len as u64)
+                // SAFETY: the offset lies inside the mapping, checked just above.
+                .then(|| unsafe { m.ptr.add((ipa - base) as usize) })
+        };
+        inside(REGION_BASE, &self.block).or_else(|| inside(POOL_BASE, &self.pool))
+    }
+
+    /// Maps `len` bytes of `file` at `offset` privately over the guest range at `ipa`: the range
+    /// leaves the VM, the host's memory under it is replaced, and it comes back (ADR jup3's rule
+    /// for host memory the VM maps). The clone is charged only the pages it writes.
+    fn map_from_file(&mut self, file: &File, ipa: u64, len: u64, offset: u64) -> Result<(), Error> {
+        let at = self.host(ipa, len).ok_or(Error::Host {
+            call: "a snapshot range outside the region",
+        })?;
+        // SAFETY: the range lies in this region's mappings; it leaves the VM before its host
+        // memory is replaced, and comes back after. No vCPU runs.
+        unsafe {
+            hv("hv_vm_unmap", hv_vm_unmap(ipa, len as usize))?;
+            let mapped = mmap(
+                at.cast(),
+                len as usize,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_FIXED,
+                file.as_raw_fd(),
+                offset as i64,
+            );
+            self.from_file.push((ipa, len));
+            if mapped as isize == -1 || mapped.cast::<u8>() != at {
+                return Err(Error::Host { call: "mmap" });
+            }
+            hv(
+                "hv_vm_map",
+                hv_vm_map(at.cast(), ipa, len as usize, HV_MEMORY_RWX),
+            )
+        }
+    }
+
+    /// Replaces every range mapped from a snapshot with fresh anonymous memory, which reads as
+    /// zero: what a clone wrote goes with it, and the file is no longer mapped.
+    fn unmap_files(&mut self) -> Result<(), Error> {
+        for (ipa, len) in std::mem::take(&mut self.from_file) {
+            let at = self.host(ipa, len).ok_or(Error::Host {
+                call: "a snapshot range outside the region",
+            })?;
+            // SAFETY: as in `map_from_file`; no vCPU runs during a clear.
+            unsafe {
+                hv_vm_unmap(ipa, len as usize);
+                let mapped = mmap(
+                    at.cast(),
+                    len as usize,
+                    PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANON | MAP_FIXED,
+                    -1,
+                    0,
+                );
+                if mapped as isize == -1 || mapped.cast::<u8>() != at {
+                    return Err(Error::Host { call: "mmap" });
+                }
+                hv(
+                    "hv_vm_map",
+                    hv_vm_map(at.cast(), ipa, len as usize, HV_MEMORY_RWX),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// The pool's blocks.
@@ -425,6 +514,10 @@ fn dirty_blocks(block: &[u8], pool_blocks: u64) -> Vec<u64> {
 fn clear(mut region: Region) -> Result<Region, Error> {
     let blocks = dirty_blocks(region.block.bytes(), region.pool_blocks());
     for b in blocks {
+        // A block a clone mapped from its snapshot is replaced whole below, never written.
+        if region.in_file(POOL_BASE + b * BLOCK) {
+            continue;
+        }
         let at = (b * BLOCK) as usize;
         let block = &mut region.pool.bytes_mut()[at..at + BLOCK as usize];
         // The sentry's own blocks hold little: only the pages that hold bytes are written, and
@@ -446,18 +539,21 @@ fn clear(mut region: Region) -> Result<Region, Error> {
             return Err(Error::Host { call: "madvise" });
         }
     }
-    zero_held(region.block.bytes_mut())?;
-    // SAFETY: the range is this mapping, which the VM does not run against now.
-    if unsafe {
-        madvise(
-            region.block.ptr.cast(),
-            region.block.len,
-            MADV_FREE_REUSABLE,
-        )
-    } != 0
-    {
-        return Err(Error::Host { call: "madvise" });
+    if !region.in_file(REGION_BASE) {
+        zero_held(region.block.bytes_mut())?;
+        // SAFETY: the range is this mapping, which the VM does not run against now.
+        if unsafe {
+            madvise(
+                region.block.ptr.cast(),
+                region.block.len,
+                MADV_FREE_REUSABLE,
+            )
+        } != 0
+        {
+            return Err(Error::Host { call: "madvise" });
+        }
     }
+    region.unmap_files()?;
     Ok(region)
 }
 
@@ -520,6 +616,9 @@ pub struct HvfPlatform {
     checked: Vec<ImageKey>,
     /// The image the VM maps now, kept while the next world uses the same one.
     image: Option<KeptImage>,
+    /// The snapshots this platform has checked by their digest, by identity: a clone of one
+    /// listed here opens it by its layout alone.
+    snapshots: Vec<ImageKey>,
     /// The region the VM maps at `REGION_BASE` and `POOL_BASE`, zeroed and kept between worlds
     /// `None` while a world runs or after a clear failed, and
     /// the next world maps a new one.
@@ -645,6 +744,7 @@ impl HvfPlatform {
                 warm_reserve: WARM_RESERVE,
                 checked: Vec::new(),
                 image: None,
+                snapshots: Vec::new(),
                 region: None,
                 pool_len: pool_len(),
                 remap: true,
@@ -681,14 +781,60 @@ impl Drop for HvfPlatform {
 
 impl Platform for HvfPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
-        // A cancel before the run ends it before anything is made.
-        if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
-            return Err(Error::Cancelled);
+        if let Some(path) = &world.clone_of {
+            return self.run_clone(world, path);
         }
-        let image_path = world
-            .image
-            .as_deref()
-            .ok_or(Error::Host { call: "no image" })?;
+        match self.run_fresh(world, None)? {
+            Done::Ended(outcome) => Ok(outcome),
+            Done::Kept(_) => Err(Error::Host {
+                call: "a snapshot nobody asked for",
+            }),
+        }
+    }
+
+    fn snapshot(&mut self, world: &World, path: &Path) -> Result<Snapshot, Error> {
+        if world.clone_of.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a clone is not kept again",
+            });
+        }
+        if world.layer.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a world with a layer",
+            });
+        }
+        if self.ring {
+            return Err(Error::SnapshotRefused {
+                reason: "the ring is on",
+            });
+        }
+        match self.run_fresh(world, Some(path))? {
+            Done::Kept(snapshot) => Ok(snapshot),
+            Done::Ended(outcome) => Err(Error::NotPaused {
+                status: outcome.status,
+            }),
+        }
+    }
+}
+
+/// How a fresh world ended: its program ended, or it was kept where it waited.
+enum Done {
+    Ended(Outcome),
+    Kept(Snapshot),
+}
+
+/// The world's standard input on the host: its bytes, how many were read, and whether a read with
+/// none left keeps the world instead of answering its end.
+struct Input {
+    bytes: Vec<u8>,
+    at: usize,
+    pause: bool,
+}
+
+impl HvfPlatform {
+    /// Opens the image at `image_path` and checks it, unless this platform checked it unchanged
+    /// before: the open file, its identity and its length.
+    fn check_image(&mut self, image_path: &Path) -> Result<(File, ImageKey, u64), Error> {
         let file = File::open(image_path).map_err(|_| Error::ImageUnreadable {
             path: image_path.to_path_buf(),
         })?;
@@ -724,11 +870,200 @@ impl Platform for HvfPlatform {
             }
             self.checked.push(key);
         }
+        Ok((file, key, len))
+    }
+
+    /// Opens the snapshot at `path`, checked by its digest unless this platform checked it
+    /// unchanged before, and reads its state.
+    fn open_snapshot(&mut self, path: &Path) -> Result<(ExtentFile, State), Error> {
+        let unreadable = || Error::SnapshotUnreadable {
+            path: path.to_path_buf(),
+        };
+        let damaged = |reason: String| Error::SnapshotDamaged {
+            path: path.to_path_buf(),
+            reason,
+        };
+        let meta = std::fs::metadata(path).map_err(|_| unreadable())?;
+        let key = ImageKey::of(&meta);
+        let checked = self.snapshots.contains(&key);
+        let opened = if checked {
+            ExtentFile::open_unchecked(path)
+        } else {
+            ExtentFile::open(path)
+        };
+        let file = opened.map_err(|e| match e {
+            carboy_fs::ExtentFileError::Format(f) => damaged(f.to_string()),
+            carboy_fs::ExtentFileError::Io { .. } => unreadable(),
+        })?;
+        // The check read the file it opened; the identity must still be the path's.
+        let now = file.file().metadata().map_err(|_| unreadable())?;
+        if ImageKey::of(&now) != key {
+            return Err(damaged(
+                "the snapshot was replaced while it was being checked".into(),
+            ));
+        }
+        if !checked {
+            if self.snapshots.len() == CHECKED_LIMIT {
+                self.snapshots.clear();
+            }
+            self.snapshots.push(key);
+        }
+        let extent = file
+            .extents()
+            .find(snapshot::STATE)
+            .ok_or_else(|| damaged("no state".into()))?;
+        let bytes = file.read(extent).map_err(|_| unreadable())?;
+        let state = State::decode(&bytes).ok_or_else(|| damaged("the state is not one".into()))?;
+        Ok((file, state))
+    }
+
+    /// Runs a clone of the snapshot at `path`: its memory mapped privately from the file, its
+    /// thread's registers set, its waiting read answered with the world's input, then its
+    /// threads run as any world's until the program ends.
+    fn run_clone(&mut self, world: &World, path: &Path) -> Result<Outcome, Error> {
+        if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+            return Err(Error::Cancelled);
+        }
+        if world.layer.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a clone keeps no layer",
+            });
+        }
+        let image_path = world
+            .image
+            .as_deref()
+            .ok_or(Error::Host { call: "no image" })?;
+        let (file, key, len) = self.check_image(image_path)?;
+        let (snap, state) = self.open_snapshot(path)?;
+        self.keep_image(&file, key, len)?;
+        let digest = {
+            let kept = self.image.as_ref().ok_or(Error::Host {
+                call: "no kept image",
+            })?;
+            carboy::Image::open(&kept.mapping.bytes()[..len as usize])
+                .map_err(|e| Error::ImageDamaged {
+                    path: image_path.to_path_buf(),
+                    reason: e.to_string(),
+                })?
+                .digest()
+        };
+        if digest != state.image_digest || len != state.image_len {
+            return Err(Error::SnapshotMismatch {
+                what: "the clone's image is not the snapshot's",
+            });
+        }
+        if (state.hwcap, state.hwcap2) != (self.caps.hwcap, self.caps.hwcap2)
+            || state.sctlr != self.sctlr
+        {
+            return Err(Error::SnapshotMismatch {
+                what: "this machine's processor is not the snapshot's",
+            });
+        }
+        // SAFETY: a plain read of the machine's counter.
+        if unsafe { mach_absolute_time() } < state.counter {
+            return Err(Error::SnapshotMismatch {
+                what: "the machine's clock is behind the snapshot's, as after a restart",
+            });
+        }
+        if state.pool_len > self.pool_len {
+            return Err(Error::SnapshotMismatch {
+                what: "this machine gives a smaller pool than the snapshot's",
+            });
+        }
+        if state.slot as usize >= belljar_linux::MAX_THREADS {
+            return Err(Error::SnapshotDamaged {
+                path: path.to_path_buf(),
+                reason: "a thread slot past the last".into(),
+            });
+        }
+        let ranges = snapshot::ranges(
+            snap.extents().iter().map(|e| (e.name, e.offset, e.len)),
+            state.pool_len,
+        )
+        .map_err(|reason| Error::SnapshotDamaged {
+            path: path.to_path_buf(),
+            reason: reason.into(),
+        })?;
+        let mut region = self.take_region()?;
+        let ran = self.run_clone_in(&mut region, world, snap.file(), &ranges, &state);
+        // The clear replaces what came from the file, and zeroes what the clone used besides.
+        self.clearing = Some(std::thread::spawn(move || clear(region)));
+        ran
+    }
+
+    fn run_clone_in(
+        &mut self,
+        region: &mut Region,
+        world: &World,
+        file: &File,
+        ranges: &[snapshot::Range],
+        state: &State,
+    ) -> Result<Outcome, Error> {
+        for r in ranges {
+            region.map_from_file(file, r.ipa, r.len, r.offset)?;
+        }
+        let vcpu = self.vcpu;
+        // SAFETY: this platform's vCPU, on its own thread; nothing runs.
+        unsafe { restore(vcpu, state, self.sctlr) }?;
+        let mut input = Input {
+            bytes: world.input.clone(),
+            at: 0,
+            pause: false,
+        };
+        // The read the world waited at is answered first: `x1` and `x2` are its buffer and length.
+        let image = self
+            .image
+            .as_ref()
+            .map_or(&[][..], |kept| kept.mapping.bytes());
+        let ttbr0 = state.sys[4];
+        let n = answer_input(
+            region,
+            image,
+            ttbr0,
+            state.regs[1],
+            state.regs[2].min(belljar_linux::INPUT_READ),
+            &mut input,
+        )?;
+        // SAFETY: as above.
+        hv("hv_vcpu_set_reg", unsafe { hv_vcpu_set_reg(vcpu, X0, n) })?;
+        let ended = self.run_threads(
+            region,
+            None,
+            world.cancel.as_ref(),
+            input,
+            state.slot,
+            false,
+        )?;
+        let record = read_result(region.block.bytes())?;
+        Ok(Outcome {
+            status: ended.status,
+            output: ended.output,
+            exits: ended.exits,
+            reads: record.reads,
+            elapsed_ticks: record.end.saturating_sub(record.start),
+            frequency_hz: record.frequency,
+            spills: ended.spills,
+            spilled_bytes: ended.spilled_bytes,
+            counts: record.counts,
+        })
+    }
+
+    /// Runs a world from its program; with `keep`, until it waits for input, kept at that path.
+    fn run_fresh(&mut self, world: &World, keep: Option<&Path>) -> Result<Done, Error> {
+        // A cancel before the run ends it before anything is made.
+        if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+            return Err(Error::Cancelled);
+        }
+        let image_path = world
+            .image
+            .as_deref()
+            .ok_or(Error::Host { call: "no image" })?;
+        let (file, key, len) = self.check_image(image_path)?;
         // The program is checked before the image is mapped: a file that is not one is refused
         // first. Its interpreter, if it names one, is read from the image.
         elf::check(&world.program)?;
         self.keep_image(&file, key, len)?;
-        let (program, interp) = {
+        let (program, interp, image_digest) = {
             let kept = self.image.as_ref().ok_or(Error::Host {
                 call: "no kept image",
             })?;
@@ -737,13 +1072,14 @@ impl Platform for HvfPlatform {
                 path: image_path.to_path_buf(),
                 reason: e.to_string(),
             })?;
+            let image_digest = image.digest();
             let (mut program, interp) =
                 elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
                     interpreter_in(&image, path)
                 })?;
             program.aux.hwcap = self.caps.hwcap;
             program.aux.hwcap2 = self.caps.hwcap2;
-            (program, interp.map(<[u8]>::to_vec))
+            (program, interp.map(<[u8]>::to_vec), image_digest)
         };
         // The image as carboy reads it, for the layer made over it. It was checked.
         let host_image =
@@ -776,13 +1112,18 @@ impl Platform for HvfPlatform {
         if let (Some(probe), Some(_)) = (self.probe, &layer) {
             probe("layer-made", crate::footprint::process_footprint());
         }
+        let keep = keep.map(|path| Keep {
+            path,
+            image_digest,
+            image_len: len,
+        });
         let outcome = self.run_world(
             &mut region,
             world,
-            &program,
-            interp.as_deref(),
+            (&program, interp.as_deref()),
             len,
             layer.as_mut(),
+            keep,
         );
         if let Some(layer) = layer {
             // The VM stops mapping the layer before its memory goes. A run that failed leaves no
@@ -862,11 +1203,16 @@ impl HvfPlatform {
         &mut self,
         region: &mut Region,
         world: &World,
-        program: &elf::Program,
-        interp: Option<&[u8]>,
+        (program, interp): (&elf::Program, Option<&[u8]>),
         len: u64,
         mut layer: Option<&mut LayerHost<'_, '_>>,
-    ) -> Result<Outcome, Error> {
+        keep: Option<Keep<'_>>,
+    ) -> Result<Done, Error> {
+        let input = Input {
+            bytes: world.input.clone(),
+            at: 0,
+            pause: keep.is_some(),
+        };
         let sp = load_region(
             region,
             &world.program,
@@ -914,19 +1260,40 @@ impl HvfPlatform {
             .copy_from_slice(&u64::from(self.ring).to_le_bytes());
 
         // SAFETY: the VM maps the region and the image, both kept by this platform.
-        let ended = self.step(
-            program.entry,
-            sp,
+        // SAFETY: the vCPU belongs to this platform and this thread.
+        unsafe { self.start_registers(program.entry, sp) }?;
+        let mut ended = self.run_threads(
             region,
             layer.as_deref_mut(),
             world.cancel.as_ref(),
+            input,
+            0,
+            self.ring,
         )?;
+        if let Some(paused) = ended.paused.take() {
+            let Some(keep) = keep else {
+                return Err(Error::Host {
+                    call: "a world kept with no path",
+                });
+            };
+            let state = State {
+                image_digest: keep.image_digest,
+                image_len: keep.image_len,
+                pool_len: region.pool.len as u64,
+                hwcap: self.caps.hwcap,
+                hwcap2: self.caps.hwcap2,
+                sctlr: self.sctlr,
+                warm_reserve: self.warm_reserve,
+                ..paused
+            };
+            return write_snapshot(region, &state, keep.path, ended.output).map(Done::Kept);
+        }
         if let Some(layer) = layer {
             // The program has ended: the layer's file is written whole.
             layer.flush()?;
         }
         let record = read_result(region.block.bytes())?;
-        Ok(Outcome {
+        Ok(Done::Ended(Outcome {
             status: ended.status,
             output: ended.output,
             exits: ended.exits,
@@ -938,8 +1305,46 @@ impl HvfPlatform {
             spills: ended.spills,
             spilled_bytes: ended.spilled_bytes,
             counts: record.counts,
-        })
+        }))
     }
+}
+
+/// Where a world is kept when it waits for input, and what a clone of it must match.
+struct Keep<'p> {
+    path: &'p Path,
+    image_digest: [u8; 32],
+    image_len: u64,
+}
+
+/// Writes the snapshot of a world that waits: its state, the sentry's block and every pool block
+/// the world used, as runs, into a carboy file of extents at `path`.
+fn write_snapshot(
+    region: &Region,
+    state: &State,
+    path: &Path,
+    output: Vec<u8>,
+) -> Result<Snapshot, Error> {
+    let encoded = state.encode();
+    let blocks = dirty_blocks(region.block.bytes(), region.pool_blocks());
+    let runs = snapshot::runs(&blocks);
+    let mut extents: Vec<(u64, &[u8])> = Vec::with_capacity(runs.len() + 2);
+    extents.push((snapshot::STATE, &encoded));
+    extents.push((REGION_BASE, region.block.bytes()));
+    for (first, count) in runs {
+        let at = (first * BLOCK) as usize;
+        let n = (count * BLOCK) as usize;
+        extents.push((POOL_BASE + first * BLOCK, &region.pool.bytes()[at..at + n]));
+    }
+    let memory = extents[1..].iter().map(|(_, b)| b.len() as u64).sum();
+    let file = ExtentFile::write(path, &extents).map_err(|_| Error::SnapshotUnwritable {
+        path: path.to_path_buf(),
+    })?;
+    Ok(Snapshot {
+        path: path.to_path_buf(),
+        digest: file.digest(),
+        memory,
+        output,
+    })
 }
 
 /// The CPUs a world is told of: the host's, at most [`WORLD_CPUS`].
@@ -981,6 +1386,8 @@ struct Ended {
     exits: u64,
     spills: u64,
     spilled_bytes: u64,
+    /// The registers of the thread that waited for input, when the world was kept there.
+    paused: Option<State>,
 }
 
 /// The layer's memory as carboy's `LayerFile` sees it: the host's mapping of the guest's layer.
@@ -1255,7 +1662,7 @@ fn load_region(
         });
     }
     let pool_blocks = region.pool_blocks();
-    let Region { block, pool } = region;
+    let Region { block, pool, .. } = region;
     let block = block.bytes_mut();
     let pool = pool.bytes_mut();
     block[..SENTRY.len()].copy_from_slice(SENTRY);
@@ -1478,20 +1885,12 @@ impl HvfPlatform {
         self
     }
 
-    /// Sets the registers of a run, then runs the world's threads until the program ends: the
-    /// first on this platform's vCPU, here, and each one the program starts on a vCPU of its own,
-    /// on a host thread of its own. A cancel ends the world as a fault does.
-    fn step(
-        &mut self,
-        entry: u64,
-        sp: u64,
-        region: &Region,
-        layer: Option<&mut LayerHost<'_, '_>>,
-        cancel: Option<&Cancel>,
-    ) -> Result<Ended, Error> {
+    /// Sets the registers of a world's start: the sentry's entry, which starts the program at
+    /// `entry` with its stack at `sp`.
+    unsafe fn start_registers(&mut self, entry: u64, sp: u64) -> Result<(), Error> {
         let vcpu = self.vcpu;
         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
-        // the run, and the exit information is read after each run returns.
+        // the run.
         unsafe {
             set_system(vcpu, self.sctlr)?;
             sys(vcpu, SP_EL1, SENTRY_STACK_TOP)?;
@@ -1503,15 +1902,30 @@ impl HvfPlatform {
                 hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, r, 0))?;
             }
             hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, SENTRY_START))?;
-            hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, 0x3c5))?;
+            hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, 0x3c5))
         }
+    }
+
+    /// Runs the world's threads until the program ends, from the registers already set: the
+    /// first, in thread slot `slot`, on this platform's vCPU, here, and each one the program starts
+    /// on a vCPU of its own, on a host thread of its own. A cancel ends the world as a fault does.
+    fn run_threads(
+        &mut self,
+        region: &Region,
+        layer: Option<&mut LayerHost<'_, '_>>,
+        cancel: Option<&Cancel>,
+        input: Input,
+        slot: u32,
+        ring: bool,
+    ) -> Result<Ended, Error> {
+        let vcpu = self.vcpu;
         // The world's output, shared with the ring's thread: a write by either goes here in order.
         let out = std::sync::Arc::new(Mutex::new(Vec::new()));
         let image = self
             .image
             .as_ref()
             .map_or((0, 0), |kept| (kept.mapping.ptr as usize, kept.mapping.len));
-        let responder = self.ring.then(|| {
+        let responder = ring.then(|| {
             crate::ring::Responder::start(
                 crate::ring::Guest {
                     block: region.block.ptr as usize,
@@ -1543,9 +1957,11 @@ impl HvfPlatform {
             exits: AtomicU64::new(0),
             spills: AtomicU64::new(0),
             spilled_bytes: AtomicU64::new(0),
+            input: Mutex::new(input),
+            paused: Mutex::new(None),
         };
         let exit = self.exit;
-        shared.crew.join(0, vcpu);
+        shared.crew.join(slot, vcpu);
         // From here a cancel ends the world, with every vCPU that runs stopped; one made already
         // ends it before the first instruction.
         let watch = cancel.map(|c| {
@@ -1564,10 +1980,10 @@ impl HvfPlatform {
                 })
             });
         // SAFETY: this platform's vCPU, on its own thread.
-        let left = unsafe { serve(vcpu, 0, exit, &shared) };
-        shared.crew.leave(0);
+        let left = unsafe { serve(vcpu, slot, exit, &shared) };
+        shared.crew.leave(slot);
         finish(&shared, left);
-        let end = shared.crew.wait_end(0, STOP_EVERY, stop);
+        let end = shared.crew.wait_end(slot, STOP_EVERY, stop);
         drop(watch);
         self.last_profile = match (sampler, self.sample_every) {
             (Some(thread), Some(every)) => {
@@ -1593,12 +2009,14 @@ impl HvfPlatform {
         };
         let status = end?;
         let output = std::mem::take(&mut *out.lock().expect("the output lock"));
+        let paused = shared.paused.lock().expect("the pause lock").take();
         Ok(Ended {
             status,
             output,
             exits: shared.exits.into_inner(),
             spills: shared.spills.into_inner(),
             spilled_bytes: shared.spilled_bytes.into_inner(),
+            paused,
         })
     }
 }
@@ -1658,6 +2076,10 @@ struct Shared<'w, 'l, 'a, 'b> {
     exits: AtomicU64,
     spills: AtomicU64,
     spilled_bytes: AtomicU64,
+    /// The world's standard input.
+    input: Mutex<Input>,
+    /// The registers of the thread that waited for input, when the world is kept there.
+    paused: Mutex<Option<State>>,
 }
 
 // SAFETY: the region's and the layer's raw pointers are to mappings that outlive every host thread
@@ -2201,6 +2623,27 @@ unsafe fn serve(
                 drop(sink);
                 set_x0(total)?;
             }
+            nr::READ => {
+                // The sentry forwards only reads of standard input, at most `INPUT_READ` bytes,
+                // into a buffer it backed.
+                let mut input = shared.input.lock().expect("the input lock");
+                if input.pause && input.at >= input.bytes.len() {
+                    drop(input);
+                    // The world is kept here, where the thread waits: only it may be running,
+                    // as the other threads' places are on host threads a snapshot does not hold.
+                    if shared.crew.running().len() != 1 {
+                        break Err(Error::SnapshotRefused {
+                            reason: "another thread runs where the program waits",
+                        });
+                    }
+                    // SAFETY: the caller's vCPU, stopped on this thread.
+                    let state = unsafe { capture(vcpu, slot) }?;
+                    *shared.paused.lock().expect("the pause lock") = Some(state);
+                    break Ok(Leave::Group(0));
+                }
+                let n = answer_input(region, image, ttbr0, args[1], args[2], &mut input)?;
+                set_x0(n)?;
+            }
             nr::EXIT_GROUP => break Ok(Leave::Group(args[0] as i32)),
             other => break Err(Error::UnknownCall { nr: other }),
         }
@@ -2243,6 +2686,92 @@ fn program_read(
         out.extend_from_slice(guest.bytes(piece));
     }
     Ok(out)
+}
+
+/// Copies the next bytes of the world's input, at most `len`, into the program's buffer at `buf`,
+/// which the sentry backed; gives how many, 0 at the input's end.
+fn answer_input(
+    region: &Region,
+    image: &[u8],
+    ttbr0: u64,
+    buf: u64,
+    len: u64,
+    input: &mut Input,
+) -> Result<u64, Error> {
+    let n = (input.bytes.len() - input.at).min(len as usize);
+    let mut done = 0usize;
+    for layout::Piece { at, len: k, .. } in
+        program_pieces(region, image, ttbr0, buf, n as u64, true)?
+    {
+        // SAFETY: `[at, at + k)` lies in the pool, the buffer the stopped vCPU named, and no
+        // reference to it is live; the source holds `n` bytes from `input.at`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                input.bytes.as_ptr().add(input.at + done),
+                region.pool.ptr.add(at),
+                k,
+            );
+        }
+        done += k;
+    }
+    input.at += n;
+    Ok(n as u64)
+}
+
+/// The system registers a snapshot keeps, in the order of [`State::sys`].
+const KEPT_SYS: [u16; snapshot::SYS] = [
+    SP_EL0, SP_EL1, ELR_EL1, SPSR_EL1, TTBR0_EL1, TPIDR_EL0, TPIDR_EL1,
+];
+
+/// The registers of `vcpu`, stopped at a forwarded call in thread slot `slot`: what a clone
+/// starts from. The fields of the world are left for the caller.
+unsafe fn capture(vcpu: u64, slot: u32) -> Result<State, Error> {
+    // SAFETY: the caller owns the vCPU, stopped on this thread.
+    unsafe {
+        let mut simd = [[0u8; 16]; 32];
+        for (q, v) in (0u32..).zip(simd.iter_mut()) {
+            *v = get_simd(vcpu, q)?;
+        }
+        Ok(State {
+            image_digest: [0; 32],
+            image_len: 0,
+            pool_len: 0,
+            hwcap: 0,
+            hwcap2: 0,
+            sctlr: 0,
+            warm_reserve: 0,
+            counter: mach_absolute_time(),
+            slot,
+            regs: std::array::from_fn(|r| get(vcpu, r as u32)),
+            pc: get(vcpu, PC),
+            cpsr: get(vcpu, CPSR),
+            fpcr: get(vcpu, FPCR),
+            fpsr: get(vcpu, FPSR),
+            sys: KEPT_SYS.map(|r| get_sys(vcpu, r)),
+            simd,
+        })
+    }
+}
+
+/// Sets `vcpu`'s registers to a snapshot's: the platform's system registers, then the thread's.
+unsafe fn restore(vcpu: u64, state: &State, sctlr: u64) -> Result<(), Error> {
+    // SAFETY: the caller owns the vCPU, on this thread.
+    unsafe {
+        set_system(vcpu, sctlr)?;
+        for (r, v) in KEPT_SYS.iter().zip(state.sys) {
+            sys(vcpu, *r, v)?;
+        }
+        for (r, &v) in (X0..=X30).zip(state.regs.iter()) {
+            hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, r, v))?;
+        }
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, FPCR, state.fpcr))?;
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, FPSR, state.fpsr))?;
+        for (q, v) in (0u32..).zip(state.simd.iter()) {
+            set_simd(vcpu, q, v)?;
+        }
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, state.pc))?;
+        hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, state.cpsr))
+    }
 }
 
 /// The memories the host reads the program's memory from: the region's and the image.
@@ -2294,6 +2823,7 @@ mod clear_tests {
         let mut region = Region {
             block: Mapping::anonymous(REGION_SIZE as usize).expect("a block"),
             pool: Mapping::anonymous(4 * BLOCK as usize).expect("a pool"),
+            from_file: Vec::new(),
         };
         region.block.bytes_mut().fill(0xAA);
         let dirty = (DIRTY - REGION_BASE) as usize;

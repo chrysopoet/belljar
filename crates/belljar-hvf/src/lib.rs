@@ -25,6 +25,7 @@ pub mod crew;
 pub mod elf;
 pub mod layout;
 pub mod sample;
+pub mod snapshot;
 pub mod spares;
 
 /// The sentry's link map, as `ld.lld` wrote it when it linked the sentry this crate runs: each
@@ -63,6 +64,14 @@ impl HvfPlatform {
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 impl belljar::Platform for HvfPlatform {
     fn run(&mut self, _world: &belljar::World) -> Result<belljar::Outcome, belljar::Error> {
+        Err(belljar::Error::NoPlatform)
+    }
+
+    fn snapshot(
+        &mut self,
+        _world: &belljar::World,
+        _path: &std::path::Path,
+    ) -> Result<belljar::Snapshot, belljar::Error> {
         Err(belljar::Error::NoPlatform)
     }
 }

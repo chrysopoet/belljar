@@ -1,0 +1,235 @@
+//! Clones of a running world (ADR pn7j): a world kept where its program waits for its standard
+//! input, and clones that go on from there, each with its own input and its own writes. Runs on
+//! macOS on Apple silicon. One VM per process, so the tests of this file take turns.
+
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+use belljar::{Error, Platform, World};
+use belljar_hvf::HvfPlatform;
+
+static TURN: Mutex<()> = Mutex::new(());
+
+fn turn() -> MutexGuard<'static, ()> {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("belljar-clone-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+fn image(dir: &std::path::Path, text: &[u8]) -> PathBuf {
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.file(b"README.md", text);
+    let path = dir.join(format!("tree-{}.img", text.len()));
+    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    path
+}
+
+fn pause(image: &std::path::Path, args: &[&str]) -> World {
+    World::new(belljar_testkit::PAUSE.to_vec())
+        .image(image)
+        .args(args.iter().map(|a| a.as_bytes().to_vec()).collect())
+}
+
+fn text(out: &[u8]) -> String {
+    String::from_utf8_lossy(out).into_owned()
+}
+
+/// The checksum `pause` prints for `mib` MiB of which the first `written` MiB were written: the
+/// same sum the program makes.
+fn sum(mib: u64, written: u64) -> u64 {
+    let mut s = 0u64;
+    for i in (0..mib << 20).step_by(4096) {
+        let value = if i < written << 20 { 2 } else { 1 };
+        s = s.wrapping_mul(31).wrapping_add(value + i);
+    }
+    s
+}
+
+#[test]
+fn clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes() {
+    let _turn = turn();
+    let dir = scratch("two");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let path = dir.join("warm.snapshot");
+    let snap = platform
+        .snapshot(&pause(&img, &["pause", "8"]), &path)
+        .expect("the world is kept");
+    assert_eq!(
+        text(&snap.output),
+        "ready 8\n",
+        "the output before the wait"
+    );
+    assert!(snap.memory >= 8 << 20, "{} bytes kept", snap.memory);
+    assert_eq!(snap.path, path);
+
+    let writer = platform
+        .run(&World::clone_of(&path).image(&img).input(b"w 8 r".to_vec()))
+        .expect("the first clone");
+    assert_eq!(
+        (writer.status, text(&writer.output)),
+        (0, format!("sum={}\nread 5\n", sum(8, 8))),
+        "a clone writes its memory and reads its own writes back"
+    );
+    let reader = platform
+        .run(&World::clone_of(&path).image(&img).input(b"w 2 r".to_vec()))
+        .expect("the second clone");
+    assert_eq!(
+        text(&reader.output),
+        format!("sum={}\nread 5\n", sum(8, 2)),
+        "a clone starts from the snapshot, not from the last clone's pages"
+    );
+    // The same program run whole, from its start, with the same input.
+    let whole = platform
+        .run(&pause(&img, &["pause", "8"]).input(b"w 2 r".to_vec()))
+        .expect("a world from its start");
+    assert_eq!(
+        text(&whole.output),
+        format!("ready 8\n{}", text(&reader.output)),
+        "a clone gives what the whole run gives after the wait"
+    );
+    let checked = carboy_fs::ExtentFile::open(&path).expect("the snapshot is unchanged");
+    assert_eq!(checked.digest(), snap.digest);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file() {
+    let _turn = turn();
+    let dir = scratch("ends");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let path = dir.join("none.snapshot");
+    let world = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&img);
+    assert_eq!(
+        platform.snapshot(&world, &path),
+        Err(Error::NotPaused { status: 42 })
+    );
+    assert!(!path.exists());
+    // Given input the program reads, a world is kept only at the read with none left.
+    let snap = platform
+        .snapshot(&pause(&img, &["pause", "1"]).input(b"w 1 ".to_vec()), &path)
+        .expect("kept at the read after its input");
+    let clone = platform
+        .run(&World::clone_of(&snap.path).image(&img).input(b"r".to_vec()))
+        .expect("a clone");
+    assert_eq!(
+        text(&clone.output),
+        format!("sum={}\nread 5\n", sum(1, 1)),
+        "the clone has the world's input before its own"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_world_with_two_threads_or_a_layer_is_refused_and_nothing_is_written() {
+    let _turn = turn();
+    let dir = scratch("refused");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let path = dir.join("refused.snapshot");
+    assert!(matches!(
+        platform.snapshot(&pause(&img, &["pause", "1", "thread"]), &path),
+        Err(Error::SnapshotRefused { .. })
+    ));
+    assert!(matches!(
+        platform.snapshot(&pause(&img, &["pause", "1"]).layer(dir.join("l")), &path),
+        Err(Error::SnapshotRefused { .. })
+    ));
+    assert!(!path.exists());
+    // The platform runs the next world as before.
+    let out = platform
+        .run(&World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&img))
+        .expect("the next world");
+    assert_eq!(out.status, 42);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_damaged_snapshot_or_another_image_is_refused_before_anything_maps() {
+    let _turn = turn();
+    let dir = scratch("damaged");
+    let img = image(&dir, b"hello\n");
+    let other = image(&dir, b"another tree\n");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let path = dir.join("warm.snapshot");
+    platform
+        .snapshot(&pause(&img, &["pause", "2"]), &path)
+        .expect("kept");
+    assert!(matches!(
+        platform.run(&World::clone_of(&path).image(&other)),
+        Err(Error::SnapshotMismatch { .. })
+    ));
+    assert!(matches!(
+        platform.run(&World::clone_of(dir.join("missing")).image(&img)),
+        Err(Error::SnapshotUnreadable { .. })
+    ));
+    assert!(matches!(
+        platform.run(&World::clone_of(&path).image(&img).layer(dir.join("l"))),
+        Err(Error::SnapshotRefused { .. })
+    ));
+    // A byte of the kept memory changed in place: the file's identity changes, so it is checked
+    // again, and its digest refuses it.
+    let file = carboy_fs::ExtentFile::open(&path).expect("whole");
+    let run = file.extents().iter().last().expect("a run of the pool");
+    drop(file);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[run.offset as usize + 100] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(matches!(
+        platform.run(&World::clone_of(&path).image(&img).input(b"r".to_vec())),
+        Err(Error::SnapshotDamaged { .. })
+    ));
+    std::fs::write(dir.join("not.snapshot"), b"not a snapshot").unwrap();
+    assert!(matches!(
+        platform.run(&World::clone_of(dir.join("not.snapshot")).image(&img)),
+        Err(Error::SnapshotDamaged { .. })
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+unsafe extern "C" {
+    fn mach_absolute_time() -> u64;
+}
+
+/// The guest's counter is the host's: a clone reads a time between the host's before and after its
+/// run, so its clocks go on from its world's, never back, on any platform of the machine.
+#[test]
+fn a_clone_reads_the_host_counter_so_its_clocks_go_on_from_its_world() {
+    let _turn = turn();
+    let dir = scratch("clock");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let path = dir.join("warm.snapshot");
+    platform
+        .snapshot(&pause(&img, &["pause", "1"]), &path)
+        .expect("kept");
+    let ticks = |out: &[u8]| -> u64 {
+        let text = text(out);
+        text.split_whitespace()
+            .find_map(|w| w.strip_prefix("ticks="))
+            .unwrap_or_else(|| panic!("ticks in {text:?}"))
+            .parse()
+            .expect("a number")
+    };
+    // SAFETY: a plain read of the host's counter.
+    let before = unsafe { mach_absolute_time() };
+    let clone = platform
+        .run(&World::clone_of(&path).image(&img).input(b"t".to_vec()))
+        .expect("a clone");
+    // SAFETY: as above.
+    let after = unsafe { mach_absolute_time() };
+    let now = ticks(&clone.output);
+    assert!(
+        (before..=after).contains(&now),
+        "the clone reads the host's counter: {before} <= {now} <= {after}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

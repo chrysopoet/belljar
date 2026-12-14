@@ -119,11 +119,17 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::Cancelled => ("cancelled", 130),
         Error::NoPlatform => ("no_platform", 1),
         Error::Host { .. } => ("host", 1),
+        Error::NotPaused { .. } => ("not_paused", 2),
+        Error::SnapshotRefused { .. } => ("snapshot_refused", 2),
+        Error::SnapshotUnwritable { .. } => ("snapshot_unwritable", 1),
+        Error::SnapshotUnreadable { .. } => ("snapshot_unreadable", 2),
+        Error::SnapshotDamaged { .. } => ("snapshot_damaged", 2),
+        Error::SnapshotMismatch { .. } => ("snapshot_mismatch", 2),
     }
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 16] = [
+const CODES: [&str; 22] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -140,6 +146,12 @@ const CODES: [&str; 16] = [
     "cancelled",
     "no_platform",
     "host",
+    "not_paused",
+    "snapshot_refused",
+    "snapshot_unwritable",
+    "snapshot_unreadable",
+    "snapshot_damaged",
+    "snapshot_mismatch",
 ];
 
 /// The JSON Schema document `belljar schema` prints.
@@ -530,6 +542,15 @@ mod tests {
             Error::Cancelled,
             Error::NoPlatform,
             Error::Host { call: "" },
+            Error::NotPaused { status: 0 },
+            Error::SnapshotRefused { reason: "" },
+            Error::SnapshotUnwritable { path: path() },
+            Error::SnapshotUnreadable { path: path() },
+            Error::SnapshotDamaged {
+                path: path(),
+                reason: String::new(),
+            },
+            Error::SnapshotMismatch { what: "" },
         ];
         let mut seen: Vec<&str> = examples.iter().map(code).collect();
         seen.insert(0, "usage");

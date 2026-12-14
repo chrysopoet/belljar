@@ -848,7 +848,7 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                     answered += u32::from(v >= 0);
                 }
                 Step::Forward { nr: forwarded, .. } => assert!(
-                    matches!(forwarded, nr::WRITE | 999),
+                    matches!(forwarded, nr::WRITE | nr::READ | 999),
                     "seed {seed}: forwarded {forwarded}"
                 ),
                 Step::Spill { count, .. } => {

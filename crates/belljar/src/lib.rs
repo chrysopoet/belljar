@@ -20,6 +20,25 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! A running world can be cloned: [`Platform::snapshot`] runs a world until its program waits
+//! for its standard input and keeps it there in a file, and each world made with
+//! [`World::clone_of`] goes on from that point, with its own input, in any process:
+//!
+//! ```no_run
+//! use belljar::{Platform, World};
+//!
+//! # fn swarm(platform: &mut dyn Platform, program: Vec<u8>) -> Result<(), belljar::Error> {
+//! let warm = World::new(program).image("project.img");
+//! let snapshot = platform.snapshot(&warm, "warm.snapshot".as_ref())?;
+//! for task in [&b"task 1\n"[..], b"task 2\n"] {
+//!     let clone = World::clone_of(&snapshot.path).image("project.img").input(task.to_vec());
+//!     let outcome = platform.run(&clone)?;
+//!     println!("status {}", outcome.status);
+//! }
+//! # Ok(())
+//! # }
+//! ```
 
 #![warn(missing_docs)]
 
@@ -43,6 +62,11 @@ pub struct World {
     /// What ends the run from outside it: once cancelled, the run ends with
     /// [`Error::Cancelled`] and leaves no layer file.
     pub cancel: Option<Cancel>,
+    /// The program's standard input: a read of descriptor 0 gives these bytes, then the end.
+    pub input: Vec<u8>,
+    /// The snapshot this world goes on from, made by [`Platform::snapshot`]: the world is a
+    /// clone, with no program of its own, and its image must be the snapshot's.
+    pub clone_of: Option<PathBuf>,
 }
 
 impl World {
@@ -54,7 +78,26 @@ impl World {
             image: None,
             layer: None,
             cancel: None,
+            input: Vec::new(),
+            clone_of: None,
         }
+    }
+
+    /// A clone: a world that goes on from the snapshot at `snapshot`, where its program waited
+    /// for its standard input. Its first read is answered with this world's [`World::input`].
+    /// Give it the snapshot's image with [`World::image`]. A clone keeps no layer of its own, and
+    /// writes are refused as in any world without one.
+    pub fn clone_of(snapshot: impl AsRef<Path>) -> World {
+        World {
+            clone_of: Some(snapshot.as_ref().to_path_buf()),
+            ..World::new(Vec::new())
+        }
+    }
+
+    /// Gives the program `bytes` as its standard input, then the end of it.
+    pub fn input(mut self, bytes: Vec<u8>) -> World {
+        self.input = bytes;
+        self
     }
 
     /// Lets `cancel` end the run: once it is cancelled, before or during the run, the run ends
@@ -197,7 +240,8 @@ pub struct Outcome {
     pub exits: u64,
     /// What the run read from its image.
     pub reads: ReadSummary,
-    /// Ticks of the guest's generic counter from its first instruction to `exit_group`.
+    /// Ticks of the guest's generic counter from its first instruction to `exit_group`. A clone
+    /// counts from its snapshot's world's first instruction.
     pub elapsed_ticks: u64,
     /// The counter's frequency, in ticks per second.
     pub frequency_hz: u64,
@@ -228,10 +272,32 @@ pub struct Count {
     pub value: u64,
 }
 
+/// A world kept where its program waited for its standard input, in a file that clones start
+/// from ([`Platform::snapshot`], [`World::clone_of`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The file it is kept in.
+    pub path: PathBuf,
+    /// The SHA-256 of the file's contents, which a platform checks before a first clone.
+    pub digest: [u8; 32],
+    /// The bytes of the world's memory it keeps.
+    pub memory: u64,
+    /// What the program wrote to descriptors 1 and 2 before it waited.
+    pub output: Vec<u8>,
+}
+
 /// A platform: a hypervisor, or a fake in tests. It runs a world in a kept VM when it can.
 pub trait Platform {
-    /// Runs `world` until its program ends, and returns what it did.
+    /// Runs `world` until its program ends, and returns what it did. A world made with
+    /// [`World::clone_of`] goes on from its snapshot.
     fn run(&mut self, world: &World) -> Result<Outcome, Error>;
+
+    /// Runs `world` until its program reads standard input with none of the world's input left,
+    /// and keeps the world as it is at that read in a new file at `path`: a clone of the running
+    /// world. The world ends there. A world whose program ends first is
+    /// [`Error::NotPaused`]; one that cannot be kept at that point is
+    /// [`Error::SnapshotRefused`].
+    fn snapshot(&mut self, world: &World, path: &Path) -> Result<Snapshot, Error>;
 }
 
 /// What a run can fail with. Matched by variant, never by text.
@@ -307,6 +373,42 @@ pub enum Error {
     Cancelled,
     /// No platform on this system runs worlds.
     NoPlatform,
+    /// The program ended before it read its standard input, so there is no point to keep:
+    /// a snapshot needs a program that waits for input.
+    NotPaused {
+        /// The status it ended with.
+        status: i32,
+    },
+    /// The world cannot be kept where it waited, such as with more than one thread running
+    /// then, or with a layer. Nothing is written.
+    SnapshotRefused {
+        /// What stops it.
+        reason: &'static str,
+    },
+    /// The snapshot's file could not be written. Nothing is left at its path.
+    SnapshotUnwritable {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The snapshot's file could not be read.
+    SnapshotUnreadable {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The file is not a snapshot of this platform, or is damaged. Refused before
+    /// anything is mapped.
+    SnapshotDamaged {
+        /// The file.
+        path: PathBuf,
+        /// What failed.
+        reason: String,
+    },
+    /// The clone does not match its snapshot: another image, or a machine that tells programs
+    /// of other processor features or gives a smaller pool.
+    SnapshotMismatch {
+        /// What differs.
+        what: &'static str,
+    },
     /// The host failed in a way the caller did not cause (memory, a file).
     Host {
         /// What the host was doing.
@@ -361,6 +463,25 @@ impl fmt::Display for Error {
             Error::Hypervisor { call, code } => write!(f, "{call} failed with {code}"),
             Error::Cancelled => write!(f, "the run was cancelled"),
             Error::NoPlatform => write!(f, "no platform on this system runs worlds"),
+            Error::NotPaused { status } => write!(
+                f,
+                "the program ended with status {status} before it read its standard input"
+            ),
+            Error::SnapshotRefused { reason } => {
+                write!(f, "the world cannot be kept where it waited: {reason}")
+            }
+            Error::SnapshotUnwritable { path } => {
+                write!(f, "cannot write the snapshot {}", path.display())
+            }
+            Error::SnapshotUnreadable { path } => {
+                write!(f, "cannot read the snapshot {}", path.display())
+            }
+            Error::SnapshotDamaged { path, reason } => {
+                write!(f, "the snapshot {} is damaged: {reason}", path.display())
+            }
+            Error::SnapshotMismatch { what } => {
+                write!(f, "the clone does not match its snapshot: {what}")
+            }
             Error::Host { call } => write!(f, "the host failed in {call}"),
         }
     }

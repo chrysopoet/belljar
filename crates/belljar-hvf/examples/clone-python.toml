@@ -1,0 +1,55 @@
+# A clone of a world with a warm toolchain (ADR pn7j): Python 3.13 started with its modules
+# imported, kept at its read of the script on standard input, against the same program run whole.
+# The image is potion's root of Python, and the program's path is its unpacked root on the host.
+# Run from the repository's root:
+#   ledgerbook spec run crates/belljar-hvf/examples/clone-python.toml
+spec = 1
+measurement = "belljar-clone-python"
+setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone && rm -f /tmp/belljar-clone-python.snapshot"]
+group = "{cell}"
+repeat = 20
+warmup = 1
+order = "interleaved"
+timeout = "1m"
+
+[[cell]]
+name = "clone"
+command = ["target/release/examples/clone", "tool", "--image", "/tmp/potion-step-6/root.img", "--snapshot", "/tmp/belljar-clone-python.snapshot", "--input", "print(sum(range(1000)))", "--", "/tmp/potion-cs-mnt/root-6/usr/bin/dash", "-c", "export HOME=/root PATH=/usr/local/python/bin:/usr/bin:/bin; exec python3 -c 'import sys,json,re,os,collections,pathlib,argparse,dataclasses,typing; exec(sys.stdin.read())'"]
+
+[[cell]]
+name = "fresh"
+command = ["target/release/examples/clone", "tool", "--fresh", "--image", "/tmp/potion-step-6/root.img", "--snapshot", "/tmp/belljar-clone-python.snapshot", "--input", "print(sum(range(1000)))", "--", "/tmp/potion-cs-mnt/root-6/usr/bin/dash", "-c", "export HOME=/root PATH=/usr/local/python/bin:/usr/bin:/bin; exec python3 -c 'import sys,json,re,os,collections,pathlib,argparse,dataclasses,typing; exec(sys.stdin.read())'"]
+
+[digests]
+image = "/tmp/potion-step-6/root.img"
+
+[conditions_from]
+commit = ["git", "rev-parse", "--short", "HEAD"]
+
+[[observe]]
+name = "run_ms"
+pointer = "/run_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "snapshot_file_mib"
+pointer = "/snapshot_file_mib"
+unit = "MiB"
+
+[[observe]]
+name = "load_1m"
+pointer = "/load_1m"
+unit = "load"
+
+[[observe]]
+name = "output"
+pointer = "/output"
+kind = "text"
+equals = "499500\n"
+
+[[observe]]
+name = "checked"
+pointer = "/passed"
+kind = "flag"
+equals = true

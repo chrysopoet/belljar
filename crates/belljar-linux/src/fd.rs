@@ -6,7 +6,9 @@
 //! The standard streams are descriptions too, `Slot::Stream`, named by 0 to 2 at the start: a
 //! write to one goes to the host with the stream's number, wherever the descriptor that names it.
 
-use crate::{FDS, Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64};
+use crate::{
+    FDS, INPUT_READ, Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64,
+};
 
 /// An open-file description. One whose `refs` is 0 is free, and a description of zeroes is free.
 #[derive(Clone, Copy)]
@@ -356,7 +358,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// output streams are pipes the host reads.
     fn on_stream(&mut self, n: u8, nr: u64, a: [u64; 6]) -> Option<Step> {
         Some(Step::Return(match nr {
-            nr::READ if n == 0 => 0,
+            // The host gives the world's input, then its end: a read of at most `INPUT_READ`
+            // bytes, the most one answer copies.
+            nr::READ if n == 0 => {
+                let mut args = a;
+                args[0] = 0;
+                args[2] = args[2].min(INPUT_READ);
+                return Some(Step::Forward { nr, args });
+            }
             nr::WRITE | nr::WRITEV if n != 0 => {
                 let mut args = a;
                 args[0] = u64::from(n);
