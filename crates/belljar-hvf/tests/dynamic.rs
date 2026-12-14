@@ -161,22 +161,21 @@ fn real_dynamically_linked_programs_run() {
     assert!(text.starts_with("git version "), "{text}");
 }
 
-/// The userland pack that potion installs (version 2026.12.10, Wolfi's glibc 2.44 and coreutils),
-/// pinned by its carboy digest, which is also its file name in potion's store.
-const USERLAND: &str =
-    "/tmp/potion-step-4/store/5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637.img";
-const USERLAND_DIGEST: &str = "5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637";
+/// The userland pack that potion installs (version 2026.12.14, Wolfi's glibc 2.44, coreutils and
+/// gcc), pinned by its carboy digest, which is also its file name in potion's store.
+const USERLAND: &str = "/tmp/potion-step-4b/store/65f44f315a3867509cb3dd01115a1b5ec6f2e1e51f87e988c0f9c16676b16967.img";
+const USERLAND_DIGEST: &str = "65f44f315a3867509cb3dd01115a1b5ec6f2e1e51f87e988c0f9c16676b16967";
 
 /// coreutils and bash from a userland pack: `sort` blocks signals and sizes its buffer with
 /// `sysinfo`; it once stopped on its stack guard, because the old mask of `rt_sigprocmask` was
 /// written as a whole `struct sigaction`. bash runs one command by replacing itself with it.
 /// Opt-in: needs potion's pinned userland image.
 #[test]
-#[ignore = "local 30 min: needs potion's pinned userland image 2026.12.10"]
+#[ignore = "local 30 min: needs potion's pinned userland image 2026.12.14"]
 fn coreutils_and_bash_from_a_userland_pack_run() {
     let _turn = turn();
     let Ok(bytes) = std::fs::read(USERLAND) else {
-        panic!("no {USERLAND}: install potion's userland pack 2026.12.10 first");
+        panic!("no {USERLAND}: install potion's userland pack 2026.12.14 first");
     };
     let image = carboy::Image::open(&bytes).expect("the image opens");
     let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();

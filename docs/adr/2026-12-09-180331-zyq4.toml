@@ -145,3 +145,18 @@ check = "test crates/belljar-hvf/tests/samples.rs::the_sampler_sees_the_program_
 id = "c45"
 text = "A world run without a sampler gives no profile"
 check = "test crates/belljar-hvf/tests/samples.rs::without_a_sampler_there_is_no_profile"
+
+[[claim]]
+id = "c46"
+text = "A cold `cargo build` of carboy, fsworkload and prmerge, each in a world whose root is potion's userland and Rust packs alone, is within 25% of the host's"
+check = "command ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-carboy --b world-carboy --require-not-worse world-carboy --tolerance 25 && ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-fsworkload --b world-fsworkload --require-not-worse world-fsworkload --tolerance 25 && ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-prmerge --b world-prmerge --require-not-worse world-prmerge --tolerance 25"
+
+[[claim]]
+id = "c47"
+text = "100 cold builds of carboy in a row, in a world whose root is potion's userland and Rust packs alone, each end 0"
+check = "command ledgerbook summary --measurement belljar-packs-reliability --require-passed"
+
+[[claim]]
+id = "c48"
+text = "In the build gate's world of potion's packs, `sh -c`, `ls` and `git status` from the userland pack run, with no guest image"
+check = "command ledgerbook summary --measurement belljar-packs-userland --require-passed"

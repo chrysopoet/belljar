@@ -69,9 +69,11 @@ How the gates are measured:
 ### The build gate from packs
 
 9. **The gate's root is composed from the packs, by the caller, into one image.** The userland pack is the root, the Rust pack's `cargo/` and `rustup/` go under `/usr/local`, and the projects under `/work`. Each pack is checked against its digest by keeping it in potion's store first, and the folder is packed by carboy. belljar gains no code for it: a world runs one image, and composing packs is its caller's work.
-10. **The gate is measured** as a cold `cargo build --release --offline` of three projects on the host and in a world with a layer, interleaved, 10 runs each; and 100 cold builds of carboy in a row, each of which must end 0. The same world checks that `sh -c`, `ls` and `git status` from the userland pack run, with no guest image. The footprint of the build is not part of the gate.
+10. **The gate is measured** as a cold `cargo build --release --offline` of three projects on the host and in a world with a layer, interleaved, at least 10 runs each; and 100 cold builds of carboy in a row, each of which must end 0. The same world checks that `sh -c`, `ls` and `git status` from the userland pack run, with no guest image. The footprint of the build is not part of the gate.
     - **The gate counts every run.** A run that fails is a failure. The gate's script does not retry, because a retry would report a gate met while a program of the world is given a wrong command line.
     - **belljar is signed once.** The gate's scripts sign each belljar once in the spec's setup, not before every run, so the world column measures belljar and not macOS's check of a new signature.
+    - **The world's toolchain is the packs' alone:** `cargo` and `rustc` from the Rust pack, and the userland pack's `cc` (gcc) and `ld` as the linker. The host builds with its own toolchain and linker, as a developer does.
+    - **Each run records the machine's load** when it started, so a gate measured on a busy machine says so.
     - **A change to the call path is measured first.** The walk's gate is measured on a quiet machine before the next change to the call path, since a loaded machine says nothing about a gate that sits near its limit.
 
 ### Measurement tools
