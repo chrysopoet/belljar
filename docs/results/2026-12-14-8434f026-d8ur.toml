@@ -1,0 +1,6 @@
+commit = "8434f02666520481bc04834f37d6e7b7724060d1"
+date = 2026-12-14
+
+[[result]]
+check = "command ledgerbook summary --measurement belljar-go-criterion --require-passed"
+verdict = "pass"
