@@ -1,0 +1,52 @@
+# The misses a world records on macOS (ADR x397): carboy's read set keeps one slot for each lookup
+# that finds nothing, 8,192 of them (carboy's DEFAULT_MISSES), and says when it ran out. Counted
+# for a cold `cargo test --no-run` of carboy's workspace in a world whose image is potion's
+# userland and Rust packs with the workspace under /work (made as belljar's build gate makes its
+# root, ADR zyq4), and for Python 3.13's imports in potion's root of Python. The programs' paths
+# are the unpacked roots on the host. Run from the repository's root:
+#   ledgerbook spec run crates/belljar-hvf/examples/misses.toml
+spec = 1
+measurement = "belljar-misses"
+setup = ["sh", "-c", "cargo build --release -q -p belljar-cli && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/belljar"]
+prepare = ["rm", "-f", "/tmp/bj-loop/misses.layer"]
+cleanup = ["rm", "-f", "/tmp/bj-loop/misses.layer"]
+group = "{cell}"
+repeat = 5
+order = "interleaved"
+timeout = "5m"
+
+[[cell]]
+name = "cargo-test-cold"
+command = ["target/release/belljar", "run", "--json", "--image", "/tmp/bj-loop/root.img", "--layer", "/tmp/bj-loop/misses.layer", "--", "/tmp/potion-cs-mnt/bj-loop-root/usr/bin/dash", "-c", "export HOME=/root PATH=/usr/local/rustup/toolchains/1.100.1-aarch64-unknown-linux-gnu/bin:/usr/local/cargo/bin:/usr/bin:/bin CARGO_HOME=/usr/local/cargo CARGO_TARGET_DIR=/tmp/target CARGO_INCREMENTAL=0; cd /work/carboy; exec cargo test --no-run --offline --quiet"]
+
+[[cell]]
+name = "python-imports"
+command = ["target/release/belljar", "run", "--json", "--image", "/tmp/potion-step-6/root.img", "--", "/tmp/potion-cs-mnt/root-6/usr/bin/dash", "-c", "export HOME=/root PATH=/usr/local/python/bin:/usr/bin:/bin; exec python3 -c 'import json, re, asyncio, email, http.client, sqlite3, decimal, xml.etree.ElementTree'"]
+
+[digests]
+packs_root = "/tmp/bj-loop/root.img"
+python_root = "/tmp/potion-step-6/root.img"
+
+[conditions_from]
+commit = ["git", "rev-parse", "--short", "HEAD"]
+
+[[observe]]
+name = "misses"
+pointer = "/reads/misses"
+unit = "misses"
+
+[[observe]]
+name = "entries"
+pointer = "/reads/entries"
+unit = "entries"
+
+[[observe]]
+name = "incomplete"
+pointer = "/reads/incomplete"
+kind = "flag"
+
+[[observe]]
+name = "status"
+pointer = "/status"
+unit = "status"
+equals = 0
