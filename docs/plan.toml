@@ -208,3 +208,10 @@ design = '''
 The host cells print no run JSON, so `equals` needs the host path changed first.
 '''
 
+[[item]]
+id = "tier-needs"
+horizon = "later"
+title = "What a sandbox product's tier needs of a world"
+design = '''
+ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; an environment and a working folder for the first program; standard error apart from standard output; output streamed while the program runs, and the output so far of a cancelled run; a terminal; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; and every system call the workloads make. Several images under one layer are the item `several-images`, and the network and host ports the item `boundary-port`.
+'''
