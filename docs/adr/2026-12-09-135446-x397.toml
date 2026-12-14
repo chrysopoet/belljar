@@ -73,7 +73,7 @@ check = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_with_damaged_stru
 
 [[claim]]
 id = "c15"
-text = "A program that is not a static aarch64 ELF is refused before any mapping"
+text = "A file that is not an aarch64 program is refused before any mapping"
 check = "test crates/belljar-hvf/tests/hypervisor.rs::a_program_that_is_not_static_aarch64_is_refused_before_mapping"
 
 [[claim]]
@@ -190,3 +190,23 @@ check = "test crates/belljar-hvf/tests/copies.rs::a_read_copies_every_byte_at_ev
 id = "c38"
 text = "A fork's write to a shared 2 MiB block copies the whole block, and each side keeps every byte"
 check = "test crates/belljar-hvf/tests/copies.rs::a_forks_write_copies_the_whole_block"
+
+[[claim]]
+id = "c39"
+text = "A file's inode number is its entry number in the image, with its type and size"
+check = "test crates/belljar-linux/tests/answers.rs::fstat_and_newfstatat_give_the_type_size_and_entry_number"
+
+[[claim]]
+id = "c40"
+text = "A lookup that finds nothing is recorded in the read set"
+check = "test crates/belljar-linux/tests/answers.rs::a_missing_path_is_enoent_and_a_miss_is_recorded"
+
+[[claim]]
+id = "c41"
+text = "A read set too small for its lookups says it is incomplete"
+check = "test crates/belljar-linux/tests/answers.rs::a_read_set_keeps_what_was_read_and_says_so_when_it_is_too_small"
+
+[[claim]]
+id = "c42"
+text = "A lookup relative to an open folder starts from that folder"
+check = "test crates/belljar-linux/tests/answers.rs::relative_paths_start_at_the_descriptor_folder"

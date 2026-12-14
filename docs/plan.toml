@@ -26,9 +26,16 @@
 id = "build-speed-footprint"
 horizon = "next"
 title = "The speed and the footprint of the build"
-adr = ["tu5k"]
+adr = ["tu5k", "rncn"]
 design = '''
-As ADR tu5k sets them: its remaining options after the image's pages are named in 4 KiB tables. The aim is a build faster than the host's with less memory.
+The aim is a build faster than the host's with less memory. The options, each measured before it is built:
+
+- Give a table block back once all its tables are free (ADR tu5k).
+- Take only the touched 4 KiB pages of anonymous memory in a slot that is a table (ADR tu5k).
+- Share a library's tables across processes, by placing it at the same address in every space (ADR tu5k).
+- A lookup of one name in a folder from a cursor, so a read through a layer closes the rest of its gap with a sealed read. It needs a change of carboy's interface, and is worth it only if a build's measurement shows the opens matter (ADR rncn).
+- A read with no lookup while nothing is written after a file is opened. It needs carboy to say, at the open, that the path's version is the image's (ADR rncn).
+- A carboy option to skip clearing a new layer's tables, whose memory is fresh and already zero (ADR rncn).
 '''
 
 [[item]]
@@ -45,10 +52,10 @@ design = '''
 id = "cheaper-lock-vdso"
 horizon = "next"
 title = "A cheaper lock, then a vDSO for the clocks"
-adr = ["zyq4"]
+adr = ["zyq4", "srkc"]
 after = ["waitid-mincore"]
 design = '''
-A cheaper lock, then a vDSO for the clocks, with the guest's counter and its virtual timer's offset measured against the host's.
+A cheaper lock: calls that touch no shared state (`getpid`, `gettid`, the clocks) skip the sentry's lock. Then a vDSO that takes the clocks out of the sentry, with the guest's counter and its virtual timer's offset measured against the host's.
 '''
 
 [[item]]
@@ -67,7 +74,7 @@ horizon = "later"
 title = "Protections enforced, a thread's guard page among them"
 adr = ["2qux"]
 design = '''
-Only if a caller needs them, with their cost measured.
+Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.
 '''
 
 [[item]]
@@ -87,18 +94,80 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 id = "node-harness"
 horizon = "later"
 title = "Step 6: the Node harness"
-adr = ["4bc4"]
+adr = ["4bc4", "dpam"]
 design = '''
-Once the calls it needs hold. A turn runs, and a tool call (`fork` and `exec`) is measured. Until then Node does not run.
+Node runs in a world (ADR dpam). What is left is a harness on Node, from its trace: a turn runs, and a tool call (`fork` and `exec`) is measured.
 '''
 
 [[item]]
 id = "clone"
 horizon = "later"
 title = "Step 7: clone"
-adr = ["4bc4"]
+adr = ["4bc4", "zyq4"]
 design = '''
 After a probe of sharing host memory between two machines without stale pages. It is designed for the cost per branch and for hard limits.
+
+A running world is cloned by copy-on-write of the sentry's address spaces and a copy of its layer's index, so a clone starts from the same warm state. A clone maps a snapshot of the world's memory from a file, privately, and is charged exactly the pages it writes. carboy keeps the snapshot in its file of extents, with a digest, and stores and names the bytes as it does a layer's, knowing nothing of a VM; the registers, the memory map and the meaning of each range are belljar's. The core's port gains `clone` of a world.
+
+The claim to test: a clone of a running world in milliseconds, with little memory for each clone. Gate: a clone of 64 MiB is made in under 1 ms and charged within 1 MiB of what it writes. Recorded: the time to clone a world with a warm toolchain, and the memory of 1, 10 and 50 clones.
+'''
+
+[[item]]
+id = "process-pool"
+horizon = "later"
+title = "A pool of kept processes, with the read set read ahead"
+adr = ["jup3", "zyq4"]
+after = ["clone"]
+design = '''
+A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.
+
+Before a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.
+'''
+
+[[item]]
+id = "deterministic-replay"
+horizon = "later"
+title = "Step 8: a deterministic mode and replay"
+adr = ["4bc4"]
+design = '''
+A deterministic scheduler and a recorded log of boundary calls, so a run replays exactly. It costs parallelism, so it is a mode, on demand: the sentry schedules more threads than the VM has vCPUs, CPU features are a baseline for each architecture, and the processor count and memory size are fixed values. Done when the same run twice gives the same output digest.
+'''
+
+[[item]]
+id = "machine-definition-document"
+horizon = "later"
+title = "The machine definition as a document, and belljar's fingerprint"
+adr = ["4bc4"]
+blocked_by = ["Q2"]
+design = '''
+Everything a program can observe comes from a versioned document named by its digest, `world/1`, with a fixed clock, time zone, locale, host name, user and entropy, or ones the caller gives. belljar reports its fingerprint (its version, the definition's digest and the CPU features it presented) with a run's result, so a caller can put them in a receipt.
+'''
+
+[[item]]
+id = "boundary-port"
+horizon = "later"
+title = "A boundary port for every crossing of a world"
+adr = ["4bc4"]
+design = '''
+Every crossing of a world's boundary (network, a host port or socket, a terminal, a program outside the world) goes to a `Boundary` port the caller implements; the default port refuses every crossing, so belljar still decides no access. The core's port to the caller then starts a program with its zones and its boundary port, and waits on and signals the running world.
+'''
+
+[[item]]
+id = "host-sandbox"
+horizon = "later"
+title = "The host process confined by the system's own sandbox"
+adr = ["4bc4"]
+design = '''
+belljar's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.
+'''
+
+[[item]]
+id = "fuzz-and-fault-tests"
+horizon = "later"
+title = "Fuzz tests of the sentry's input, and fault injection of the platform"
+adr = ["4bc4"]
+design = '''
+Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.
 '''
 
 [[item]]
@@ -107,7 +176,7 @@ horizon = "later"
 title = "The KVM and Windows platforms"
 adr = ["4bc4"]
 design = '''
-A Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified.
+Step 9: the crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified.
 '''
 
 [[item]]
@@ -116,5 +185,55 @@ horizon = "later"
 title = "A measured comparison with the closest alternative"
 adr = ["zyq4"]
 design = '''
-For the product's positioning. Its scope and timing are the owner's.
+For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.
+'''
+
+[[item]]
+id = "small-world-start"
+horizon = "later"
+title = "A small world's start is 33 µs slower since the sentry clears blocks by `mincore`"
+design = '''
+Clearing every block by `mincore` makes the start 19 % faster but the build 3 % slower. Choosing per block needs to know how much of a block the program touched. Options: a cheaper residency test than `mincore`, or a hint from the sentry, such as a mapping's extent within its block. A new ADR, measured with the `start-split.toml` and `clear.toml` specs.
+'''
+
+[[item]]
+id = "lock-waits"
+horizon = "later"
+title = "Profile what still waits for the lock, then split it further"
+after = ["small-world-start"]
+design = '''
+The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).
+'''
+
+[[item]]
+id = "walk-gate"
+horizon = "later"
+title = "The walk's gate (500,000 ticks) and a null call's 2 to 7 %"
+design = '''
+Both missed after the last speed work.
+'''
+
+[[item]]
+id = "more-processes"
+horizon = "later"
+title = "More than 64 processes in a world"
+design = '''
+64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.
+'''
+
+[[item]]
+id = "several-images"
+horizon = "later"
+title = "Several images in one world, with a layer over them"
+adr = ["x397"]
+design = '''
+For packs. It needs carboy to decide a layer over several images first.
+'''
+
+[[item]]
+id = "gate-all-in-ledgerbook"
+horizon = "later"
+title = "Move gate-all's status check from `build.sh` to ledgerbook"
+design = '''
+The host cells print no run JSON, so `equals` needs the host path changed first.
 '''
