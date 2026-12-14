@@ -1,20 +1,26 @@
-# ADR jup3: What a platform keeps between worlds, and what it never carries over
+# ADR jup3: A world is a reset of a kept platform, and carries nothing over
 
 ## Context
 
-A world on a kept platform should start as cheaply as the machine allows ([ADR zyq4](2026-12-09-180331-zyq4-speed-ring-and-gates.md) sets the bounds), and it must not see anything of the world before it. These facts limit the design:
+A world on a kept platform should start as cheaply as the machine allows ([ADR zyq4](2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md) sets the gate), and it must not see anything of the world before it. These facts limit the design:
 
-- The image check is carboy's full verification of the image. It depends only on the image's bytes, which do not change while the file is unchanged. Run on every world it was most of a world's start.
-- The VM's map and unmap of the 64 MiB region and the image were the other large share of the start.
-- The region is mapped read-write into the VM, and the guest can write any page the sentry has mapped. A world can leave data in its heap, its stack, its segments and the sentry's own area.
+- Hypervisor.framework allows one VM per process, and making a VM and its first vCPU is a large share of a start.
+- The image check is carboy's full verification of the image's structure. It depends only on the image's bytes, which do not change while the file is unchanged. Run on every world it would be most of a world's start.
+- Mapping and unmapping guest memory and the image in the VM for each world would be the other large share of the start.
+- The region (the sentry's block and the pool, [ADR 2qux](2026-12-10-105108-2qux-guest-memory.md)) is mapped read-write into the VM, and the guest can write any page the sentry has mapped. A world can leave data in its heap, its stack, its segments and the sentry's own area.
 - On macOS, `madvise(MADV_DONTNEED)` is a hint and does not zero a page: the bytes are read back as written. Linux's meaning does not hold.
 - A guest can write any page of its program range, so no watermark of what the sentry placed bounds what a world wrote, and Hypervisor.framework records no guest writes.
 - Each `hv_vcpu_create` and `hv_vcpu_destroy` pair grows the process's page tables by about 13 KiB, and nothing gives them back. A world makes a vCPU for every thread and process a program starts ([ADR srkc](2026-12-10-224225-srkc-threads-locks-and-signals.md), [ADR as6z](2026-12-10-184358-as6z-processes-and-programs.md)).
 - The host writes code into guest memory. The guest fetches it only after the host cleans its data cache and invalidates its instruction cache, when `CTR_EL0` does not report the caches coherent.
-- A world that runs any program makes at least two VM exits, at about 0.7 us a round trip, and sets the vCPU's registers before every run. A start of 1.2 us would need a world with no run at all.
+- A world that runs any program makes at least two VM exits, at about 0.7 us a round trip, and sets the vCPU's registers before every run.
 - An idle platform must cost nothing: [ADR 4bc4](2026-12-09-124338-4bc4-belljar-product.md) says so, and minimal memory is a core expectation.
 
 ## Decision
+
+### A world is a reset of a kept VM
+
+- **The Hypervisor.framework adapter keeps its VM and vCPU after a world ends.** The next world loads its memory and resets the vCPU. Worlds that run at the same time each need their own process, as the hypervisor allows one VM per process, and the owner chose one VM for each world.
+- **The start is the kept region, cleared and released after each world.** A world's start on the critical path, on a kept VM, with the image checked once and its file kept open, is held to the start gate of [ADR zyq4](2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md). Its floor is the world's two VM exits and its register setup. The clear is off the critical path, except when the next world starts before the previous clear has ended: that world waits for the clear, so no world sees another's memory.
 
 ### The image is checked once per image
 
@@ -31,17 +37,17 @@ The platform keeps one image: its identity, its file mapping, its open file and 
 ### The region is kept, cleared after each world, and released
 
 - The region stays mapped in the VM from the first world until the platform is dropped. The `Mapping` is owned by the platform, not by a world.
-- After each world, whether it ended or failed, a background thread clears the region and then releases its pages to the host (`MADV_FREE_REUSABLE`). The clear zeroes the pool blocks the world used and the sentry's block. The sentry records each pool block it hands out in a dirty set in its block, and the host records the blocks it loads. Released pages are zero when next touched.
+- After each world, whether it ended or failed, a background thread clears the region and then releases its pages to the host (`MADV_FREE_REUSABLE`). The clear zeroes the pool blocks the world used and the sentry's block. The sentry records each pool block it hands out in a dirty set in its block, and the host records the blocks it loads. How the sentry's own blocks are zeroed is in [ADR as6z](2026-12-10-184358-as6z-processes-and-programs.md). Released pages are zero when next touched.
 - The next world on the platform waits for the clear before it loads anything. So no world reads another's memory, and the reset is exact.
 - A clear that fails is an error the caller sees: a typed `Host` error with the call `clear`, and the region is unmapped from the VM before the error is returned. A panic in the clearing thread never reaches the caller.
 - An error in a world (a guest fault, a refused call) leaves the platform usable. The next world waits for the clear as always.
 - The give-back of [ADR 2qux](2026-12-10-105108-2qux-guest-memory.md) works on the kept mapping: a block given back is unmapped and mapped again in the VM.
-- A world's memory is all given back when it ends.
+- A world's memory is all given back when it ends. Pages are released, not left resident, so an idle platform holds no world's memory.
 
 ### A world starts with every register clear, and leaves no register behind
 
 - After `sentry_start`, the sentry's entry clears `x0` to `x30`, `v0` to `v31`, `TPIDR_EL0`, `FPCR` and `FPSR` before its `eret`, as `execve` does. Nothing of the sentry or of an earlier world reaches the program. The sentry clears them in one place because the 11 general registers the host cannot clear come from the sentry's own work before the program starts.
-- A thread starts with its parent's SIMD registers, as Linux gives it. The host reads the parent's `q0` to `q31` when the parent asks for a thread (`hvc #5`) and sets them on the new thread's vCPU, with `FPCR` and `FPSR` as before. `hv_vcpu_set_simd_fp_reg` takes its value in a vector register, which Rust cannot pass to a foreign function, so the call is made in a few lines of assembly (`set_simd`).
+- A thread starts with its parent's SIMD registers, as Linux gives it. The host reads the parent's `q0` to `q31` when the parent asks for a thread (`hvc #5`) and sets them on the new thread's vCPU, with `FPCR` and `FPSR`. `hv_vcpu_set_simd_fp_reg` takes its value in a vector register, which Rust cannot pass to a foreign function, so the call is made in a few lines of assembly (`set_simd`).
 
 ### vCPUs are kept
 
@@ -59,20 +65,16 @@ After the host copies the sentry and each of the program's segments into guest m
 
 ### Rules for host memory the VM maps
 
-These hold for every later change, such as `fork` and clone:
+These hold for every change to the adapter, such as `fork`:
 
 - Host memory under a mapped range is never replaced. The range is unmapped from the VM, changed, then mapped again, as the give-back does. Replacing host memory in place (`MAP_FIXED`, or `munmap` then a map at the same address) leaves the guest on the old memory.
 - A page the host executes is never mapped into the VM: macOS's page-table monitor stops the machine. The guest's code is a copy in anonymous memory, or the image's data. A file that is not an image is refused before mapping.
 - A host write of code into guest memory is followed by the clean above.
 - A fact of the framework that a design relies on has a test, and is not taken from another project's notes.
 
-### The start gate and the reset
+### Measurement programs
 
-- No exact reset by tracking what a world wrote is built: the program may write its whole range, so no watermark bounds it, and a fault on each first write grows with the pages touched and has no measurement below the clear's cost. The clear of the used blocks stays.
-- The clear runs off the critical path. Pages are released, not left resident, because resident pages keep 64 MiB while the platform is idle, which breaks [ADR 4bc4](2026-12-09-124338-4bc4-belljar-product.md)'s rule that an idle world costs nothing.
-- The 1.2 us start of [ADR zyq4](2026-12-09-180331-zyq4-speed-ring-and-gates.md) is not met. The gate that stands is the one [ADR zyq4](2026-12-09-180331-zyq4-speed-ring-and-gates.md) sets. The floor is the world's two VM exits and its register setup.
-- A smaller region would lower the start. It changes the machine definition, so it is the owner's decision and is not made here.
-- `examples/start.rs` and `examples/start_parts.rs` are measurement programs kept in the crate, not product code. `start.rs` has the `--gap-ms` option the measurement uses.
+`examples/start.rs` and `examples/start_parts.rs` are measurement programs kept in the crate, not product code. `start.rs` has the `--gap-ms` option the measurement uses.
 
 ## Consequences
 
@@ -80,14 +82,17 @@ These hold for every later change, such as `fork` and clone:
 - The first world on each image still pays the check.
 - Memory of one world cannot be read by the next, by a test that fails without the clear.
 - No register carries anything from one world to the next, or from the sentry to the program.
-- A platform keeps up to 63 host threads and vCPUs alive between worlds, at about 95 KiB each by another project's figure, not measured here. A long-lived platform's footprint no longer grows with thread and process starts.
+- A platform keeps up to 63 host threads and vCPUs alive between worlds, at about 95 KiB each by another project's figure, not measured here. A long-lived platform's footprint does not grow with thread and process starts.
 - A thread's start reads and sets 32 SIMD registers more.
-- The `std::thread::scope` of a world is gone. A world's threads run on host threads the platform owns.
-- Worlds that start back to back wait for the previous clear. A swarm of clones pays that cost.
+- A world's threads run on host threads the platform owns.
+- Worlds that start back to back wait for the previous clear.
 - A cache entry holds for the life of its platform. An image changed in a way that keeps its change time (a clock set back by hand, an unusual filesystem) is not checked again.
 
 ## Alternatives considered
 
+- **One process and one VM for each world.** Simpler, but each world pays a process start and its first VM. Rejected.
+- **Several worlds in one VM,** each in its own address space. The sentry would then be the only boundary between worlds, not the hardware. Rejected by the owner.
+- **Track what a world wrote and reset only that.** The program may write its whole range, so no watermark bounds it, and a fault on each first write grows with the pages touched and has no measurement below the clear's cost. Rejected; the clear of the used blocks stays.
 - A process-wide image cache: it would share state between platforms.
 - A header digest in the image's identity: it reads the file on every world, which is the cost being removed, and the change time already covers every way the bytes can change.
 - Checking the image in a background thread: the first world would still wait, and the work is the same.
@@ -98,7 +103,7 @@ These hold for every later change, such as `fork` and clone:
 - A fresh region mapped for each world: its VM map and unmap, its page faults and its image open make the start slower than the kept region's.
 - Rely on the sentry's zeroing of what it hands out: the program's segments, bss and stack are not handed out by the sentry, so residue would remain.
 - Zero only the ranges the sentry knows from its watermarks: the program may write its whole range.
-- Resident pages after the clear: rejected for idle memory.
+- Resident pages after the clear: they start a world faster but hold the world's memory while the platform is idle. Rejected for idle memory.
 - A pool of regions prepared ahead: not measured, and its clear cost multiplies by the pool's size.
 - Clear the vCPU's registers from the host before each world: the host cannot clear the registers the sentry sets before the program starts.
 - Keep vCPUs within one world only: a platform that runs many worlds with a few threads each would grow its footprint the same way.

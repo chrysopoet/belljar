@@ -1,6 +1,5 @@
 area = "data"
 needs = ["4bc4", "zyq4", "x397", "jup3"]
-amends = ["x397"]
 
 [[claim]]
 id = "c1"
@@ -81,3 +80,13 @@ check = "test crates/belljar-linux/tests/layer.rs::symlinks_are_made_read_and_fo
 id = "c16"
 text = "A read whose buffer runs past the program's memory gives the bytes the file has, not a fault"
 check = "test crates/belljar-linux/tests/layer.rs::a_read_past_the_programs_memory_gives_the_bytes_the_file_has"
+
+[[claim]]
+id = "c17"
+text = "A layer file that exists is refused with its own code, and its bytes are left unchanged"
+check = "test crates/belljar-cli/tests/cli.rs::a_layer_that_exists_is_refused_and_not_truncated"
+
+[[claim]]
+id = "c18"
+text = "Every platform refuses a layer file that exists and leaves it as it was"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"

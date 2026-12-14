@@ -7,8 +7,8 @@ A world runs Linux programs that share open files, talk through pipes and socket
 - A world reaches no network and no other world. A socket pair is connected to its other end only, inside the world, so it adds no access.
 - Linux's rules for pipes are the model (`pipe(7)`): a pipe holds 64 KiB; a read of an empty pipe waits while a writer is open and gives 0 when none is; a write with no reader is `SIGPIPE`, then `EPIPE`; a blocking write of up to 4 KiB (`PIPE_BUF`) is written whole, and a larger one waits until every byte is written.
 - Linux's default limit of open files is 1,024.
-- The sentry is built on a 64 KiB stack at the start of every world, and the program cannot reach the sentry's memory. Large tables therefore live in the table apart from the sentry (`Processes`), in `.bss`, which the host zeroes with the sentry's block. A record of zeroes is a free entry.
-- A slot cannot borrow the image's bytes, because that table has no lifetime: a test keeps it beside the image, and the guest keeps it in a static.
+- The sentry is built on a 64 KiB stack at the start of every world, and the program cannot reach the sentry's memory. Large tables therefore live in the table apart from the sentry (`Processes`), a block of the sentry's area that the host zeroes after each world ([ADR as6z](2026-12-10-184358-as6z-processes-and-programs.md)). A record of zeroes is a free entry.
+- A slot cannot borrow the image's bytes, because that table has no lifetime: a test keeps it beside the image, and the guest keeps it in a block of its own.
 - Node's event loop is libuv's: each loop makes an epoll set, a pipe and an event counter, and waits in `epoll_pwait`. Each child process takes three socket pairs. A V8 JIT reads `CTR_EL0` and cleans and invalidates the cache lines of the code it writes.
 - Every change a world makes goes through its layer ([ADR rncn](2026-12-10-165922-rncn-layer.md)). Nothing outside the world changes its files while it runs.
 - carboy gives each entry a number, keeps it when the entry is renamed, and a number names an entry as Linux's inode does.
@@ -24,7 +24,7 @@ A world runs Linux programs that share open files, talk through pipes and socket
 - **The descriptions are in the table apart from the sentry.** A description whose count of names is 0 is free; the count is a `u32`, as 64 processes may each name one description 1,024 times. A new world starts with only the standard streams open.
 - **A slot names its file by the image entry's number, not by its bytes.** A read, a seek from the end, a map of the file and a lock's size look the bytes up in the image by the number. A layer node opened while the layer had no change keeps a flag that its bytes are the image's. The sentry keeps the bytes of the image file last opened or read; an open has the entry from its lookup, so the reads that follow look nothing up.
 - **The layer's zone for descriptions' paths is 4 MiB:** a path of `PATH_MAX` for each description (`LayerZone::PATHS_LEN`). The host sizes it from the constant and backs only the pages written.
-- **The standard streams are descriptions,** `Stream(0)`, `Stream(1)` and `Stream(2)`, named by descriptors 0 to 2 at the start. A write to any descriptor naming `Stream(1)` or `Stream(2)` goes to the host with that stream's number, so the host and the ring ([ADR zyq4](2026-12-09-180331-zyq4-speed-ring-and-gates.md)) see only 1 and 2. A read of `Stream(0)` is the end of input. They close like any descriptor, and a new descriptor takes the lowest free number, 0 to 2 included, so a program can point 1 at a file or a pipe.
+- **The standard streams are descriptions,** `Stream(0)`, `Stream(1)` and `Stream(2)`, named by descriptors 0 to 2 at the start. A write to any descriptor naming `Stream(1)` or `Stream(2)` goes to the host with that stream's number, so the host and the ring ([ADR zyq4](2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md)) see only 1 and 2. A read of `Stream(0)` is the end of input. They close like any descriptor, and a new descriptor takes the lowest free number, 0 to 2 included, so a program can point 1 at a file or a pipe.
 
 ### Pipes
 
@@ -103,15 +103,15 @@ A world runs Linux programs that share open files, talk through pipes and socket
 - `cargo` can start a process and wait for its output: its `socketpair`, its wait in `recvfrom` and `ppoll`. bash's `read -t`, `select` in a C program and make's jobserver can wait.
 - Node runs in a world: its event loop, V8's code, the thread pool, worker threads, child processes with their output, signals and status, `fs.watch`, and `os.cpus()`.
 - A world that uses more than 32 pipes holds up to 30 MiB more of pool memory for its buffers until it ends. A world that never watches, or never makes a counter or a set, pays nothing for them.
-- The table apart from the sentry grows (descriptions, pipes' records) in `.bss`, which the host zeroes with the sentry's block.
+- The table apart from the sentry holds the descriptions and the pipes' records, in a block the host zeroes after each world.
 - A world whose only thread waits on a pipe that it alone could write waits for ever, as on Linux, where no other process or signal could end it.
-- Pollers wake on a change of any pipe, counter or socket, so a world with many pollers and busy unrelated pipes does extra work. A per-pipe list of waiters would remove it and waits for a measurement that asks for it.
+- Pollers wake on a change of any pipe, counter or socket, so a world with many pollers and busy unrelated pipes does extra work.
 - Message boundaries are lost on socket pairs: a program that relies on one send being one receive gets a stream.
 - The files of `/proc` say nothing of the host: no processor time, no model, no features. Every `openat` that names no device looks at six bytes more of its path.
 - A program may clean and invalidate its own cache lines and read the cache geometry, as on Linux. The geometry is the host's, so a machine definition that hides it would trap `CTR_EL0` again and answer a fixed value.
 - inotify differs from Linux in these ways: no event for a read, an open or a close with no write, and none for `fchown`; `IN_DELETE_SELF` comes at the removal of a file still open; 32 instances, not 128.
 - A world that watches backs one more 2 MiB block of the sentry's area, of which the watches and queues take 1.13 MiB.
-- **Breaking:** a memory that holds the pipes' bytes (`SliceMemory::with_pipes`) needs 32 MiB for them; `LayerZone::PATHS_LEN` is 4 MiB; `Memory` has a method `watch_area`, with a default that has no area. The guest's sentry sizes its buffers from the constants.
+- A memory that holds the pipes' bytes (`SliceMemory::with_pipes`) needs 32 MiB for them, and `Memory` has a method `watch_area`, with a default that has no area. The guest's sentry sizes its buffers from the constants.
 
 ## Alternatives considered
 
@@ -126,18 +126,19 @@ A world runs Linux programs that share open files, talk through pipes and socket
 - **Keep the slots' borrowed bytes and give the table a lifetime,** or **name a file's bytes by their place in the image.** The table would borrow its own neighbour; the sentry has the image only through carboy's `Image`, which gives no place for the bytes, and an image on a base has two places.
 - **Look the bytes up at each read, with nothing kept.** Simplest, but it slows `read_and_seek` and the walk past their gates.
 - **Keep the running process's descriptors in the sentry.** Each call from another process would copy 4 KiB.
-- **A new kind of ring with message boundaries for `SOCK_SEQPACKET`.** A second ring, a second set of waits and wakes, and nothing in the gate's trace needs the boundaries. Left for a program that does.
+- **A new kind of ring with message boundaries for `SOCK_SEQPACKET`.** A second ring, a second set of waits and wakes, and nothing in the gate's trace needs the boundaries. Rejected.
 - **Keep `socketpair` as `EACCES`,** or **one pipe for both directions.** `cargo` does not start a process without a pair; a pipe has one reader end and one writer end, so two directions need two.
+- **A list of waiters for each pipe,** so a change wakes only its own pollers. Rejected while no measurement shows the extra wakes of the one poll word cost.
 - **A wait word per polled descriptor, or per epoll set.** A futex waits on one word, and waiting on several needs a new host call; a change would have to find the sets that hold its description. One word that every change moves needs neither.
 - **Poll by sleeping in short steps and looking again.** It wastes the machine and adds the step to every wake.
 - **Answer epoll with `ENOSYS`.** libuv has no fallback from epoll on Linux.
-- **Emulate `CTR_EL0` and the cache instructions in the sentry.** Each cache line a JIT cleans would cost a trap, and V8 cleans every page of code it writes. The machine definition may take it later.
+- **Emulate `CTR_EL0` and the cache instructions in the sentry.** Each cache line a JIT cleans would cost a trap, and V8 cleans every page of code it writes.
 - **Answer every call with no answer `ENOSYS`.** A program would get a wrong answer where it expects a working call, silently.
 - **Answer `pselect6` with `ENOSYS`, or leave the limit unwritten.** bash's `read -t` would fail, and glibc's `select` would report the whole time as left after a wait.
 - **Watch paths, not numbers.** A watch would not follow a rename, and a folder renamed would lose the watches under it.
 - **The watches in the sentry's block.** 8,192 watches and 32 queues do not fit in the 68 KiB left there.
 - **Answer `inotify_init1` with `ENOSYS`.** libuv would fail `fs.watch`, and chokidar would fall back to polling every file with `stat`.
-- **Events from the host's changes too.** No refresh exists yet; its events come with it.
+- **Events from the host's changes too.** Rejected: nothing outside the world changes its files while it runs.
 - **The `/proc` files in the image,** or **the host's own `/proc/cpuinfo` and times.** In the image the text is fixed when the image is made; the host's would show through against the machine definition, and macOS has no such files.
 - **A buffer for the whole text of a `/proc` file at each read.** 64 processors' `/proc/cpuinfo` is about 9 KiB on the sentry's stack, where a call's frame is kept under 9 KiB.
 - **Real processor times in `/proc/stat`.** A world counts no time per processor, and the host's would show the host.

@@ -2,9 +2,9 @@
 
 ## Context
 
-- A guest's `mmap` of an image file must not copy the file. `git` maps its packs and its index, and `rustc` and `cargo` map libraries of hundreds of MiB. The program's own memory is 64 MiB, so a copy of 1000 MiB is not possible at all.
-- The image is mapped at `0x8000_0000` in the world, read-only, and the program can read all of it at EL0 ([ADR x397](2026-12-09-135446-x397-sentry-and-machine.md)). A mapping that points into it exposes nothing new.
-- carboy starts a file of 16 KiB or more on a 16 KiB boundary, and the rest of the file's last 4 KiB page is zero. Images made before that rule do not have the zeros.
+- A guest's `mmap` of an image file must not copy the file. `git` maps its packs and its index, and `rustc` and `cargo` map libraries of hundreds of MiB. A copy would charge a world the size of every file it maps. The decision rests on the footprint, not on speed: mapping does not halve a read's time.
+- The image is mapped at `0x1_0000_0000` in the world, read-only, and the program can read all of it at EL0 ([ADR x397](2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md)). A mapping that points into it exposes nothing new.
+- carboy starts a file of 16 KiB or more on a 16 KiB boundary, and the rest of the file's last 4 KiB page is zero, so such a file can be mapped with no copy; carboy decides that, and belljar asks for it. Images made before that rule do not have the zeros.
 - The program's memory is named in 2 MiB blocks ([ADR 2qux](2026-12-10-105108-2qux-guest-memory.md)). The guest's own tables use a 4 KiB granule, so a level 3 entry can name any 4 KiB page of the image at any virtual address. Hypervisor.framework's 16 KiB page is the second stage and does not limit this.
 - A dynamic loader places a library's segments with `MAP_FIXED` at a distance from the file's offset that differs between segments. The image's single mapping can show a file's bytes only at the file's own distance, so a block-sized granule makes each such segment a copy. Copies made under the sentry's lock hold up every other vCPU.
 
@@ -57,17 +57,9 @@
 
 ### Bounds
 
-- Mapping 1000 MiB of image files adds under 2 MiB of footprint, and a warm read of them takes no longer than with `read`.
+- The gate for mapping 1000 MiB of image files is in [ADR zyq4](2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md)'s table.
 - In carboy's cold build, copies from the image's bytes are fewer than 100, below 1 GB, and none is of a file that the image shows as Linux maps it. What is copied is the small files that do not start on a page.
 - Nothing is slower where nothing is file-mapped: the walk and `heap_loop` stay within their noise.
-
-### The gate is measured with belljar signed once
-
-- The build gate's scripts sign each belljar once in the spec's setup, not before every run, so the world column measures belljar and not macOS's check of a new signature.
-
-### `execve` reads through the layer
-
-- `execve` is left as it is. Once the layer has changes it reads a program through the layer. That costs lookups, not copies of mapped libraries.
 
 ## Consequences
 
@@ -82,15 +74,15 @@
 
 ## Alternatives considered
 
-- **Page tables of 4 KiB pages for every mapping at an address the program chooses**, from the start: it charges a world 2 MiB of tables per 1000 MiB mapped, the whole footprint budget. Replaced by tables only in the slots that hold a file page.
+- **Read large files through `read` only, and make a guest's `mmap` a copy.** Simple, but a copy charges a world the mapped file's size. Rejected.
+- **Page tables of 4 KiB pages for every mapping at an address the program chooses.** It charges a world 2 MiB of tables per 1000 MiB mapped, the whole footprint budget. Rejected for tables only in the slots that hold a file page.
 - **Refuse a read-only mapping that has to be a copy.** `git` maps small files read-only, so the refusal would stop it. Rejected; the difference is documented.
 - **Map the image a second time, 64 KiB further, so a 2 MiB block can show a shifted segment.** It works only for segments with the same shift, needs one mapping per shift, and still needs a table where a segment ends inside a block. Rejected.
 - **A faster linker in the world** (`lld` for GNU `ld`). It changes the toolchain being measured, not belljar. Rejected.
 - **Copy each library once and share the copy between processes.** It costs memory for bytes the image already holds and needs a rule for when a copy goes stale. Rejected.
 - **Keep the layer answer on the descriptor, worked out at open.** A write after the open would have to clear it on every descriptor of the file. Rejected.
 - **Copy each page of a file mapping at its first touch instead of naming the image.** Each touched page would still be a copy and a fault. Rejected.
-- **Copy only the 4 KiB page at a write after a `fork`, not the whole slot block.** It needs a block for each side and a count for each page. Rejected for now: a `fork` followed by `execve`, the common case, writes few blocks.
+- **Copy only the 4 KiB page at a write after a `fork`, not the whole slot block.** It needs a block for each side and a count for each page. Rejected: a `fork` followed by `execve`, the common case, writes few blocks.
 - **Level 3 tables from the sentry's own block.** It has 232 tables for every space's level 1 and 2 tables, and a compiler alone needs about 130. Rejected.
 - **Have `take_l3` cut a block on request by a flag.** A separate function is clearer. Rejected.
 - **Count the tables a mapping needs per block and fail early.** More code for no gain. Rejected.
-- **Not built, left for later:** give a table block back once all its tables are free; take only the touched 4 KiB pages of anonymous memory in a slot that is a table; share a library's tables across processes by placing it at the same address in every space.

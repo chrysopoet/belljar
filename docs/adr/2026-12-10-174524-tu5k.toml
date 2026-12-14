@@ -1,6 +1,5 @@
 area = "data"
 needs = ["zyq4", "x397", "2qux", "jup3", "rncn", "as6z", "dpam"]
-amends = ["2qux", "zyq4", "as6z"]
 
 [[claim]]
 id = "c1"
