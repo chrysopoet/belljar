@@ -256,7 +256,7 @@ horizon = "later"
 title = "The read set's buffer runs out for an image that holds its toolchain"
 adr = ["x397"]
 design = '''
-The buffer is carboy's 8,192 slots, one for each miss, repeated misses included. A cold test build of a Rust workspace in an image that holds its toolchain comes close to it (`belljar-misses`, x397 claim c47), and a build then a rebuild runs out of it, so the margin of 3.5 times over the Linux counts does not hold there. Either carboy records a repeated miss once, or belljar sizes the buffer from the image; carboy owns the type, so the choice is made with carboy.
+The buffer is carboy's 8,192 slots, one for each miss, repeated misses included. A cold test build of a Rust workspace in an image that holds its toolchain comes close to it (`belljar-misses`, x397 claim c47), and a build then a rebuild runs out of it, so the margin of 3.5 times over the Linux counts does not hold there. carboy owns the type and chooses in its item `read-set-repeated-misses` (record a repeated miss once, or let the caller size the buffer); belljar adapts once it has.
 '''
 
 [[item]]
