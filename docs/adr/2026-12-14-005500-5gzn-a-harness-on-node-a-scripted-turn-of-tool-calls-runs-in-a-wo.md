@@ -1,4 +1,4 @@
-# ADR 5gzn: A harness on Node: a scripted turn of tool calls runs in a world, and a tool call costs no more than in Docker
+# ADR 5gzn: A harness on Node: a scripted turn of tool calls runs in a world, and a tool call costs less than in Docker
 
 ## Context
 

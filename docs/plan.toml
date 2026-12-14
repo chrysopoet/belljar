@@ -39,13 +39,13 @@ The aim is a build faster than the host's with less memory. The options, each me
 '''
 
 [[item]]
-id = "waitid-mincore"
+id = "mincore"
 horizon = "next"
-title = "Answer waitid and mincore"
+title = "Answer mincore"
 adr = ["as6z"]
 after = ["build-speed-footprint"]
 design = '''
-`waitid` and `mincore`, which a shell's `wait` makes and the sentry does not answer.
+`mincore`, which the sentry does not answer.
 '''
 
 [[item]]
@@ -53,7 +53,7 @@ id = "cheaper-lock-vdso"
 horizon = "next"
 title = "A cheaper lock, then a vDSO for the clocks"
 adr = ["zyq4", "srkc"]
-after = ["waitid-mincore"]
+after = ["mincore"]
 design = '''
 A cheaper lock: calls that touch no shared state (`getpid`, `gettid`, the clocks) skip the sentry's lock. Then a vDSO that takes the clocks out of the sentry, with the guest's counter and its virtual timer's offset measured against the host's.
 '''
@@ -89,15 +89,6 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 '''
 
 # --------------------------------------------------------------- later
-
-[[item]]
-id = "node-harness"
-horizon = "later"
-title = "The Node harness"
-adr = ["4bc4", "dpam"]
-design = '''
-Node runs in a world (ADR dpam). What is left is a harness on Node, from its trace: a turn runs, and a tool call (`fork` and `exec`) is measured. Root item `belljar-tier` waits for this.
-'''
 
 [[item]]
 id = "clone"

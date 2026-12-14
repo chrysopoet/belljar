@@ -13,5 +13,5 @@ check = "test crates/belljar-hvf/tests/node.rs::node_gives_the_same_transcript_f
 
 [[claim]]
 id = "c3"
-text = "A turn of 200 tool calls, each a fork and exec, takes in a world no more wall time than the same turn in Docker's container of the same root"
+text = "A turn of 200 tool calls, each a fork and exec, takes less wall time in a world than the same turn in Docker's container of the same root, and the spreads of the two do not overlap"
 check = "command ledgerbook compare --measurement belljar-step-6m-turn --observation wall_time --a world_turn --b docker_turn --require-better world_turn"
