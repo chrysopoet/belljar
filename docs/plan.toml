@@ -216,11 +216,3 @@ design = '''
 `coreutils_and_bash_from_a_userland_pack_run` pins the image of userland 2026.12.10, which potion no longer plans (it pins one set at a time, now 2026.12.14, each package by its SHA-256). The test is repinned to the image of 2026.12.14, digest 65f44f315a3867509cb3dd01115a1b5ec6f2e1e51f87e988c0f9c16676b16967, which the organisation's potion measurements keep in their store.
 '''
 
-[[item]]
-id = "more-threads-than-vcpus"
-horizon = "later"
-title = "Run a program whose threads pass the 64 vCPUs of a VM, as go build's default parallelism does"
-adr = ["srkc"]
-design = '''
-A world has at most 64 threads, one vCPU each, the limit of a Hypervisor.framework VM (ADR srkc). `go build` runs one compile for each CPU the world is told of (15 on the developer's Mac), each with threads of its own, so a `clone` is `EAGAIN` and the build fails; `-p 4` fits (measurement `belljar-go-criterion`), `-p 8` does not. Two ways, each a decision for the owner: tell a program fewer CPUs than the host has, so it sizes its pools to fit, or run more threads than vCPUs, a scheduler in the sentry that shares a vCPU between threads waiting in calls. Done when `go build` with no `-p` builds the criterion's program in a world.
-'''

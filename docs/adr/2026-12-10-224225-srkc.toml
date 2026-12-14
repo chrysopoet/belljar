@@ -83,7 +83,7 @@ check = "test crates/belljar-linux/tests/threads.rs::ppoll_finds_every_descripto
 
 [[claim]]
 id = "c17"
-text = "The program is told the host's CPUs, at most 64"
+text = "The program is told the host's CPUs, at most 64, as the sentry takes them from the host"
 check = "test crates/belljar-linux/tests/threads.rs::the_program_is_told_the_hosts_cpus"
 
 [[claim]]
@@ -385,3 +385,9 @@ check = "test crates/belljar-linux/tests/devices.rs::the_kernel_side_copies_are_
 id = "c77"
 text = "Reads of /dev/urandom, /dev/zero and /dev/null answer as Linux does"
 check = "test crates/belljar-hvf/tests/devices.rs::random_zero_and_null_answer_as_linux_does"
+
+[[claim]]
+id = "c47"
+text = "A world is told of the host's CPUs, at most WORLD_CPUS (4)"
+check = "test crates/belljar-hvf/src/mac.rs::clear_tests::a_world_is_told_of_at_most_world_cpus"
+

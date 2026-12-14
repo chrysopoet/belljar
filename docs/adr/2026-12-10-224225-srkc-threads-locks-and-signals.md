@@ -21,7 +21,7 @@
 5. **The futex:** `FUTEX_WAIT`, `FUTEX_WAKE` and their `BITSET` forms, private or shared alike. `WAIT` takes a relative timeout on the monotonic clock, `WAIT_BITSET` an absolute one on the clock `FUTEX_CLOCK_REALTIME` names. The sentry checks the word, the alignment, the bitset and the timeout. A word that has already changed is `EAGAIN` without the host, a misaligned address `EINVAL`, an unmapped one `EFAULT`. The priority-inheritance and requeue operations are `ENOSYS`: glibc's mutexes and condition variables use none of them.
 6. **The host keeps the waits** in `Crew` (`belljar-hvf/src/crew.rs`), which knows no hypervisor and is tested on every system. A wait reads the word through the tables under the crew's lock, so a wake made after the word changed is never missed. A wake reaches only the waits of its bitset and count. A wait on a changed or unmapped word, or with a timeout, never sleeps for ever.
 7. **Sleeps.** `nanosleep` and `clock_nanosleep` (relative or `TIMER_ABSTIME`) sleep on the host for the time left. `sched_yield` is 0, as no thread shares a vCPU. `sched_getscheduler`, `sched_getparam` and `sched_setaffinity` answer as a normal-priority thread whose wish for CPUs is kept by nobody.
-8. **The program is told the host's CPUs** (`hw.activecpu`, at most 64), so it sizes its threads to the machine.
+8. **The program is told the host's CPUs** (`hw.activecpu`), at most 4 (`WORLD_CPUS`), so it sizes its threads to the machine and to the 64 vCPUs of a world. A program sizes its processes and threads by that count: `go build` runs one compile for each, and each compile has threads of its own, so at 15 CPUs a build ran out of threads (`clone` is `EAGAIN`), and at 8 one run in three did (checked 2026-12-14); at 4 none of six did.
 9. **A thread's sentry stack is a 2 MiB pool block of its own,** the block `slot` blocks into the sentry's area ([ADR x397](2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md)), reachable only at EL1 and never executable. It is backed when the slot is first used and kept for the slot's next thread. The first thread keeps its stack in the sentry's block.
 10. **A program's fault reports its own syndrome** (`ESR_EL1`, not the `hvc` the sentry made), so `Error::GuestFault` says what the program did.
 11. **The world's end stops every thread.** The first `exit_group` or fault ends the world in `Crew`. Every wait and sleep returns, no thread starts, and the vCPUs still running are stopped with `hv_vcpus_exit`, every millisecond, until each has left. Each vCPU's loop checks for the end before every run.
@@ -93,6 +93,9 @@
 - Every call pays two shifts and two tests for the `int` arguments. A program whose first argument is a descriptor of a device is answered by the device only for the calls that name a descriptor.
 
 ## Alternatives considered
+
+- **Tell a program every CPU the host has.** Replaced on 2026-12-14: a program that starts one process for each CPU, with threads of its own, passes the 64 threads of a world.
+- **Share a vCPU between threads, with a scheduler in the sentry.** Programs would see the real count, but it is a large change to the sentry and the host's run loop, for a speed that four CPUs already give a build in a world. Rejected for now.
 
 - **The lock always taken.** Rejected: every call of a single-threaded world would pay for it, and it would spend most of the walk's margin to its gate.
 - **A lock per part of the state** (descriptors, memory, layer). Rejected: the sentry's state is one `Sentry` whose calls touch several parts, and no measurement shows the split would matter.
