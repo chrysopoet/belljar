@@ -387,7 +387,7 @@ text = "Reads of /dev/urandom, /dev/zero and /dev/null answer as Linux does"
 check = "test crates/belljar-hvf/tests/devices.rs::random_zero_and_null_answer_as_linux_does"
 
 [[claim]]
-id = "c47"
+id = "c78"
 text = "A world is told of the host's CPUs, at most WORLD_CPUS (4)"
-check = "test crates/belljar-hvf/src/mac.rs::clear_tests::a_world_is_told_of_at_most_world_cpus"
+check = "test crates/belljar-hvf/src/mac.rs::a_world_is_told_of_at_most_world_cpus"
 
