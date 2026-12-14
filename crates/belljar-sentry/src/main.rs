@@ -91,6 +91,8 @@ const _: () = assert!(PROCESSES_VA + BLOCK <= SENTRY_AREA + (1 << 30), "in the a
 const _: () = assert!(WAIT_WORDS_AT + 4 * WAIT_WORDS as u64 <= TABLES && TABLES < TABLES_END);
 /// The CPUs the host has, for `sched_getaffinity`.
 const CONTROL_CPUS: u64 = CONTROL + 120;
+/// `AT_HWCAP` and `AT_HWCAP2`, which the host works out from the vCPU's ID registers.
+const CONTROL_CAPS: u64 = CONTROL + 128;
 /// The control block the host writes: a magic, the image's address and its length.
 const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end: the magic, the ticks and the read set.
@@ -1834,6 +1836,7 @@ extern "C" fn sentry_start() {
         fault();
     };
     let cpus = read_u64(CONTROL_CPUS).min(64) as u32;
+    let caps = belljar_linux::caps::Caps { hwcap: read_u64(CONTROL_CAPS), hwcap2: read_u64(CONTROL_CAPS + 8) };
     // The layer, when the world writes one: the host made it empty with carboy, in
     // memory the program cannot reach, with the descriptors' paths after it.
     let layer_base = read_u64(CONTROL + 64);
@@ -1882,7 +1885,7 @@ extern "C" fn sentry_start() {
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *(PROCESSES_VA as *mut Processes);
-        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_clock(clock).with_signal_word(&SIGNAL_SLOTS);
+        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS);
         (*state).sentry.write(match layer {
             Some(zone) => made().with_layer(zone),
             None => made(),

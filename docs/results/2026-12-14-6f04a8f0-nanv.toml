@@ -1,6 +1,0 @@
-commit = "6f04a8f0968be85116a66da97b0eae6a8bd18fb5"
-date = 2026-12-14
-
-[[result]]
-check = "command ledgerbook compare --measurement belljar-step-6m-turn --observation wall_time --a world_turn --b docker_turn --require-better world_turn"
-verdict = "pass"

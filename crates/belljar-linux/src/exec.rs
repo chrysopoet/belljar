@@ -303,7 +303,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 all_args,
                 all_env,
                 execfn,
-                &placed.aux,
+                &elf::Aux {
+                    hwcap: self.caps.hwcap,
+                    hwcap2: self.caps.hwcap2,
+                    ..placed.aux
+                },
                 [0; 16],
             )
             .map_err(|_| errno::E2BIG)?;

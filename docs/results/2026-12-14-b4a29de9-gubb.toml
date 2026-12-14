@@ -1,4 +1,4 @@
-commit = "295e7ee2dd73a5b663f56de2b538c2476bdb342f"
+commit = "b4a29de9ddf8e9f52915e42df911bc443ca8d39a"
 date = 2026-12-14
 
 [[result]]
@@ -23,4 +23,16 @@ verdict = "pass"
 
 [[result]]
 check = "test crates/belljar-hvf/tests/node.rs::node_spawns_a_missing_program_and_gets_its_error"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/node.rs::node_runs_a_scripted_turn_of_tool_calls"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/node.rs::node_gives_the_same_transcript_for_the_same_plan"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook compare --measurement belljar-step-6m-turn --observation wall_time --a world_turn --b docker_turn --require-better world_turn"
 verdict = "pass"

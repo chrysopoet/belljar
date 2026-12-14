@@ -101,6 +101,9 @@ pub const EXEC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exec.elf"));
 /// line each.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const ARGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/args.elf"));
+/// Prints `AT_HWCAP` and `AT_HWCAP2` from its auxiliary vector, a line each, in decimal.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const AUXV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/auxv.elf"));
 /// Pipes and duplicates: its first argument is the case, `self`, `threads N` or
 /// `bench M` (listed in `programs/pipes.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

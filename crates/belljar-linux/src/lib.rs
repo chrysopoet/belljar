@@ -46,6 +46,7 @@
 
 use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
+pub mod caps;
 pub mod counts;
 mod cwd;
 mod device;
@@ -212,6 +213,8 @@ pub mod nr {
     pub const MMAP: u64 = 222;
     /// `mprotect`.
     pub const MPROTECT: u64 = 226;
+    /// `mincore`.
+    pub const MINCORE: u64 = 232;
     /// `madvise`.
     pub const MADVISE: u64 = 233;
     /// `faccessat(dirfd, path, mode)`.
@@ -771,6 +774,8 @@ pub struct Sentry<'a, M: Memory> {
     threads: thread::Threads,
     /// The CPUs the program is told it may run on.
     cpus: u32,
+    /// The processor features the program is told of.
+    caps: caps::Caps,
     /// The thread slots whose waits a signal must cut short, a bit each.
     interrupts: u64,
     /// The thread slots that may have a signal due, a bit each: a call of any other asks nothing
@@ -954,6 +959,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             clock: Clock::default(),
             threads: thread::Threads::new(),
             cpus: 1,
+            caps: caps::Caps {
+                hwcap: 0,
+                hwcap2: 0,
+            },
             interrupts: 0,
             sig_check: 0,
             sig_word: None,
@@ -976,6 +985,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// the host's, so a program sizes its threads to the machine.
     pub fn with_cpus(mut self, cpus: u32) -> Sentry<'a, M> {
         self.cpus = cpus.clamp(1, 64);
+        self
+    }
+
+    /// The same sentry, telling each program it starts of the processor features `caps`, in its
+    /// `AT_HWCAP` and `AT_HWCAP2` and in `/proc/cpuinfo`. None by default.
+    pub fn with_caps(mut self, caps: caps::Caps) -> Sentry<'a, M> {
+        self.caps = caps;
         self
     }
 
@@ -1155,6 +1171,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::MPROTECT => self.heap.mprotect(args[0], args[1], args[2]),
             nr::MADVISE if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
             nr::MADVISE => self.heap_madvise(args[0], args[1], args[2]),
+            nr::MINCORE => self.mincore(args[0], args[1], args[2]),
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
             nr::PREAD64 => self.pread(args[0], args[1], args[2], args[3]),
             nr::READLINKAT => self.readlinkat(args[0], args[1], args[2], args[3]),
@@ -1308,6 +1325,40 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     fn heap_madvise(&mut self, addr: u64, len: u64, advice: u64) -> i64 {
         self.heap.madvise(&mut self.mem, addr, len, advice)
+    }
+
+    /// `mincore`: a byte for each page of `[addr, addr + len)` into `vec`, 1 for every page,
+    /// since a world keeps no page of its memory or its image anywhere but in memory. A range
+    /// with a page that is not mapped is `ENOMEM`, an address off a page `EINVAL`, and a `vec`
+    /// the program cannot write `EFAULT`, as on Linux.
+    fn mincore(&mut self, addr: u64, len: u64, vec: u64) -> i64 {
+        if addr % heap::PAGE != 0 {
+            return -errno::EINVAL;
+        }
+        let Some(span) = heap::page_span(len) else {
+            return -errno::ENOMEM;
+        };
+        if span == 0 {
+            return 0;
+        }
+        if !self.in_image(addr, span) && !self.heap.maps(addr, span) {
+            return -errno::ENOMEM;
+        }
+        // A page's byte at a time would cost a check for each; a chunk of a page of bytes at most.
+        let pages = span / heap::PAGE;
+        let mut done = 0;
+        while done < pages {
+            let n = (pages - done).min(heap::PAGE);
+            match vec
+                .checked_add(done)
+                .and_then(|at| self.mem.bytes_mut(at, n as usize))
+            {
+                Some(out) => out.fill(1),
+                None => return -errno::EFAULT,
+            }
+            done += n;
+        }
+        0
     }
 
     /// The length of the NUL-terminated path at `addr`, which is at most `PATH_MAX` bytes without

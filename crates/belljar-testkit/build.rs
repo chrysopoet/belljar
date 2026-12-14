@@ -36,6 +36,7 @@ const PROGRAMS: &[&str] = &[
     "threads",
     "exec",
     "args",
+    "auxv",
     "pipes",
     "events",
     "inotify",

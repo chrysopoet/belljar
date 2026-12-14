@@ -28,9 +28,8 @@ horizon = "next"
 title = "The speed and the footprint of the build"
 adr = ["tu5k", "rncn"]
 design = '''
-The aim is a build faster than the host's with less memory. The options, each measured before it is built:
+The aim is a build faster than the host's with less memory. The build is already faster (ledgerbook measurement `belljar-step-6y-hwcap`: carboy's cold build 1059 ms in a world against 1464 ms on the host, medians), and its tree's peak footprint is three times the host's (978 MiB against 318 MiB). A counts build of the same build shows where it goes: a pool peak of 500 blocks (1000 MiB), of which only 2 are table blocks; 1123 blocks zeroed whole on reuse (3.9 GB of zeroing), 1549 blocks backed. So the footprint is the program's anonymous memory in 2 MiB blocks, and giving table blocks back saves at most 4 MiB: that option is dropped. The next measurement splits the peak by what each block holds (stacks, heaps, small mappings) before an option is chosen. The options, each measured before it is built:
 
-- Give a table block back once all its tables are free (ADR tu5k).
 - Take only the touched 4 KiB pages of anonymous memory in a slot that is a table (ADR tu5k).
 - Share a library's tables across processes, by placing it at the same address in every space (ADR tu5k).
 - A lookup of one name in a folder from a cursor, so a read through a layer closes the rest of its gap with a sealed read. It needs a change of carboy's interface, and is worth it only if a build's measurement shows the opens matter (ADR rncn).
@@ -39,33 +38,13 @@ The aim is a build faster than the host's with less memory. The options, each me
 '''
 
 [[item]]
-id = "mincore"
-horizon = "next"
-title = "Answer mincore"
-adr = ["as6z"]
-after = ["build-speed-footprint"]
-design = '''
-`mincore`, which the sentry does not answer.
-'''
-
-[[item]]
 id = "cheaper-lock-vdso"
 horizon = "next"
 title = "A cheaper lock, then a vDSO for the clocks"
 adr = ["zyq4", "srkc"]
-after = ["mincore"]
+after = ["build-speed-footprint"]
 design = '''
 A cheaper lock: calls that touch no shared state (`getpid`, `gettid`, the clocks) skip the sentry's lock. Then a vDSO that takes the clocks out of the sentry, with the guest's counter and its virtual timer's offset measured against the host's.
-'''
-
-[[item]]
-id = "at-hwcap"
-horizon = "next"
-title = "AT_HWCAP from the vCPU"
-adr = ["as6z"]
-after = ["cheaper-lock-vdso"]
-design = '''
-`AT_HWCAP` from the vCPU, so a C library can pick its fast routines. It is 0 now.
 '''
 
 [[item]]
@@ -82,7 +61,7 @@ id = "conformance"
 horizon = "next"
 title = "Conformance against Linux"
 adr = ["4bc4"]
-after = ["at-hwcap"]
+after = ["cheaper-lock-vdso"]
 blocked_by = ["Q8"]
 design = '''
 gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.

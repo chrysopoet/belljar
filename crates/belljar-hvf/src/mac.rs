@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, World};
+use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
 use carboy::layer::Capacity;
 use carboy_fs::{LayerFile, MappedImage};
@@ -232,6 +233,11 @@ const EINVAL: i64 = 22;
 const ETIMEDOUT: i64 = 110;
 
 const ID_AA64MMFR1_EL1: u16 = 0xc039;
+const ID_AA64PFR0_EL1: u16 = 0xc020;
+const ID_AA64ISAR0_EL1: u16 = 0xc030;
+const ID_AA64ISAR1_EL1: u16 = 0xc031;
+/// `AT_HWCAP` and `AT_HWCAP2` for the sentry's `execve`, after the CPUs.
+const CONTROL_CAPS: u64 = CONTROL + 128;
 /// T0SZ 25 (39-bit), walks cached write-back, inner shareable, 4 KiB granule, no TTBR1 walks,
 /// 36-bit physical addresses.
 const TCR: u64 = 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (1 << 32);
@@ -505,6 +511,8 @@ pub struct HvfPlatform {
     exit: *const ExitInfo,
     /// SCTLR_EL1 for every world, chosen once from the features the vCPU reports.
     sctlr: u64,
+    /// The processor features every world tells its programs of, from the vCPU's ID registers.
+    caps: Caps,
     /// The free memory a world keeps mapped, in bytes (see [`WARM_RESERVE`]).
     warm_reserve: u64,
     /// The images this platform has checked, by identity. A world whose
@@ -601,6 +609,13 @@ impl ImageKey {
 const CHECKED_LIMIT: usize = 16;
 
 impl HvfPlatform {
+    /// The processor features every world of this platform tells its programs of, in their
+    /// `AT_HWCAP` and `AT_HWCAP2` and in `/proc/cpuinfo`: those of the vCPU that a program uses
+    /// with no help from the kernel.
+    pub fn caps(&self) -> Caps {
+        self.caps
+    }
+
     /// Creates the process's VM and its vCPU. Fails if another platform already holds the VM.
     pub fn new() -> Result<HvfPlatform, Error> {
         // SAFETY: the calls follow Hypervisor.framework's contract: one VM per process, and the
@@ -617,10 +632,16 @@ impl HvfPlatform {
                 return Err(e);
             }
             let sctlr = layout::sctlr(get_sys(vcpu, ID_AA64MMFR1_EL1));
+            let caps = Caps::from_ids(&IdRegisters {
+                pfr0: get_sys(vcpu, ID_AA64PFR0_EL1),
+                isar0: get_sys(vcpu, ID_AA64ISAR0_EL1),
+                isar1: get_sys(vcpu, ID_AA64ISAR1_EL1),
+            });
             Ok(HvfPlatform {
                 vcpu,
                 exit,
                 sctlr,
+                caps,
                 warm_reserve: WARM_RESERVE,
                 checked: Vec::new(),
                 image: None,
@@ -716,9 +737,12 @@ impl Platform for HvfPlatform {
                 path: image_path.to_path_buf(),
                 reason: e.to_string(),
             })?;
-            let (program, interp) = elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
-                interpreter_in(&image, path)
-            })?;
+            let (mut program, interp) =
+                elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
+                    interpreter_in(&image, path)
+                })?;
+            program.aux.hwcap = self.caps.hwcap;
+            program.aux.hwcap2 = self.caps.hwcap2;
             (program, interp.map(<[u8]>::to_vec))
         };
         // The image as carboy reads it, for the layer made over it. It was checked.
@@ -877,6 +901,12 @@ impl HvfPlatform {
 
         let cpus = (CONTROL_CPUS - REGION_BASE) as usize;
         region.block.bytes_mut()[cpus..cpus + 8].copy_from_slice(&host_cpus().to_le_bytes());
+        let caps = (CONTROL_CAPS - REGION_BASE) as usize;
+        region.block.bytes_mut()[caps..caps + 16].copy_from_slice(
+            &[self.caps.hwcap, self.caps.hwcap2]
+                .map(u64::to_le_bytes)
+                .concat(),
+        );
 
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
