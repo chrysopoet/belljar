@@ -220,3 +220,9 @@ check = "test crates/belljar-hvf/tests/low.rs::a_read_below_64_kib_is_the_progra
 id = "c44"
 text = "go builds a program with goroutines and crypto/sha256 and the program runs, in a belljar world whose root is potion's userland and Go packs alone"
 check = "command ledgerbook summary --measurement belljar-go-criterion --require-passed"
+
+[[claim]]
+id = "c45"
+text = "A cold build of carboy in a world and a world's start, measured against belljar's main before the change (head) and after it (work), pass in every run; the comparison of their medians is read with ledgerbook compare, not required by a check"
+check = "command ledgerbook summary --measurement belljar-go-1-hot-path-gate --require-passed"
+
