@@ -667,3 +667,185 @@ fn a_fork_child_that_fails_to_start_is_undone_with_its_space() {
         Step::Start(_)
     ));
 }
+
+const P_ALL: u64 = 0;
+const P_PID: u64 = 1;
+const P_PGID: u64 = 2;
+const WEXITED: u64 = 4;
+const WNOWAIT: u64 = 0x0100_0000;
+const SIGCHLD: i32 = 17;
+const CLD_EXITED: i32 = 1;
+const CLD_KILLED: i32 = 2;
+/// `siginfo_t` on aarch64.
+const SIGINFO_SIZE: usize = 128;
+
+fn waitid(s: &mut S<'_>, which: u64, upid: i64, info: u64, options: u64) -> Step {
+    s.syscall(nr::WAITID, [which, upid as u64, info, options, 0, 0])
+}
+
+/// The fields of a `siginfo`: `si_signo`, `si_pid`, `si_code` and `si_status`.
+fn siginfo(s: &S<'_>, at: u64) -> (i32, i32, i32, i32) {
+    let b = s.memory().bytes(at, SIGINFO_SIZE).unwrap();
+    let word = |o: usize| i32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    (word(0), word(16), word(8), word(24))
+}
+
+/// A child that ran `path` and ends with `code`, as its parent sees it: its PID.
+fn ended_child(s: &mut S<'_>, path: u64, buf: u64, argv: u64, len: usize, code: u64) -> i64 {
+    write_file(s, path, buf, len, 0o755);
+    let (slot, pid) = vfork(s);
+    s.on_thread(slot);
+    exec(s, path, argv, 0).expect("execve");
+    assert_eq!(parent_again(s), Step::Return(pid));
+    s.on_thread(slot);
+    assert!(matches!(
+        s.syscall(nr::EXIT_GROUP, [code, 0, 0, 0, 0, 0]),
+        Step::ExitProcess(_)
+    ));
+    pid
+}
+
+#[test]
+fn waitid_reports_an_ended_child_in_a_siginfo_and_reaps_it() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let info = rig.put(&[0xff; SIGINFO_SIZE]);
+    let mut s = rig.sentry();
+    let pid = ended_child(&mut s, path, buf, argv, len, 7);
+    s.on_thread(0);
+    assert_eq!(waitid(&mut s, P_PID, pid, info, WEXITED), Step::Return(0));
+    assert_eq!(
+        siginfo(&s, info),
+        (SIGCHLD, pid as i32, CLD_EXITED, 7),
+        "SIGCHLD, the child's PID, CLD_EXITED with its status"
+    );
+    assert_eq!(
+        waitid(&mut s, P_ALL, 0, info, WEXITED),
+        Step::Return(-ECHILD),
+        "reaped, so no child is left"
+    );
+}
+
+#[test]
+fn waitid_with_wnowait_leaves_the_child_to_be_waited_for_again() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let info = rig.put(&[0; SIGINFO_SIZE]);
+    let mut s = rig.sentry();
+    let pid = ended_child(&mut s, path, buf, argv, len, 3);
+    s.on_thread(0);
+    assert_eq!(
+        waitid(&mut s, P_PGID, 0, info, WEXITED | WNOWAIT),
+        Step::Return(0),
+        "the caller's group holds the child"
+    );
+    assert_eq!(siginfo(&s, info), (SIGCHLD, pid as i32, CLD_EXITED, 3));
+    assert_eq!(
+        waitid(&mut s, P_PID, pid, info, WEXITED),
+        Step::Return(0),
+        "still there for the next wait"
+    );
+    assert_eq!(siginfo(&s, info), (SIGCHLD, pid as i32, CLD_EXITED, 3));
+    assert_eq!(
+        waitid(&mut s, P_PID, pid, info, WEXITED),
+        Step::Return(-ECHILD)
+    );
+}
+
+#[test]
+fn waitid_with_nohang_gives_zero_and_a_zeroed_siginfo() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let info = rig.put(&[0xff; SIGINFO_SIZE]);
+    let mut s = rig.sentry();
+    assert_eq!(
+        waitid(&mut s, P_ALL, 0, info, WEXITED | WNOHANG),
+        Step::Return(-ECHILD),
+        "no child at all"
+    );
+    write_file(&mut s, path, buf, len, 0o755);
+    let (slot, pid) = vfork(&mut s);
+    s.on_thread(slot);
+    exec(&mut s, path, argv, 0).expect("execve");
+    assert_eq!(parent_again(&mut s), Step::Return(pid));
+    s.on_thread(0);
+    assert_eq!(
+        waitid(&mut s, P_ALL, 0, info, WEXITED | WNOHANG),
+        Step::Return(0),
+        "the child is still running"
+    );
+    assert!(
+        s.memory()
+            .bytes(info, SIGINFO_SIZE)
+            .unwrap()
+            .iter()
+            .all(|&b| b == 0),
+        "no child ended, so the siginfo is all zeroes"
+    );
+    assert!(matches!(
+        waitid(&mut s, P_ALL, 0, info, WEXITED),
+        Step::Block(_)
+    ));
+}
+
+#[test]
+fn waitid_reports_a_child_killed_by_a_signal_as_cld_killed() {
+    const SIGKILL: u64 = 9;
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let info = rig.put(&[0; SIGINFO_SIZE]);
+    let mut s = rig.sentry();
+    write_file(&mut s, path, buf, len, 0o755);
+    let (slot, pid) = vfork(&mut s);
+    s.on_thread(slot);
+    exec(&mut s, path, argv, 0).expect("execve");
+    assert_eq!(parent_again(&mut s), Step::Return(pid));
+    s.on_thread(0);
+    assert_eq!(
+        s.syscall(nr::KILL, [pid as u64, SIGKILL, 0, 0, 0, 0]),
+        Step::Stop(1 << slot)
+    );
+    s.free_slots(1 << slot);
+    assert_eq!(waitid(&mut s, P_PID, pid, info, WEXITED), Step::Return(0));
+    assert_eq!(
+        siginfo(&s, info),
+        (SIGCHLD, pid as i32, CLD_KILLED, SIGKILL as i32),
+        "CLD_KILLED with the signal"
+    );
+}
+
+#[test]
+fn waitid_refuses_what_linux_refuses() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let info = rig.put(&[0; SIGINFO_SIZE]);
+    let mut s = rig.sentry();
+    let pid = ended_child(&mut s, path, buf, argv, len, 0);
+    s.on_thread(0);
+    assert_eq!(
+        waitid(&mut s, 9, 0, info, WEXITED),
+        Step::Return(-errno::EINVAL),
+        "an unknown which"
+    );
+    assert_eq!(
+        waitid(&mut s, P_ALL, 0, info, 0),
+        Step::Return(-errno::EINVAL),
+        "none of WEXITED, WSTOPPED or WCONTINUED"
+    );
+    assert_eq!(
+        waitid(&mut s, P_ALL, 0, info, WEXITED | 0x100),
+        Step::Return(-errno::EINVAL),
+        "an unknown option"
+    );
+    assert_eq!(
+        waitid(&mut s, P_ALL, 0, PROGRAM_BASE - 4096, WEXITED),
+        Step::Return(-errno::EFAULT),
+        "a siginfo the program cannot write"
+    );
+    assert_eq!(
+        waitid(&mut s, P_ALL, 0, info, WEXITED),
+        Step::Return(0),
+        "the failed calls reaped nothing"
+    );
+    assert_eq!(siginfo(&s, info).1, pid as i32);
+}

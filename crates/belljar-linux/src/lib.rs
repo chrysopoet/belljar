@@ -350,6 +350,8 @@ pub mod nr {
     pub const PIPE2: u64 = 59;
     /// `wait4(pid, status, options, rusage)`.
     pub const WAIT4: u64 = 260;
+    /// `waitid(which, upid, infop, options, rusage)`.
+    pub const WAITID: u64 = 95;
     /// `flock(fd, operation)`.
     pub const FLOCK: u64 = 32;
 }
@@ -839,6 +841,7 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::UTIMENSAT,
     nr::EXECVEAT,
     nr::WAIT4,
+    nr::WAITID,
     nr::KILL,
     nr::TKILL,
     nr::TGKILL,
