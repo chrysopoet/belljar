@@ -1,0 +1,434 @@
+commit = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+date = 2026-12-14
+
+[[result]]
+check = "test crates/belljar-linux/src/elf.rs::a_position_independent_program_starts_at_the_memorys_start"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/elf.rs::a_static_program_is_placed_where_it_says"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/elf.rs::a_dynamic_program_gets_its_interpreter_after_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/dynamic.rs::a_program_with_an_interpreter_runs_through_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/dynamic.rs::an_interpreter_the_image_lacks_is_refused_by_name"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/dynamic.rs::a_position_independent_program_without_an_interpreter_runs_where_it_is_placed"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_program_that_is_not_static_aarch64_is_refused_before_mapping"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/elf.rs::mutated_files_never_panic"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/elf.rs::the_stack_holds_argc_argv_envp_and_the_auxiliary_vector"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_signal_handler_is_accepted_and_the_old_one_reads_as_the_default"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::the_clocks_count_from_the_worlds_start"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::the_devices_answer_as_linux_does_and_random_bytes_come_from_the_host"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::the_standard_streams_are_pipes_and_the_working_folder_is_the_root"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::faccessat_says_whether_a_path_exists_and_refuses_a_write_to_a_sealed_world"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::statfs_and_the_extended_attributes_of_a_sealed_world"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::fcntl_reports_flags_duplicates_image_files_and_grants_every_lock"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::statx_gives_what_newfstatat_gives"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/devices.rs::a_device_on_descriptor_0_does_not_take_the_calls_that_start_with_an_address"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::socketpair_checks_its_arguments_and_gives_its_flags"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::every_protection_is_accepted_and_none_is_refused_as_unsupported"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::the_loaded_segments_below_the_base_take_mprotect_and_munmap"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::a_program_written_to_the_layer_replaces_the_one_running"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::a_dynamic_program_gets_its_interpreter_from_the_layer"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::a_script_runs_through_its_interpreter_with_linuxs_arguments"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::a_chain_of_five_scripts_is_a_loop"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::every_refusal_leaves_the_old_program_as_it_was"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::a_process_with_threads_cannot_execve_yet"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::the_close_on_exec_mark_is_kept_set_and_cleared"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/exec.rs::a_duplicate_takes_the_mark_its_call_asks_for"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::getresuid_and_getresgid_say_root"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::the_process_leads_its_group_and_session"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/exec.rs::a_program_replaces_itself_with_one_from_the_image"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/exec.rs::a_refused_execve_is_an_errno_and_the_program_goes_on"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/exec.rs::a_chain_of_replacements_runs_to_its_end"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_vfork_child_runs_in_its_parents_space_until_execve_gives_it_its_own"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_child_that_ends_is_reaped_with_its_status_and_its_space_goes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_child_that_ends_before_execve_releases_its_parent_and_keeps_the_space"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_childs_descriptors_name_its_parents_descriptions"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_process_whose_threads_run_stops_them_at_its_end"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::the_last_thread_of_a_child_ends_the_child_and_pid_1s_ends_the_world"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_world_has_64_processes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::what_is_not_a_vfork_or_a_wait_linux_answers_is_refused"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_child_that_fails_to_start_is_undone"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::the_physmap_maps_each_gib_of_the_pool_for_the_sentry_alone"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::translation_follows_the_space_of_the_vcpu_that_asked"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/processes.rs::children_run_at_once_and_are_reaped_in_any_order"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/processes.rs::the_child_shares_its_parents_memory_until_execve_and_then_has_its_own"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/processes.rs::a_child_that_ends_stops_its_threads_in_the_program_and_in_a_wait"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/processes.rs::processes_waiting_on_the_same_address_do_not_wake_each_other"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/processes.rs::many_children_in_turn_leave_no_space_behind"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_a_copy_of_its_parents_space_and_the_parent_goes_on"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_one_thread_and_a_copy_of_the_descriptors"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::glibcs_fork_writes_the_child_id_word_in_the_child_and_the_parent_one_in_the_parent"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_that_ends_is_reaped_and_its_space_goes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_keeps_its_space_through_execve"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::what_a_fork_is_refused_for"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_with_no_process_or_no_space_left_is_refused_and_leaves_nothing"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_that_fails_to_start_is_undone_with_its_space"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/pool.rs::a_shared_block_is_free_when_its_last_holder_lets_go"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::a_block_a_fork_shares_is_read_but_never_written_by_the_host"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_write_copies_the_whole_block"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::a_child_and_its_parent_each_see_only_their_own_writes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::many_children_write_the_same_blocks_and_none_sees_another"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::the_child_has_its_own_id_and_its_id_word_is_written_in_its_memory_alone"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::a_fork_that_runs_out_of_tables_leaves_the_parent_as_it_was"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::the_sentrys_own_writes_into_shared_memory_leave_the_other_space_alone"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::a_child_does_not_see_the_writes_of_a_thread_its_parent_runs"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::a_fork_costs_no_block_and_a_write_costs_one"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/processes.rs::a_world_holds_64_processes_and_refuses_the_next"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/processes.rs::a_world_asks_for_the_spaces_records_only_when_a_process_needs_a_space"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/limits.rs::a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::the_wait_words_lie_in_free_words_of_the_sentrys_block"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::only_a_table_in_range_with_an_asid_of_a_forked_space_is_one"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::the_working_folder_starts_at_the_root_and_follows_chdir"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::getcwd_checks_its_buffer"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::a_relative_path_is_resolved_from_the_working_folder"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::a_working_folder_of_the_image_resolves_while_the_layer_has_no_change"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::chdir_leaves_no_descriptor_and_a_description_per_working_folder_only"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::fchdir_takes_a_folder_descriptor_and_refuses_the_rest"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::a_fork_child_has_its_parents_working_folder_and_umask_and_changes_its_own"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::a_process_that_ends_gives_back_its_working_folder"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::umask_returns_the_old_mask_keeps_nine_bits_and_shapes_new_modes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/cwd.rs::execve_finds_a_relative_program_from_the_working_folder"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_sealed_world_has_a_working_folder_in_the_image_and_a_umask"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative_execve"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/groups.rs::a_child_starts_in_its_parents_group_and_session_and_setsid_gives_it_its_own"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/groups.rs::setpgid_moves_the_caller_or_its_child_into_a_group_of_its_session"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/groups.rs::a_child_that_has_called_execve_stays_in_its_group"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/groups.rs::kill_and_wait4_name_a_group"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_copies_after_the_lock_keep_every_byte"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_block_and_the_dirty_pool_blocks"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::a_copy_over_a_larger_record_behaves_as_its_source"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/selfinfo.rs::proc_self_exe_is_the_path_of_the_program_execve_loaded"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/selfinfo.rs::proc_self_exe_follows_a_relative_execve"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/selfinfo.rs::other_paths_of_proc_are_still_not_links"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/selfinfo.rs::getrusage_gives_zeros_and_checks_its_arguments"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/selfinfo.rs::a_hard_link_is_not_carried_so_a_program_copies"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/selfinfo.rs::fchown_accepts_the_owner_every_file_has_and_refuses_another"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_sealed_world_refuses_links_and_owners_and_answers_getrusage"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::a_program_run_by_execve_reads_its_own_path_and_getrusage_is_zero"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/exec.rs::a_program_is_told_the_vcpus_features_at_its_start_and_after_execve"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/caps.rs::fields_give_linux_bits_with_their_least_values"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/caps.rs::features_that_need_the_kernel_are_never_told"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_names_the_features_the_world_tells_of"
+verdict = "pass"
