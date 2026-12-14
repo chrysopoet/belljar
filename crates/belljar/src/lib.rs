@@ -67,6 +67,11 @@ pub struct World {
     /// The snapshot this world goes on from, made by [`Platform::snapshot`]: the world is a
     /// clone, with no program of its own, and its image must be the snapshot's.
     pub clone_of: Option<PathBuf>,
+    /// The seed of a deterministic run, when the world is one: its threads take turns in a fixed
+    /// order, its clocks count the run's own time from a fixed date, its random bytes come from
+    /// the seed, and the processor's features, the CPUs and the memory it is told of are fixed
+    /// values, so the same world gives the same output every time (ADR h5d2).
+    pub deterministic: Option<u64>,
 }
 
 impl World {
@@ -80,6 +85,7 @@ impl World {
             cancel: None,
             input: Vec::new(),
             clone_of: None,
+            deterministic: None,
         }
     }
 
@@ -92,6 +98,13 @@ impl World {
             clone_of: Some(snapshot.as_ref().to_path_buf()),
             ..World::new(Vec::new())
         }
+    }
+
+    /// Makes the run deterministic, with random bytes from `seed`, as the field of that name says.
+    /// Its random bytes are not secret: anyone with the seed has them.
+    pub fn deterministic(mut self, seed: u64) -> World {
+        self.deterministic = Some(seed);
+        self
     }
 
     /// Gives the program `bytes` as its standard input, then the end of it.

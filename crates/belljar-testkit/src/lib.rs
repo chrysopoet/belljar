@@ -90,6 +90,12 @@ pub const MAP_SHIFT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/map_shift
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PAUSE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pause.elf"));
 
+/// Prints what a deterministic world fixes (ADR h5d2): its clocks, random bytes, `AT_RANDOM`, the
+/// CPUs and memory it is told of, and the lines of four threads that sleep and race on a counter;
+/// `determinism counter` reads the counter register itself (listed in `programs/determinism.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const DETERMINISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/determinism.elf"));
+
 /// Maps `MIB` MiB, touches each page, and prints the touch's ticks as JSON; `touch_big MIB u`
 /// reads an address nothing maps, which must fault.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -389,6 +395,18 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
 
     check_cancels(platform, image);
     check_clones(platform, image);
+
+    // A deterministic world (ADR h5d2) gives the same output each time.
+    let det = World::new(DETERMINISM.to_vec())
+        .image(image)
+        .deterministic(3);
+    let first = platform.run(&det).expect("a deterministic world runs");
+    assert_eq!(first.status, 0);
+    assert_eq!(
+        platform.run(&det).expect("again").output,
+        first.output,
+        "the same deterministic world gives the same output"
+    );
 }
 
 /// Clones of a running world (ADR pn7j): a clone goes on from where its world waited, with its own

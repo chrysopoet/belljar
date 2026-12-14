@@ -242,6 +242,73 @@ const ID_AA64ISAR0_EL1: u16 = 0xc030;
 const ID_AA64ISAR1_EL1: u16 = 0xc031;
 /// `AT_HWCAP` and `AT_HWCAP2` for the sentry's `execve`, after the CPUs.
 const CONTROL_CAPS: u64 = CONTROL + 128;
+/// The host's wall clock at the run's start, in nanoseconds since the Unix epoch.
+const CONTROL_EPOCH: u64 = CONTROL + 56;
+/// 1 in a deterministic world, then the memory it is told of, in bytes (ADR h5d2).
+const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
+/// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
+const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
+/// The CPUs a deterministic world is told of: its threads run one at a time.
+const DET_CPUS: u64 = 1;
+/// The memory a deterministic world is told of.
+const DET_RAM: u64 = 4 << 30;
+/// The processor features a deterministic world is told of: the floating point and Advanced
+/// SIMD every aarch64 processor has (`HWCAP_FP`, `HWCAP_ASIMD`).
+const DET_CAPS: Caps = Caps {
+    hwcap: 0b11,
+    hwcap2: 0,
+};
+
+/// How a world runs: with the ring, or deterministic with a seed.
+#[derive(Debug, Clone, Copy, Default)]
+struct Mode {
+    ring: bool,
+    seed: Option<u64>,
+}
+
+impl Mode {
+    /// The mode of `world` on a platform whose ring is `ring`: a deterministic world has none.
+    fn of(world: &World, ring: bool) -> Mode {
+        Mode {
+            ring: ring && world.deterministic.is_none(),
+            seed: world.deterministic,
+        }
+    }
+
+    /// The processor features the program is told of: the machine's, or the fixed ones.
+    fn caps(self, machine: Caps) -> Caps {
+        if self.seed.is_some() {
+            DET_CAPS
+        } else {
+            machine
+        }
+    }
+
+    /// Whether the program may read the counter itself.
+    fn counter_el0(self) -> bool {
+        self.seed.is_none()
+    }
+}
+
+/// The random bytes of a deterministic world: SplitMix64 from its seed. Not secret.
+struct Seeded(u64);
+
+impl Seeded {
+    fn new(seed: u64) -> Seeded {
+        Seeded(seed)
+    }
+
+    fn fill(&mut self, out: &mut [u8]) {
+        for chunk in out.chunks_mut(8) {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            chunk.copy_from_slice(&z.to_le_bytes()[..chunk.len()]);
+        }
+    }
+}
 /// T0SZ 25 (39-bit), walks cached write-back, inner shareable, 4 KiB granule, no TTBR1 walks,
 /// 36-bit physical addresses.
 const TCR: u64 = 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (1 << 32);
@@ -808,6 +875,11 @@ impl Platform for HvfPlatform {
                 reason: "the ring is on",
             });
         }
+        if world.deterministic.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a deterministic world",
+            });
+        }
         match self.run_fresh(world, Some(path))? {
             Done::Kept(snapshot) => Ok(snapshot),
             Done::Ended(outcome) => Err(Error::NotPaused {
@@ -929,6 +1001,11 @@ impl HvfPlatform {
                 reason: "a clone keeps no layer",
             });
         }
+        if world.deterministic.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a deterministic clone",
+            });
+        }
         let image_path = world
             .image
             .as_deref()
@@ -1032,7 +1109,7 @@ impl HvfPlatform {
             world.cancel.as_ref(),
             input,
             state.slot,
-            false,
+            Mode::default(),
         )?;
         let record = read_result(region.block.bytes())?;
         Ok(Outcome {
@@ -1077,8 +1154,9 @@ impl HvfPlatform {
                 elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
                     interpreter_in(&image, path)
                 })?;
-            program.aux.hwcap = self.caps.hwcap;
-            program.aux.hwcap2 = self.caps.hwcap2;
+            let caps = Mode::of(world, false).caps(self.caps);
+            program.aux.hwcap = caps.hwcap;
+            program.aux.hwcap2 = caps.hwcap2;
             (program, interp.map(<[u8]>::to_vec), image_digest)
         };
         // The image as carboy reads it, for the layer made over it. It was checked.
@@ -1213,7 +1291,7 @@ impl HvfPlatform {
             at: 0,
             pause: keep.is_some(),
         };
-        let sp = load_region(
+        let (sp, random_at) = load_region(
             region,
             &world.program,
             interp,
@@ -1245,30 +1323,72 @@ impl HvfPlatform {
                 .concat(),
         );
 
+        let mode = Mode::of(world, self.ring);
+        // A deterministic world's `AT_RANDOM` comes from its seed too, from a stream of its own.
+        if let Some(seed) = mode.seed {
+            let mut random = [0u8; 16];
+            Seeded::new(!seed).fill(&mut random);
+            let image = self
+                .image
+                .as_ref()
+                .map_or(&[][..], |kept| kept.mapping.bytes());
+            let mut done = 0usize;
+            for layout::Piece { at, len, .. } in
+                program_pieces(region, image, TABLES, random_at, 16, true)?
+            {
+                // SAFETY: `[at, at + len)` lies in the pool, the program's stack the host just
+                // wrote, and no vCPU runs.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        random.as_ptr().add(done),
+                        region.pool.ptr.add(at),
+                        len,
+                    );
+                }
+                done += len;
+            }
+        }
+        let block = region.block.bytes_mut();
         let cpus = (CONTROL_CPUS - REGION_BASE) as usize;
-        region.block.bytes_mut()[cpus..cpus + 8].copy_from_slice(&world_cpus().to_le_bytes());
+        let world_cpus = if mode.seed.is_some() {
+            DET_CPUS
+        } else {
+            world_cpus()
+        };
+        block[cpus..cpus + 8].copy_from_slice(&world_cpus.to_le_bytes());
         let caps = (CONTROL_CAPS - REGION_BASE) as usize;
-        region.block.bytes_mut()[caps..caps + 16].copy_from_slice(
-            &[self.caps.hwcap, self.caps.hwcap2]
+        let presented = mode.caps(self.caps);
+        block[caps..caps + 16].copy_from_slice(
+            &[presented.hwcap, presented.hwcap2]
                 .map(u64::to_le_bytes)
                 .concat(),
         );
+        // A deterministic world: its flag, the memory it is told of, and its fixed wall clock.
+        let det = (CONTROL_DETERMINISTIC - REGION_BASE) as usize;
+        let (flag, ram) = match mode.seed {
+            Some(_) => (1u64, DET_RAM),
+            None => (0, 0),
+        };
+        block[det..det + 16].copy_from_slice(&[flag, ram].map(u64::to_le_bytes).concat());
+        if mode.seed.is_some() {
+            let epoch = (CONTROL_EPOCH - REGION_BASE) as usize;
+            block[epoch..epoch + 8].copy_from_slice(&DET_EPOCH_NS.to_le_bytes());
+        }
 
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
-        region.block.bytes_mut()[flag..flag + 8]
-            .copy_from_slice(&u64::from(self.ring).to_le_bytes());
+        block[flag..flag + 8].copy_from_slice(&u64::from(mode.ring).to_le_bytes());
 
         // SAFETY: the VM maps the region and the image, both kept by this platform.
         // SAFETY: the vCPU belongs to this platform and this thread.
-        unsafe { self.start_registers(program.entry, sp) }?;
+        unsafe { self.start_registers(program.entry, sp, mode.counter_el0()) }?;
         let mut ended = self.run_threads(
             region,
             layer.as_deref_mut(),
             world.cancel.as_ref(),
             input,
             0,
-            self.ring,
+            mode,
         )?;
         if let Some(paused) = ended.paused.take() {
             let Some(keep) = keep else {
@@ -1655,7 +1775,7 @@ fn load_region(
     args: &[Vec<u8>],
     image_len: u64,
     layer_len: u64,
-) -> Result<u64, Error> {
+) -> Result<(u64, u64), Error> {
     if SENTRY.len() > (CONTROL - REGION_BASE) as usize {
         return Err(Error::Host {
             call: "the sentry does not fit its block",
@@ -1721,11 +1841,11 @@ fn load_region(
     } else {
         args
     };
-    let sp = write_stack(&mut tables, pool, args, &program.aux)?;
+    let stack = write_stack(&mut tables, pool, args, &program.aux)?;
     let (loaded, used) = (tables.loaded(), tables.used() as u64);
     block[control + 104..control + 120]
         .copy_from_slice(&[loaded, used].map(u64::to_le_bytes).concat());
-    Ok(sp)
+    Ok(stack)
 }
 
 /// The most symbolic links followed to find an interpreter, as Linux's own limit.
@@ -1796,14 +1916,15 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
 
 /// Writes the program's arguments and its initial stack at the top of its stack, the way Linux
 /// lays out `argc`, `argv`, `envp` and `auxv` (`belljar_linux::elf::write_stack`, which the
-/// sentry's `execve` uses too). The environment is empty. Gives the stack pointer. The stack's
+/// sentry's `execve` uses too). The environment is empty. Gives the stack pointer and where
+/// `AT_RANDOM`'s bytes are. The stack's
 /// top block is backed here; the rest is backed when the program touches it.
 fn write_stack(
     tables: &mut Tables<'_>,
     pool: &mut [u8],
     args: &[Vec<u8>],
     aux: &elf::Aux,
-) -> Result<u64, Error> {
+) -> Result<(u64, u64), Error> {
     let top = STACK_END - 64;
     // AT_RANDOM's 16 bytes, which the C library seeds its stack guard and pointer guard from.
     let mut random = [0u8; 16];
@@ -1833,7 +1954,7 @@ fn write_stack(
         &out[(stack.sp - floor) as usize..],
         false,
     )?;
-    Ok(stack.sp)
+    Ok((stack.sp, stack.random_at))
 }
 
 impl HvfPlatform {
@@ -1887,12 +2008,17 @@ impl HvfPlatform {
 
     /// Sets the registers of a world's start: the sentry's entry, which starts the program at
     /// `entry` with its stack at `sp`.
-    unsafe fn start_registers(&mut self, entry: u64, sp: u64) -> Result<(), Error> {
+    unsafe fn start_registers(
+        &mut self,
+        entry: u64,
+        sp: u64,
+        counter_el0: bool,
+    ) -> Result<(), Error> {
         let vcpu = self.vcpu;
         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
         // the run.
         unsafe {
-            set_system(vcpu, self.sctlr)?;
+            set_system(vcpu, self.sctlr, counter_el0)?;
             sys(vcpu, SP_EL1, SENTRY_STACK_TOP)?;
             sys(vcpu, TPIDR_EL1, 0)?;
             sys(vcpu, SP_EL0, sp)?;
@@ -1916,8 +2042,9 @@ impl HvfPlatform {
         cancel: Option<&Cancel>,
         input: Input,
         slot: u32,
-        ring: bool,
+        mode: Mode,
     ) -> Result<Ended, Error> {
+        let ring = mode.ring;
         let vcpu = self.vcpu;
         // The world's output, shared with the ring's thread: a write by either goes here in order.
         let out = std::sync::Arc::new(Mutex::new(Vec::new()));
@@ -1959,8 +2086,13 @@ impl HvfPlatform {
             spilled_bytes: AtomicU64::new(0),
             input: Mutex::new(input),
             paused: Mutex::new(None),
+            random: mode.seed.map(|seed| Mutex::new(Seeded::new(seed))),
+            counter_el0: mode.counter_el0(),
         };
         let exit = self.exit;
+        if mode.seed.is_some() {
+            shared.crew.take_turns();
+        }
         shared.crew.join(slot, vcpu);
         // From here a cancel ends the world, with every vCPU that runs stopped; one made already
         // ends it before the first instruction.
@@ -2080,6 +2212,10 @@ struct Shared<'w, 'l, 'a, 'b> {
     input: Mutex<Input>,
     /// The registers of the thread that waited for input, when the world is kept there.
     paused: Mutex<Option<State>>,
+    /// The random bytes of a deterministic world, from its seed.
+    random: Option<Mutex<Seeded>>,
+    /// Whether the program may read the counter itself (not in a deterministic world).
+    counter_el0: bool,
 }
 
 // SAFETY: the region's and the layer's raw pointers are to mappings that outlive every host thread
@@ -2154,7 +2290,7 @@ unsafe fn set_simd(vcpu: u64, q: u32, value: &[u8; 16]) -> Result<(), Error> {
 }
 
 /// The system registers every vCPU of a world starts with.
-unsafe fn set_system(vcpu: u64, sctlr: u64) -> Result<(), Error> {
+unsafe fn set_system(vcpu: u64, sctlr: u64, counter_el0: bool) -> Result<(), Error> {
     // SAFETY: the caller owns the vCPU, on this thread.
     unsafe {
         sys(vcpu, MAIR_EL1, 0xff)?;
@@ -2162,7 +2298,9 @@ unsafe fn set_system(vcpu: u64, sctlr: u64) -> Result<(), Error> {
         sys(vcpu, TTBR0_EL1, TABLES)?;
         sys(vcpu, VBAR_EL1, SENTRY_BASE)?;
         sys(vcpu, CPACR_EL1, 3 << 20)?;
-        sys(vcpu, CNTKCTL_EL1, 0b11)?;
+        // The program reads the counter itself, as on Linux; in a deterministic world a read of it
+        // traps, and so is the program's fault, not a value that changes from run to run.
+        sys(vcpu, CNTKCTL_EL1, if counter_el0 { 0b11 } else { 0 })?;
         sys(vcpu, SCTLR_EL1, sctlr)
     }
 }
@@ -2198,7 +2336,8 @@ fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
         let shared = unsafe { &*(shared_at as *const Shared<'_, '_, '_, '_>) };
         // SAFETY: the kept vCPU belongs to this host thread, which runs it alone.
         unsafe {
-            if thread_registers(v.id, &t, shared.sctlr).is_err() || !shared.crew.join(t.slot, v.id)
+            if thread_registers(v.id, &t, shared.sctlr, shared.counter_el0).is_err()
+                || !shared.crew.join(t.slot, v.id)
             {
                 let _ = tx.send(false);
                 return;
@@ -2218,10 +2357,15 @@ fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
 /// The registers a new thread starts with: the parent's, with `x0` zero, its own stack and thread
 /// pointer, and its sentry stack and slot. It starts in the program, where the parent's call
 /// returns.
-unsafe fn thread_registers(vcpu: u64, t: &Start, sctlr: u64) -> Result<(), Error> {
+unsafe fn thread_registers(
+    vcpu: u64,
+    t: &Start,
+    sctlr: u64,
+    counter_el0: bool,
+) -> Result<(), Error> {
     // SAFETY: the caller owns the vCPU, on this thread.
     unsafe {
-        set_system(vcpu, sctlr)?;
+        set_system(vcpu, sctlr, counter_el0)?;
         sys(vcpu, TTBR0_EL1, t.ttbr0)?;
         sys(vcpu, SP_EL1, layout::thread_stack_top(t.slot))?;
         sys(vcpu, TPIDR_EL1, u64::from(t.slot))?;
@@ -2322,6 +2466,11 @@ unsafe fn serve(
         // SAFETY: the caller's vCPU, stopped on this thread.
         if shared.crew.stopped(slot) && unsafe { get(vcpu, CPSR) } & 0xf == 0 {
             break Ok(Leave::Thread);
+        }
+        // In a deterministic world, a thread runs only in its turn.
+        shared.crew.take_turn(slot);
+        if shared.crew.ending() {
+            break Ok(Leave::Stopped);
         }
         if let Some(samples) = &shared.samples {
             samples.enter(slot);
@@ -2577,7 +2726,10 @@ unsafe fn serve(
                 // The host's random bytes, into the program's memory.
                 let (buf, len) = (args[0], args[1].min(256 << 10));
                 let mut bytes = vec![0u8; len as usize];
-                getrandom(&mut bytes)?;
+                match &shared.random {
+                    Some(seeded) => seeded.lock().expect("the seeded lock").fill(&mut bytes),
+                    None => getrandom(&mut bytes)?,
+                }
                 let mut done = 0usize;
                 for layout::Piece { at, len: n, .. } in
                     program_pieces(region, image, ttbr0, buf, len, true)?
@@ -2757,7 +2909,7 @@ unsafe fn capture(vcpu: u64, slot: u32) -> Result<State, Error> {
 unsafe fn restore(vcpu: u64, state: &State, sctlr: u64) -> Result<(), Error> {
     // SAFETY: the caller owns the vCPU, on this thread.
     unsafe {
-        set_system(vcpu, sctlr)?;
+        set_system(vcpu, sctlr, true)?;
         for (r, v) in KEPT_SYS.iter().zip(state.sys) {
             sys(vcpu, *r, v)?;
         }

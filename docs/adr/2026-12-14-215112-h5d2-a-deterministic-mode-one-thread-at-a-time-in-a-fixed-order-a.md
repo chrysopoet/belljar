@@ -1,0 +1,42 @@
+# ADR h5d2: A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values
+
+## Context
+
+The product's ADR names a deterministic scheduler and replay as properties of the sentry's own ([ADR 4bc4](2026-12-09-124338-4bc4-belljar-product.md)). A caller that reruns a world to compare, to find a fault or to check a result needs the same output from the same world. Today the output of a world varies from run to run for four reasons:
+
+- its threads run in parallel, each on a vCPU of its own, so their order is the machine's ([ADR srkc](2026-12-10-224225-srkc-threads-locks-and-signals.md));
+- its clocks read the machine's counter and the host's wall clock;
+- its random bytes, `AT_RANDOM`'s among them, are the host's;
+- it is told of the machine's CPUs, memory and processor features.
+
+Every wait and sleep of a thread already happens on the host, in the crew of the world's threads, never inside the guest. A program may also read the counter register itself, without a call.
+
+## Decision
+
+1. **`World::deterministic(seed)` makes a world deterministic.** It is a mode, on demand, because it costs the threads' parallelism.
+2. **Its threads take turns.** One thread runs at a time. It gives the turn on only where it waits, sleeps or ends. The next is the oldest thread made ready: started, woken or signalled by the thread that ran. When none is ready, the wait or sleep whose time limit is nearest ends, on a clock of the turns' own, as if its time ran out. Nothing that depends on real time decides the order. A stopped thread runs without the turn, only to where it leaves.
+3. **Its clocks count the run's own time.** The wall clock starts at 2000-01-01T00:00:00Z. The counter the clocks read starts at 0, moves one microsecond for each call, and moves by the time each sleep asked for and by the limit of each wait that ran out. A sleep takes no real time.
+4. **Its random bytes come from the seed:** `getrandom`, `/dev/urandom` and `AT_RANDOM`, by SplitMix64 on the host. They are not secret.
+5. **It is told of fixed values:** one CPU, 4 GiB of memory, and floating point and Advanced SIMD as its processor's features, whatever the machine has.
+6. **A read of the counter register by the program traps,** and the run ends with `GuestFault`. A value that changes from run to run is refused, not given.
+7. **A deterministic world has no ring and is not kept** (`SnapshotRefused`), and a clone is not deterministic.
+
+## Consequences
+
+- The same deterministic world gives the same output every time: Python 3.13 with four threads that sleep and draw random numbers, a string hash, `os.urandom`, a `uuid4` and the clocks gave one output digest in 30 runs, and 30 digests in 30 runs that were not deterministic.
+- A program that waits for another thread by spinning, with no call, never gives up its turn and does not end. A caller limits such a run with a cancel.
+- A program that reads the counter register itself fails in this mode. The usual C libraries and Python read the clocks with calls, as belljar has no vDSO.
+- A world that sleeps runs faster than in real time, since a sleep takes none.
+- A replay of a run with outside input is a run with the same input: belljar's only input is the world's, and its other boundary calls are answered by the sentry. A log of boundary calls waits for the boundary port.
+
+## Alternatives considered
+
+- **Let threads run in parallel, and record the order of their calls to replay it.** The order of memory accesses between calls is not recorded, so a program with a data race would replay differently. Rejected for one thread at a time.
+- **Switch threads at every call, round robin.** Deterministic too, but each call would wake another host thread, and a program would see an order no machine gives. Rejected for switching where a thread waits, as a single CPU would.
+- **Switch threads after a count of instructions.** It would end the problem of a spinning thread, but Hypervisor.framework gives no exit on a count of the guest's instructions. Rejected.
+- **Keep real sleeps.** Deterministic as well, but slower, and a time limit racing a wake would decide the order by the machine's timing. Rejected.
+- **Give the program the counter it reads, by emulating the trapped read.** Possible later, if a program needs it; refusing it is the smaller step and fails loudly.
+
+## Claims
+
+Each claim's check is in the record of this ADR.

@@ -48,6 +48,7 @@ const PROGRAMS: &[&str] = &[
     "forever",
     "locks",
     "pause",
+    "determinism",
 ];
 
 /// The programs built a second time, linked at 0x10000 (`programs/low.ld`) to `<name>_low.elf`:
