@@ -54,6 +54,7 @@ A gate is a bound a measurement must meet. Each is measured with ledgerbook, on 
 | A page handed out again after a free | reads as zero |
 | A 64 MiB image read whole | adds under 1 MiB of footprint; eight worlds reading one image add under 1 MiB each for it |
 | The whole read of `ws-100000` in a world (400,000 calls) | median at most 520,000 ticks of the 24 MHz counter in a debug build (about 21.7 ms) |
+| The same read in a world, against the host reading the same tree from its folder with its own calls, both warm | faster than the host's, the spreads apart |
 | The read of `ws-1m` (1,000,000 files of 64 bytes, 100 to a folder), in a sealed world against the host walking the same folder, both warm | at most 1.25 times the host's |
 | A guest's `mmap` of 1000 MiB of image files ([ADR tu5k](2026-12-10-174524-tu5k-image-file-mappings.md)) | adds under 2 MiB of footprint, and its warm read takes no longer than with `read` |
 | A spilled 64 MiB range of a layer ([ADR rncn](2026-12-10-165922-rncn-layer.md)) | under 1 MiB of footprint after it |
@@ -64,6 +65,7 @@ How the gates are measured:
 - **A gate is kept when the work is measured, not moved afterwards.** A gate that a design cannot meet is restated only for a measured reason, and the change names what it replaces.
 - **The walk's gate does not depend on the ring.** The walk makes a dozen VM exits and about 400,000 traps inside the guest, so what meets it is the cost of a trap and of the sentry's answer (the file calls of [ADR x397](2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md), decisions 5 and 6), not batching crossings.
 - **Comparisons with another product** use these terms. RAM is compared by the process-tree footprint (`tree_peak_footprint`: the sum of the physical footprint of the sandbox process and every process below it, sampled every 5 ms; a lower bound; a run shorter than a few samples is read by its exact peak footprint). Peak resident memory is not the measure, since it counts file-backed pages. The read is compared with each product as it is designed: belljar reads in place, so it is compared with the other side reading in place, and with a microVM's copy; the host's own read is the floor. A build is compared with the same libc on both sides (glibc on the target `aarch64-unknown-linux-gnu`). A claim that belljar beats another product is made only on these cells, with the same measures.
+- **carboy's estimate for the whole read,** 18.3 ms from 35 ns a call (carboy ADR k7qa), is a target for the cost of a call, not a gate: the calls in a world cost more than that, and the speed of a call is the work of the plan.
 - **The ws-1m comparison** is made by ledgerbook from one observation in both cells, not by hand from ticks against milliseconds. The check of an image, once for each image a process maps, is outside the read.
 
 ### The build gate from packs
