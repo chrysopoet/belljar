@@ -219,7 +219,7 @@ check = "test crates/belljar-hvf/tests/low.rs::a_read_below_64_kib_is_the_progra
 [[claim]]
 id = "c44"
 text = "go builds a program with goroutines and crypto/sha256 and the program runs, in a belljar world whose root is potion's userland and Go packs alone"
-check = "command ledgerbook summary --measurement belljar-go-criterion --require-passed"
+check = "command ledgerbook summary --measurement belljar-go-criterion --condition build=default-parallelism --require-passed"
 
 [[claim]]
 id = "c45"
