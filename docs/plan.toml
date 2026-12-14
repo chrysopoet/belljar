@@ -70,37 +70,14 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 # --------------------------------------------------------------- later
 
 [[item]]
-id = "clone"
-horizon = "later"
-title = "Clone"
-adr = ["4bc4", "zyq4"]
-design = '''
-After a probe of sharing host memory between two machines without stale pages. It is designed for the cost per branch and for hard limits.
-
-A running world is cloned by copy-on-write of the sentry's address spaces and a copy of its layer's index, so a clone starts from the same warm state. A clone maps a snapshot of the world's memory from a file, privately, and is charged exactly the pages it writes. carboy keeps the snapshot in its file of extents, with a digest, and stores and names the bytes as it does a layer's, knowing nothing of a VM; the registers, the memory map and the meaning of each range are belljar's. The core's port gains `clone` of a world.
-
-The claim to test: a clone of a running world in milliseconds, with little memory for each clone. Gate: a clone of 64 MiB is made in under 1 ms and charged within 1 MiB of what it writes. Recorded: the time to clone a world with a warm toolchain, and the memory of 1, 10 and 50 clones. Root item `swarms-and-default` waits for this.
-'''
-
-[[item]]
 id = "process-pool"
 horizon = "later"
 title = "A pool of kept processes, with the read set read ahead"
-adr = ["jup3", "zyq4"]
-after = ["clone"]
+adr = ["jup3", "zyq4", "pn7j"]
 design = '''
 A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.
 
 Before a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.
-'''
-
-[[item]]
-id = "deterministic-replay"
-horizon = "later"
-title = "A deterministic mode and replay"
-adr = ["4bc4"]
-design = '''
-A deterministic scheduler and a recorded log of boundary calls, so a run replays exactly. It costs parallelism, so it is a mode, on demand: the sentry schedules more threads than the VM has vCPUs, CPU features are a baseline for each architecture, and the processor count and memory size are fixed values. Done when the same run twice gives the same output digest. Root item `swarms-and-default` waits for this.
 '''
 
 [[item]]
@@ -179,8 +156,9 @@ The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by 
 id = "walk-gate"
 horizon = "later"
 title = "The walk's gate (500,000 ticks) and a null call's 2 to 7 %"
+adr = ["zyq4"]
 design = '''
-Both missed after the last speed work.
+Both missed after the last speed work. The whole read of a carboy image in a world (`belljar-whole-read`, zyq4 claim c49) is above the walk's gate too, and above carboy's estimate of 35 ns a call (carboy ADR k7qa): the cost of a call is the work here, not the read.
 '''
 
 [[item]]
@@ -214,4 +192,77 @@ horizon = "later"
 title = "What a sandbox product's tier needs of a world"
 design = '''
 ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; an environment and a working folder for the first program; standard error apart from standard output; output streamed while the program runs, and the output so far of a cancelled run; a terminal; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; and every system call the workloads make. Several images under one layer are the item `several-images`, and the network and host ports the item `boundary-port`.
+'''
+
+[[item]]
+id = "clone-idle-cost"
+horizon = "later"
+title = "A clone after the platform is idle misses the 1 ms gate"
+adr = ["pn7j"]
+design = '''
+A clone of 64 MiB meets the gate on a platform in use, but after 20 ms idle it takes longer than 1 ms (`belljar-clone-gate`, group gap-20ms). A fresh world's start shows part of that cost, and the rest is not explained. Profile the idle case (the VM's mappings made again, the pages the host dropped, the vCPU's start), then decide by a new ADR. Gate: the gap-20ms group within 1 ms.
+'''
+
+[[item]]
+id = "clone-threads"
+horizon = "later"
+title = "Snapshots of a world with threads"
+after = ["clone-idle-cost"]
+adr = ["pn7j"]
+design = '''
+A snapshot refuses a world with more than one thread. Keep every thread's registers and its wait, and start each again in the clone, so a program with a thread pool (a toolchain, a server) can be kept warm.
+'''
+
+[[item]]
+id = "clone-layer"
+horizon = "later"
+title = "Clones that keep their writes to files, in a layer of their own"
+adr = ["pn7j"]
+design = '''
+A snapshot and a clone refuse a layer. A clone needs the layer of its world at the snapshot, copied or shared, and a layer of its own over it. Waits for carboy's item `carboy-layer-resume`, a layer that goes on from a kept one.
+'''
+
+[[item]]
+id = "snapshot-in-command"
+horizon = "later"
+title = "Snapshots, clones and the deterministic mode in belljar's command"
+adr = ["pn7j", "h5d2"]
+design = '''
+The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `World::deterministic`; the command has none of them. Added by a decision when a person or a script needs them: flags or a `snapshot` verb, their `--json` outputs, error codes and the schema.
+'''
+
+[[item]]
+id = "deterministic-preemption"
+horizon = "later"
+title = "A thread that spins never gives up its turn in the deterministic mode"
+adr = ["h5d2"]
+design = '''
+Turns hand over only at a wait, a sleep or an end, so a program that spins on a memory word never ends. Hand over after a fixed count of the thread's instructions or calls, counted the same in every run, so the order stays fixed.
+'''
+
+[[item]]
+id = "deterministic-clones"
+horizon = "later"
+title = "Snapshots and clones of a deterministic world, and a log of boundary calls for replay"
+after = ["boundary-port"]
+adr = ["h5d2", "pn7j"]
+design = '''
+A deterministic world refuses a snapshot, since its turns, its clock and its generator are not kept. Keep them in the state. With the boundary port, record the boundary calls of a run that has outside input, so a run replays from its log.
+'''
+
+[[item]]
+id = "misses-buffer"
+horizon = "later"
+title = "The read set's buffer runs out for an image that holds its toolchain"
+adr = ["x397"]
+design = '''
+The buffer is carboy's 8,192 slots, one for each miss, repeated misses included. A cold test build of a Rust workspace in an image that holds its toolchain comes close to it (`belljar-misses`, x397 claim c47), and a build then a rebuild runs out of it, so the margin of 3.5 times over the Linux counts does not hold there. Either carboy records a repeated miss once, or belljar sizes the buffer from the image; carboy owns the type, so the choice is made with carboy.
+'''
+
+[[item]]
+id = "incremental-builds"
+horizon = "later"
+title = "An incremental cargo build in a world fails"
+design = '''
+Defects found while counting misses. With incremental compilation, rustc fails in a world to find `dep-graph.part.bin` (ENOENT) in its session folder; a rebuild after an edit ends with status 101 and no message. Find the call that differs from Linux (a rename over a folder, a lock, a `stat` after a rename), with a regression test for each.
 '''
