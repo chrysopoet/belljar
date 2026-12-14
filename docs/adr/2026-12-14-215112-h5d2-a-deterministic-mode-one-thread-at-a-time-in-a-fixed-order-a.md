@@ -23,7 +23,7 @@ Every wait and sleep of a thread already happens on the host, in the crew of the
 
 ## Consequences
 
-- The same deterministic world gives the same output every time: Python 3.13 with four threads that sleep and draw random numbers, a string hash, `os.urandom`, a `uuid4` and the clocks gave one output digest in 30 runs, and 30 digests in 30 runs that were not deterministic.
+- The same deterministic world gives the same output every time: Python 3.13 with four threads that sleep and draw random numbers, a string hash, `os.urandom`, a `uuid4` and the clocks gives one output digest over repeated runs, and a different digest in each run that is not deterministic. Measured as `belljar-deterministic`.
 - A program that waits for another thread by spinning, with no call, never gives up its turn and does not end. A caller limits such a run with a cancel.
 - A program that reads the counter register itself fails in this mode. The usual C libraries and Python read the clocks with calls, as belljar has no vDSO.
 - A world that sleeps runs faster than in real time, since a sleep takes none.

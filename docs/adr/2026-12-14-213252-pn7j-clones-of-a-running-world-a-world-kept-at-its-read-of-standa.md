@@ -25,11 +25,10 @@ Facts that limit the decision:
 
 ## Consequences
 
-- A world of 64 MiB clones in a median of 0.32 ms on a platform in use (1 ms between clones), against the gate of 1 ms. After 20 ms idle, a clone takes a median of 1.2 ms on the developer's loaded machine, so the gate is not met then. A world started fresh shows half of that idle cost (0.25 against 0.49 ms), and the rest is not yet explained.
-- A clone that writes 8 MiB is charged 0.17 to 0.20 MiB more than it writes, within the 1 MiB of the gate.
-- 1, 10 and 50 clones of a 64 MiB world, each writing 1 MiB in its own process, each have a footprint of 4.2 MiB, against 67.2 MiB for each world run from its start. The snapshot's pages are in the system's cache once, and no clone's footprint counts them.
-- Python 3.13 with its modules imported runs a short script in a clone in a median of 6.6 ms, against 82.5 ms run whole.
-- The first clone of a snapshot on a platform reads the whole file for its digest: about 140 ms for 76 MiB.
+- A world of 64 MiB clones within the gate of 1 ms on a platform in use, between clones. After the platform has been idle for 20 ms, a clone takes longer than the gate on the developer's machine, so the gate is not met then; a world started fresh shows part of that idle cost, and the rest is not yet explained. The figures are in the results of claims c11 and c12, measured as `belljar-clone-gate`.
+- A clone that writes 8 MiB is charged within 1 MiB of what it writes.
+- 1, 10 and 50 clones of a 64 MiB world each have a footprint of a small part of a world run from its start: the snapshot's pages are in the system's cache once, and no clone's footprint counts them. Measured as `belljar-clone-swarm`, with a warm toolchain as `belljar-clone-python`.
+- The first clone of a snapshot on a platform reads the whole file for its digest, so it takes longer than the clones after it.
 - Clones share everything the world had at its wait: its random state, any secret it read, its process ids. A caller that needs them to differ gives each clone its own input.
 - A clone's writes to files are not kept, and a world with threads cannot be kept. Each is a later step.
 - A snapshot is bound to the machine's processor and the sentry that made it.
