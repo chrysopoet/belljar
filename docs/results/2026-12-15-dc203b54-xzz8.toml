@@ -1,0 +1,50 @@
+commit = "dc203b549d7b7209cfa7804bd61357d6670f2bc1"
+date = 2026-12-15
+
+[[result]]
+check = "test crates/belljar-linux/tests/terminal.rs::a_terminal_is_named_dev_pts_0_and_its_name_is_its_descriptors"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/terminal.rs::a_program_finds_its_terminals_name_and_opens_dev_tty"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/pool.rs::the_peak_counts_the_blocks_held_at_once_and_a_block_given_back_leaves_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_reports_the_most_memory_it_held_at_once"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::the_schema_refuses_what_the_command_never_prints"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook summary --measurement belljar-world-peak --batch 20261215T095715-4699 --require-passed"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/base.rs::a_world_sees_one_tree_from_an_image_and_its_base"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/base.rs::an_image_given_no_base_or_another_is_refused"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/base.rs::a_layer_over_an_image_and_its_base_goes_on_in_the_next_world"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::a_run_over_an_image_and_its_base_with_base_and_refused_without"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook compare --measurement belljar-base-start --batch 20261215T100709-f8d5 --observation median_ns --a whole --b over --require-not-worse over --tolerance 25 && ledgerbook compare --measurement belljar-base-start --batch 20261215T100709-f8d5 --observation first_ns --a whole --b over --require-not-worse over --tolerance 25"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/base.rs::a_clone_goes_on_over_the_snapshots_image_and_base"
+verdict = "pass"
