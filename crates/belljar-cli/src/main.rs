@@ -112,6 +112,7 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::ProgramUnreadable { .. } => ("program_unreadable", 2),
         Error::NotAarch64Program { .. } => ("not_aarch64_program", 2),
         Error::InterpreterNotFound { .. } => ("interpreter_not_found", 2),
+        Error::ProgramNotFound { .. } => ("program_not_found", 2),
         Error::SegmentOutside => ("segment_outside", 2),
         Error::FolderNotFound { .. } => ("folder_not_found", 2),
         Error::StreamUnusable { .. } => ("stream_unusable", 2),
@@ -131,7 +132,7 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 24] = [
+const CODES: [&str; 25] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -141,6 +142,7 @@ const CODES: [&str; 24] = [
     "program_unreadable",
     "not_aarch64_program",
     "interpreter_not_found",
+    "program_not_found",
     "segment_outside",
     "folder_not_found",
     "stream_unusable",
@@ -534,6 +536,9 @@ mod tests {
             Error::ProgramUnreadable { path: path() },
             Error::NotAarch64Program { reason: "" },
             Error::InterpreterNotFound {
+                path: String::new(),
+            },
+            Error::ProgramNotFound {
                 path: String::new(),
             },
             Error::SegmentOutside,

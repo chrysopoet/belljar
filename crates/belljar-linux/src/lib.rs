@@ -75,7 +75,7 @@ mod timer;
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use device::Device;
 pub use event::{EPOLL_ENTRIES, EPOLL_SETS, EVENTFDS};
-pub use exec::ExecStart;
+pub use exec::{ExecStart, SCRIPT_REWRITES, script};
 pub use heap::Heap;
 pub use inotify::{INOTIFY_AREA, INOTIFY_INSTANCES, INOTIFY_QUEUE, INOTIFY_WATCHES};
 use layer::Flow;

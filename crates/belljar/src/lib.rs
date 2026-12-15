@@ -57,6 +57,10 @@ use std::sync::{Arc, Mutex};
 pub struct World {
     /// The program, an aarch64 Linux executable: static, or with an interpreter in the image.
     pub program: Vec<u8>,
+    /// The program's path in the image, when the world names it so (ADR hf8d): the platform finds
+    /// it as `execve` does, from the working folder, and a `#!` script runs its interpreter with
+    /// the script's path in the arguments. [`World::program`] is then unused.
+    pub program_at: Option<Vec<u8>>,
     /// Its arguments, the first being its name.
     pub args: Vec<Vec<u8>>,
     /// The sealed read zone: a carboy image. The program sees it as its root.
@@ -92,10 +96,20 @@ pub struct World {
 }
 
 impl World {
+    /// A world that runs the program at `path` of its image (ADR hf8d), with no zone and no
+    /// arguments: give it an image with [`World::image`].
+    pub fn at(path: impl Into<Vec<u8>>) -> World {
+        World {
+            program_at: Some(path.into()),
+            ..World::new(Vec::new())
+        }
+    }
+
     /// A world that runs `program` with no zone and no arguments.
     pub fn new(program: Vec<u8>) -> World {
         World {
             program,
+            program_at: None,
             args: Vec::new(),
             image: None,
             layer: None,
@@ -406,6 +420,12 @@ pub enum Error {
         /// The interpreter's path, as the program names it.
         path: String,
     },
+    /// The world's program, named by its path ([`World::at`]), is no program of the image: no
+    /// such file, not a file, not executable, or a chain of `#!` scripts longer than Linux allows.
+    ProgramNotFound {
+        /// The path, as the world or a script names it.
+        path: String,
+    },
     /// A segment of the program falls outside the memory the platform gives it.
     SegmentOutside,
     /// The world's working folder is not a folder of the image.
@@ -514,6 +534,10 @@ impl fmt::Display for Error {
                     "the program is not an aarch64 Linux executable: {reason}"
                 )
             }
+            Error::ProgramNotFound { path } => write!(
+                f,
+                "no program to run at {path} in the image: no such file, not a file, not executable, or a chain of scripts too long"
+            ),
             Error::InterpreterNotFound { path } => {
                 write!(f, "the program's interpreter {path} is not in the image")
             }

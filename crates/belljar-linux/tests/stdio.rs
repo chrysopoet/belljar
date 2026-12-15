@@ -87,3 +87,17 @@ fn a_standard_stream_the_caller_gave_is_a_link_a_pipe_answers_as_a_pipe() {
         Step::Forward { nr: nr::READ, .. }
     ));
 }
+
+#[test]
+fn a_scripts_line_is_read_as_linux_reads_it() {
+    use belljar_linux::script;
+    assert_eq!(script(b"#!/bin/sh\necho"), Some((&b"/bin/sh"[..], None)));
+    assert_eq!(
+        script(b"#! /usr/bin/env  node -x \t\n"),
+        Some((&b"/usr/bin/env"[..], Some(&b"node -x"[..])))
+    );
+    assert_eq!(script(b"#!/bin/sh"), Some((&b"/bin/sh"[..], None)));
+    assert_eq!(script(b"#!  \n/bin/sh"), None, "no interpreter");
+    assert_eq!(script(b"\x7fELF"), None);
+    assert_eq!(script(b""), None);
+}

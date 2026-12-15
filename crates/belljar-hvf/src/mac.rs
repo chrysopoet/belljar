@@ -1034,9 +1034,12 @@ impl HvfPlatform {
                 reason: "a clone keeps no layer",
             });
         }
-        if world.streams.is_some() || world.env.len() + usize::from(world.dir.is_some()) > 0 {
+        if world.streams.is_some()
+            || world.env.len() + usize::from(world.dir.is_some()) > 0
+            || world.program_at.is_some()
+        {
             return Err(Error::SnapshotRefused {
-                reason: "a clone goes on with its snapshot's streams, environment and folder",
+                reason: "a clone goes on with its snapshot's program, streams, environment and folder",
             });
         }
         if world.deterministic.is_some() {
@@ -1163,6 +1166,64 @@ impl HvfPlatform {
         })
     }
 
+    /// The world with the program at `path` of its image as its program, found as `execve` finds
+    /// it (ADR hf8d): from the working folder, each `#!` script replaced by its interpreter, with
+    /// the interpreter, its argument and the script's path before the arguments after the first.
+    fn program_of(
+        &self,
+        world: &World,
+        image_path: &Path,
+        len: u64,
+        path: &[u8],
+    ) -> Result<World, Error> {
+        let kept = self.image.as_ref().ok_or(Error::Host {
+            call: "no kept image",
+        })?;
+        let image = carboy::Image::open(&kept.mapping.bytes()[..len as usize]).map_err(|e| {
+            Error::ImageDamaged {
+                path: image_path.to_path_buf(),
+                reason: e.to_string(),
+            }
+        })?;
+        let dir = world.dir.as_deref().unwrap_or(b"/");
+        let mut args = world.args.clone();
+        let mut path = path.to_vec();
+        for _ in 0..=belljar_linux::SCRIPT_REWRITES {
+            let missing = || Error::ProgramNotFound {
+                path: String::from_utf8_lossy(&path).into_owned(),
+            };
+            let full = match path.first() {
+                Some(b'/') => path.clone(),
+                Some(_) => [dir, b"/", &path].concat(),
+                None => return Err(missing()),
+            };
+            let entry = entry_in(&image, &full).ok_or_else(missing)?;
+            if entry.kind() != carboy::Kind::File || entry.mode() & 0o111 == 0 {
+                return Err(missing());
+            }
+            let bytes = image.content(&entry).map_err(|_| missing())?;
+            let Some((interp, arg)) = belljar_linux::script(bytes) else {
+                return Ok(World {
+                    program: bytes.to_vec(),
+                    program_at: None,
+                    args,
+                    ..world.clone()
+                });
+            };
+            // Linux's order: the interpreter, its argument, the script's path, then what came
+            // after the old first word.
+            let mut next = vec![interp.to_vec()];
+            next.extend(arg.map(<[u8]>::to_vec));
+            next.push(path.clone());
+            next.extend(args.into_iter().skip(1));
+            args = next;
+            path = interp.to_vec();
+        }
+        Err(Error::ProgramNotFound {
+            path: String::from_utf8_lossy(&path).into_owned(),
+        })
+    }
+
     /// Runs a world from its program; with `keep`, until it waits for input, kept at that path.
     fn run_fresh(&mut self, world: &World, keep: Option<&Path>) -> Result<Done, Error> {
         // A cancel before the run ends it before anything is made.
@@ -1174,10 +1235,21 @@ impl HvfPlatform {
             .as_deref()
             .ok_or(Error::Host { call: "no image" })?;
         let (file, key, len) = self.check_image(image_path)?;
-        // The program is checked before the image is mapped: a file that is not one is refused
-        // first. Its interpreter, if it names one, is read from the image.
-        elf::check(&world.program)?;
+        // A program given as bytes is checked before the image is mapped: a file that is not one
+        // is refused first. Its interpreter, if it names one, is read from the image. A program
+        // named by its path is found in the image once it is mapped.
+        if world.program_at.is_none() {
+            elf::check(&world.program)?;
+        }
         self.keep_image(&file, key, len)?;
+        let found = match &world.program_at {
+            Some(path) => Some(self.program_of(world, image_path, len, path)?),
+            None => None,
+        };
+        let world = found.as_ref().unwrap_or(world);
+        if found.is_some() {
+            elf::check(&world.program)?;
+        }
         let (program, interp, image_digest) = {
             let kept = self.image.as_ref().ok_or(Error::Host {
                 call: "no kept image",

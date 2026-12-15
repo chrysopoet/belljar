@@ -115,6 +115,21 @@ impl<'s> Iterator for Strings<'s> {
 /// A staged string: its offset in the staging block and its length.
 type Staged = (usize, usize);
 
+/// The most times a `#!` script's interpreter may be a script in turn, for a platform that starts
+/// a world's first program from its path as `execve` does.
+pub const SCRIPT_REWRITES: usize = MAX_REWRITES;
+
+/// A script's `#!` line, from the first bytes of a file: its interpreter and its one optional
+/// argument, as Linux reads them (ADR hf8d). `None` when the file is not a script, or its line
+/// names no interpreter.
+pub fn script(head: &[u8]) -> Option<(&[u8], Option<&[u8]>)> {
+    if !head.starts_with(b"#!") {
+        return None;
+    }
+    let ((at, len), arg) = script_line(head)?;
+    Some((&head[at..at + len], arg.map(|(a, l)| &head[a..a + l])))
+}
+
 /// A script's `#!` line, from `head`: the interpreter and its one optional argument, as offsets
 /// into `head`. `None` when there is no interpreter.
 fn script_line(head: &[u8]) -> Option<(Staged, Option<Staged>)> {

@@ -51,3 +51,18 @@ check = "test crates/belljar-linux/tests/stdio.rs::readv_reads_into_its_first_bu
 id = "c9"
 text = "A standard stream the caller gave is a link from the start: a pipe is a FIFO whose socket calls are ENOTSOCK, a socket answers as a socket, and a descriptor not given stays the world's"
 check = "test crates/belljar-linux/tests/stdio.rs::a_standard_stream_the_caller_gave_is_a_link_a_pipe_answers_as_a_pipe"
+
+[[claim]]
+id = "c10"
+text = "A program named by its path is found from the working folder with its links followed, and a script, or a script of a script, runs its interpreter with Linux's order of arguments"
+check = "test crates/belljar-hvf/tests/streams.rs::a_program_named_by_its_path_is_found_as_execve_finds_it"
+
+[[claim]]
+id = "c11"
+text = "A path that is missing, a folder, not executable, empty, or a chain of scripts longer than Linux allows is ProgramNotFound before the run, and a clone given a program's path is refused"
+check = "test crates/belljar-hvf/tests/streams.rs::a_path_that_is_no_program_of_the_image_is_refused_before_the_run"
+
+[[claim]]
+id = "c12"
+text = "A script's line is read as Linux reads it: the interpreter, then its one argument with the blanks around it dropped"
+check = "test crates/belljar-linux/tests/stdio.rs::a_scripts_line_is_read_as_linux_reads_it"

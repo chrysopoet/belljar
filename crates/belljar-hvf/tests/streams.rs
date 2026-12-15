@@ -176,3 +176,95 @@ fn a_snapshot_or_a_clone_with_the_callers_streams_is_refused() {
         Err(Error::SnapshotRefused { .. })
     ));
 }
+
+/// An image with `/bin/args` and scripts that run it: a link to it, a script with an argument, a
+/// script whose interpreter is that script, a chain one script longer than Linux allows, and a
+/// file that is not executable.
+fn programs() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bj-programs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("programs.img");
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.file(b"bin/args", ARGS).set_mode(b"bin/args", 0o755);
+    tree.symlink(b"bin/link", b"args");
+    tree.file(b"work/run.sh", b"#!/bin/args  -x \necho\n")
+        .set_mode(b"work/run.sh", 0o755);
+    tree.file(b"work/again", b"#!/work/run.sh\n")
+        .set_mode(b"work/again", 0o755);
+    for n in 0..=5 {
+        let name = format!("loop/{n}");
+        let line = format!("#!/loop/{}\n", n + 1);
+        tree.file(name.as_bytes(), line.as_bytes())
+            .set_mode(name.as_bytes(), 0o755);
+    }
+    tree.file(b"work/plain", ARGS);
+    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    path
+}
+
+fn args_of(output: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .filter_map(|l| l.strip_prefix("arg: ").map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn a_program_named_by_its_path_is_found_as_execve_finds_it() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let run = |platform: &mut HvfPlatform, path: &str, dir: Option<&str>| {
+        let mut world = World::at(path)
+            .args(vec![b"first".to_vec(), b"second".to_vec()])
+            .image(programs());
+        if let Some(dir) = dir {
+            world = world.dir(dir);
+        }
+        platform.run(&world)
+    };
+    let out = run(&mut platform, "/bin/args", None).expect("the world runs");
+    assert_eq!(args_of(&out.output), ["first", "second"]);
+    let out = run(&mut platform, "/bin/link", None).expect("a link is followed");
+    assert_eq!(args_of(&out.output), ["first", "second"]);
+    // A script: its interpreter, its one argument, its path as given, then the rest.
+    let out = run(&mut platform, "run.sh", Some("/work")).expect("a script runs");
+    assert_eq!(
+        args_of(&out.output),
+        ["/bin/args", "-x", "run.sh", "second"]
+    );
+    let out = run(&mut platform, "/work/again", None).expect("a script of a script runs");
+    assert_eq!(
+        args_of(&out.output),
+        ["/bin/args", "-x", "/work/run.sh", "/work/again", "second"]
+    );
+}
+
+#[test]
+fn a_path_that_is_no_program_of_the_image_is_refused_before_the_run() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    for (path, named) in [
+        ("/missing", "/missing"),
+        ("/work", "/work"),
+        ("/work/plain", "/work/plain"),
+        ("", ""),
+        ("/loop/0", "/loop/5"),
+    ] {
+        assert_eq!(
+            platform.run(&World::at(path).image(programs())),
+            Err(Error::ProgramNotFound {
+                path: named.to_string()
+            }),
+            "{path}"
+        );
+    }
+    let clone = World::clone_of(std::env::temp_dir().join("no-such.state"));
+    let clone = World {
+        program_at: Some(b"/bin/args".to_vec()),
+        ..clone
+    };
+    assert!(matches!(
+        platform.run(&clone.image(programs())),
+        Err(Error::SnapshotRefused { .. })
+    ));
+}
