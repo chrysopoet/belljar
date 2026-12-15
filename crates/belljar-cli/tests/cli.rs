@@ -522,7 +522,8 @@ fn the_schema_refuses_what_the_command_never_prints() {
     let outcome = serde_json::json!({
         "status": 0, "output": "", "output_len": 0, "exits": 1,
         "reads": {"entries": 0, "misses": 0, "incomplete": false},
-        "elapsed_ticks": 1, "frequency_hz": 24000000, "spills": 0, "spilled_bytes": 0
+        "elapsed_ticks": 1, "frequency_hz": 24000000, "spills": 0, "spilled_bytes": 0,
+        "peak_memory_bytes": 4194304
     });
     assert!(
         run.is_valid(&outcome),

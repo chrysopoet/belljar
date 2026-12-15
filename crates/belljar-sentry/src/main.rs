@@ -2115,6 +2115,7 @@ fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u6
     write_u64(RESULT + 32, reads.numbers().count() as u64);
     write_u64(RESULT + 40, reads.misses().count() as u64);
     write_u64(RESULT + 48, reads.is_incomplete() as u64);
+    write_u64(RESULT + 8 * counts::PEAK_WORD as u64, pool().peak_held() as u64);
     // The counts of a counts build follow the flag; the host reads them only when set.
     write_u64(RESULT + 8 * counts::FLAG_WORD as u64, counts::ENABLED as u64);
     if counts::ENABLED {

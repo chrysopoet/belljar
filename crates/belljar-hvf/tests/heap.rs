@@ -193,3 +193,35 @@ fn proc_meminfo_gives_the_memory_ceiling() {
     assert_eq!(out.status, 0, "{text}");
     assert!(text.starts_with("MemTotal:         262144 kB\n"), "{text}");
 }
+
+/// A world reports the most memory it held at once (ADR z6eg): a world that touches 64 MiB holds
+/// at least that and less than 32 MiB more, one that touches 1 MiB holds less than 32 MiB, and a
+/// world under a ceiling never holds more than it.
+#[test]
+fn a_world_reports_the_most_memory_it_held_at_once() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let touch = |mib: &str| {
+        World::new(belljar_testkit::TOUCH_BIG.to_vec())
+            .image(image())
+            .args(vec![b"touch_big".to_vec(), mib.as_bytes().to_vec()])
+    };
+    let big = platform.run(&touch("64")).expect("the world runs");
+    assert_eq!(big.status, 0);
+    assert!(
+        (64 << 20..96 << 20).contains(&big.peak_memory),
+        "{}",
+        big.peak_memory
+    );
+    let small = platform.run(&touch("1")).expect("the world runs");
+    assert_eq!(small.status, 0);
+    assert!(
+        small.peak_memory > 0 && small.peak_memory < 32 << 20,
+        "each world counts its own: {}",
+        small.peak_memory
+    );
+    let capped = platform
+        .run(&touch("16").memory(64 << 20))
+        .expect("the world runs");
+    assert!(capped.peak_memory <= 64 << 20, "{}", capped.peak_memory);
+}

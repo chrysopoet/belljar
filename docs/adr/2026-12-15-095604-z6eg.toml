@@ -1,0 +1,28 @@
+area = "interfaces"
+needs = ["2qux"]
+
+# Each claim is what must be true for the decision to be built, with the check that shows it:
+# [[claim]]
+# id = "c1"
+# text = "..."
+# check = "test <path>::<name>"   # or "command <command>", "measurement <name>"
+
+[[claim]]
+id = "c1"
+text = "The pool's peak counts the blocks held at once, in use or warm: a block freed and taken again is held all along, a block given back holds nothing until taken again, and a reset starts again"
+check = "test crates/belljar-linux/src/pool.rs::the_peak_counts_the_blocks_held_at_once_and_a_block_given_back_leaves_it"
+
+[[claim]]
+id = "c2"
+text = "On the hypervisor a world that touches 64 MiB reports at least 64 MiB and less than 96 MiB, the next world on the platform that touches 1 MiB reports less than 32 MiB, and a world under a 64 MiB ceiling reports at most the ceiling"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_reports_the_most_memory_it_held_at_once"
+
+[[claim]]
+id = "c3"
+text = "run --json prints peak_memory_bytes, and the schema requires it"
+check = "test crates/belljar-cli/tests/cli.rs::the_schema_refuses_what_the_command_never_prints"
+
+[[claim]]
+id = "c4"
+text = "A world's peak memory is at least the growth of the process's lifetime peak footprint across it and less than 8 MiB above it, in every run of a world that touches 1, 64 or 256 MiB and of a read of a 64 MiB image"
+check = "command ledgerbook summary --measurement belljar-world-peak --require-passed"

@@ -58,7 +58,7 @@ const SCHEMA: &str = r#"{
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes"],
+      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes", "peak_memory_bytes"],
       "properties": {
         "status": {"type": "integer", "description": "The status the program ended with"},
         "output": {"type": "string", "description": "The program's standard output, as UTF-8 with invalid bytes replaced"},
@@ -78,6 +78,7 @@ const SCHEMA: &str = r#"{
         "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"},
         "spills": {"type": "integer", "minimum": 0, "description": "Spills of the layer to its file during the run; 0 without --layer"},
         "spilled_bytes": {"type": "integer", "minimum": 0, "description": "The bytes those spills wrote"},
+        "peak_memory_bytes": {"type": "integer", "minimum": 0, "description": "The most memory the world held at once: its pool's 2 MiB blocks in use or kept warm"},
         "counts": {
           "type": "object",
           "additionalProperties": false,
@@ -234,7 +235,7 @@ fn json_string(s: &str) -> String {
 
 fn run_json(outcome: &Outcome) -> String {
     let mut out = format!(
-        "{{\"status\":{},\"output\":{},\"output_len\":{},\"exits\":{},\"reads\":{{\"entries\":{},\"misses\":{},\"incomplete\":{}}},\"elapsed_ticks\":{},\"frequency_hz\":{},\"spills\":{},\"spilled_bytes\":{}",
+        "{{\"status\":{},\"output\":{},\"output_len\":{},\"exits\":{},\"reads\":{{\"entries\":{},\"misses\":{},\"incomplete\":{}}},\"elapsed_ticks\":{},\"frequency_hz\":{},\"spills\":{},\"spilled_bytes\":{},\"peak_memory_bytes\":{}",
         outcome.status,
         json_string(&String::from_utf8_lossy(&outcome.output)),
         outcome.output.len(),
@@ -246,6 +247,7 @@ fn run_json(outcome: &Outcome) -> String {
         outcome.frequency_hz,
         outcome.spills,
         outcome.spilled_bytes,
+        outcome.peak_memory,
     );
     if let Some(counts) = &outcome.counts {
         let values: Vec<String> = counts

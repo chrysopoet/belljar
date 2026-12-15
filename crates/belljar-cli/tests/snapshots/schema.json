@@ -5,7 +5,7 @@
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes"],
+      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes", "peak_memory_bytes"],
       "properties": {
         "status": {"type": "integer", "description": "The status the program ended with"},
         "output": {"type": "string", "description": "The program's standard output, as UTF-8 with invalid bytes replaced"},
@@ -25,6 +25,7 @@
         "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"},
         "spills": {"type": "integer", "minimum": 0, "description": "Spills of the layer to its file during the run; 0 without --layer"},
         "spilled_bytes": {"type": "integer", "minimum": 0, "description": "The bytes those spills wrote"},
+        "peak_memory_bytes": {"type": "integer", "minimum": 0, "description": "The most memory the world held at once: its pool's 2 MiB blocks in use or kept warm"},
         "counts": {
           "type": "object",
           "additionalProperties": false,

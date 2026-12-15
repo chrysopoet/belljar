@@ -1175,6 +1175,7 @@ impl HvfPlatform {
             frequency_hz: record.frequency,
             spills: ended.spills,
             spilled_bytes: ended.spilled_bytes,
+            peak_memory: record.peak_blocks * BLOCK,
             counts: record.counts,
         })
     }
@@ -1578,6 +1579,7 @@ impl HvfPlatform {
             frequency_hz: record.frequency,
             spills: ended.spills,
             spilled_bytes: ended.spilled_bytes,
+            peak_memory: record.peak_blocks * BLOCK,
             counts: record.counts,
         }))
     }
@@ -1651,6 +1653,8 @@ struct Record {
     reads: ReadSummary,
     /// The sentry's counts, when it kept them.
     counts: Option<Counts>,
+    /// The most pool blocks the world held at once.
+    peak_blocks: u64,
 }
 
 /// How the vCPU's run ended: the program's status, its output, the exits and the spills.
@@ -1960,6 +1964,7 @@ fn read_result(region: &[u8]) -> Result<Record, Error> {
                 })
                 .collect(),
         }),
+        peak_blocks: word(counts::PEAK_WORD),
     })
 }
 

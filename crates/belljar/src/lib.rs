@@ -384,6 +384,11 @@ pub struct Outcome {
     pub spills: u64,
     /// The bytes those spills wrote to the layer's file.
     pub spilled_bytes: u64,
+    /// The most memory the world held at once, in bytes: the pool's blocks of 2 MiB in use or
+    /// kept warm, from the blocks its program was loaded in (ADR z6eg). The world's own, apart
+    /// from the platform's and the process's; whole blocks bound it, so a block whose pages the
+    /// world did not all touch counts whole. A clone counts from its snapshot's world's.
+    pub peak_memory: u64,
     /// What the sentry counted, when the build keeps its counts (`counts` feature);
     /// `None` otherwise.
     pub counts: Option<Counts>,

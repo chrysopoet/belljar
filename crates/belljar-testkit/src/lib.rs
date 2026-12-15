@@ -317,6 +317,7 @@ impl ScriptedPlatform {
             frequency_hz: 24_000_000,
             spills: 0,
             spilled_bytes: 0,
+            peak_memory: 4 << 20,
             counts: None,
         })
     }
