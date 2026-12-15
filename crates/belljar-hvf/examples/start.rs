@@ -1,10 +1,11 @@
 //! Times a world's start on one kept platform: runs the smallest program
 //! `--worlds` times and prints one JSON line with the median host time of a whole run.
 //!
-//!     start --worlds N [--image IMAGE [--base BASE]] [--gap-ms MS] [--layer]
+//!     start --worlds N [--image IMAGE [--base BASE] [--shared IMAGE]...] [--gap-ms MS] [--layer]
 //!
 //! Without `--image`, the image is one small file, written in a scratch folder. `--base` gives the
-//! image its base (ADR kpw8); `examples/base_images.rs` writes such a pair. With `--layer`,
+//! image its base (ADR kpw8); `examples/base_images.rs` writes such a pair. `--shared`, repeated in
+//! the image's order, gives it its shared images; `examples/shared_images.rs` writes such a world. With `--layer`,
 //! each world has a new layer, as a world that may write has: its making is in the time, and its
 //! file is removed after the run, outside the timing.
 //!
@@ -32,6 +33,7 @@ fn main() {
     let mut gap = std::time::Duration::ZERO;
     let mut image = None;
     let mut base = None;
+    let mut shared = Vec::new();
     let mut layer = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -44,6 +46,7 @@ fn main() {
             }
             "--image" => image = args.next().map(std::path::PathBuf::from),
             "--base" => base = args.next().map(std::path::PathBuf::from),
+            "--shared" => shared.extend(args.next().map(std::path::PathBuf::from)),
             "--layer" => layer = true,
             "--gap-ms" => {
                 gap = std::time::Duration::from_millis(
@@ -75,6 +78,7 @@ fn main() {
         let mut world = World::new(program.clone());
         world.image = Some(image.clone());
         world.base = base.clone();
+        world.shared = shared.clone();
         if layer {
             world = world.layer(&layer_path);
         }

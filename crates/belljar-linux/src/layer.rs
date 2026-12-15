@@ -235,6 +235,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Gives the sentry a layer for the program's writes: an empty one, or one an earlier run
     /// wrote. Without one, the world is read-only and every write is `EROFS`.
     pub fn with_layer(mut self, zone: LayerZone<'a>) -> Sentry<'a, M> {
+        self.attach_layer(zone);
+        self
+    }
+
+    /// [`Sentry::with_layer`] for a sentry already in its place, so a caller with little stack
+    /// does not move it.
+    pub fn attach_layer(&mut self, zone: LayerZone<'a>) {
         // A layer an earlier run wrote holds changes already: the reads go through it from the
         // start, as after a first change.
         let rows = Layer::reopen(&mut *zone.mem, &self.image, zone.budget)
@@ -244,7 +251,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.changes = 1;
         }
         self.layer = Some(zone);
-        self
     }
 
     /// Runs `f` on the layer's memory and the image, as the host does to spill. Gives

@@ -658,3 +658,68 @@ fn a_run_over_an_image_and_its_base_with_base_and_refused_without() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(stderr_json(&out)["code"], "image_base_mismatch");
 }
+
+/// An image that places a toolchain image at a path keeps its files' bytes there (ADR kpw8):
+/// `run --shared`, repeated in the image's order, reads it with its shared images, and without
+/// them the image is refused with its own code.
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn a_run_with_shared_images_with_shared_and_refused_without() {
+    use carboy::place::{ImageSource, Placed};
+    let dir = scratch("shared");
+    let mut root = carboy_testkit::FakeTree::new();
+    root.file(b"etc/hostname", b"world\n");
+    let mut pack = carboy_testkit::FakeTree::new();
+    pack.file(b"big.bin", &[7u8; 64 << 10])
+        .file(b"VERSION", b"1.0\n");
+    let (root_bytes, pack_bytes) = (
+        carboy_testkit::image_of(&root, 1),
+        carboy_testkit::image_of(&pack, 1),
+    );
+    let (root_path, pack_path) = (dir.join("root.img"), dir.join("pack.img"));
+    std::fs::write(&root_path, &root_bytes).unwrap();
+    std::fs::write(&pack_path, &pack_bytes).unwrap();
+    let (root_image, pack_image) = (
+        carboy::Image::open(&root_bytes).unwrap(),
+        carboy::Image::open(&pack_bytes).unwrap(),
+    );
+    let (root_source, pack_source) = (
+        ImageSource::new(&root_image, 0),
+        ImageSource::new(&pack_image, 1),
+    );
+    let placed = Placed::new(&root_source)
+        .at(b"toolchains/pack", &pack_source)
+        .unwrap();
+    let sink = carboy_testkit::MemSink::new();
+    carboy::build::snapshot_shared(&placed, &[root_image, pack_image], &sink, 1).unwrap();
+    let image = dir.join("world.img");
+    std::fs::write(&image, sink.into_bytes()).unwrap();
+    let cat = program(belljar_testkit::CAT, "cat.elf");
+    let out = belljar(&[
+        "run",
+        "--image",
+        image.to_str().unwrap(),
+        "--shared",
+        root_path.to_str().unwrap(),
+        "--shared",
+        pack_path.to_str().unwrap(),
+        "--",
+        cat.to_str().unwrap(),
+        "/toolchains/pack/VERSION",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"1.0\n");
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        image.to_str().unwrap(),
+        "--shared",
+        root_path.to_str().unwrap(),
+        "--",
+        cat.to_str().unwrap(),
+        "/etc/hostname",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["code"], "image_shared_mismatch");
+}

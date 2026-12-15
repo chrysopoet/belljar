@@ -71,6 +71,10 @@ pub struct World {
     /// carboy refreshed from an earlier one (ADR kpw8). The world maps both and sees one tree; the
     /// base is shared, unchanged, by every image over it.
     pub base: Option<PathBuf>,
+    /// The shared images the image keeps files' data in, in the order it names them: whole carboy
+    /// images, such as a root or a toolchain, that many worlds' images place at a path and keep
+    /// their bytes in rather than copy them (ADR kpw8). At most 16.
+    pub shared: Vec<PathBuf>,
     /// The layer the run writes, over the image: a carboy layer file made new at this path, or an
     /// earlier run's that this run goes on writing ([`World::resume_layer`]). Without one, the
     /// world is read-only and every write is `EROFS`.
@@ -139,6 +143,7 @@ impl World {
             args: Vec::new(),
             image: None,
             base: None,
+            shared: Vec::new(),
             layer: None,
             resume_layer: false,
             cancel: None,
@@ -221,6 +226,14 @@ impl World {
     /// none, or another, is refused before the run with [`Error::ImageBaseMismatch`].
     pub fn base(mut self, path: impl AsRef<Path>) -> World {
         self.base = Some(path.as_ref().to_path_buf());
+        self
+    }
+
+    /// Gives the image the shared image at `path`, the next of those it names, in its order (ADR
+    /// kpw8). An image that names more, or fewer, or others, is refused before the run with
+    /// [`Error::ImageSharedMismatch`].
+    pub fn shared(mut self, path: impl AsRef<Path>) -> World {
+        self.shared.push(path.as_ref().to_path_buf());
         self
     }
 
@@ -469,7 +482,14 @@ pub enum Error {
         /// The image that was refused.
         path: PathBuf,
     },
-    /// The image, with its base, is larger than the guest's address space for an image, 16 GiB.
+    /// The image keeps files' data in shared images, and they were not all given, in its order, or
+    /// one given is not the one it names, or more were given than it names (ADR kpw8). Refused
+    /// before anything is mapped.
+    ImageSharedMismatch {
+        /// The image that was refused.
+        path: PathBuf,
+    },
+    /// The image, with its base and its shared images, is larger than the guest's address space for an image, 16 GiB.
     ImageTooLarge {
         /// Its length in bytes.
         len: u64,
@@ -618,6 +638,11 @@ impl fmt::Display for Error {
             Error::ImageBaseMismatch { path } => write!(
                 f,
                 "the image {} keeps its data in a base that was not given, or is another",
+                path.display()
+            ),
+            Error::ImageSharedMismatch { path } => write!(
+                f,
+                "the image {} keeps data in shared images that were not given in its order, or are others",
                 path.display()
             ),
             Error::ImageTooLarge { len } => write!(

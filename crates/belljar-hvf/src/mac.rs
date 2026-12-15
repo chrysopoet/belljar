@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use belljar::boundary;
 use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World};
@@ -266,6 +266,9 @@ const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
 /// The image's own length, where its base starts in the image's range, and the base's length:
 /// zeroes but the first for an image with no base (ADR kpw8).
 const CONTROL_BASE: u64 = CONTROL + 216;
+/// The number of the image's shared images, whose places in the image's range are at
+/// `layout::SHARED_TABLE` (ADR kpw8).
+const CONTROL_SHARED: u64 = CONTROL + 240;
 /// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
 const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
 /// The CPUs a deterministic world is told of: its threads run one at a time.
@@ -433,15 +436,12 @@ impl Mapping {
 
     /// Two files mapped one after the other, read-only, as one mapping: `first` for `first_len`
     /// bytes, then `second` for `second_len`, each a whole number of host pages (ADR kpw8).
-    fn files(
-        first: &File,
-        first_len: usize,
-        second: &File,
-        second_len: usize,
-    ) -> Result<Mapping, Error> {
-        // The range is reserved first, so the two files land next to each other.
-        let whole = Mapping::anonymous(first_len + second_len)?;
-        for (file, at, len) in [(first, 0, first_len), (second, first_len, second_len)] {
+    /// Maps `parts`, each a file and the length it takes, one after the other in one range.
+    fn files(parts: &[(&File, usize)]) -> Result<Mapping, Error> {
+        // The range is reserved first, so the files land next to each other.
+        let whole = Mapping::anonymous(parts.iter().map(|p| p.1).sum())?;
+        let mut at = 0;
+        for &(file, len) in parts {
             // SAFETY: a private read-only mapping of the file over part of the range reserved
             // above, which this function owns; checked below.
             let ptr = unsafe {
@@ -457,6 +457,7 @@ impl Mapping {
             if ptr as isize == -1 {
                 return Err(Error::Host { call: "mmap" });
             }
+            at += len;
         }
         Ok(whole)
     }
@@ -752,7 +753,7 @@ pub struct HvfPlatform {
     warm_reserve: u64,
     /// The images this platform has checked, by identity. A world whose
     /// image is listed here maps it without checking it again.
-    checked: Vec<(ImageKey, Option<ImageKey>)>,
+    checked: Vec<ImagesKey>,
     /// The image the VM maps now, kept while the next world uses the same one.
     image: Option<KeptImage>,
     /// The snapshots this platform has checked by their digest, by identity: a clone of one
@@ -811,27 +812,34 @@ impl Vcpu {
 /// The threads a world's vCPUs run besides the platform's own: at most every thread slot but 0.
 const SPARES: usize = belljar_linux::MAX_THREADS - 1;
 
+/// The identity of an image, its base and its shared images, for a check that passed.
+type ImagesKey = (ImageKey, Option<ImageKey>, Vec<ImageKey>);
+
 /// An image mapped in the VM, with the identity it was checked under.
 struct KeptImage {
-    key: (ImageKey, Option<ImageKey>),
+    key: ImagesKey,
     mapping: Mapping,
     /// The image's own length, and where its base lies in the mapping and its length (ADR kpw8).
     image_len: u64,
     base: Option<(u64, u64)>,
+    /// Where each shared image lies in the mapping, and its length, in the image's order.
+    shared: Vec<(u64, u64)>,
 }
 
 impl KeptImage {
-    /// The image as carboy reads it, over its base when it has one.
+    /// The image as carboy reads it, over its base and with its shared images when it has them.
     fn image(&self) -> Result<carboy::Image<'_>, carboy::Error> {
         let bytes = self.mapping.bytes();
-        let own = &bytes[..self.image_len as usize];
-        match self.base {
-            None => carboy::Image::open(own),
-            Some((at, len)) => {
-                let base = carboy::Image::open(&bytes[at as usize..(at + len) as usize])?;
-                carboy::Image::open_on(own, &base)
-            }
-        }
+        let part = |(at, len): (u64, u64)| {
+            carboy::Image::open_tables(&bytes[at as usize..(at + len) as usize])
+        };
+        let base = self.base.map(part).transpose()?;
+        let shared = self
+            .shared
+            .iter()
+            .map(|&p| part(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        carboy::Image::open_with(&bytes[..self.image_len as usize], base.as_ref(), &shared)
     }
 
     /// What the sentry is told of the image's base: the image's own length, then where its base
@@ -842,12 +850,17 @@ impl KeptImage {
     }
 }
 
-/// An image checked for a world, open, with its base when it has one (ADR kpw8).
+/// An image file open for a check: the file, its identity and its length.
+type OpenImage = (File, ImageKey, u64);
+
+/// An image checked for a world, open, with its base and its shared images when it has them
+/// (ADR kpw8).
 struct CheckedImage {
     file: File,
     key: ImageKey,
     len: u64,
-    base: Option<(File, ImageKey, u64)>,
+    base: Option<OpenImage>,
+    shared: Vec<OpenImage>,
 }
 
 impl CheckedImage {
@@ -856,12 +869,41 @@ impl CheckedImage {
         round_up(self.len, HOST_PAGE)
     }
 
+    /// Where each shared image starts in the image's range, and its length: after the base, or
+    /// the image, each on a host page.
+    fn shared_places(&self) -> Vec<(u64, u64)> {
+        let mut at = match &self.base {
+            None => self.base_at(),
+            Some((_, _, len)) => round_up(self.base_at() + len, HOST_PAGE),
+        };
+        self.shared
+            .iter()
+            .map(|(_, _, len)| {
+                let place = (at, *len);
+                at = round_up(at + len, HOST_PAGE);
+                place
+            })
+            .collect()
+    }
+
     /// The bytes the guest sees at the image's address.
     fn span(&self) -> u64 {
+        if let Some(&(at, len)) = self.shared_places().last() {
+            return at + len;
+        }
         match &self.base {
             None => self.len,
             Some((_, _, len)) => self.base_at() + len,
         }
+    }
+
+    /// The identity of the image, its base and its shared images.
+    fn key(&self) -> ImagesKey {
+        (
+            self.key,
+            self.base.as_ref().map(|b| b.1),
+            self.shared.iter().map(|s| s.1).collect(),
+        )
     }
 }
 
@@ -1032,27 +1074,35 @@ impl HvfPlatform {
     /// Opens the image at `image_path` and checks it, unless this platform checked it unchanged
     /// before: the open file, its identity and its length. With `base_path`, the image is read
     /// over that base, which it must name (ADR kpw8); an image that keeps data in a base and is
-    /// given none, or another, is [`Error::ImageBaseMismatch`].
+    /// given none, or another, is [`Error::ImageBaseMismatch`]. With `shared_paths`, it is read
+    /// with those shared images, in its order; images missing, out of order, others or more than it
+    /// names are [`Error::ImageSharedMismatch`].
     fn check_image(
         &mut self,
         image_path: &Path,
         base_path: Option<&Path>,
+        shared_paths: &[PathBuf],
     ) -> Result<CheckedImage, Error> {
         let unreadable = |path: &Path| Error::ImageUnreadable {
             path: path.to_path_buf(),
         };
-        let open = |path: &Path| -> Result<(File, ImageKey, u64), Error> {
+        let open = |path: &Path| -> Result<OpenImage, Error> {
             let file = File::open(path).map_err(|_| unreadable(path))?;
             let meta = file.metadata().map_err(|_| unreadable(path))?;
             Ok((file, ImageKey::of(&meta), meta.len()))
         };
         let (file, key, len) = open(image_path)?;
         let base = base_path.map(open).transpose()?;
+        let shared = shared_paths
+            .iter()
+            .map(|p| open(p))
+            .collect::<Result<Vec<_>, _>>()?;
         let checked = CheckedImage {
             file,
             key,
             len,
             base,
+            shared,
         };
         if checked.span() > layout::IMAGE_MAX {
             return Err(Error::ImageTooLarge {
@@ -1061,11 +1111,13 @@ impl HvfPlatform {
         }
         // The host verifies the whole image once, before the first world maps it: a damaged image
         // is refused. A later world maps the same unchanged files without the check.
-        let pair = (key, checked.base.as_ref().map(|b| b.1));
+        let pair = checked.key();
         if !self.checked.contains(&pair) {
-            let opened = match base_path {
-                None => MappedImage::open(image_path),
-                Some(base) => MappedImage::open_on(image_path, base),
+            let shared: Vec<&Path> = shared_paths.iter().map(PathBuf::as_path).collect();
+            let opened = match (base_path, shared.is_empty()) {
+                (None, true) => MappedImage::open(image_path),
+                (Some(base), true) => MappedImage::open_on(image_path, base),
+                (base, false) => MappedImage::open_with(image_path, base, &shared),
             };
             match opened {
                 Ok(_) => {}
@@ -1076,12 +1128,16 @@ impl HvfPlatform {
                         path: image_path.to_path_buf(),
                     });
                 }
+                Err(carboy_fs::FsError::Image(
+                    carboy::Error::NeedsShared { .. } | carboy::Error::WrongShared { .. },
+                )) => {
+                    return Err(Error::ImageSharedMismatch {
+                        path: image_path.to_path_buf(),
+                    });
+                }
                 Err(e) => {
                     return Err(Error::ImageDamaged {
-                        path: base_path
-                            .filter(|_| matches!(&e, carboy_fs::FsError::Io { .. }))
-                            .unwrap_or(image_path)
-                            .to_path_buf(),
+                        path: image_path.to_path_buf(),
                         reason: e.to_string(),
                     });
                 }
@@ -1090,7 +1146,10 @@ impl HvfPlatform {
             let same = |path: &Path, key: ImageKey| {
                 std::fs::metadata(path).is_ok_and(|m| ImageKey::of(&m) == key)
             };
-            if !same(image_path, key) || base_path.zip(pair.1).is_some_and(|(p, k)| !same(p, k)) {
+            if !same(image_path, key)
+                || base_path.zip(pair.1).is_some_and(|(p, k)| !same(p, k))
+                || shared_paths.iter().zip(&pair.2).any(|(p, k)| !same(p, *k))
+            {
                 return Err(Error::ImageDamaged {
                     path: image_path.to_path_buf(),
                     reason: "the image was replaced while it was being checked".into(),
@@ -1179,7 +1238,7 @@ impl HvfPlatform {
             .image
             .as_deref()
             .ok_or(Error::Host { call: "no image" })?;
-        let checked = self.check_image(image_path, world.base.as_deref())?;
+        let checked = self.check_image(image_path, world.base.as_deref(), &world.shared)?;
         let len = checked.span();
         let (snap, state) = self.open_snapshot(path)?;
         self.keep_image(&checked)?;
@@ -1356,7 +1415,7 @@ impl HvfPlatform {
             .image
             .as_deref()
             .ok_or(Error::Host { call: "no image" })?;
-        let checked = self.check_image(image_path, world.base.as_deref())?;
+        let checked = self.check_image(image_path, world.base.as_deref(), &world.shared)?;
         let len = checked.span();
         // A program given as bytes is checked before the image is mapped: a file that is not one
         // is refused first. Its interpreter, if it names one, is read from the image. A program
@@ -1401,9 +1460,18 @@ impl HvfPlatform {
         // The image as carboy reads it, for the layer made over it. It was checked.
         let host_image = match &world.layer {
             Some(_) => Some(
-                match world.base.as_deref() {
-                    None => MappedImage::open_unchecked(image_path),
-                    Some(base) => MappedImage::open_on_unchecked(image_path, base),
+                match (world.base.as_deref(), world.shared.is_empty()) {
+                    (None, true) => MappedImage::open_unchecked(image_path),
+                    (Some(base), true) => MappedImage::open_on_unchecked(image_path, base),
+                    (base, false) => MappedImage::open_with_unchecked(
+                        image_path,
+                        base,
+                        &world
+                            .shared
+                            .iter()
+                            .map(PathBuf::as_path)
+                            .collect::<Vec<_>>(),
+                    ),
                 }
                 .map_err(|e| Error::ImageDamaged {
                     path: image_path.to_path_buf(),
@@ -1500,7 +1568,7 @@ impl HvfPlatform {
     /// unless the kept image is this one. A different image is unmapped first, and dropped with
     /// its mapping.
     fn keep_image(&mut self, checked: &CheckedImage) -> Result<(), Error> {
-        let key = (checked.key, checked.base.as_ref().map(|b| b.1));
+        let key = checked.key();
         if self.image.as_ref().is_some_and(|kept| kept.key == key) {
             return Ok(());
         }
@@ -1509,14 +1577,19 @@ impl HvfPlatform {
             unsafe { hv_vm_unmap(IMAGE_BASE, old.mapping.len) };
         }
         let span = round_up(checked.span(), HOST_PAGE) as usize;
-        let mapping = match &checked.base {
-            None => Mapping::file(&checked.file, span)?,
-            Some((base, _, base_len)) => Mapping::files(
-                &checked.file,
-                round_up(checked.len, HOST_PAGE) as usize,
-                base,
-                round_up(*base_len, HOST_PAGE) as usize,
-            )?,
+        let mapping = if checked.base.is_none() && checked.shared.is_empty() {
+            Mapping::file(&checked.file, span)?
+        } else {
+            let page = |len: u64| round_up(len, HOST_PAGE) as usize;
+            let mut parts = vec![(&checked.file, page(checked.len))];
+            parts.extend(
+                checked
+                    .base
+                    .iter()
+                    .chain(&checked.shared)
+                    .map(|(f, _, len)| (f, page(*len))),
+            );
+            Mapping::files(&parts)?
         };
         // SAFETY: the mapping is kept in `self.image` for as long as the VM maps it.
         unsafe {
@@ -1538,6 +1611,7 @@ impl HvfPlatform {
                 .base
                 .as_ref()
                 .map(|(_, _, len)| (checked.base_at(), *len)),
+            shared: checked.shared_places(),
         });
         Ok(())
     }
@@ -1579,6 +1653,15 @@ impl HvfPlatform {
             .map_or([len, 0, 0], KeptImage::base_words);
         let at = (CONTROL_BASE - REGION_BASE) as usize;
         region.block.bytes_mut()[at..at + 24].copy_from_slice(&base.map(u64::to_le_bytes).concat());
+        let shared = self.image.as_ref().map_or(&[][..], |kept| &kept.shared[..]);
+        let at = (CONTROL_SHARED - REGION_BASE) as usize;
+        region.block.bytes_mut()[at..at + 8].copy_from_slice(&(shared.len() as u64).to_le_bytes());
+        let table = (layout::SHARED_TABLE - REGION_BASE) as usize;
+        for (k, (place, len)) in shared.iter().enumerate() {
+            let at = table + k * 16;
+            region.block.bytes_mut()[at..at + 16]
+                .copy_from_slice(&[place.to_le_bytes(), len.to_le_bytes()].concat());
+        }
         // The heap: from the program's segments, on a 2 MiB boundary, to the stack's reserve.
         let loaded = program
             .segments
