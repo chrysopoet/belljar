@@ -79,6 +79,13 @@ fn openat2_and_fchmodat2_are_not_there_so_a_program_falls_back() {
     }
 }
 
+#[test]
+fn tee_is_refused_as_on_a_descriptor_that_is_not_a_pipe_so_a_shell_reads_bytes() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::TEE, [0, 1, 4096, 0, 0, 0]), -errno::EINVAL);
+}
+
 /// The mode `newfstatat` gives for `path`, or the error.
 fn mode_of(
     s: &mut belljar_linux::Sentry<'_, belljar_linux::SliceMemory<'_>>,

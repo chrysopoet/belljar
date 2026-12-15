@@ -122,6 +122,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // kernel before 5.6 and 6.6 gives, it opens with `openat` (GNU tar's extraction), and
             // the C library changes a mode without following a link by a descriptor of its own.
             nr::OPENAT2 | nr::FCHMODAT2 => -errno::ENOSYS,
+            // `tee` copies a pipe's bytes without taking them, which no pipe of a world does:
+            // `EINVAL`, as Linux gives for a descriptor that is not a pipe, makes dash's `read`
+            // take its line a byte at a time.
+            nr::TEE => -errno::EINVAL,
             // No file system of a world reserves space ahead: Go's linker goes on without it, as
             // on a file system that has no `fallocate`.
             nr::FALLOCATE => match self.slot(a[0]) {
