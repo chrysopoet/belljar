@@ -81,6 +81,11 @@ pub struct World {
     /// The first program's working folder, an absolute path of the image (ADR hf8d); the root
     /// when `None`. A path that is not a folder of the image is refused before the run starts.
     pub dir: Option<Vec<u8>>,
+    /// Absolute paths of the image that take no write, as a folder mounted read-only takes none
+    /// (ADR rncn): a change at or under one is `EROFS`, while the rest of the layer takes changes.
+    /// A path that is not absolute, or a list too long for the sentry's area, is refused before
+    /// the run with [`Error::ReadOnlyPathRefused`].
+    pub read_only: Vec<Vec<u8>>,
     /// Standard streams of the host for descriptors 0 to 2 (ADR hf8d). Without them, the output of
     /// 1 and 2 is kept together in [`Outcome::output`] and given when the run ends.
     pub streams: Option<Streams>,
@@ -121,6 +126,7 @@ impl World {
             input: Vec::new(),
             env: Vec::new(),
             dir: None,
+            read_only: Vec::new(),
             streams: None,
             signals: None,
             clone_of: None,
@@ -193,6 +199,12 @@ impl World {
     /// Starts the first program in the image's folder `path`, an absolute path.
     pub fn dir(mut self, path: impl Into<Vec<u8>>) -> World {
         self.dir = Some(path.into());
+        self
+    }
+
+    /// Makes the image's paths `paths`, and what is under them, take no write (ADR rncn).
+    pub fn read_only(mut self, paths: Vec<Vec<u8>>) -> World {
+        self.read_only = paths;
         self
     }
 
@@ -444,6 +456,12 @@ pub enum Error {
         /// The path, as the world gives it.
         path: String,
     },
+    /// A path of [`World::read_only`] is not absolute or holds `.` or `..`, or the paths are
+    /// longer than the sentry's area for them.
+    ReadOnlyPathRefused {
+        /// The path, as the world gives it, or empty when the list is too long.
+        path: String,
+    },
     /// A standard stream the caller gave could not be used: its descriptor could not be copied,
     /// or it is a kind belljar cannot read or write.
     StreamUnusable {
@@ -554,6 +572,12 @@ impl fmt::Display for Error {
             }
             Error::FolderNotFound { path } => {
                 write!(f, "the working folder {path} is not a folder of the image")
+            }
+            Error::ReadOnlyPathRefused { path } if path.is_empty() => {
+                write!(f, "the read-only paths are too long for the world")
+            }
+            Error::ReadOnlyPathRefused { path } => {
+                write!(f, "the read-only path {path} is not an absolute path")
             }
             Error::StreamUnusable { stream } => {
                 write!(f, "the stream given for descriptor {stream} cannot be used")

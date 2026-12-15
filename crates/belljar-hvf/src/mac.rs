@@ -24,8 +24,8 @@ use crate::crew::{Crew, SleepEnd, WaitEnd};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
-    PROGRAM_LOW, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START,
-    SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
+    PROGRAM_LOW, READ_ONLY, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP,
+    SENTRY_START, SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
 };
 use crate::snapshot::{self, State};
 use crate::spares::Spares;
@@ -1511,6 +1511,10 @@ impl HvfPlatform {
         let at = (CONTROL_STREAMS - REGION_BASE) as usize;
         block[at..at + 8].copy_from_slice(&standard_streams(world)?.to_le_bytes());
 
+        // The paths that take no write, in the sentry's own memory.
+        let at = (READ_ONLY - REGION_BASE) as usize;
+        read_only_list(world, &mut block[at..at + belljar_linux::read_only::MAX])?;
+
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
         block[flag..flag + 8].copy_from_slice(&u64::from(mode.ring).to_le_bytes());
@@ -1998,6 +2002,23 @@ fn load_region(
     let dir_len = dir.map_or(0, |d| d.len() as u64);
     block[at..at + 16].copy_from_slice(&[dir_at, dir_len].map(u64::to_le_bytes).concat());
     Ok((sp, random_at))
+}
+
+/// Writes the world's paths that take no write into `out`, the sentry's area for them (ADR rncn).
+fn read_only_list(world: &World, out: &mut [u8]) -> Result<(), Error> {
+    use belljar_linux::read_only::{Refused, encode};
+    for path in &world.read_only {
+        if encode([path.as_slice()], out) == Err(Refused::NotAbsolute) {
+            return Err(Error::ReadOnlyPathRefused {
+                path: String::from_utf8_lossy(path).into_owned(),
+            });
+        }
+    }
+    encode(world.read_only.iter().map(Vec::as_slice), out)
+        .map(drop)
+        .map_err(|_| Error::ReadOnlyPathRefused {
+            path: String::new(),
+        })
 }
 
 /// The control word of the world's standard streams (ADR hf8d): a bit for each of descriptors 0 to

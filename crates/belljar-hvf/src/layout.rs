@@ -23,6 +23,9 @@ pub const SENTRY_START: u64 = REGION_BASE + 0x800;
 pub const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end of the run.
 pub const RESULT: u64 = 0x4010_0100;
+/// The paths of the world that take no write (ADR rncn), as `belljar_linux::read_only` writes
+/// them: after the ring, in the sentry's block, so the program cannot change them.
+pub const READ_ONLY: u64 = 0x4010_0800;
 /// The dirty set: one bit for each pool block the world used, set by the host for the blocks it
 /// loads and by the sentry for each it hands out. The host zeroes those after a world.
 pub const DIRTY: u64 = 0x4010_1000;
@@ -983,6 +986,8 @@ mod tests {
             assert!(WINDOW.1 < STACK_START && STACK_END <= 1 << 39);
             assert!(POOL_BASE + POOL_MAX <= 1 << 36);
             assert!(DIRTY + (POOL_MAX / BLOCK / 8) <= TABLES);
+            assert!(belljar_ring::RING + belljar_ring::RING_LEN <= READ_ONLY);
+            assert!(READ_ONLY + belljar_linux::read_only::MAX as u64 <= DIRTY);
             // The sparse set ends before the clone frames at 0x4010_2000.
             assert!(SPARSE + (POOL_MAX / BLOCK / 8) <= 0x4010_2000);
         }

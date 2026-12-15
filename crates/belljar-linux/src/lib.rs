@@ -66,6 +66,7 @@ pub mod pool;
 mod proc;
 mod process;
 mod procfs;
+pub mod read_only;
 mod selfinfo;
 mod shared;
 pub mod signal;
@@ -859,6 +860,8 @@ pub struct Sentry<'a, M: Memory> {
     alarm_word: Option<&'a AtomicU64>,
     /// A word of signals the caller sends from outside the world, a bit each (ADR hku3).
     outside_word: Option<&'a AtomicU64>,
+    /// The paths that take no write, as [`read_only`] writes them (ADR rncn).
+    read_only: &'a [u8],
     /// The terminal's foreground process group, which a signal from outside goes to (ADR hku3).
     foreground: i64,
     /// The signal actions and pending signals of each process, apart from the process table so
@@ -1049,6 +1052,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             next_alarm: timer::NONE,
             alarm_word: None,
             outside_word: None,
+            read_only: &[],
             foreground: process::PID,
             active: false,
             cwd: None,
@@ -1101,6 +1105,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// each signal's number, which it takes at each call and after each wait (ADR hku3).
     pub fn with_outside_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
         self.outside_word = Some(word);
+        self
+    }
+
+    /// Gives the sentry the paths of the world that take no write, a list [`read_only::encode`]
+    /// wrote (ADR rncn): a change at or under one is `EROFS`.
+    pub fn with_read_only(mut self, list: &'a [u8]) -> Sentry<'a, M> {
+        self.read_only = list;
         self
     }
 
@@ -1296,7 +1307,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::STATFS => self.statfs(args[0], args[1]),
             nr::FADVISE64 => self.slot(args[0]).map_or_else(|e| -e, |_| 0),
             nr::FSTATFS => match self.slot(args[0]) {
-                Ok(_) => self.write_statfs(args[1]),
+                Ok(_) => self.write_statfs(args[1], false),
                 Err(e) => -e,
             },
             nr::FACCESSAT => self.faccessat(args[0], args[1], args[2], 0),
@@ -1391,6 +1402,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 nr::FSTAT => Some(self.fstat(a[0], a[1])),
                 nr::READLINKAT => Some(self.readlinkat(a[0], a[1], a[2], a[3])),
                 nr::GETDENTS64 => Some(self.l_getdents_image(a[0], a[1], a[2])),
+                // A path that takes no write is found by its path, which the image's calls lack.
+                nr::FACCESSAT | nr::FACCESSAT2 | nr::STATFS
+                    if self.read_only.first().is_some_and(|&b| b != 0) =>
+                {
+                    None
+                }
                 nr::FACCESSAT => Some(self.faccessat(a[0], a[1], a[2], 0)),
                 nr::STATFS => Some(self.statfs(a[0], a[1])),
                 nr::FACCESSAT2 => Some(self.faccessat(a[0], a[1], a[2], a[3])),
@@ -2012,15 +2029,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(())
         })();
         match found {
-            Ok(()) => self.write_statfs(buf),
+            Ok(()) => self.write_statfs(buf, false),
             Err(e) => -e,
         }
     }
 
     /// Writes `struct statfs` of the world's one file system at `buf`: the image, read
-    /// only, when the world is sealed; an overlay of it when the world has a layer.
-    pub(crate) fn write_statfs(&mut self, buf: u64) -> i64 {
-        let sealed = self.layer.is_none();
+    /// only, when the world is sealed or the path takes no write (`read_only`); an overlay of it
+    /// when the world has a layer.
+    pub(crate) fn write_statfs(&mut self, buf: u64, read_only: bool) -> i64 {
+        let sealed = self.layer.is_none() || read_only;
         let blocks = self.mem.image_span().map_or(0, |(lo, hi)| (hi - lo) / 4096);
         let Some(out) = self.mem.bytes_mut(buf, STATFS_SIZE) else {
             return -errno::EFAULT;

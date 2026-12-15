@@ -115,6 +115,7 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::ProgramNotFound { .. } => ("program_not_found", 2),
         Error::SegmentOutside => ("segment_outside", 2),
         Error::FolderNotFound { .. } => ("folder_not_found", 2),
+        Error::ReadOnlyPathRefused { .. } => ("read_only_path_refused", 2),
         Error::StreamUnusable { .. } => ("stream_unusable", 2),
         Error::UnknownCall { .. } => ("unknown_call", 1),
         Error::GuestFault { .. } => ("guest_fault", 1),
@@ -132,7 +133,7 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 25] = [
+const CODES: [&str; 26] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -145,6 +146,7 @@ const CODES: [&str; 25] = [
     "program_not_found",
     "segment_outside",
     "folder_not_found",
+    "read_only_path_refused",
     "stream_unusable",
     "unknown_call",
     "guest_fault",
@@ -543,6 +545,9 @@ mod tests {
             },
             Error::SegmentOutside,
             Error::FolderNotFound {
+                path: String::new(),
+            },
+            Error::ReadOnlyPathRefused {
                 path: String::new(),
             },
             Error::StreamUnusable { stream: 0 },

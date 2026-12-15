@@ -98,6 +98,8 @@ const CONTROL_CAPS: u64 = CONTROL + 128;
 const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end: the magic, the ticks and the read set.
 const RESULT: u64 = 0x4010_0100;
+/// The paths that take no write, as `belljar_linux::read_only` writes them (ADR rncn).
+const READ_ONLY: u64 = 0x4010_0800;
 const MAGIC_CONTROL: u64 = 0x424a_4354_524c_0001;
 /// The host's wall clock at the run's start, in nanoseconds since the Unix epoch.
 const CONTROL_EPOCH: u64 = CONTROL + 56;
@@ -120,6 +122,12 @@ fn outside_word() -> &'static AtomicU64 {
     // SAFETY: the control block is mapped for the sentry's whole life, the word is aligned, and the
     // host and the sentry touch it only atomically.
     unsafe { &*(CONTROL_OUTSIDE as *const AtomicU64) }
+}
+/// The list of paths that take no write, which the host wrote before the run.
+fn read_only_list() -> &'static [u8] {
+    // SAFETY: the area is in the sentry's block, mapped for the sentry's whole life, which only
+    // the host writes, and only before the run.
+    unsafe { core::slice::from_raw_parts(READ_ONLY as *const u8, belljar_linux::read_only::MAX) }
 }
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
 /// Bits for the read set: one for each entry of an image of up to 2^20 entries.
@@ -2031,7 +2039,7 @@ extern "C" fn sentry_start() {
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *(PROCESSES_VA as *mut Processes);
-        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS).with_outside_word(outside_word());
+        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS).with_outside_word(outside_word()).with_read_only(read_only_list());
         (*state).sentry.write(match layer {
             Some(zone) => made().with_layer(zone),
             None => made(),

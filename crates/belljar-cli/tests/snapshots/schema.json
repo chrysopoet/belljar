@@ -40,7 +40,7 @@
     "additionalProperties": false,
     "required": ["code", "message"],
     "properties": {
-      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "layer_exists", "program_unreadable", "not_aarch64_program", "interpreter_not_found", "program_not_found", "segment_outside", "folder_not_found", "stream_unusable", "unknown_call", "guest_fault", "hypervisor", "cancelled", "no_platform", "host", "not_paused", "snapshot_refused", "snapshot_unwritable", "snapshot_unreadable", "snapshot_damaged", "snapshot_mismatch"]},
+      "code": {"enum": ["usage", "image_damaged", "image_unreadable", "image_too_large", "layer_unwritable", "layer_exists", "program_unreadable", "not_aarch64_program", "interpreter_not_found", "program_not_found", "segment_outside", "folder_not_found", "read_only_path_refused", "stream_unusable", "unknown_call", "guest_fault", "hypervisor", "cancelled", "no_platform", "host", "not_paused", "snapshot_refused", "snapshot_unwritable", "snapshot_unreadable", "snapshot_damaged", "snapshot_mismatch"]},
       "message": {"type": "string"}
     }
   }

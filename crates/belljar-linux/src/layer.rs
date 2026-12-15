@@ -277,14 +277,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Runs `f` on the layer, as carboy's `Layer` over the zone's memory, and counts a change.
     fn change<R>(
         &mut self,
+        at: &[u8],
         f: impl FnOnce(&mut Layer<'_, '_, 'a>) -> Result<R, LayerError>,
     ) -> Result<R, Flow> {
+        self.writable(at)?;
         let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
         let mut layer =
             Layer::reopen(zone.mem, &self.image, zone.budget).map_err(|_| Flow::Err(errno::EIO))?;
         let r = f(&mut layer)?;
         self.changes += 1;
         Ok(r)
+    }
+
+    /// `EROFS` when `path` is at or under a path that takes no write (ADR rncn).
+    fn writable(&self, path: &[u8]) -> Result<(), Flow> {
+        match crate::read_only::covers(self.read_only, path) {
+            true => Err(Flow::Err(errno::EROFS)),
+            false => Ok(()),
+        }
     }
 
     /// The path an open descriptor names, from the pool, or from the image for one opened while
@@ -462,9 +472,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     }
                     _ => {}
                 }
+                if write {
+                    self.writable(path.as_bytes())?;
+                }
                 if write && st.kind == Kind::File && oflags & flags::TRUNC != 0 && st.size != 0 {
                     let p = path.as_bytes();
-                    self.change(|l| l.truncate(p, 0, now))?;
+                    self.change(p, |l| l.truncate(p, 0, now))?;
                     self.notify(p, st.number, false, IN_MODIFY, IN_MODIFY, 0);
                     self.view()?.stat(p).map_err(layer_errno)?
                 } else {
@@ -480,7 +493,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 let p = path.as_bytes();
                 let perm = (mode as u32) & 0o7777 & !self.umask;
-                self.change(|l| l.create_file(p, perm, now))?;
+                self.change(p, |l| l.create_file(p, perm, now))?;
                 let st = self.view()?.stat(p).map_err(layer_errno)?;
                 self.notify(p, st.number, false, IN_CREATE, 0, 0);
                 st
@@ -905,7 +918,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let follow = at_flags & flags::AT_SYMLINK_NOFOLLOW == 0;
         let mut path = PathBuf::root();
         match self.lookup_in_layer(dirfd, addr, follow, &mut path) {
-            Ok(Found { stat: Some(st), .. }) => crate::access_answer(st.kind, st.mode, mode, false),
+            Ok(Found { stat: Some(st), .. }) => {
+                let sealed = crate::read_only::covers(self.read_only, path.as_bytes());
+                crate::access_answer(st.kind, st.mode, mode, sealed)
+            }
             Ok(Found { stat: None, .. }) => -errno::ENOENT,
             Err(e) => -e,
         }
@@ -915,7 +931,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub(crate) fn l_statfs(&mut self, addr: u64, buf: u64) -> i64 {
         let mut path = PathBuf::root();
         match self.lookup_in_layer(flags::AT_FDCWD, addr, true, &mut path) {
-            Ok(Found { stat: Some(_), .. }) => self.write_statfs(buf),
+            Ok(Found { stat: Some(_), .. }) => {
+                let sealed = crate::read_only::covers(self.read_only, path.as_bytes());
+                self.write_statfs(buf, sealed)
+            }
             Ok(Found { stat: None, .. }) => -errno::ENOENT,
             Err(e) => -e,
         }
@@ -930,7 +949,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let now = self.clock_ns();
         let p = path.as_bytes();
         let perm = (mode as u32) & 0o7777 & !self.umask;
-        self.change(|l| l.mkdir(p, perm, now))?;
+        self.change(p, |l| l.mkdir(p, perm, now))?;
         self.notify_path(p, IN_CREATE, 0);
         Ok(0)
     }
@@ -951,7 +970,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(Flow::Err(errno::EISDIR));
         }
         let p = path.as_bytes();
-        self.change(|l| l.remove(p))?;
+        self.change(p, |l| l.remove(p))?;
         self.notify(p, st.number, folder, IN_DELETE, IN_DELETE_SELF, 0);
         Ok(0)
     }
@@ -982,7 +1001,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         let (f, t) = (from_path.as_bytes(), to_path.as_bytes());
-        self.change(|l| l.rename(f, t))?;
+        self.writable(t)?;
+        self.change(f, |l| l.rename(f, t))?;
         if self.watching() && f != t {
             let folder = src.kind == Kind::Folder;
             if let Some(dst) = to.stat {
@@ -1008,7 +1028,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.symlink(p, t.as_bytes(), now))?;
+        self.change(p, |l| l.symlink(p, t.as_bytes(), now))?;
         self.notify_path(p, IN_CREATE, 0);
         Ok(0)
     }
@@ -1058,7 +1078,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.truncate(p, len, now))?;
+        self.change(p, |l| l.truncate(p, len, now))?;
         self.notify_path(p, IN_MODIFY, IN_MODIFY);
         Ok(0)
     }
@@ -1068,7 +1088,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.node(fd, &mut path)?;
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        self.change(p, |l| l.chmod(p, (mode as u32) & 0o7777, now))?;
         self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }
@@ -1081,7 +1101,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        self.change(p, |l| l.chmod(p, (mode as u32) & 0o7777, now))?;
         self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }
@@ -1165,7 +1185,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         };
         let p = path.as_bytes();
-        self.change(|l| l.set_time(p, time))?;
+        self.change(p, |l| l.set_time(p, time))?;
         self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }

@@ -1137,3 +1137,75 @@ fn a_write_back_past_the_budget_spills_and_munmap_is_made_again() {
         assert_eq!(s.memory().bytes(buf, 1), Some(&[b'a' + i as u8][..]));
     }
 }
+
+#[test]
+fn a_read_only_path_refuses_every_change_under_it_and_the_rest_of_the_layer_takes_them() {
+    let mut list = [0u8; belljar_linux::read_only::MAX];
+    belljar_linux::read_only::encode([&b"/src"[..]], &mut list).unwrap();
+    let mut r = Rig::new(64);
+    let main = r.path("src/main.rs");
+    let through_link = r.path("srclink/main.rs");
+    let new = r.path("src/new.txt");
+    let folder = r.path("src");
+    let readme = r.path("README.md");
+    let moved = r.path("moved.rs");
+    let inside = r.path("src/x");
+    let beside = r.path("srcfile");
+    let target = r.path("/README.md");
+    let st = r.area(128);
+    let mut s = r.sentry().with_read_only(&list);
+    assert!(openat(&mut s, main, O_RDONLY, 0) >= 3, "reads go on");
+    for flags in [O_WRONLY, O_RDWR, O_WRONLY | O_TRUNC, O_RDWR | O_APPEND] {
+        assert_eq!(
+            openat(&mut s, main, flags, 0),
+            -errno::EROFS,
+            "flags {flags:o}"
+        );
+    }
+    assert_eq!(
+        openat(&mut s, through_link, O_WRONLY, 0),
+        -errno::EROFS,
+        "found through a link"
+    );
+    assert_eq!(
+        openat(&mut s, new, O_CREAT | O_WRONLY, 0o644),
+        -errno::EROFS
+    );
+    let calls = [
+        (nr::MKDIRAT, [AT_FDCWD, new, 0o755, 0, 0, 0]),
+        (nr::UNLINKAT, [AT_FDCWD, main, 0, 0, 0, 0]),
+        (nr::RENAMEAT, [AT_FDCWD, main, AT_FDCWD, moved, 0, 0]),
+        (nr::RENAMEAT, [AT_FDCWD, readme, AT_FDCWD, inside, 0, 0]),
+        (nr::SYMLINKAT, [target, AT_FDCWD, inside, 0, 0, 0]),
+        (nr::FCHMODAT, [AT_FDCWD, main, 0o600, 0, 0, 0]),
+        (nr::UTIMENSAT, [AT_FDCWD, main, 0, 0, 0, 0]),
+        (nr::FACCESSAT, [AT_FDCWD, main, 2, 0, 0, 0]),
+    ];
+    for (call, args) in calls {
+        assert_eq!(ret(&mut s, call, args), -errno::EROFS, "call {call}");
+    }
+    assert_eq!(ret(&mut s, nr::STATFS, [folder, st, 0, 0, 0, 0]), 0);
+    let flags = |s: &Sentry<'_, SliceMemory<'_>>| {
+        u64::from_le_bytes(s.memory().bytes(st + 80, 8).unwrap().try_into().unwrap())
+    };
+    assert_eq!(flags(&s), 1, "ST_RDONLY under the path");
+    assert_eq!(ret(&mut s, nr::STATFS, [readme, st, 0, 0, 0, 0]), 0);
+    assert_eq!(flags(&s), 0, "and not beside it");
+    assert_eq!(
+        ret(&mut s, nr::FACCESSAT, [AT_FDCWD, readme, 2, 0, 0, 0]),
+        0
+    );
+    assert!(
+        openat(&mut s, beside, O_CREAT | O_WRONLY, 0o644) >= 3,
+        "a name that only starts so"
+    );
+    assert!(openat(&mut s, readme, O_WRONLY | O_TRUNC, 0) >= 3);
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::RENAMEAT,
+            [AT_FDCWD, readme, AT_FDCWD, moved, 0, 0]
+        ),
+        0
+    );
+}
