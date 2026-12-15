@@ -83,3 +83,8 @@ digest = "302584464396761ae89b580a4ea3a1a11c6fdcdaf8427b79ac263fed9f55828a"
 id = "dpam"
 date = 2026-12-15
 digest = "ba6c4eca6b1e989014892494e208326fa3654c56f06a393289c6f12abe47f739"
+
+[[approval]]
+id = "rncn"
+date = 2026-12-15
+digest = "02a00e8bb809e2a5c253c6c214d74b3aec343eecc7af068493ace62f9a68dd05"
