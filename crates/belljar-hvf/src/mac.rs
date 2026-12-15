@@ -249,12 +249,16 @@ const CONTROL_EPOCH: u64 = CONTROL + 56;
 const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
 /// 1 when the world has a boundary port of its caller's (ADR nz4h).
 const CONTROL_BOUNDARY: u64 = CONTROL + 168;
-/// The standard streams the caller gave as links, a bit each for descriptors 0 to 2, and in the
-/// next byte those of them that are sockets (ADR hf8d).
+/// The standard streams the caller gave as links, a bit each for descriptors 0 to 2, in the next
+/// byte those of them that are sockets (ADR hf8d), and in the third those that are terminals
+/// (ADR hku3).
 const CONTROL_STREAMS: u64 = CONTROL + 176;
 /// The first program's working folder: the address of its path in the stack's top block and its
 /// length, or zeroes for the root (ADR hf8d).
 const CONTROL_DIR: u64 = CONTROL + 184;
+/// The signals the caller sends from outside the world, a bit each, which the host sets and the
+/// sentry takes (ADR hku3).
+const CONTROL_OUTSIDE: u64 = CONTROL + 200;
 /// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
 const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
 /// The CPUs a deterministic world is told of: its threads run one at a time.
@@ -275,6 +279,8 @@ struct Ends<'a> {
     boundary: &'a boundary::Port,
     /// The standard streams the caller gave (ADR hf8d).
     streams: Option<&'a belljar::Streams>,
+    /// What sends signals into the world from outside (ADR hku3).
+    signals: Option<&'a belljar::Signaller>,
 }
 
 impl<'a> Ends<'a> {
@@ -283,6 +289,7 @@ impl<'a> Ends<'a> {
             cancel: world.cancel.as_ref(),
             boundary: &world.boundary,
             streams: world.streams.as_ref(),
+            signals: world.signals.as_ref(),
         }
     }
 }
@@ -2001,9 +2008,11 @@ fn standard_streams(world: &World) -> Result<u64, Error> {
         let Some(stream) = world.streams.as_ref().and_then(|s| s.of(n)) else {
             continue;
         };
-        let socket = crate::links::stream_is_socket(stream.as_fd())
-            .ok_or(Error::StreamUnusable { stream: n })?;
-        word |= 1 << n | u64::from(socket) << (8 + n);
+        let kind =
+            crate::links::stream_kind(stream.as_fd()).ok_or(Error::StreamUnusable { stream: n })?;
+        let socket = kind == crate::links::StreamKind::Socket;
+        let terminal = kind == crate::links::StreamKind::Terminal;
+        word |= 1 << n | u64::from(socket) << (8 + n) | u64::from(terminal) << (16 + n);
     }
     Ok(word)
 }
@@ -2279,6 +2288,21 @@ impl HvfPlatform {
             let crew = shared.crew.clone();
             c.watch(move || stop(&crew.finish(Err(Error::Cancelled))))
         });
+        // A signal from outside is set in the control block's word, and every wait is cut short so
+        // the sentry finds it (ADR hku3).
+        let outside = (CONTROL_OUTSIDE - REGION_BASE) as usize;
+        let word = region.block.ptr as usize + outside;
+        let signal_watch = ends.signals.map(|s| {
+            let crew = shared.crew.clone();
+            s.watch(move |signal| {
+                // SAFETY: the word lies in the sentry's block, mapped until the world ends, which
+                // is after this watch is dropped; it is aligned, and the sentry takes it only
+                // atomically.
+                let word = unsafe { &*(word as *const std::sync::atomic::AtomicU64) };
+                word.fetch_or(1 << signal.number(), Ordering::AcqRel);
+                crew.interrupt_all();
+            })
+        });
         // The sampler, on a thread of its own until the world ends.
         let sampler = self
             .sample_every
@@ -2295,6 +2319,7 @@ impl HvfPlatform {
         shared.crew.leave(slot);
         finish(&shared, left);
         let end = shared.crew.wait_end(slot, STOP_EVERY, stop);
+        drop(signal_watch);
         drop(watch);
         self.last_profile = match (sampler, self.sample_every) {
             (Some(thread), Some(every)) => {

@@ -298,6 +298,26 @@ impl<E> Crew<E> {
         poke_all(&s.waiters);
     }
 
+    /// Cuts short the wait of every thread that runs, as [`Crew::interrupt`] does for one: a signal
+    /// from outside the world is for whichever of them the sentry finds it due to. A thread that
+    /// is not waiting sees its next wait end at once, a wake its program may see.
+    pub fn interrupt_all(&self) {
+        let mut s = self.lock();
+        let slots = s.running.iter().fold(0, |acc, (slot, _)| acc | bit(*slot));
+        self.signalled.fetch_or(slots, Ordering::AcqRel);
+        let running: Vec<u32> = s.running.iter().map(|(slot, _)| *slot).collect();
+        if let Some(turns) = s.turns.as_mut() {
+            for slot in running {
+                if turns.blocked & bit(slot) != 0 {
+                    turns.ready(slot);
+                }
+            }
+            turns.hand_on();
+        }
+        self.cond.notify_all();
+        poke_all(&s.waiters);
+    }
+
     /// Whether a signal was sent to the thread in `slot`; clears it.
     fn take_signalled(&self, slot: u32) -> bool {
         self.signalled.fetch_and(!bit(slot), Ordering::AcqRel) & bit(slot) != 0

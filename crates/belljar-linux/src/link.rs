@@ -36,11 +36,20 @@ pub mod op {
     /// `[read, write, word, value, timeout]`: waits until a link of `read` is readable, one of
     /// `write` writable, the word moves from `value`, or the timeout; the blocking step's call.
     pub const WAIT: u64 = 10;
+    /// `[id, arg, call]`: a terminal call of [`crate::terminal::termios_op`] (ADR hku3).
+    pub const TERMIOS: u64 = 11;
+    /// `[id, buf, call]`: a window size call of [`crate::terminal::winsize_op`] (ADR hku3).
+    pub const WINSIZE: u64 = 12;
 }
 
 /// The family of a link that is a stream of the host but not a socket, such as a pipe the caller
 /// gave for a standard stream (ADR hf8d): it answers what a pipe answers.
 pub(crate) const NOT_A_SOCKET: u8 = 0;
+/// The family of a link that is a terminal of the host (ADR hku3): it answers what a pipe answers,
+/// and the terminal's own calls.
+pub(crate) const TERMINAL: u8 = 0xfe;
+/// A terminal's `st_mode`: a character device, as a Linux pseudo-terminal is.
+const TERMINAL_MODE: u32 = 0o020000 | 0o620;
 /// The families a link takes.
 const AF_UNIX: u64 = 1;
 const AF_INET: u64 = 2;
@@ -152,14 +161,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Makes standard streams of the first process links the caller gave (ADR hf8d): each of
     /// descriptors 0 to 2 whose bit is in `links` is link 0 to 2, connected, a socket when its bit
-    /// is in `sockets` too. Called once, before the program runs.
-    pub fn with_standard_links(&mut self, links: u8, sockets: u8) {
+    /// is in `sockets` too, and a terminal when it is in `terminals` (ADR hku3). Called once,
+    /// before the program runs.
+    pub fn with_standard_links(&mut self, links: u8, sockets: u8, terminals: u8) {
         for n in 0..3u8 {
             if links & (1 << n) == 0 {
                 continue;
             }
             let domain = if sockets & (1 << n) != 0 {
                 AF_UNIX as u8
+            } else if terminals & (1 << n) != 0 {
+                TERMINAL
             } else {
                 NOT_A_SOCKET
             };
@@ -277,12 +289,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
         use crate::nr;
         let host = |s: &Self, call, args: [u64; 5]| s.mem.host_link(call, args);
         let ident = u64::from(id);
-        let socket = domain != NOT_A_SOCKET;
-        let mode = if socket {
-            SOCKET_MODE
-        } else {
-            crate::fd::FIFO_MODE
+        let socket = !matches!(domain, NOT_A_SOCKET | TERMINAL);
+        let mode = match domain {
+            TERMINAL => TERMINAL_MODE,
+            _ if socket => SOCKET_MODE,
+            _ => crate::fd::FIFO_MODE,
         };
+        if domain == TERMINAL
+            && nr == nr::IOCTL
+            && let Some(answer) = self.terminal_ioctl(id, a[1], a[2])
+        {
+            return Some(Step::Return(answer));
+        }
         Some(Step::Return(match nr {
             nr::CONNECT
             | nr::RECVFROM

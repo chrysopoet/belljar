@@ -22,6 +22,9 @@ pub const LINK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/link.elf"));
 /// (listed in `programs/stdio.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const STDIO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/stdio.elf"));
+/// A terminal the caller gives (ADR hku3): `attrs`, `signal` (listed in `programs/tty.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const TTY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tty.elf"));
 /// Writes one line, and ends with status 42.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EXIT_STATUS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exit_status.elf"));

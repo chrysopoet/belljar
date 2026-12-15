@@ -21,7 +21,7 @@ pub(crate) trait ProgramMemory {
 }
 
 /// Writes `bytes` at the program's `addr`.
-fn write_program(mem: &dyn ProgramMemory, addr: u64, bytes: &[u8]) -> Option<()> {
+pub(crate) fn write_program(mem: &dyn ProgramMemory, addr: u64, bytes: &[u8]) -> Option<()> {
     let mut done = 0;
     for (at, n) in mem.places(addr, bytes.len() as u64)? {
         // SAFETY: `places` gave `n` writable bytes at `at`, the program's memory the stopped vCPU
@@ -33,7 +33,7 @@ fn write_program(mem: &dyn ProgramMemory, addr: u64, bytes: &[u8]) -> Option<()>
 }
 
 /// Linux's errors, as a link answers them.
-mod linux {
+pub(crate) mod linux {
     pub const EBADF: i64 = 9;
     pub const EAGAIN: i64 = 11;
     pub const EFAULT: i64 = 14;
@@ -65,11 +65,12 @@ fn linux_errno(code: i32) -> i64 {
         4 => linux::EINTR,
         22 => linux::EINVAL,
         14 => linux::EFAULT,
+        25 => 25, // ENOTTY
         _ => linux::EIO,
     }
 }
 
-fn last_errno() -> i64 {
+pub(crate) fn last_errno() -> i64 {
     -linux_errno(std::io::Error::last_os_error().raw_os_error().unwrap_or(5))
 }
 
@@ -131,20 +132,47 @@ fn set_nonblocking(fd: RawFd) {
     }
 }
 
-/// A link's host stream, the address the program connected to, and whether it is a socket: a
-/// standard stream the caller gave may be a pipe, a terminal or a file (ADR hf8d).
+/// A link's host stream, the address the program connected to, and whether it is a socket or a
+/// terminal: a standard stream the caller gave may be a pipe, a terminal or a file (ADR hf8d,
+/// ADR hku3).
 struct Stream {
     fd: OwnedFd,
     peer: Vec<u8>,
     socket: bool,
+    terminal: bool,
 }
 
-/// Whether the stream at `fd` is a socket; `None` for a kind no read or write reaches, a folder.
-pub(crate) fn stream_is_socket(fd: std::os::fd::BorrowedFd<'_>) -> Option<bool> {
+/// What a stream of the host is, for a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StreamKind {
+    /// A socket.
+    Socket,
+    /// A terminal (ADR hku3).
+    Terminal,
+    /// A pipe or a file, which answers as a pipe.
+    Other,
+}
+
+unsafe extern "C" {
+    fn isatty(fd: i32) -> i32;
+}
+
+/// What the stream at `fd` is; `None` for a kind no read or write reaches, a folder.
+pub(crate) fn stream_kind(fd: std::os::fd::BorrowedFd<'_>) -> Option<StreamKind> {
     use std::os::unix::fs::FileTypeExt;
     let file = std::fs::File::from(fd.try_clone_to_owned().ok()?);
     let kind = file.metadata().ok()?.file_type();
-    (!kind.is_dir()).then_some(kind.is_socket())
+    if kind.is_dir() {
+        return None;
+    }
+    // SAFETY: a plain call on a descriptor this function holds.
+    Some(if kind.is_socket() {
+        StreamKind::Socket
+    } else if unsafe { isatty(file.as_raw_fd()) } == 1 {
+        StreamKind::Terminal
+    } else {
+        StreamKind::Other
+    })
 }
 
 /// A thread's waker: a pipe whose read end a link wait polls, and whose write end the crew pokes.
@@ -209,7 +237,8 @@ impl Links {
                 continue;
             };
             let unusable = || belljar::Error::StreamUnusable { stream: n };
-            let socket = stream_is_socket(given.as_fd()).ok_or_else(unusable)?;
+            let kind = stream_kind(given.as_fd()).ok_or_else(unusable)?;
+            let socket = kind == StreamKind::Socket;
             let fd = given.as_fd().try_clone_to_owned().map_err(|_| unusable())?;
             set_nonblocking(fd.as_raw_fd());
             no_signal(fd.as_raw_fd(), socket);
@@ -217,6 +246,7 @@ impl Links {
                 fd,
                 peer: Vec::new(),
                 socket,
+                terminal: kind == StreamKind::Terminal,
             });
         }
         Ok(Links {
@@ -232,6 +262,16 @@ impl Links {
         match streams.get(id as usize).and_then(Option::as_ref) {
             Some(s) => Ok(f(s.fd.as_raw_fd(), &s.peer, s.socket)),
             None => Err(-linux::ENOTCONN),
+        }
+    }
+
+    /// Calls `f` with the descriptor of link `id`, under the links' lock, when it is a terminal;
+    /// `ENOTTY` when it is not.
+    fn with_terminal(&self, id: u64, f: impl FnOnce(RawFd) -> i64) -> Result<i64, i64> {
+        let streams = self.streams.lock().expect("the links' lock");
+        match streams.get(id as usize).and_then(Option::as_ref) {
+            Some(s) if s.terminal => Ok(f(s.fd.as_raw_fd())),
+            _ => Err(-25), // ENOTTY
         }
     }
 
@@ -308,6 +348,12 @@ impl Links {
             }),
             op::PEERNAME => self.with_fd(id, |_, peer, _| write_name(peer, args[1], args[2], mem)),
             op::SOCKNAME => Ok(write_name(&own_name(args[3]), args[1], args[2], mem)),
+            op::TERMIOS => {
+                self.with_terminal(id, |fd| crate::termios::termios(fd, args[1], args[2], mem))
+            }
+            op::WINSIZE => {
+                self.with_terminal(id, |fd| crate::termios::winsize(fd, args[1], args[2], mem))
+            }
             _ => Ok(-linux::EINVAL),
         };
         answer.unwrap_or_else(|e| e)
@@ -336,6 +382,7 @@ impl Links {
                     fd,
                     peer: bytes,
                     socket: true,
+                    terminal: false,
                 });
                 Ok(0)
             }

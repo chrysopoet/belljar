@@ -106,11 +106,21 @@ const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
 const CONTROL_RAM: u64 = CONTROL + 152;
 /// 1 when the world has a boundary port of its caller's, so a `socket` makes a link (ADR nz4h).
 const CONTROL_BOUNDARY: u64 = CONTROL + 168;
-/// The standard streams the caller gave as links, a bit each, and in the next byte those that are
-/// sockets (ADR hf8d).
+/// The standard streams the caller gave as links, a bit each, in the next byte those that are
+/// sockets (ADR hf8d), and in the third those that are terminals (ADR hku3).
 const CONTROL_STREAMS: u64 = CONTROL + 176;
 /// The first program's working folder: its path's address and length, or zeroes (ADR hf8d).
 const CONTROL_DIR: u64 = CONTROL + 184;
+/// The signals the caller sends from outside the world, a bit each, which the host sets and the
+/// sentry takes (ADR hku3).
+const CONTROL_OUTSIDE: u64 = CONTROL + 200;
+
+/// The word of signals from outside, in the control block.
+fn outside_word() -> &'static AtomicU64 {
+    // SAFETY: the control block is mapped for the sentry's whole life, the word is aligned, and the
+    // host and the sentry touch it only atomically.
+    unsafe { &*(CONTROL_OUTSIDE as *const AtomicU64) }
+}
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
 /// Bits for the read set: one for each entry of an image of up to 2^20 entries.
 const BITS_WORDS: usize = 1 << 14;
@@ -2021,7 +2031,7 @@ extern "C" fn sentry_start() {
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *(PROCESSES_VA as *mut Processes);
-        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS);
+        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS).with_outside_word(outside_word());
         (*state).sentry.write(match layer {
             Some(zone) => made().with_layer(zone),
             None => made(),
@@ -2033,7 +2043,11 @@ extern "C" fn sentry_start() {
         // The first program's standard streams and working folder, as the caller gave them.
         if let Some(sentry) = (*state).sentry() {
             let streams = read_u64(CONTROL_STREAMS);
-            sentry.with_standard_links(streams as u8 & 7, (streams >> 8) as u8 & 7);
+            sentry.with_standard_links(
+                streams as u8 & 7,
+                (streams >> 8) as u8 & 7,
+                (streams >> 16) as u8 & 7,
+            );
             let (dir, dir_len) = (read_u64(CONTROL_DIR), read_u64(CONTROL_DIR + 8));
             if dir != 0 && dir_len != 0 {
                 sentry.on_thread(0);
@@ -2348,8 +2362,9 @@ fn free_slots(slot: u32, mask: u64) {
 /// Whether a signal is due for the thread in `slot`.
 #[inline(never)]
 fn signal_due(slot: u32) -> bool {
-    // No signal was sent to the thread and its mask did not change: nothing is due.
-    if SIGNAL_SLOTS.load(Ordering::Acquire) & (1 << slot) == 0 {
+    // No signal was sent to the thread, none from outside the world, and its mask did not change:
+    // nothing is due.
+    if SIGNAL_SLOTS.load(Ordering::Acquire) & (1 << slot) == 0 && outside_word().load(Ordering::Acquire) == 0 {
         return false;
     }
     let _guard = lock();
@@ -2359,6 +2374,9 @@ fn signal_due(slot: u32) -> bool {
         return false;
     };
     sentry.on_thread(slot);
+    // A signal from outside goes to the foreground group, and cuts short its other waits.
+    sentry.take_outside();
+    wake_waiters(sentry);
     sentry.signal_due()
 }
 

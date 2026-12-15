@@ -45,6 +45,8 @@
 pub mod boundary;
 pub mod streams;
 
+pub mod signaller;
+pub use signaller::{SignalWatch, Signaller, TerminalSignal};
 pub use streams::{Stream, Streams};
 
 use std::fmt;
@@ -82,6 +84,8 @@ pub struct World {
     /// Standard streams of the host for descriptors 0 to 2 (ADR hf8d). Without them, the output of
     /// 1 and 2 is kept together in [`Outcome::output`] and given when the run ends.
     pub streams: Option<Streams>,
+    /// What sends signals into the world from outside, as a terminal does (ADR hku3).
+    pub signals: Option<Signaller>,
     /// The snapshot this world goes on from, made by [`Platform::snapshot`]: the world is a
     /// clone, with no program of its own, and its image must be the snapshot's.
     pub clone_of: Option<PathBuf>,
@@ -118,6 +122,7 @@ impl World {
             env: Vec::new(),
             dir: None,
             streams: None,
+            signals: None,
             clone_of: None,
             deterministic: None,
             boundary: boundary::Port::default(),
@@ -195,6 +200,12 @@ impl World {
     /// them as it writes it, and nothing is kept in [`Outcome::output`].
     pub fn streams(mut self, streams: Streams) -> World {
         self.streams = Some(streams);
+        self
+    }
+
+    /// Has `signaller` send signals into the world while it runs (ADR hku3).
+    pub fn signalled_by(mut self, signaller: &Signaller) -> World {
+        self.signals = Some(signaller.clone());
         self
     }
 }

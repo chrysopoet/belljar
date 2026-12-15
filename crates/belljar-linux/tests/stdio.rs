@@ -56,7 +56,7 @@ fn a_standard_stream_the_caller_gave_is_a_link_a_pipe_answers_as_a_pipe() {
     let mut s = rig.sentry();
     s.on_thread(0);
     // Descriptors 1 and 2 are links; 2 is a socket, 1 a pipe. Descriptor 0 stays the input.
-    s.with_standard_links(0b110, 0b100);
+    s.with_standard_links(0b110, 0b100, 0);
     let mode = |s: &mut belljar_linux::Sentry<'_, belljar_linux::SliceMemory<'_>>, fd: u64| {
         assert_eq!(ret(s, nr::FSTAT, [fd, stat, 0, 0, 0, 0]), 0);
         u32::from_le_bytes(s.memory().bytes(stat + 16, 4).unwrap().try_into().unwrap()) & S_IFMT

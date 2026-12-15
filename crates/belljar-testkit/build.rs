@@ -16,6 +16,7 @@ const PROGRAMS: &[&str] = &[
     "cat",
     "link",
     "stdio",
+    "tty",
     "exit_status",
     "unknown_call",
     "fault",

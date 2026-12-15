@@ -70,6 +70,7 @@ mod selfinfo;
 mod shared;
 pub mod signal;
 mod socket;
+pub mod terminal;
 pub mod thread;
 mod timer;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -856,6 +857,10 @@ pub struct Sentry<'a, M: Memory> {
     next_alarm: u64,
     /// A word the caller reads without the sentry's lock: the guest counter at `next_alarm`.
     alarm_word: Option<&'a AtomicU64>,
+    /// A word of signals the caller sends from outside the world, a bit each (ADR hku3).
+    outside_word: Option<&'a AtomicU64>,
+    /// The terminal's foreground process group, which a signal from outside goes to (ADR hku3).
+    foreground: i64,
     /// The signal actions and pending signals of each process, apart from the process table so
     /// the calls that do not use them read what they did before.
     sigs: &'a mut [signal::Signals; proc::MAX_PROCS],
@@ -1043,6 +1048,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             waiting: 0,
             next_alarm: timer::NONE,
             alarm_word: None,
+            outside_word: None,
+            foreground: process::PID,
             active: false,
             cwd: None,
             umask: cwd::DEFAULT_UMASK,
@@ -1087,6 +1094,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub fn with_alarm_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
         word.store(self.alarm_ticks(), Ordering::Release);
         self.alarm_word = Some(word);
+        self
+    }
+
+    /// Gives the sentry the word of signals the caller sends from outside the world, a bit for
+    /// each signal's number, which it takes at each call and after each wait (ADR hku3).
+    pub fn with_outside_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
+        self.outside_word = Some(word);
         self
     }
 
@@ -1135,8 +1149,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // A descriptor is an `int`: Linux reads the low 32 bits, and a C library may leave the
         // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c.
         truncate_int_args(nr, &mut args);
-        // A timer whose time has come signals its process before the call is answered.
+        // A timer whose time has come, and a signal from outside, signal before the call is
+        // answered.
         self.fire_alarms();
+        self.take_outside();
         // `readv` reads into its first buffer that is not empty, a short read Linux allows too, so
         // every kind of descriptor answers it as it answers `read`.
         let nr = if nr == nr::READV {

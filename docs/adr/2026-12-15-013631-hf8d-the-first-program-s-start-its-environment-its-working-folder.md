@@ -14,7 +14,7 @@
 - **The environment is the caller's.** `World::env` gives the first program's entries, `NAME=value`, laid out on its first stack as Linux lays out `envp`. The arguments, the environment and the folder's path fit the stack's top block.
 - **The working folder is the caller's.** `World::dir` names an absolute path of the image. The host finds it in the image before anything runs, following symbolic links as for an interpreter, and a path that is not a folder of the image is `FolderNotFound`. The host writes the path above the first stack, and the sentry changes to it before the program's first instruction, so `getcwd` and every relative path start there.
 - **Standard streams are the caller's streams.** `World::streams` takes a `Streams`: the output and the error output, and the input when the caller gives one (else descriptor 0 reads the `input` bytes). Each becomes link 0, 1 or 2 of the world, connected from the start. The host keeps a copy of each descriptor, makes it non-blocking, and turns off the signal a write to a closed reader raises in the host. A write reaches the stream when the program makes it; nothing is kept in `Outcome::output`.
-- **A stream answers as what it is.** A socket answers as a link does. A pipe, a terminal or a file answers as a pipe: `fstat` gives a FIFO, the socket calls are `ENOTSOCK`, a read waits until the stream has bytes or ends, and a write waits until it takes them. A folder is `StreamUnusable` before the run. A terminal's own calls (`TCGETS` and the rest) are not answered here: they stay `ENOTTY`.
+- **A stream answers as what it is.** A socket answers as a link does. A pipe or a file answers as a pipe: `fstat` gives a FIFO, the socket calls are `ENOTSOCK`, a read waits until the stream has bytes or ends, and a write waits until it takes them. A terminal reads and writes so too, and answers its own calls as [ADR hku3](2026-12-15-020854-hku3-a-terminal-the-caller-gives-linux-s-terminal-calls-answered.md) says. A folder is `StreamUnusable` before the run.
 - **A wait on a stream is a wait on a link,** so a signal, a timer or the world's cancel ends it, and a cancelled run has already given its output so far to the caller's stream.
 - **The caller holds the far ends.** Its reader sees the end of the output once the run is over and its own `Streams` are dropped.
 - **A snapshot or a clone with the caller's streams is refused** (`SnapshotRefused`): a clone goes on with its snapshot's descriptors, and a clone with a program's path, an environment or a folder is refused for the same reason.
@@ -32,7 +32,6 @@
 
 - Each write to a caller's stream is a host call: the ring of [ADR zyq4](2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md) carries only the kept output.
 - The caller's descriptors are made non-blocking, a flag of the open file that its own copies share.
-- A terminal is not yet a stream's kind: its calls are `ENOTTY`, so a program on the caller's terminal sees no terminal.
 - A program named by its path is copied out of the image before the run, as a program given as bytes is read by its caller.
 - A `readv` fills one buffer a call, so a program that wants more makes more calls.
 - Not verified: Linux and Windows hosts, which have no platform.
