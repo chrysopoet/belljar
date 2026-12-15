@@ -174,6 +174,8 @@ pub mod nr {
     pub const SENDFILE: u64 = 71;
     /// `splice`.
     pub const SPLICE: u64 = 76;
+    /// `tee(fd_in, fd_out, len, flags)`, answered `EINVAL`.
+    pub const TEE: u64 = 77;
     /// `getrusage(who, usage)`.
     pub const GETRUSAGE: u64 = 165;
     /// `mknodat`.
