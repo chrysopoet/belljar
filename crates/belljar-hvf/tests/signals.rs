@@ -111,3 +111,15 @@ fn a_childs_end_cuts_its_parents_sleep_short_and_runs_the_handler() {
     let _turn = turn();
     assert_eq!(run(&["chldsleep"]), (0, "chldsleep ok\n".to_string()));
 }
+
+#[test]
+fn a_timer_cuts_short_a_read_a_sleep_and_a_futex_wait_and_runs_again_by_its_interval() {
+    let _turn = turn();
+    assert_eq!(run(&["alarm"]), (0, "alarm ok\n".to_string()));
+}
+
+#[test]
+fn a_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_sigalrm() {
+    let _turn = turn();
+    assert_eq!(run(&["alarmkill"]).0, 128 + 14);
+}

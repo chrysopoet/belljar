@@ -71,6 +71,7 @@ mod shared;
 pub mod signal;
 mod socket;
 pub mod thread;
+mod timer;
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use device::Device;
 pub use event::{EPOLL_ENTRIES, EPOLL_SETS, EVENTFDS};
@@ -313,6 +314,10 @@ pub mod nr {
     pub const STATFS: u64 = 43;
     /// `fstatfs(fd, buf)`.
     pub const FSTATFS: u64 = 44;
+    /// `getitimer(which, value)`.
+    pub const GETITIMER: u64 = 102;
+    /// `setitimer(which, new, old)`.
+    pub const SETITIMER: u64 = 103;
     /// `clock_gettime(clock, tp)`.
     pub const CLOCK_GETTIME: u64 = 113;
     /// `clock_getres(clock, res)`.
@@ -845,6 +850,10 @@ pub struct Sentry<'a, M: Memory> {
     sig_word: Option<&'a AtomicU64>,
     /// The thread slots whose calls wait on the host, a bit each.
     waiting: u64,
+    /// The world's next timer on its monotonic clock, in nanoseconds, or `u64::MAX`.
+    next_alarm: u64,
+    /// A word the caller reads without the sentry's lock: the guest counter at `next_alarm`.
+    alarm_word: Option<&'a AtomicU64>,
     /// The signal actions and pending signals of each process, apart from the process table so
     /// the calls that do not use them read what they did before.
     sigs: &'a mut [signal::Signals; proc::MAX_PROCS],
@@ -1030,6 +1039,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             sig_check: 0,
             sig_word: None,
             waiting: 0,
+            next_alarm: timer::NONE,
+            alarm_word: None,
             active: false,
             cwd: None,
             umask: cwd::DEFAULT_UMASK,
@@ -1065,6 +1076,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub fn with_signal_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
         word.store(self.sig_check, Ordering::Release);
         self.sig_word = Some(word);
+        self
+    }
+
+    /// Keeps the guest counter at the world's next timer in `word` as well ([`Sentry::alarm_ticks`]),
+    /// stored with release ordering each time it changes. A caller reads it without the lock to
+    /// wait no longer than the timer, then calls [`Sentry::fire_alarms`].
+    pub fn with_alarm_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
+        word.store(self.alarm_ticks(), Ordering::Release);
+        self.alarm_word = Some(word);
         self
     }
 
@@ -1113,6 +1133,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // A descriptor is an `int`: Linux reads the low 32 bits, and a C library may leave the
         // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c.
         truncate_int_args(nr, &mut args);
+        // A timer whose time has come signals its process before the call is answered.
+        self.fire_alarms();
         // A shared mapping of a file is written back before a call ends, moves or syncs it.
         if let Some(step) = self.shared_before(nr, args) {
             return step;
@@ -1131,6 +1153,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if let Some(step) = self.signal_call(nr, args) {
                 return step;
             }
+        }
+        if let Some(step) = self.timer_call(nr, args) {
+            return step;
         }
         // A call on a standard stream or a pipe, or one that makes descriptors.
         if let Some(step) = self.descriptor_call(nr, args) {

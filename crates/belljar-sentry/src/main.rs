@@ -180,6 +180,9 @@ static DETERMINISTIC: AtomicBool = AtomicBool::new(false);
 static RUN_TICKS: AtomicU64 = AtomicU64::new(0);
 /// The ticks of a microsecond.
 static TICKS_PER_US: AtomicU64 = AtomicU64::new(1);
+/// The counter at the world's next timer, which the sentry keeps, or `u64::MAX`: a thread waits
+/// no longer than this, then fires it (`alarm_rang`).
+static ALARM_TICKS: AtomicU64 = AtomicU64::new(u64::MAX);
 
 struct Guard(u64);
 
@@ -2013,7 +2016,7 @@ extern "C" fn sentry_start() {
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *(PROCESSES_VA as *mut Processes);
-        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS);
+        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS);
         (*state).sentry.write(match layer {
             Some(zone) => made().with_layer(zone),
             None => made(),
@@ -2198,15 +2201,17 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             other => other,
         }
     };
+    // A wait that the world's next timer cuts short is asked again, and the call then finds the
+    // timer's signal.
     if let Step::Block(w) = later {
-        host_wait(w.addr, w.value, w.bitset, w.timeout_ns);
+        host_wait(w.addr, w.value, w.bitset, alarm_capped(w.timeout_ns).0);
         continue;
     }
     // A wait that involves links waits on the host's streams too, then the call is asked again.
     if let Step::BlockLinks { wait, read, write } = later {
-        let timeout = wait.timeout_ns.unwrap_or(u64::MAX);
-        let answer = host_link_call(belljar_linux::link::op::WAIT, [read, write, wait.addr, u64::from(wait.value), timeout]);
-        if let Some(ns) = wait.timeout_ns.filter(|_| answer as i64 == -errno::ETIMEDOUT) {
+        let limit = alarm_capped(wait.timeout_ns).0;
+        let answer = host_link_call(belljar_linux::link::op::WAIT, [read, write, wait.addr, u64::from(wait.value), limit.unwrap_or(u64::MAX)]);
+        if let Some(ns) = limit.filter(|_| answer as i64 == -errno::ETIMEDOUT) {
             pass_time(ns);
         }
         continue;
@@ -2249,10 +2254,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             }
         },
         // A wait that a signal ended with none due is a wake the program may see.
-        Step::Wait(w) => match host_wait(w.addr, w.value, w.bitset, w.timeout_ns) {
-            r if r as i64 == -errno::EINTR && !signal_due(slot) => 0,
-            r => r,
-        },
+        Step::Wait(w) => futex_wait(slot, w),
         Step::Wake(w) => host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]),
         Step::Sleep(ns) => sleep(slot, ns),
         Step::ExitThread(e) => {
@@ -2348,23 +2350,110 @@ fn sleep(slot: u32, ns: u64) -> u64 {
     let (start, frequency) = (ticks(), frequency().max(1));
     let mut left = ns;
     loop {
-        let answer = host_thread_call(2, [left, 0, 0, 0]);
+        let (asked, cut) = match alarm_capped(Some(left)) {
+            (Some(asked), cut) => (asked, cut),
+            (None, _) => (left, false),
+        };
+        let answer = host_thread_call(2, [asked, 0, 0, 0]);
         if answer == 0 {
-            pass_time(left);
-        }
-        if answer as i64 != -errno::EINTR || signal_due(slot) {
+            pass_time(asked);
+            // The world's next timer, not the sleep, ended it: the sleep goes on unless its signal
+            // is due.
+            if !cut {
+                return 0;
+            }
+            if alarm_rang(slot) {
+                return (-errno::EINTR) as u64;
+            }
+        } else if answer as i64 != -errno::EINTR || signal_due(slot) {
             return answer;
         }
-        // A deterministic world's sleep cut short spent none of its own time.
+        // A deterministic world's sleep spent only what it asked for; one cut short by a signal
+        // spent none.
         if DETERMINISTIC.load(Ordering::Relaxed) {
-            continue;
+            if answer == 0 {
+                left -= asked;
+            }
+        } else {
+            let spent = (u128::from(ticks().wrapping_sub(start)) * 1_000_000_000 / u128::from(frequency)) as u64;
+            left = ns.saturating_sub(spent);
         }
-        let spent = (u128::from(ticks().wrapping_sub(start)) * 1_000_000_000 / u128::from(frequency)) as u64;
-        left = ns.saturating_sub(spent);
         if left == 0 {
             return 0;
         }
     }
+}
+
+/// A futex wait of the program on the host. A wait a signal ended with none due is a wake the
+/// program may see; one the world's next timer ended goes on, for what is left of its own limit,
+/// unless the timer's signal is due.
+#[inline(never)]
+fn futex_wait(slot: u32, w: belljar_linux::Wait) -> u64 {
+    let start = now_ticks();
+    loop {
+        let left = w.timeout_ns.map(|limit| limit.saturating_sub(ns_of(now_ticks().wrapping_sub(start))));
+        let (limit, cut) = alarm_capped(left);
+        match host_wait(w.addr, w.value, w.bitset, limit) {
+            r if cut && r as i64 == -errno::ETIMEDOUT => {
+                if alarm_rang(slot) {
+                    return (-errno::EINTR) as u64;
+                }
+            }
+            r if r as i64 == -errno::EINTR && !signal_due(slot) => return 0,
+            r => return r,
+        }
+    }
+}
+
+/// The counter now, as the world's clocks read it, without moving a deterministic world's on.
+fn now_ticks() -> u64 {
+    if DETERMINISTIC.load(Ordering::Relaxed) {
+        RUN_TICKS.load(Ordering::Relaxed)
+    } else {
+        ticks()
+    }
+}
+
+/// `ticks` of the counter in nanoseconds, rounded up.
+fn ns_of(ticks: u64) -> u64 {
+    (u128::from(ticks) * 1_000_000_000).div_ceil(u128::from(frequency().max(1))).min(u128::from(u64::MAX - 1)) as u64
+}
+
+/// A wait's time limit, cut to the world's next timer: the limit, and whether the timer cut it.
+/// One load when no process has a timer.
+#[inline]
+fn alarm_capped(limit: Option<u64>) -> (Option<u64>, bool) {
+    let at = ALARM_TICKS.load(Ordering::Acquire);
+    if at == u64::MAX {
+        return (limit, false);
+    }
+    let left = ns_of(at.saturating_sub(now_ticks()));
+    match limit {
+        Some(own) if own <= left => (Some(own), false),
+        _ => (Some(left), true),
+    }
+}
+
+/// The world's next timer ended a wait: fires what is due, cuts short the waits its signals reach,
+/// and gives whether a signal is now due for the thread in `slot`.
+#[inline(never)]
+fn alarm_rang(slot: u32) -> bool {
+    let _guard = lock();
+    // SAFETY: under the lock (see `Cell`).
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
+        return false;
+    };
+    // The thread is in the sentry, not waiting, so its own signal does not cut its next wait
+    // short; it waits again, as a thread a signal reaches, when none is due.
+    sentry.on_thread(slot);
+    sentry.at(clock_ticks());
+    sentry.fire_alarms();
+    wake_waiters(sentry);
+    let due = sentry.signal_due();
+    if !due {
+        sentry.waits_again();
+    }
+    due
 }
 
 /// The registers of the program, from the frame the vectors saved and the system registers.
