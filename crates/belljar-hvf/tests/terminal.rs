@@ -173,3 +173,24 @@ fn signals_the_caller_sends_cut_short_a_wait_on_the_terminal() {
     wait_for(&seen, "byte x");
     drop(slave);
 }
+
+/// ADR peee: a program finds its terminal's name as `ttyname` does, `/dev/pts/0`, whose `stat` is
+/// its descriptor's, and opens the terminal again as `/dev/tty`.
+#[test]
+fn a_program_finds_its_terminals_name_and_opens_dev_tty() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let (master, slave) = pty(24, 80);
+    let control = master.try_clone().unwrap();
+    let seen = reader(master);
+    let world = World::new(TTY.to_vec())
+        .args(vec![b"/tty".to_vec(), b"name".to_vec()])
+        .image(image())
+        .streams(streams_of(&slave));
+    let out = platform.run(&world).expect("the world runs");
+    assert_eq!(out.status, 0, "{:?}", seen.lock().unwrap());
+    drop((world, slave, control));
+    wait_for(&seen, "dev tty");
+    let text = seen.lock().unwrap().clone();
+    assert!(text.contains("/dev/pts/0\ndev tty\n"), "{text}");
+}

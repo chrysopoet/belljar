@@ -4,7 +4,7 @@
 
 use core::sync::atomic::Ordering;
 
-use crate::{Memory, Sentry, errno, link::op};
+use crate::{Memory, STAT_SIZE, Sentry, Slot, errno, link::op, put_u32, put_u64};
 
 /// The terminal's `ioctl` requests.
 const TCGETS: u64 = 0x5401;
@@ -32,6 +32,21 @@ const SPEEDS_AT: u64 = 36;
 const SPEED: u32 = 38_400;
 /// `SI_KERNEL`, the code of a signal a terminal sends.
 const SI_KERNEL: i32 = 0x80;
+/// The name a terminal the caller gives has in the world, which `ttyname` finds through
+/// `/proc/self/fd`: the first pseudo-terminal, whichever of the host's it is.
+pub(crate) const PTS_PATH: &[u8] = b"/dev/pts/0";
+/// The controlling terminal's own name, which opens the terminal of the process.
+const TTY_PATH: &[u8] = b"/dev/tty";
+/// The folder `/proc/self/fd/`, whose entry for a terminal's descriptor links to [`PTS_PATH`].
+const SELF_FD: &[u8] = b"/proc/self/fd/";
+/// What `stat` gives for the terminal, through its descriptor or its name, as Linux's `devpts`
+/// does for `/dev/pts/0`: the file system's device, inode 3 (`N + 3`), a character device only
+/// its owner reads and writes and its group writes, and device 136:0.
+const PTS_DEV: u64 = 0x18;
+const PTS_INO: u64 = 3;
+const PTS_MODE: u32 = 0o020000 | 0o620;
+const PTS_RDEV: u64 = 136 << 8;
+
 /// The terminal calls of [`op::TERMIOS`]: read, set now, set once the output is written, set once
 /// it is written and the input dropped, and drop a queue.
 pub mod termios_op {
@@ -102,6 +117,101 @@ impl<'a, M: Memory> Sentry<'a, M> {
             },
             _ => return None,
         })
+    }
+
+    /// Writes `struct stat` of the terminal at `buf`: the same through its descriptor and its
+    /// name, so `ttyname` finds the name is the descriptor's.
+    pub(crate) fn write_terminal_stat(&mut self, buf: u64) -> i64 {
+        let Some(out) = self.mem.bytes_mut(buf, STAT_SIZE) else {
+            return -errno::EFAULT;
+        };
+        out.fill(0);
+        put_u64(out, 0, PTS_DEV); // st_dev
+        put_u64(out, 8, PTS_INO); // st_ino
+        put_u32(out, 16, PTS_MODE); // st_mode
+        put_u32(out, 20, 1); // st_nlink
+        put_u64(out, 32, PTS_RDEV); // st_rdev
+        put_u32(out, 56, 1024); // st_blksize
+        0
+    }
+
+    /// The running process's lowest descriptor that is a terminal link, if it has one.
+    fn terminal_fd(&self) -> Option<u64> {
+        (0..crate::FDS as u64).find(|&fd| self.is_terminal(fd))
+    }
+
+    /// Whether descriptor `fd` of the running process is a terminal link.
+    fn is_terminal(&self, fd: u64) -> bool {
+        self.desc_index(fd)
+            .and_then(|d| self.desc_at(d))
+            .is_some_and(|desc| {
+                matches!(desc.slot, Slot::Link { domain, .. } if domain == crate::link::TERMINAL)
+            })
+    }
+
+    /// `readlinkat` of `/proc/self/fd/N` for a descriptor `N` that is a terminal: the terminal's
+    /// name, cut to `size` bytes and with no end. `None` for any other path or descriptor, which
+    /// the other calls answer.
+    pub(crate) fn readlink_terminal_fd(&mut self, path: u64, buf: u64, size: u64) -> Option<i64> {
+        if self.mem.bytes(path, SELF_FD.len())? != SELF_FD {
+            return None;
+        }
+        let name = self.path(path).ok()?;
+        let digits = &name[SELF_FD.len()..];
+        if digits.is_empty() || digits.len() > 4 || !digits.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let fd = digits
+            .iter()
+            .fold(0u64, |n, d| n * 10 + u64::from(d - b'0'));
+        if !self.is_terminal(fd) {
+            return None;
+        }
+        if (size as i64) <= 0 {
+            return Some(-errno::EINVAL);
+        }
+        let n = PTS_PATH
+            .len()
+            .min(usize::try_from(size).unwrap_or(usize::MAX));
+        let Some(out) = self.mem.bytes_mut(buf, n) else {
+            return Some(-errno::EFAULT);
+        };
+        out.copy_from_slice(&PTS_PATH[..n]);
+        Some(n as i64)
+    }
+
+    /// A call that names the terminal by its path, `/dev/pts/0` or `/dev/tty`, answered while
+    /// the running process has the terminal open: `stat` gives what its descriptor gives, an
+    /// access check passes for reading and writing, and an open names the terminal's description
+    /// again, as `dup` does. `None` when the path is another or the process has no terminal, so
+    /// the other calls answer (and a name the image lacks is `ENOENT`).
+    pub(crate) fn terminal_by_name(&mut self, nr: u64, a: [u64; 6]) -> Option<i64> {
+        use crate::{flags, nr};
+        let named = |s: &Self, at: u64| {
+            let path = s.path(at).ok()?;
+            (path == PTS_PATH || path == TTY_PATH).then_some(())
+        };
+        match nr {
+            nr::NEWFSTATAT if a[3] & flags::AT_EMPTY_PATH == 0 => {
+                named(self, a[1])?;
+                self.terminal_fd()?;
+                Some(self.write_terminal_stat(a[2]))
+            }
+            nr::FACCESSAT | nr::FACCESSAT2 => {
+                named(self, a[1])?;
+                self.terminal_fd()?;
+                Some(if a[2] & 1 != 0 { -errno::EACCES } else { 0 })
+            }
+            nr::OPENAT => {
+                named(self, a[1])?;
+                let fd = self.terminal_fd()?;
+                if a[2] & flags::DIRECTORY != 0 {
+                    return Some(-errno::ENOTDIR);
+                }
+                Some(self.dupfd(fd, 0, a[2] & crate::fd::O_CLOEXEC != 0))
+            }
+            _ => None,
+        }
     }
 
     fn put_i32(&mut self, at: u64, value: i32) -> i64 {

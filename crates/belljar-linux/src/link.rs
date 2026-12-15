@@ -333,6 +333,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
         {
             return Some(Step::Return(answer));
         }
+        // A terminal's `stat` is its name's, so `ttyname` finds `/dev/pts/0` is this terminal.
+        if domain == TERMINAL
+            && (nr == nr::FSTAT
+                || (nr == nr::NEWFSTATAT
+                    && a[3] & crate::flags::AT_EMPTY_PATH != 0
+                    && self.mem.bytes(a[1], 1) == Some(&[0][..])))
+        {
+            let buf = if nr == nr::FSTAT { a[1] } else { a[2] };
+            return Some(Step::Return(self.write_terminal_stat(buf)));
+        }
         Some(Step::Return(match nr {
             nr::CONNECT
             | nr::RECVFROM
