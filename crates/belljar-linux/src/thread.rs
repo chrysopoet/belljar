@@ -717,6 +717,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// time it gives up at is kept in the thread meanwhile.
     pub(crate) fn poll_answer(&mut self, ready: i64, limit: Result<Option<u64>, i64>) -> Step {
         if ready > 0 {
+            self.forget_link_interest();
             self.set_poll_until(0);
             return Step::Return(ready);
         }
@@ -735,7 +736,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Step::Return(0);
         }
         self.set_poll_until(until);
-        let step = self.poll_wait((until != 0).then(|| until - now));
+        let timeout = (until != 0).then(|| until - now);
+        // A wait that involves a link also waits on the host's streams.
+        let step = match self.poll_has_links() {
+            true => self.link_wait(timeout),
+            false => self.poll_wait(timeout),
+        };
         if matches!(step, Step::Return(_)) {
             self.set_poll_until(0);
         }

@@ -104,6 +104,8 @@ const CONTROL_EPOCH: u64 = CONTROL + 56;
 /// 1 when the world is deterministic (ADR h5d2), then the memory it is told of, in bytes.
 const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
 const CONTROL_RAM: u64 = CONTROL + 152;
+/// 1 when the world has a boundary port of its caller's, so a `socket` makes a link (ADR nz4h).
+const CONTROL_BOUNDARY: u64 = CONTROL + 168;
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
 /// Bits for the read set: one for each entry of an image of up to 2^20 entries.
 const BITS_WORDS: usize = 1 << 14;
@@ -1410,6 +1412,14 @@ impl GuestMemory {
 }
 
 impl Memory for GuestMemory {
+    fn host_link(&self, op: u64, args: [u64; 5]) -> i64 {
+        host_link_call(op, args) as i64
+    }
+
+    fn boundary_open(&self) -> bool {
+        read_u64(CONTROL_BOUNDARY) == 1
+    }
+
     fn bytes(&self, addr: u64, len: usize) -> Option<&[u8]> {
         let image = (IMAGE_BASE, IMAGE_BASE + self.image_len);
         if in_program(addr, len as u64) {
@@ -2192,6 +2202,15 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
         host_wait(w.addr, w.value, w.bitset, w.timeout_ns);
         continue;
     }
+    // A wait that involves links waits on the host's streams too, then the call is asked again.
+    if let Step::BlockLinks { wait, read, write } = later {
+        let timeout = wait.timeout_ns.unwrap_or(u64::MAX);
+        let answer = host_link_call(belljar_linux::link::op::WAIT, [read, write, wait.addr, u64::from(wait.value), timeout]);
+        if let Some(ns) = wait.timeout_ns.filter(|_| answer as i64 == -errno::ETIMEDOUT) {
+            pass_time(ns);
+        }
+        continue;
+    }
     if let Step::ExitProcess(e) = later {
         // The process's other threads are stopped by the host, then their slots are free; this
         // thread ends last.
@@ -2488,6 +2507,26 @@ fn start_thread(t: NewThread, space: u64) -> u64 {
 
 /// A call about this thread the host carries out, without the lock: `hvc #6`, with `kind` (0 a
 /// futex wait, 1 a futex wake, 2 a sleep, 3 the thread's end) and its words.
+/// The host's link call (ADR nz4h): `op` of `belljar_linux::link::op`, with five words. The host
+/// answers at once, never waiting, except for `WAIT`.
+fn host_link_call(op: u64, words: [u64; 5]) -> u64 {
+    let answer: u64;
+    // SAFETY: `hvc #7` is the host's link call; it answers in x0.
+    unsafe {
+        asm!(
+            "hvc #7",
+            inout("x0") op => answer,
+            in("x1") words[0],
+            in("x2") words[1],
+            in("x3") words[2],
+            in("x4") words[3],
+            in("x5") words[4],
+            options(nostack),
+        );
+    }
+    answer
+}
+
 fn host_thread_call(kind: u64, words: [u64; 4]) -> u64 {
     let answer: u64;
     // SAFETY: `hvc #6` is the host's thread call; it answers in x0.

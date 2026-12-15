@@ -59,6 +59,7 @@ mod group;
 pub mod heap;
 pub mod inotify;
 pub mod layer;
+pub mod link;
 mod lock;
 mod pipe;
 pub mod pool;
@@ -346,6 +347,10 @@ pub mod nr {
     pub const SOCKET: u64 = 198;
     /// `socketpair(domain, type, protocol, sv)`.
     pub const SOCKETPAIR: u64 = 199;
+    /// `connect(fd, addr, len)`.
+    pub const CONNECT: u64 = 203;
+    /// `setsockopt(fd, level, name, value, len)`.
+    pub const SETSOCKOPT: u64 = 208;
     /// `getsockname(fd, addr, len)`.
     pub const GETSOCKNAME: u64 = 204;
     /// `getpeername(fd, addr, len)`.
@@ -508,6 +513,17 @@ pub trait Memory {
     fn image_span(&self) -> Option<(u64, u64)> {
         None
     }
+    /// Asks the host a link call ([`link::op`]) with its arguments, and gives its answer: a
+    /// value, or a negative errno. The default has no host, so every call is `ENOSYS`.
+    fn host_link(&self, op: u64, args: [u64; 5]) -> i64 {
+        let _ = (op, args);
+        -38
+    }
+    /// Whether the world has a boundary port of its caller's, so a `socket` makes a link. The
+    /// default has none.
+    fn boundary_open(&self) -> bool {
+        false
+    }
     /// Names the image's pages from `image_addr`, `len` bytes of whole pages, at the program's
     /// `addr`, which the heap has just handed out zeroed: the program reads the image's bytes
     /// there, and its first write to a page copies that page. `None` when the memory
@@ -653,6 +669,16 @@ pub enum Step {
     /// thread's ID, or, when the host cannot start it, calls [`Sentry::thread_failed`] and
     /// answers `-EAGAIN`.
     Start(NewThread),
+    /// Wait on the host, as [`Step::Block`] does, also until a link of `read` is readable or one
+    /// of `write` is writable (each a bit of a link's number); then the same call is asked again.
+    BlockLinks {
+        /// The wait on the poll word.
+        wait: Wait,
+        /// The links to wait to read.
+        read: u64,
+        /// The links to wait to write.
+        write: u64,
+    },
     /// Wait on a futex on the host, after letting go of the sentry. The answer is 0
     /// when woken, `-EAGAIN` when the word had changed, `-ETIMEDOUT` when the time ran out.
     Wait(Wait),
@@ -756,6 +782,17 @@ enum Slot {
     Epoll(u8),
     /// An inotify instance, by its index.
     Inotify(u8),
+    /// A socket whose connection leaves the world, carried by the host (ADR nz4h).
+    Link {
+        /// The link's number, below [`link::LINKS`].
+        id: u8,
+        /// Its address family, as the program made it.
+        domain: u8,
+        /// Whether `connect` succeeded.
+        connected: bool,
+        /// What `shutdown` closed of it: its reading side, its writing side, a bit each.
+        shut: u8,
+    },
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -779,6 +816,8 @@ pub struct Sentry<'a, M: Memory> {
     events: event::Events,
     /// The inotify instances and what they watch.
     inotify: inotify::Inotify,
+    /// The sockets whose connections leave the world.
+    links: link::Links,
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -973,6 +1012,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             locks: lock::Locks::new(locks),
             events: event::Events::new(),
             inotify: inotify::Inotify::new(),
+            links: link::Links::new(),
             root,
             heap: Heap::EMPTY,
             now: 0,
@@ -1091,11 +1131,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if let Some(step) = self.signal_call(nr, args) {
                 return step;
             }
-        }
-        // A socket of a family other than the world's own pairs leaves the world: the host's
-        // boundary port decides it (ADR nz4h).
-        if nr == nr::SOCKET && args[0] != socket::AF_UNIX {
-            return Step::Forward { nr, args };
         }
         // A call on a standard stream or a pipe, or one that makes descriptors.
         if let Some(step) = self.descriptor_call(nr, args) {
@@ -1512,6 +1547,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Stream(_)
             | Slot::Pipe { .. }
             | Slot::Socket { .. }
+            | Slot::Link { .. }
             | Slot::Event(_)
             | Slot::Epoll(_)
             | Slot::Inotify(_) => Err(errno::ENOTDIR),
@@ -1826,6 +1862,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 | Slot::Stream(_)
                 | Slot::Pipe { .. }
                 | Slot::Socket { .. }
+                | Slot::Link { .. }
                 | Slot::Event(_)
                 | Slot::Epoll(_)
                 | Slot::Inotify(_),
@@ -1957,7 +1994,7 @@ pub(crate) fn access_mode(slot: &Slot) -> u64 {
         Slot::Folder { .. } => flags::DIRECTORY,
         Slot::Stream(n) => u64::from(n != 0),
         Slot::Pipe { write, .. } => u64::from(write),
-        Slot::Socket { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
+        Slot::Socket { .. } | Slot::Link { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
         Slot::Inotify(_) => 0,
         Slot::Node {
             read,

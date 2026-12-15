@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 
 use std::path::Path;
 
-use belljar::boundary::{self, Crossing, Decision};
+use belljar::boundary;
 use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World};
 use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
@@ -247,6 +247,8 @@ const CONTROL_CAPS: u64 = CONTROL + 128;
 const CONTROL_EPOCH: u64 = CONTROL + 56;
 /// 1 in a deterministic world, then the memory it is told of, in bytes (ADR h5d2).
 const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
+/// 1 when the world has a boundary port of its caller's (ADR nz4h).
+const CONTROL_BOUNDARY: u64 = CONTROL + 168;
 /// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
 const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
 /// The CPUs a deterministic world is told of: its threads run one at a time.
@@ -1392,6 +1394,10 @@ impl HvfPlatform {
             block[epoch..epoch + 8].copy_from_slice(&DET_EPOCH_NS.to_le_bytes());
         }
 
+        // Whether the world has a port of its caller's, so its sockets make links.
+        let open = (CONTROL_BOUNDARY - REGION_BASE) as usize;
+        block[open..open + 8].copy_from_slice(&u64::from(world.boundary.is_open()).to_le_bytes());
+
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
         block[flag..flag + 8].copy_from_slice(&u64::from(mode.ring).to_le_bytes());
@@ -2103,7 +2109,7 @@ impl HvfPlatform {
             spills: AtomicU64::new(0),
             spilled_bytes: AtomicU64::new(0),
             input: Mutex::new(input),
-            boundary: boundary.clone(),
+            links: crate::links::Links::new(boundary.clone(), mode.seed.is_some()),
             paused: Mutex::new(None),
             random: mode.seed.map(|seed| Mutex::new(Seeded::new(seed))),
             counter_el0: mode.counter_el0(),
@@ -2229,8 +2235,8 @@ struct Shared<'w, 'l, 'a, 'b> {
     spilled_bytes: AtomicU64,
     /// The world's standard input.
     input: Mutex<Input>,
-    /// The boundary port that decides the world's crossings (ADR nz4h).
-    boundary: boundary::Port,
+    /// The world's links, which its boundary port gave (ADR nz4h).
+    links: crate::links::Links,
     /// The registers of the thread that waited for input, when the world is kept there.
     paused: Mutex<Option<State>>,
     /// The random bytes of a deterministic world, from its seed.
@@ -2616,6 +2622,58 @@ unsafe fn serve(
                 set_x0(start_thread(t, shared) as u64)?;
                 continue;
             }
+            7 => {
+                // A link call of the sentry (ADR nz4h): answered at once, or a wait that also
+                // watches the host's streams.
+                // SAFETY: the caller's vCPU, stopped on this thread.
+                let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
+                let image = shared.image();
+                let args = [reg(1), reg(2), reg(3), reg(4), reg(5)];
+                let answer: i64 = if reg(0) == belljar_linux::link::op::WAIT {
+                    let watched = shared.links.watched(args[0], args[1]);
+                    let timeout = match args[4] {
+                        u64::MAX => None,
+                        ns => Some(std::time::Duration::from_nanos(ns)),
+                    };
+                    let addr = args[2];
+                    let key = futex_key(addr, ttbr0);
+                    let word = || wait_word(region, image, ttbr0, addr);
+                    let end = match shared.links.waker(slot) {
+                        Some(waker) => shared.crew.wait_with(
+                            slot,
+                            key,
+                            args[3] as u32,
+                            u32::MAX,
+                            timeout,
+                            word,
+                            waker.clone(),
+                            |left| crate::links::Links::sleep(&watched, &waker, left),
+                        ),
+                        None => {
+                            shared
+                                .crew
+                                .wait(slot, key, args[3] as u32, u32::MAX, timeout, word)
+                        }
+                    };
+                    match end {
+                        WaitEnd::Woken => 0,
+                        WaitEnd::Changed => -EAGAIN,
+                        WaitEnd::TimedOut => -ETIMEDOUT,
+                        WaitEnd::Unmapped => -EFAULT,
+                        WaitEnd::Ended => break 'run Ok(Leave::Stopped),
+                        WaitEnd::Interrupted => -EINTR,
+                    }
+                } else {
+                    let program = Program {
+                        region,
+                        image,
+                        ttbr0,
+                    };
+                    shared.links.call(reg(0), args, &program)
+                };
+                set_x0(answer as u64)?;
+                continue;
+            }
             6 => {
                 // A call about this thread, made without the sentry's lock.
                 // SAFETY: the caller's vCPU, stopped on this thread.
@@ -2703,23 +2761,6 @@ unsafe fn serve(
         // SAFETY: the caller's vCPU, stopped on this thread.
         let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
         match call {
-            nr::SOCKET => {
-                // A socket outside the world's pairs crosses its boundary: the port decides it. An
-                // allowed one has no socket yet, so it fails with `ENOSYS` until the port carries
-                // the connection (ADR nz4h).
-                const ENOSYS: i64 = 38;
-                let crossing = Crossing::Socket {
-                    domain: args[0],
-                    kind: args[1],
-                    protocol: args[2],
-                };
-                let answer = match shared.boundary.decide(&crossing) {
-                    Decision::Refuse { errno } => -i64::from(errno),
-                    Decision::Allow => -ENOSYS,
-                };
-                set_x0(answer as u64)?;
-                continue;
-            }
             nr::WRITE => {
                 // The sentry's ordinary write: the fallback, or a write the ring does not carry. A
                 // burst that starts here wakes the ring's thread.
@@ -2860,6 +2901,30 @@ fn program_pieces(
         syndrome: 0,
         far: addr,
     })
+}
+
+/// The program's memory as a link call reads and writes it.
+struct Program<'r> {
+    region: &'r Region,
+    image: &'r [u8],
+    ttbr0: u64,
+}
+
+impl crate::links::ProgramMemory for Program<'_> {
+    fn read(&self, addr: u64, len: u64) -> Option<Vec<u8>> {
+        program_read(self.region, self.image, self.ttbr0, addr, len).ok()
+    }
+
+    fn places(&self, addr: u64, len: u64) -> Option<Vec<(*mut u8, usize)>> {
+        let pieces = layout::pieces(&guest(self.region, self.image), self.ttbr0, addr, len, true)?;
+        Some(
+            pieces
+                .into_iter()
+                // SAFETY: a writable piece lies in the pool, `len` bytes from `at`.
+                .map(|p| (unsafe { self.region.pool.ptr.add(p.at) }, p.len))
+                .collect(),
+        )
+    }
 }
 
 /// A copy of the program's `len` bytes at `addr`.

@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How a futex wait ended.
@@ -47,6 +47,16 @@ struct Waiter {
     addr: u64,
     bitset: u32,
     woken: bool,
+    /// How to reach a wait that sleeps outside the crew's condition, such as on the host's
+    /// streams: poked whenever the condition would have woken it.
+    poke: Option<Arc<dyn Poke>>,
+}
+
+/// A wait that sleeps outside the crew's condition: poked whenever the crew would wake it, so it
+/// looks again.
+pub trait Poke: Send + Sync {
+    /// Makes the sleeping wait look again.
+    fn poke(&self);
 }
 
 /// The turns of a deterministic world.
@@ -174,6 +184,15 @@ impl<E> Default for Crew<E> {
     }
 }
 
+/// Pokes every wait that sleeps outside the crew's condition, so it looks again.
+fn poke_all(waiters: &[Waiter]) {
+    for w in waiters {
+        if let Some(p) = &w.poke {
+            p.poke();
+        }
+    }
+}
+
 /// The bit of `slot` in a set of slots.
 fn bit(slot: u32) -> u64 {
     1u64.checked_shl(slot).unwrap_or(0)
@@ -238,6 +257,7 @@ impl<E> Crew<E> {
         let mut s = self.lock();
         self.stopped.fetch_or(slots, Ordering::AcqRel);
         self.cond.notify_all();
+        poke_all(&s.waiters);
         // The vCPUs that run those slots now: a slot taken again later is another thread's.
         let stopped: Vec<(u32, u64)> = s
             .running
@@ -275,6 +295,7 @@ impl<E> Crew<E> {
             turns.hand_on();
         }
         self.cond.notify_all();
+        poke_all(&s.waiters);
     }
 
     /// Whether a signal was sent to the thread in `slot`; clears it.
@@ -308,9 +329,85 @@ impl<E> Crew<E> {
             self.ended.store(true, Ordering::Release);
         }
         let running = s.running.iter().map(|&(_, v)| v).collect();
+        poke_all(&s.waiters);
         drop(s);
         self.cond.notify_all();
         running
+    }
+
+    /// A futex wait as [`Crew::wait`] makes, whose thread sleeps in `sleep` instead of on the
+    /// crew's condition, so it can watch something else too, such as the host's streams. `sleep`
+    /// is given the time left (`None` for no limit) and gives whether what it watched is ready;
+    /// `poke` must end a `sleep` under way, and the crew pokes it whenever it would wake the wait.
+    /// A world that takes turns waits as [`Crew::wait`] does, watching nothing else.
+    #[allow(clippy::too_many_arguments)]
+    pub fn wait_with(
+        &self,
+        slot: u32,
+        addr: u64,
+        value: u32,
+        bitset: u32,
+        timeout: Option<Duration>,
+        read: impl FnOnce() -> Option<u32>,
+        poke: Arc<dyn Poke>,
+        mut sleep: impl FnMut(Option<Duration>) -> bool,
+    ) -> WaitEnd {
+        if self.lock().turns.is_some() {
+            return self.wait(slot, addr, value, bitset, timeout, read);
+        }
+        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
+        let mut s = self.lock();
+        if s.end.is_some() || self.stopped(slot) {
+            return WaitEnd::Ended;
+        }
+        if self.take_signalled(slot) {
+            return WaitEnd::Interrupted;
+        }
+        match read() {
+            None => return WaitEnd::Unmapped,
+            Some(v) if v != value => return WaitEnd::Changed,
+            Some(_) => {}
+        }
+        let id = s.next_id;
+        s.next_id += 1;
+        s.waiters.push(Waiter {
+            id,
+            slot,
+            addr,
+            bitset,
+            woken: false,
+            poke: Some(poke),
+        });
+        let end = loop {
+            let at = s.waiters.iter().position(|w| w.id == id);
+            if at.is_none_or(|i| s.waiters[i].woken) {
+                break WaitEnd::Woken;
+            }
+            if s.end.is_some() || self.stopped(slot) {
+                break WaitEnd::Ended;
+            }
+            if self.take_signalled(slot) {
+                break WaitEnd::Interrupted;
+            }
+            let left = match deadline {
+                None => None,
+                Some(d) => {
+                    let now = Instant::now();
+                    if now >= d {
+                        break WaitEnd::TimedOut;
+                    }
+                    Some(d - now)
+                }
+            };
+            drop(s);
+            let ready = sleep(left);
+            s = self.lock();
+            if ready {
+                break WaitEnd::Woken;
+            }
+        };
+        s.waiters.retain(|w| w.id != id);
+        end
     }
 
     /// The threads that run now: each slot and its vCPU.
@@ -388,6 +485,7 @@ impl<E> Crew<E> {
             addr,
             bitset,
             woken: false,
+            poke: None,
         });
         let turns = s.turns.is_some();
         if let Some(t) = s.turns.as_mut() {
@@ -448,6 +546,9 @@ impl<E> Crew<E> {
             if !w.woken && w.addr == addr && w.bitset & bitset != 0 {
                 w.woken = true;
                 woken += 1;
+                if let Some(p) = &w.poke {
+                    p.poke();
+                }
                 if let Some(t) = turns.as_mut() {
                     t.ready(w.slot);
                 }

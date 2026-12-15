@@ -227,6 +227,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Slot::Pipe { pipe, write } => self.pipe_end_closed(usize::from(pipe), write),
                 Slot::Socket { rx, tx, shut } => self.socket_closed(rx, tx, shut),
                 Slot::Inotify(i) => self.inotify_closed(i),
+                Slot::Link { id, .. } => self.link_closed(id),
                 _ => {}
             }
             // Its entries leave every epoll set; a counter or a set is free again. A
@@ -308,6 +309,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::WRITEV
             | nr::RECVFROM
             | nr::SENDTO
+            | nr::CONNECT
+            | nr::SETSOCKOPT
             | nr::GETSOCKNAME
             | nr::GETPEERNAME
             | nr::GETSOCKOPT
@@ -342,6 +345,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         self.on_counter(usize::from(c), nonblock, nr, a)
                     }
                     Slot::Epoll(_) => self.on_epoll(nr, a),
+                    Slot::Link {
+                        id,
+                        domain,
+                        connected,
+                        shut,
+                    } => {
+                        let nonblock = desc.nonblock;
+                        self.on_link(d, (id, domain, connected, shut), nonblock, nr, a)
+                    }
                     Slot::Inotify(i) => {
                         let nonblock = desc.nonblock;
                         self.on_inotify(usize::from(i), nonblock, nr, a)

@@ -1,13 +1,15 @@
-//! The boundary port on the hypervisor (ADR nz4h): a socket outside the world's own pairs is
-//! decided by the world's port, and the program gets the port's answer. Runs on macOS on Apple
-//! silicon. One VM per process, so the tests of this file take turns.
+//! The boundary port on the hypervisor (ADR nz4h): a world's sockets connect through its port,
+//! which carries each connection over a host stream, and a world with no port makes none. Runs
+//! on macOS on Apple silicon. One VM per process, so the tests of this file take turns.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use belljar::boundary::{Boundary, Crossing, Decision};
+use belljar::boundary::{Address, Boundary, Crossing, Decision, Link};
 use belljar::{Platform, World};
 use belljar_hvf::HvfPlatform;
 
@@ -17,97 +19,167 @@ fn turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn scratch() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bj-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
 /// A sealed image of one file, which every world here reads as its root.
 fn image() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("belljar-boundary-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    let path = dir.join("tree.img");
+    let path = scratch().join("tree.img");
     let mut tree = carboy_testkit::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
     std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
     path
 }
 
-/// A port that records each crossing it is asked about, and answers every one with `answer`.
-#[derive(Clone)]
-struct Recorder {
-    seen: Arc<Mutex<Vec<Crossing>>>,
-    answer: Decision,
+/// An echo server on a host Unix socket: each connection's first line comes back as "pong:" and
+/// the line, then the connection closes.
+fn echo_server(name: &str) -> PathBuf {
+    let path = scratch().join(name);
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).expect("bind the echo socket");
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let mut reader = BufReader::new(&stream);
+                if reader.read_line(&mut line).is_ok() {
+                    let _ = (&stream).write_all(format!("pong:{line}").as_bytes());
+                }
+            });
+        }
+    });
+    path
 }
 
-impl Boundary for Recorder {
+/// A port that carries a connection to port 7000, or to the Unix path `/echo`, to the echo
+/// server, refuses every other with `ECONNREFUSED`, and records each crossing.
+#[derive(Clone)]
+struct ToEcho {
+    server: PathBuf,
+    seen: Arc<Mutex<Vec<Crossing>>>,
+}
+
+impl Boundary for ToEcho {
     fn decide(&self, crossing: &Crossing) -> Decision {
         self.seen.lock().unwrap().push(crossing.clone());
-        self.answer
+        let Crossing::Connect { address } = crossing;
+        let ours = match address {
+            Address::Inet { port, .. } => *port == 7000,
+            Address::Unix { path } => path == b"/echo",
+        };
+        match ours {
+            true => Decision::Link(Link::from(
+                UnixStream::connect(&self.server).expect("reach the echo server"),
+            )),
+            false => Decision::Refuse { errno: 111 },
+        }
     }
 }
 
-fn recorder(answer: Decision) -> Recorder {
-    Recorder {
+fn to_echo(server: &Path) -> ToEcho {
+    ToEcho {
+        server: server.to_path_buf(),
         seen: Arc::default(),
-        answer,
     }
 }
 
-/// Runs the socket program with `domain`, in a world with `port`, and returns the program's
-/// output and status.
-fn run_socket(domain: &str, port: Recorder) -> (String, i32) {
+/// Runs the link program with `args`, in a world with `port` if one is given.
+fn run(args: &[&str], port: Option<ToEcho>) -> String {
     let mut platform = HvfPlatform::new().expect("the platform");
-    let world = World::new(belljar_testkit::SOCKET.to_vec())
+    let mut argv = vec![b"link".to_vec()];
+    argv.extend(args.iter().map(|a| a.as_bytes().to_vec()));
+    let mut world = World::new(belljar_testkit::LINK.to_vec())
         .image(image())
-        .args(vec![b"socket".to_vec(), domain.as_bytes().to_vec()])
-        .boundary(port);
+        .args(argv);
+    if let Some(port) = port {
+        world = world.boundary(port);
+    }
     let out = platform.run(&world).expect("the world runs");
-    (
-        String::from_utf8_lossy(&out.output).into_owned(),
-        out.status,
-    )
-}
-
-#[test]
-fn a_network_socket_is_refused_with_eacces_when_the_world_has_no_port() {
-    let _turn = turn();
-    let mut platform = HvfPlatform::new().expect("the platform");
-    let world = World::new(belljar_testkit::SOCKET.to_vec())
-        .image(image())
-        .args(vec![b"socket".to_vec(), b"2".to_vec()]);
-    let out = platform.run(&world).expect("the world runs");
-    let text = String::from_utf8_lossy(&out.output);
+    let text = String::from_utf8_lossy(&out.output).into_owned();
     assert_eq!(out.status, 0, "{text}");
-    assert_eq!(text.trim(), r#"{"result":-13}"#);
+    text
 }
 
 #[test]
-fn the_port_sees_the_socket_and_its_refusal_reaches_the_program() {
+fn a_world_with_no_port_makes_no_socket() {
     let _turn = turn();
-    let port = recorder(Decision::Refuse { errno: 111 });
-    let (text, status) = run_socket("2", port.clone());
-    assert_eq!(status, 0, "{text}");
-    assert_eq!(text.trim(), r#"{"result":-111}"#);
+    assert_eq!(run(&["socket", "2"], None).trim(), r#"{"result":-13}"#);
+    assert_eq!(run(&["socket", "1"], None).trim(), r#"{"result":-13}"#);
+}
+
+#[test]
+fn a_connection_the_port_allows_is_carried_both_ways() {
+    let _turn = turn();
+    let port = to_echo(&echo_server("echo-inet.sock"));
     assert_eq!(
-        *port.seen.lock().unwrap(),
-        vec![Crossing::Socket {
-            domain: 2,
-            kind: 1,
-            protocol: 0
+        run(&["echo", "7000"], Some(port.clone())),
+        "answer:pong:ping\n"
+    );
+    let seen = port.seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        vec![Crossing::Connect {
+            address: Address::Inet {
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                port: 7000
+            }
         }]
     );
 }
 
 #[test]
-fn an_allowed_socket_fails_with_enosys_until_the_connection_is_carried() {
+fn a_unix_socket_path_is_a_crossing_too() {
     let _turn = turn();
-    let (text, status) = run_socket("10", recorder(Decision::Allow));
-    assert_eq!(status, 0, "{text}");
-    assert_eq!(text.trim(), r#"{"result":-38}"#);
+    let port = to_echo(&echo_server("echo-unix.sock"));
+    assert_eq!(run(&["unix", "/echo"], Some(port)), "answer:pong:ping\n");
 }
 
 #[test]
-fn a_unix_socket_is_the_sentry_s_and_never_reaches_the_port() {
+fn the_ports_refusal_reaches_connect() {
     let _turn = turn();
-    let port = recorder(Decision::Allow);
-    let (text, status) = run_socket("1", port.clone());
-    assert_eq!(status, 0, "{text}");
-    assert_eq!(text.trim(), r#"{"result":-13}"#);
-    assert!(port.seen.lock().unwrap().is_empty());
+    let port = to_echo(&echo_server("echo-refused.sock"));
+    assert_eq!(
+        run(&["refused", "7001"], Some(port)).trim(),
+        r#"{"connect":-111}"#
+    );
+}
+
+#[test]
+fn a_non_blocking_link_waits_in_ppoll_until_its_answer_comes() {
+    let _turn = turn();
+    let port = to_echo(&echo_server("echo-poll.sock"));
+    assert_eq!(
+        run(&["poll", "7000"], Some(port)),
+        "{\"early\":-11}\nanswer:pong:ping\n"
+    );
+}
+
+#[test]
+fn an_edge_triggered_epoll_entry_reports_the_answer_once_it_comes() {
+    let _turn = turn();
+    let port = to_echo(&echo_server("echo-epoll.sock"));
+    assert_eq!(run(&["epoll", "7000"], Some(port)), "answer:pong:ping\n");
+}
+
+#[test]
+fn getpeername_gives_the_address_the_program_connected_to() {
+    let _turn = turn();
+    let port = to_echo(&echo_server("echo-peer.sock"));
+    assert_eq!(
+        run(&["peer", "7000"], Some(port)).trim(),
+        r#"{"peer":7000}"#
+    );
+}
+
+#[test]
+fn a_write_after_shutdown_is_epipe() {
+    let _turn = turn();
+    let port = to_echo(&echo_server("echo-shut.sock"));
+    assert_eq!(
+        run(&["shut", "7000"], Some(port)).trim(),
+        r#"{"write":-32}"#
+    );
 }

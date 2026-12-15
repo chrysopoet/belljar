@@ -49,6 +49,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Stream(_)
             | Slot::Pipe { .. }
             | Slot::Socket { .. }
+            | Slot::Link { .. }
             | Slot::Event(_)
             | Slot::Epoll(_)
             | Slot::Inotify(_) => {

@@ -867,6 +867,9 @@ fn random_calls_on_a_layer_are_answered_without_a_panic() {
                 // A random path that names a program replaces the one running.
                 Step::Exec(_) => {}
                 Step::ExecFailed => panic!("seed {seed}: an execve failed past its checks"),
+                Step::BlockLinks { .. } => {
+                    panic!("seed {seed}: a world with no port waited on a link")
+                }
             }
         }
         eprintln!("seed {seed}: {answered} calls succeeded, {spills} spill requests");
