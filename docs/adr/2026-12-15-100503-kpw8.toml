@@ -30,7 +30,7 @@ check = "test crates/belljar-cli/tests/cli.rs::a_run_over_an_image_and_its_base_
 [[claim]]
 id = "c5"
 text = "A world's start on a kept platform over an image and its base of 64 MiB is within 25 % of the median over the same tree whole, and so is the platform's first world"
-check = "command ledgerbook compare --measurement belljar-base-start --observation median_ns --a whole --b over --require-not-worse over --tolerance 25 && ledgerbook compare --measurement belljar-base-start --observation first_ns --a whole --b over --require-not-worse over --tolerance 25"
+check = "command ledgerbook compare --measurement belljar-base-start --batch 20261215T100709-f8d5 --observation median_ns --a whole --b over --require-not-worse over --tolerance 25 && ledgerbook compare --measurement belljar-base-start --batch 20261215T100709-f8d5 --observation first_ns --a whole --b over --require-not-worse over --tolerance 25"
 
 [[claim]]
 id = "c6"
