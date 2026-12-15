@@ -304,6 +304,8 @@ pub mod nr {
     pub const GETRANDOM: u64 = 278;
     /// `rseq(rseq, len, flags, sig)`.
     pub const RSEQ: u64 = 293;
+    /// `readv(fd, iov, iovcnt)`: answered as a `read` into the first buffer that is not empty.
+    pub const READV: u64 = 65;
     /// `writev(fd, iov, iovcnt)`: to a standard output stream, answered by the host.
     pub const WRITEV: u64 = 66;
     /// `exit(status)`: the one thread's end, which is the process's.
@@ -1135,6 +1137,21 @@ impl<'a, M: Memory> Sentry<'a, M> {
         truncate_int_args(nr, &mut args);
         // A timer whose time has come signals its process before the call is answered.
         self.fire_alarms();
+        // `readv` reads into its first buffer that is not empty, a short read Linux allows too, so
+        // every kind of descriptor answers it as it answers `read`.
+        let nr = if nr == nr::READV {
+            match self.first_buffer(args[1], args[2]) {
+                Ok(Some((base, len))) => {
+                    args[1] = base;
+                    args[2] = len;
+                    nr::READ
+                }
+                Ok(None) => return Step::Return(0),
+                Err(e) => return Step::Return(-e),
+            }
+        } else {
+            nr
+        };
         // A shared mapping of a file is written back before a call ends, moves or syncs it.
         if let Some(step) = self.shared_before(nr, args) {
             return step;
@@ -1178,6 +1195,27 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.mark_cloexec(fd, args[2] & exec::O_CLOEXEC != 0);
         }
         self.check_forward(step)
+    }
+
+    /// The first buffer of the `iovec` table at `iov`, `count` long, that is not empty; `None` when
+    /// every one is.
+    fn first_buffer(&self, iov: u64, count: u64) -> Result<Option<(u64, u64)>, i64> {
+        if count > 1024 {
+            return Err(errno::EINVAL);
+        }
+        for i in 0..count {
+            let entry = self.mem.bytes(iov + i * 16, 16).ok_or(errno::EFAULT)?;
+            let word =
+                |at: usize| u64::from_le_bytes(entry[at..at + 8].try_into().unwrap_or([0; 8]));
+            let (base, len) = (word(0), word(8));
+            if len as i64 > 0 {
+                return Ok(Some((base, len)));
+            }
+            if (len as i64) < 0 {
+                return Err(errno::EINVAL);
+            }
+        }
+        Ok(None)
     }
 
     /// A call the host answers by reading or writing the program's memory has its buffers checked

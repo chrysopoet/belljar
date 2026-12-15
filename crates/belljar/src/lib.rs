@@ -43,6 +43,9 @@
 #![warn(missing_docs)]
 
 pub mod boundary;
+pub mod streams;
+
+pub use streams::{Stream, Streams};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -64,8 +67,17 @@ pub struct World {
     /// What ends the run from outside it: once cancelled, the run ends with
     /// [`Error::Cancelled`] and leaves no layer file.
     pub cancel: Option<Cancel>,
-    /// The program's standard input: a read of descriptor 0 gives these bytes, then the end.
+    /// The program's standard input: a read of descriptor 0 gives these bytes, then the end,
+    /// unless [`World::streams`] gives descriptor 0 a stream.
     pub input: Vec<u8>,
+    /// The first program's environment, each entry `NAME=value` (ADR hf8d). Empty by default.
+    pub env: Vec<Vec<u8>>,
+    /// The first program's working folder, an absolute path of the image (ADR hf8d); the root
+    /// when `None`. A path that is not a folder of the image is refused before the run starts.
+    pub dir: Option<Vec<u8>>,
+    /// Standard streams of the host for descriptors 0 to 2 (ADR hf8d). Without them, the output of
+    /// 1 and 2 is kept together in [`Outcome::output`] and given when the run ends.
+    pub streams: Option<Streams>,
     /// The snapshot this world goes on from, made by [`Platform::snapshot`]: the world is a
     /// clone, with no program of its own, and its image must be the snapshot's.
     pub clone_of: Option<PathBuf>,
@@ -89,6 +101,9 @@ impl World {
             layer: None,
             cancel: None,
             input: Vec::new(),
+            env: Vec::new(),
+            dir: None,
+            streams: None,
             clone_of: None,
             deterministic: None,
             boundary: boundary::Port::default(),
@@ -147,6 +162,25 @@ impl World {
     /// Gives the program its arguments.
     pub fn args(mut self, args: Vec<Vec<u8>>) -> World {
         self.args = args;
+        self
+    }
+
+    /// Gives the first program its environment, each entry `NAME=value`.
+    pub fn env(mut self, env: Vec<Vec<u8>>) -> World {
+        self.env = env;
+        self
+    }
+
+    /// Starts the first program in the image's folder `path`, an absolute path.
+    pub fn dir(mut self, path: impl Into<Vec<u8>>) -> World {
+        self.dir = Some(path.into());
+        self
+    }
+
+    /// Gives descriptors 0 to 2 the caller's streams: what the program writes to 1 and 2 reaches
+    /// them as it writes it, and nothing is kept in [`Outcome::output`].
+    pub fn streams(mut self, streams: Streams) -> World {
+        self.streams = Some(streams);
         self
     }
 }
@@ -374,6 +408,17 @@ pub enum Error {
     },
     /// A segment of the program falls outside the memory the platform gives it.
     SegmentOutside,
+    /// The world's working folder is not a folder of the image.
+    FolderNotFound {
+        /// The path, as the world gives it.
+        path: String,
+    },
+    /// A standard stream the caller gave could not be used: its descriptor could not be copied,
+    /// or it is a kind belljar cannot read or write.
+    StreamUnusable {
+        /// The descriptor it was for, 0 to 2.
+        stream: u8,
+    },
     /// The program made a system call that no part of belljar answers.
     UnknownCall {
         /// The Linux system call number.
@@ -471,6 +516,12 @@ impl fmt::Display for Error {
             }
             Error::InterpreterNotFound { path } => {
                 write!(f, "the program's interpreter {path} is not in the image")
+            }
+            Error::FolderNotFound { path } => {
+                write!(f, "the working folder {path} is not a folder of the image")
+            }
+            Error::StreamUnusable { stream } => {
+                write!(f, "the stream given for descriptor {stream} cannot be used")
             }
             Error::SegmentOutside => {
                 write!(f, "a segment of the program does not fit in its memory")

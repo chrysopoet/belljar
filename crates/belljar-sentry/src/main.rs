@@ -106,6 +106,11 @@ const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
 const CONTROL_RAM: u64 = CONTROL + 152;
 /// 1 when the world has a boundary port of its caller's, so a `socket` makes a link (ADR nz4h).
 const CONTROL_BOUNDARY: u64 = CONTROL + 168;
+/// The standard streams the caller gave as links, a bit each, and in the next byte those that are
+/// sockets (ADR hf8d).
+const CONTROL_STREAMS: u64 = CONTROL + 176;
+/// The first program's working folder: its path's address and length, or zeroes (ADR hf8d).
+const CONTROL_DIR: u64 = CONTROL + 184;
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
 /// Bits for the read set: one for each entry of an image of up to 2^20 entries.
 const BITS_WORDS: usize = 1 << 14;
@@ -2025,6 +2030,20 @@ extern "C" fn sentry_start() {
         (*state).frequency = frequency();
         (*state).start = ticks();
         (*state).ring_on = read_u64(ring::CONTROL_RING_ON) != 0;
+        // The first program's standard streams and working folder, as the caller gave them.
+        if let Some(sentry) = (*state).sentry() {
+            let streams = read_u64(CONTROL_STREAMS);
+            sentry.with_standard_links(streams as u8 & 7, (streams >> 8) as u8 & 7);
+            let (dir, dir_len) = (read_u64(CONTROL_DIR), read_u64(CONTROL_DIR + 8));
+            if dir != 0 && dir_len != 0 {
+                sentry.on_thread(0);
+                sentry.at(clock_ticks());
+                // The host found the folder in the image before the run started.
+                if sentry.syscall(belljar_linux::nr::CHDIR, [dir, 0, 0, 0, 0, 0]) != Step::Return(0) {
+                    fault();
+                }
+            }
+        }
     }
 }
 

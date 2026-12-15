@@ -1,0 +1,53 @@
+area = "interfaces"
+needs = ["4bc4", "as6z", "dpam", "nz4h"]
+
+# Each claim is what must be true for the decision to be built, with the check that shows it:
+# [[claim]]
+# id = "c1"
+# text = "..."
+# check = "test <path>::<name>"   # or "command <command>", "measurement <name>"
+
+[[claim]]
+id = "c1"
+text = "The first program gets the world's environment and starts in its working folder, the root by default"
+check = "test crates/belljar-hvf/tests/streams.rs::the_first_program_gets_its_environment_and_its_working_folder"
+
+[[claim]]
+id = "c2"
+text = "A working folder that is not a folder of the image, a file or a relative path among them, is FolderNotFound before the run"
+check = "test crates/belljar-hvf/tests/streams.rs::a_working_folder_that_is_not_a_folder_of_the_image_is_refused_before_the_run"
+
+[[claim]]
+id = "c3"
+text = "With the caller's pipes, the output and the error output reach them apart, the input is read from its pipe with readv, a pipe is a FIFO and no terminal, and nothing is kept in the outcome"
+check = "test crates/belljar-hvf/tests/streams.rs::the_standard_streams_are_the_callers_pipes_and_nothing_is_kept_in_the_output"
+
+[[claim]]
+id = "c4"
+text = "Output reaches the caller's stream while the program runs"
+check = "test crates/belljar-hvf/tests/streams.rs::output_reaches_the_callers_stream_while_the_program_runs"
+
+[[claim]]
+id = "c5"
+text = "A program waiting on the caller's input is ended by the world's cancel"
+check = "test crates/belljar-hvf/tests/streams.rs::a_program_waiting_on_the_callers_input_is_cancelled"
+
+[[claim]]
+id = "c6"
+text = "A folder given as a stream is StreamUnusable before the run"
+check = "test crates/belljar-hvf/tests/streams.rs::a_folder_given_as_a_stream_is_refused_before_the_run"
+
+[[claim]]
+id = "c7"
+text = "A snapshot of a world with the caller's streams, and a clone given streams, are refused and write nothing"
+check = "test crates/belljar-hvf/tests/streams.rs::a_snapshot_or_a_clone_with_the_callers_streams_is_refused"
+
+[[claim]]
+id = "c8"
+text = "readv reads into its first buffer that is not empty, gives 0 when every one is, and refuses a table it cannot read or of more than 1,024 entries"
+check = "test crates/belljar-linux/tests/stdio.rs::readv_reads_into_its_first_buffer_that_is_not_empty"
+
+[[claim]]
+id = "c9"
+text = "A standard stream the caller gave is a link from the start: a pipe is a FIFO whose socket calls are ENOTSOCK, a socket answers as a socket, and a descriptor not given stays the world's"
+check = "test crates/belljar-linux/tests/stdio.rs::a_standard_stream_the_caller_gave_is_a_link_a_pipe_answers_as_a_pipe"

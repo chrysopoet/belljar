@@ -38,6 +38,9 @@ pub mod op {
     pub const WAIT: u64 = 10;
 }
 
+/// The family of a link that is a stream of the host but not a socket, such as a pipe the caller
+/// gave for a standard stream (ADR hf8d): it answers what a pipe answers.
+pub(crate) const NOT_A_SOCKET: u8 = 0;
 /// The families a link takes.
 const AF_UNIX: u64 = 1;
 const AF_INET: u64 = 2;
@@ -71,9 +74,9 @@ const POLLHUP: u32 = 0x10;
 const SOCKET_MODE: u32 = 0o140000 | 0o777;
 /// `ioctl` requests a link answers.
 const FIONREAD: u64 = 0x541b;
-const FIONBIO: u64 = 0x5421;
 /// Errors of a link that are not in the crate's table.
 const EPIPE: i64 = 32;
+const ENOTSOCK: i64 = 88;
 const ENOTCONN: i64 = 107;
 const EISCONN: i64 = 106;
 const ENOPROTOOPT: i64 = 92;
@@ -145,6 +148,31 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         self.mark_cloexec(fd as i64, kind & O_CLOEXEC != 0);
         fd as i64
+    }
+
+    /// Makes standard streams of the first process links the caller gave (ADR hf8d): each of
+    /// descriptors 0 to 2 whose bit is in `links` is link 0 to 2, connected, a socket when its bit
+    /// is in `sockets` too. Called once, before the program runs.
+    pub fn with_standard_links(&mut self, links: u8, sockets: u8) {
+        for n in 0..3u8 {
+            if links & (1 << n) == 0 {
+                continue;
+            }
+            let domain = if sockets & (1 << n) != 0 {
+                AF_UNIX as u8
+            } else {
+                NOT_A_SOCKET
+            };
+            if let Some(desc) = self.desc_at_mut(usize::from(n)) {
+                desc.slot = Slot::Link {
+                    id: n,
+                    domain,
+                    connected: true,
+                    shut: 0,
+                };
+                self.links.used |= bit(n);
+            }
+        }
     }
 
     /// The last descriptor of link `id` closed: the host closes its stream.
@@ -249,7 +277,25 @@ impl<'a, M: Memory> Sentry<'a, M> {
         use crate::nr;
         let host = |s: &Self, call, args: [u64; 5]| s.mem.host_link(call, args);
         let ident = u64::from(id);
+        let socket = domain != NOT_A_SOCKET;
+        let mode = if socket {
+            SOCKET_MODE
+        } else {
+            crate::fd::FIFO_MODE
+        };
         Some(Step::Return(match nr {
+            nr::CONNECT
+            | nr::RECVFROM
+            | nr::SENDTO
+            | nr::SHUTDOWN
+            | nr::GETPEERNAME
+            | nr::GETSOCKNAME
+            | nr::GETSOCKOPT
+            | nr::SETSOCKOPT
+                if !socket =>
+            {
+                -ENOTSOCK
+            }
             nr::CONNECT if connected => -EISCONN,
             nr::CONNECT => self.link_connect(d, id, domain, a[1], a[2]),
             _ if !connected
@@ -347,8 +393,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     None => -errno::EFAULT,
                 }
             }
-            nr::IOCTL if a[1] == FIONBIO => return self.on_fifo(nr, a, 0, SOCKET_MODE),
-            _ => return self.on_fifo(nr, a, 0, SOCKET_MODE),
+            _ => return self.on_fifo(nr, a, 0, mode),
         }))
     }
 

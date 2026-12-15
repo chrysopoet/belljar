@@ -15,6 +15,7 @@ const PROGRAMS: &[&str] = &[
     "read_tree",
     "cat",
     "link",
+    "stdio",
     "exit_status",
     "unknown_call",
     "fault",

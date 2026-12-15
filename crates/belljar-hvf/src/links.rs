@@ -92,17 +92,35 @@ const F_SETFL: i32 = 4;
 const O_NONBLOCK: i32 = 0x4;
 const SOL_SOCKET: i32 = 0xffff;
 const SO_NOSIGPIPE: i32 = 0x1022;
+/// `F_SETNOSIGPIPE`: a write to a pipe with no reader gives `EPIPE` and raises no signal.
+const F_SETNOSIGPIPE: i32 = 73;
 const FIONREAD: u64 = 0x4004_667f;
 
 unsafe extern "C" {
     fn poll(fds: *mut PollFd, nfds: u32, timeout: i32) -> i32;
     fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize;
     fn send(fd: i32, buf: *const u8, len: usize, flags: i32) -> isize;
+    fn read(fd: i32, buf: *mut core::ffi::c_void, len: usize) -> isize;
+    fn write(fd: i32, buf: *const core::ffi::c_void, len: usize) -> isize;
     fn shutdown(fd: i32, how: i32) -> i32;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     fn setsockopt(fd: i32, level: i32, name: i32, value: *const u8, len: u32) -> i32;
     fn ioctl(fd: i32, request: u64, ...) -> i32;
     fn pipe(fds: *mut i32) -> i32;
+}
+
+/// Makes a write to `fd` whose reader is gone give `EPIPE` and raise no signal in the host.
+fn no_signal(fd: RawFd, socket: bool) {
+    let on: i32 = 1;
+    // SAFETY: `fd` is open, a descriptor this module holds; `SO_NOSIGPIPE` takes an int, and
+    // `F_SETNOSIGPIPE` an int argument.
+    unsafe {
+        if socket {
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, (&on as *const i32).cast(), 4);
+        } else {
+            fcntl(fd, F_SETNOSIGPIPE, 1);
+        }
+    }
 }
 
 fn set_nonblocking(fd: RawFd) {
@@ -113,10 +131,20 @@ fn set_nonblocking(fd: RawFd) {
     }
 }
 
-/// A link's host stream, and the address the program connected to.
+/// A link's host stream, the address the program connected to, and whether it is a socket: a
+/// standard stream the caller gave may be a pipe, a terminal or a file (ADR hf8d).
 struct Stream {
     fd: OwnedFd,
     peer: Vec<u8>,
+    socket: bool,
+}
+
+/// Whether the stream at `fd` is a socket; `None` for a kind no read or write reaches, a folder.
+pub(crate) fn stream_is_socket(fd: std::os::fd::BorrowedFd<'_>) -> Option<bool> {
+    use std::os::unix::fs::FileTypeExt;
+    let file = std::fs::File::from(fd.try_clone_to_owned().ok()?);
+    let kind = file.metadata().ok()?.file_type();
+    (!kind.is_dir()).then_some(kind.is_socket())
 }
 
 /// A thread's waker: a pipe whose read end a link wait polls, and whose write end the crew pokes.
@@ -167,20 +195,42 @@ pub(crate) struct Links {
 }
 
 impl Links {
-    /// The links of a world with `port`. A deterministic world connects nothing.
-    pub(crate) fn new(port: Port, deterministic: bool) -> Links {
-        Links {
+    /// The links of a world with `port`, and links 0 to 2 for the standard streams the caller gave
+    /// (ADR hf8d), each a copy of the caller's descriptor, made non-blocking. A deterministic world
+    /// connects nothing.
+    pub(crate) fn new(
+        port: Port,
+        deterministic: bool,
+        standard: Option<&belljar::Streams>,
+    ) -> Result<Links, belljar::Error> {
+        let mut streams: Vec<Option<Stream>> = (0..LINKS).map(|_| None).collect();
+        for n in 0..3u8 {
+            let Some(given) = standard.and_then(|s| s.of(n)) else {
+                continue;
+            };
+            let unusable = || belljar::Error::StreamUnusable { stream: n };
+            let socket = stream_is_socket(given.as_fd()).ok_or_else(unusable)?;
+            let fd = given.as_fd().try_clone_to_owned().map_err(|_| unusable())?;
+            set_nonblocking(fd.as_raw_fd());
+            no_signal(fd.as_raw_fd(), socket);
+            streams[usize::from(n)] = Some(Stream {
+                fd,
+                peer: Vec::new(),
+                socket,
+            });
+        }
+        Ok(Links {
             port,
-            streams: Mutex::new((0..LINKS).map(|_| None).collect()),
+            streams: Mutex::new(streams),
             wakers: Mutex::new((0..belljar_linux::MAX_THREADS).map(|_| None).collect()),
             deterministic,
-        }
+        })
     }
 
-    fn with_fd<T>(&self, id: u64, f: impl FnOnce(RawFd, &[u8]) -> T) -> Result<T, i64> {
+    fn with_fd<T>(&self, id: u64, f: impl FnOnce(RawFd, &[u8], bool) -> T) -> Result<T, i64> {
         let streams = self.streams.lock().expect("the links' lock");
         match streams.get(id as usize).and_then(Option::as_ref) {
-            Some(s) => Ok(f(s.fd.as_raw_fd(), &s.peer)),
+            Some(s) => Ok(f(s.fd.as_raw_fd(), &s.peer, s.socket)),
             None => Err(-linux::ENOTCONN),
         }
     }
@@ -225,16 +275,18 @@ impl Links {
         }
         let answer = match call {
             op::CONNECT => self.connect(id, args[1], args[2], mem),
-            op::RECV => self.with_fd(id, |fd, _| recv_into(fd, args[1], args[2], args[3], mem)),
-            op::SEND => self.with_fd(id, |fd, _| match mem.read(args[1], args[2]) {
-                Some(bytes) => send_all(fd, &bytes),
+            op::RECV => self.with_fd(id, |fd, _, socket| {
+                recv_into(fd, args[1], args[2], args[3], socket, mem)
+            }),
+            op::SEND => self.with_fd(id, |fd, _, socket| match mem.read(args[1], args[2]) {
+                Some(bytes) => send_all(fd, &bytes, socket),
                 None => -linux::EFAULT,
             }),
-            op::WRITEV => self.with_fd(id, |fd, _| match gather(args[1], args[2], mem) {
-                Some(bytes) => send_all(fd, &bytes),
+            op::WRITEV => self.with_fd(id, |fd, _, socket| match gather(args[1], args[2], mem) {
+                Some(bytes) => send_all(fd, &bytes, socket),
                 None => -linux::EFAULT,
             }),
-            op::SHUTDOWN => self.with_fd(id, |fd, _| {
+            op::SHUTDOWN => self.with_fd(id, |fd, _, _| {
                 // SAFETY: `fd` is a stream this module holds.
                 match unsafe { shutdown(fd, args[1] as i32) } {
                     0 => 0,
@@ -245,8 +297,8 @@ impl Links {
                 self.streams.lock().expect("the links' lock")[id as usize] = None;
                 Ok(0)
             }
-            op::READY => self.with_fd(id, |fd, _| ready(fd, args[1] as u32)),
-            op::WAITING => self.with_fd(id, |fd, _| {
+            op::READY => self.with_fd(id, |fd, _, _| ready(fd, args[1] as u32)),
+            op::WAITING => self.with_fd(id, |fd, _, _| {
                 let mut n: i32 = 0;
                 // SAFETY: `FIONREAD` writes an int at `n`.
                 match unsafe { ioctl(fd, FIONREAD, &mut n as *mut i32) } {
@@ -254,7 +306,7 @@ impl Links {
                     _ => last_errno(),
                 }
             }),
-            op::PEERNAME => self.with_fd(id, |_, peer| write_name(peer, args[1], args[2], mem)),
+            op::PEERNAME => self.with_fd(id, |_, peer, _| write_name(peer, args[1], args[2], mem)),
             op::SOCKNAME => Ok(write_name(&own_name(args[3]), args[1], args[2], mem)),
             _ => Ok(-linux::EINVAL),
         };
@@ -279,20 +331,12 @@ impl Links {
             Decision::Link(link) => {
                 let fd = link.into_fd();
                 set_nonblocking(fd.as_raw_fd());
-                let on: i32 = 1;
-                // SAFETY: `SO_NOSIGPIPE` takes an int; a write to a closed stream then gives
-                // `EPIPE` and raises no signal in the host.
-                unsafe {
-                    setsockopt(
-                        fd.as_raw_fd(),
-                        SOL_SOCKET,
-                        SO_NOSIGPIPE,
-                        (&on as *const i32).cast(),
-                        4,
-                    )
-                };
-                self.streams.lock().expect("the links' lock")[id as usize] =
-                    Some(Stream { fd, peer: bytes });
+                no_signal(fd.as_raw_fd(), true);
+                self.streams.lock().expect("the links' lock")[id as usize] = Some(Stream {
+                    fd,
+                    peer: bytes,
+                    socket: true,
+                });
                 Ok(0)
             }
         }
@@ -393,7 +437,14 @@ fn write_name(name: &[u8], out: u64, lenp: u64, mem: &dyn ProgramMemory) -> i64 
 }
 
 /// Reads what the stream has, at most `len`, into the program's `buf`, never waiting.
-fn recv_into(fd: RawFd, buf: u64, len: u64, flags: u64, mem: &dyn ProgramMemory) -> i64 {
+fn recv_into(
+    fd: RawFd,
+    buf: u64,
+    len: u64,
+    flags: u64,
+    socket: bool,
+    mem: &dyn ProgramMemory,
+) -> i64 {
     let len = len.min(1 << 20);
     if len == 0 {
         return 0;
@@ -405,7 +456,12 @@ fn recv_into(fd: RawFd, buf: u64, len: u64, flags: u64, mem: &dyn ProgramMemory)
     let mut total = 0i64;
     for (at, n) in places {
         // SAFETY: `places` gave `n` writable bytes at `at`.
-        let got = unsafe { recv(fd, at, n, host_flags) };
+        let got = unsafe {
+            match socket {
+                true => recv(fd, at, n, host_flags),
+                false => read(fd, at.cast(), n),
+            }
+        };
         if got < 0 {
             return if total > 0 { total } else { last_errno() };
         }
@@ -418,12 +474,17 @@ fn recv_into(fd: RawFd, buf: u64, len: u64, flags: u64, mem: &dyn ProgramMemory)
 }
 
 /// Writes what the stream takes of `bytes`, never waiting.
-fn send_all(fd: RawFd, bytes: &[u8]) -> i64 {
+fn send_all(fd: RawFd, bytes: &[u8], socket: bool) -> i64 {
     if bytes.is_empty() {
         return 0;
     }
     // SAFETY: `bytes` is a live slice.
-    let sent = unsafe { send(fd, bytes.as_ptr(), bytes.len(), 0) };
+    let sent = unsafe {
+        match socket {
+            true => send(fd, bytes.as_ptr(), bytes.len(), 0),
+            false => write(fd, bytes.as_ptr().cast(), bytes.len()),
+        }
+    };
     if sent < 0 { last_errno() } else { sent as i64 }
 }
 

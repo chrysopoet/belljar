@@ -249,6 +249,12 @@ const CONTROL_EPOCH: u64 = CONTROL + 56;
 const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
 /// 1 when the world has a boundary port of its caller's (ADR nz4h).
 const CONTROL_BOUNDARY: u64 = CONTROL + 168;
+/// The standard streams the caller gave as links, a bit each for descriptors 0 to 2, and in the
+/// next byte those of them that are sockets (ADR hf8d).
+const CONTROL_STREAMS: u64 = CONTROL + 176;
+/// The first program's working folder: the address of its path in the stack's top block and its
+/// length, or zeroes for the root (ADR hf8d).
+const CONTROL_DIR: u64 = CONTROL + 184;
 /// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
 const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
 /// The CPUs a deterministic world is told of: its threads run one at a time.
@@ -267,6 +273,8 @@ const DET_CAPS: Caps = Caps {
 struct Ends<'a> {
     cancel: Option<&'a Cancel>,
     boundary: &'a boundary::Port,
+    /// The standard streams the caller gave (ADR hf8d).
+    streams: Option<&'a belljar::Streams>,
 }
 
 impl<'a> Ends<'a> {
@@ -274,6 +282,7 @@ impl<'a> Ends<'a> {
         Ends {
             cancel: world.cancel.as_ref(),
             boundary: &world.boundary,
+            streams: world.streams.as_ref(),
         }
     }
 }
@@ -889,6 +898,11 @@ impl Platform for HvfPlatform {
                 reason: "a world with a layer",
             });
         }
+        if world.streams.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a world with streams of its caller",
+            });
+        }
         if self.ring {
             return Err(Error::SnapshotRefused {
                 reason: "the ring is on",
@@ -1018,6 +1032,11 @@ impl HvfPlatform {
         if world.layer.is_some() {
             return Err(Error::SnapshotRefused {
                 reason: "a clone keeps no layer",
+            });
+        }
+        if world.streams.is_some() || world.env.len() + usize::from(world.dir.is_some()) > 0 {
+            return Err(Error::SnapshotRefused {
+                reason: "a clone goes on with its snapshot's streams, environment and folder",
             });
         }
         if world.deterministic.is_some() {
@@ -1173,6 +1192,13 @@ impl HvfPlatform {
                 elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
                     interpreter_in(&image, path)
                 })?;
+            if let Some(dir) = &world.dir
+                && !is_folder_in(&image, dir)
+            {
+                return Err(Error::FolderNotFound {
+                    path: String::from_utf8_lossy(dir).into_owned(),
+                });
+            }
             let caps = Mode::of(world, false).caps(self.caps);
             program.aux.hwcap = caps.hwcap;
             program.aux.hwcap2 = caps.hwcap2;
@@ -1315,7 +1341,11 @@ impl HvfPlatform {
             &world.program,
             interp,
             program,
-            &world.args,
+            FirstStart {
+                args: &world.args,
+                env: &world.env,
+                dir: world.dir.as_deref(),
+            },
             len,
             layer.as_ref().map_or(0, |l| l.mapping.len as u64),
         )?;
@@ -1397,6 +1427,10 @@ impl HvfPlatform {
         // Whether the world has a port of its caller's, so its sockets make links.
         let open = (CONTROL_BOUNDARY - REGION_BASE) as usize;
         block[open..open + 8].copy_from_slice(&u64::from(world.boundary.is_open()).to_le_bytes());
+
+        // The standard streams the caller gave, and which of them are sockets.
+        let at = (CONTROL_STREAMS - REGION_BASE) as usize;
+        block[at..at + 8].copy_from_slice(&standard_streams(world)?.to_le_bytes());
 
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
@@ -1787,6 +1821,14 @@ fn poke(
     Ok(())
 }
 
+/// What the first program starts with: its arguments, its environment and its working folder.
+#[derive(Clone, Copy)]
+struct FirstStart<'a> {
+    args: &'a [Vec<u8>],
+    env: &'a [Vec<u8>],
+    dir: Option<&'a [u8]>,
+}
+
 /// Puts the sentry, the control block, the tables, the program and its stack in the region; gives
 /// the program's stack pointer. The program's blocks are backed by the pool's first blocks, and
 /// the control block says how many, and how many tables are written.
@@ -1795,7 +1837,7 @@ fn load_region(
     file: &[u8],
     interp: Option<&[u8]>,
     program: &elf::Program,
-    args: &[Vec<u8>],
+    FirstStart { args, env, dir }: FirstStart<'_>,
     image_len: u64,
     layer_len: u64,
 ) -> Result<(u64, u64), Error> {
@@ -1864,24 +1906,62 @@ fn load_region(
     } else {
         args
     };
-    let stack = write_stack(&mut tables, pool, args, &program.aux)?;
+    let (sp, random_at, dir_at) = write_stack(
+        &mut tables,
+        pool,
+        FirstStart { args, env, dir },
+        &program.aux,
+    )?;
     let (loaded, used) = (tables.loaded(), tables.used() as u64);
     block[control + 104..control + 120]
         .copy_from_slice(&[loaded, used].map(u64::to_le_bytes).concat());
-    Ok(stack)
+    let at = (CONTROL_DIR - REGION_BASE) as usize;
+    let dir_len = dir.map_or(0, |d| d.len() as u64);
+    block[at..at + 16].copy_from_slice(&[dir_at, dir_len].map(u64::to_le_bytes).concat());
+    Ok((sp, random_at))
+}
+
+/// The control word of the world's standard streams (ADR hf8d): a bit for each of descriptors 0 to
+/// 2 the caller gave a stream, and in the next byte a bit for each that is a socket.
+fn standard_streams(world: &World) -> Result<u64, Error> {
+    let mut word = 0u64;
+    for n in 0..3u8 {
+        let Some(stream) = world.streams.as_ref().and_then(|s| s.of(n)) else {
+            continue;
+        };
+        let socket = crate::links::stream_is_socket(stream.as_fd())
+            .ok_or(Error::StreamUnusable { stream: n })?;
+        word |= 1 << n | u64::from(socket) << (8 + n);
+    }
+    Ok(word)
 }
 
 /// The most symbolic links followed to find an interpreter, as Linux's own limit.
 const MAX_LINKS: usize = 40;
 
-/// The bytes of the interpreter at `path` in the image, following its symbolic links as Linux does:
-/// a link's target is taken from the root when absolute, from the link's folder otherwise.
+/// The bytes of the interpreter at `path` in the image.
 fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8], Error> {
     let missing = || Error::InterpreterNotFound {
         path: String::from_utf8_lossy(path).into_owned(),
     };
+    let file = entry_in(image, path).ok_or_else(missing)?;
+    if file.kind() != carboy::Kind::File {
+        return Err(missing());
+    }
+    image.content(&file).map_err(|_| missing())
+}
+
+/// Whether `path`, an absolute path, is a folder of the image.
+fn is_folder_in(image: &carboy::Image<'_>, path: &[u8]) -> bool {
+    path.first() == Some(&b'/')
+        && entry_in(image, path).is_some_and(|e| e.kind() == carboy::Kind::Folder)
+}
+
+/// The entry at `path` in the image, following its symbolic links as Linux does: a link's target
+/// is taken from the root when absolute, from the link's folder otherwise.
+fn entry_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Option<carboy::Entry<'a>> {
     // The folders walked so far, as entries from the root; a file ends the walk.
-    let root = image.root().map_err(|_| missing())?;
+    let root = image.root().ok()?;
     let mut stack = vec![root];
     let mut rest: Vec<Vec<u8>> = path
         .split(|b| *b == b'/')
@@ -1901,21 +1981,18 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
             }
             _ => {}
         }
-        let folder = stack.last().ok_or_else(missing)?;
+        let folder = stack.last()?;
         if folder.kind() != carboy::Kind::Folder {
-            return Err(missing());
+            return None;
         }
-        let entry = image
-            .find_child(folder, &name)
-            .map_err(|_| missing())?
-            .ok_or_else(missing)?;
+        let entry = image.find_child(folder, &name).ok()??;
         match entry.kind() {
             carboy::Kind::Symlink => {
                 links += 1;
                 if links > MAX_LINKS {
-                    return Err(missing());
+                    return None;
                 }
-                let target = image.link_target(&entry).map_err(|_| missing())?;
+                let target = image.link_target(&entry).ok()?;
                 if target.first() == Some(&b'/') {
                     stack.truncate(1);
                 }
@@ -1930,45 +2007,50 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
             _ => stack.push(entry),
         }
     }
-    let file = stack.last().ok_or_else(missing)?;
-    if file.kind() != carboy::Kind::File {
-        return Err(missing());
-    }
-    image.content(file).map_err(|_| missing())
+    stack.pop()
 }
 
 /// Writes the program's arguments and its initial stack at the top of its stack, the way Linux
 /// lays out `argc`, `argv`, `envp` and `auxv` (`belljar_linux::elf::write_stack`, which the
-/// sentry's `execve` uses too). The environment is empty. Gives the stack pointer and where
-/// `AT_RANDOM`'s bytes are. The stack's
-/// top block is backed here; the rest is backed when the program touches it.
+/// sentry's `execve` uses too), with the world's environment (ADR hf8d). The working folder's
+/// path, when there is one, is above it, ended by a zero, where the sentry reads it to change to
+/// it before the program runs. Gives the stack pointer, where `AT_RANDOM`'s bytes are, and where
+/// the folder's path is (0 for none). The stack's top block is backed here; the rest is backed
+/// when the program touches it.
 fn write_stack(
     tables: &mut Tables<'_>,
     pool: &mut [u8],
-    args: &[Vec<u8>],
+    FirstStart { args, env, dir }: FirstStart<'_>,
     aux: &elf::Aux,
-) -> Result<(u64, u64), Error> {
-    let top = STACK_END - 64;
+) -> Result<(u64, u64, u64), Error> {
+    let mut top = STACK_END - 64;
+    let mut dir_at = 0;
+    if let Some(dir) = dir {
+        let room = (dir.len() as u64 + 1).next_multiple_of(16);
+        if room > BLOCK / 4 {
+            return Err(Error::SegmentOutside);
+        }
+        top -= room;
+        let mut bytes = dir.to_vec();
+        bytes.push(0);
+        poke(tables, pool, top, &bytes, false)?;
+        dir_at = top;
+    }
     // AT_RANDOM's 16 bytes, which the C library seeds its stack guard and pointer guard from.
     let mut random = [0u8; 16];
     getrandom(&mut random)?;
     let strings = || args.iter().map(Vec::as_slice);
+    let vars = || env.iter().map(Vec::as_slice);
     let execfn = args.first().map_or(&b""[..], Vec::as_slice);
-    let len = belljar_linux::elf::stack_len(strings(), std::iter::empty(), execfn);
-    if len as u64 > BLOCK - 64 {
+    let len = belljar_linux::elf::stack_len(strings(), vars(), execfn);
+    // The arguments, the environment and the folder's path fit the stack's top block.
+    if len as u64 > top - (STACK_END - BLOCK) {
         return Err(Error::SegmentOutside);
     }
     let mut out = vec![0u8; len];
-    let stack = belljar_linux::elf::write_stack(
-        &mut out,
-        top,
-        strings(),
-        std::iter::empty(),
-        execfn,
-        aux,
-        random,
-    )
-    .map_err(|_| Error::SegmentOutside)?;
+    let stack =
+        belljar_linux::elf::write_stack(&mut out, top, strings(), vars(), execfn, aux, random)
+            .map_err(|_| Error::SegmentOutside)?;
     let floor = top - len as u64;
     poke(
         tables,
@@ -1977,7 +2059,7 @@ fn write_stack(
         &out[(stack.sp - floor) as usize..],
         false,
     )?;
-    Ok((stack.sp, stack.random_at))
+    Ok((stack.sp, stack.random_at, dir_at))
 }
 
 impl HvfPlatform {
@@ -2109,7 +2191,7 @@ impl HvfPlatform {
             spills: AtomicU64::new(0),
             spilled_bytes: AtomicU64::new(0),
             input: Mutex::new(input),
-            links: crate::links::Links::new(boundary.clone(), mode.seed.is_some()),
+            links: crate::links::Links::new(boundary.clone(), mode.seed.is_some(), ends.streams)?,
             paused: Mutex::new(None),
             random: mode.seed.map(|seed| Mutex::new(Seeded::new(seed))),
             counter_el0: mode.counter_el0(),

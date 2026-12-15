@@ -113,6 +113,8 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::NotAarch64Program { .. } => ("not_aarch64_program", 2),
         Error::InterpreterNotFound { .. } => ("interpreter_not_found", 2),
         Error::SegmentOutside => ("segment_outside", 2),
+        Error::FolderNotFound { .. } => ("folder_not_found", 2),
+        Error::StreamUnusable { .. } => ("stream_unusable", 2),
         Error::UnknownCall { .. } => ("unknown_call", 1),
         Error::GuestFault { .. } => ("guest_fault", 1),
         Error::Hypervisor { .. } => ("hypervisor", 1),
@@ -129,7 +131,7 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 22] = [
+const CODES: [&str; 24] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -140,6 +142,8 @@ const CODES: [&str; 22] = [
     "not_aarch64_program",
     "interpreter_not_found",
     "segment_outside",
+    "folder_not_found",
+    "stream_unusable",
     "unknown_call",
     "guest_fault",
     "hypervisor",
@@ -533,6 +537,10 @@ mod tests {
                 path: String::new(),
             },
             Error::SegmentOutside,
+            Error::FolderNotFound {
+                path: String::new(),
+            },
+            Error::StreamUnusable { stream: 0 },
             Error::UnknownCall { nr: 0 },
             Error::GuestFault {
                 syndrome: 0,

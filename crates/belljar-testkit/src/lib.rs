@@ -18,6 +18,10 @@ pub const CAT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cat.elf"));
 /// `programs/link.c`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const LINK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/link.elf"));
+/// The first program's start and its standard streams (ADR hf8d): `cwd`, `streams`, `slow`
+/// (listed in `programs/stdio.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const STDIO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/stdio.elf"));
 /// Writes one line, and ends with status 42.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EXIT_STATUS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exit_status.elf"));
