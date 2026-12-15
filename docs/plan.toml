@@ -67,6 +67,15 @@ design = '''
 gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
 '''
 
+[[item]]
+id = "remap-test-under-load"
+horizon = "next"
+title = "The remap test fails now and then when the workspace's tests run at once"
+adr = ["zyq4"]
+design = '''
+`tests/remap.rs` (`the_remap_removes_the_hosts_second_charge_and_the_control_keeps_it`) failed once in `cargo test --workspace` on 2026-12-15 and passed three times alone. It reads the process's footprint, which other test binaries running at the same time can disturb. Find what moves it, and bound the test so it holds under the whole group's load, or move it to a group that runs it alone.
+'''
+
 # --------------------------------------------------------------- later
 
 [[item]]
