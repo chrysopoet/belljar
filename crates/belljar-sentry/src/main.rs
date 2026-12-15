@@ -116,6 +116,9 @@ const CONTROL_DIR: u64 = CONTROL + 184;
 /// The signals the caller sends from outside the world, a bit each, which the host sets and the
 /// sentry takes (ADR hku3).
 const CONTROL_OUTSIDE: u64 = CONTROL + 200;
+/// 1 once the world needed a block of memory and its pool had none left (ADR 2qux): the host
+/// ends the run as out of memory.
+const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
 
 /// The word of signals from outside, in the control block.
 fn outside_word() -> &'static AtomicU64 {
@@ -1913,6 +1916,15 @@ fn frequency() -> u64 {
 }
 
 /// Ends the run with an unexpected condition: the host reports it as a fault.
+/// Ends the run as out of memory when the pool has no block left, else as a fault.
+fn fault_or_out_of_memory() -> ! {
+    let pool = pool();
+    if pool.count_used() >= pool.blocks() {
+        write_u64(CONTROL_MEMORY_OUT, 1);
+    }
+    fault()
+}
+
 fn fault() -> ! {
     // SAFETY: `hvc` to the host, which ends the run.
     unsafe { asm!("hvc #2", options(noreturn)) }
@@ -1958,11 +1970,15 @@ extern "C" fn sentry_start() {
     }
     TABLES_USED.store(tables, Ordering::Relaxed);
     if pool().reset(pool_blocks as usize, loaded as usize, reserve, hold).is_none() {
+        // The host loaded more blocks than the world may use.
+        if loaded > pool_blocks {
+            write_u64(CONTROL_MEMORY_OUT, 1);
+        }
         fault();
     }
     // The table of processes, in a block of its own.
     if back_as(PROCESSES_VA, STACK_ATTRS).is_none() {
-        fault();
+        fault_or_out_of_memory();
     }
     // A program the host loaded in the first block: the block becomes a slot with its guard pages.
     if let Some(e) = entry(0, false) {
@@ -2848,6 +2864,10 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     counts::add(counts::FAULT_TICKS, counts::now().wrapping_sub(t0));
     counts::max(counts::POOL_PEAK_BLOCKS, pool().count_used() as u64);
     if done.is_none() {
+        let pool = pool();
+        if pool.count_used() >= pool.blocks() {
+            write_u64(CONTROL_MEMORY_OUT, 1);
+        }
         return 1;
     }
     0

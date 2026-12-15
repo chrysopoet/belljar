@@ -116,6 +116,7 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::SegmentOutside => ("segment_outside", 2),
         Error::FolderNotFound { .. } => ("folder_not_found", 2),
         Error::ReadOnlyPathRefused { .. } => ("read_only_path_refused", 2),
+        Error::OutOfMemory { .. } => ("out_of_memory", 1),
         Error::StreamUnusable { .. } => ("stream_unusable", 2),
         Error::UnknownCall { .. } => ("unknown_call", 1),
         Error::GuestFault { .. } => ("guest_fault", 1),
@@ -133,7 +134,7 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 26] = [
+const CODES: [&str; 27] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -147,6 +148,7 @@ const CODES: [&str; 26] = [
     "segment_outside",
     "folder_not_found",
     "read_only_path_refused",
+    "out_of_memory",
     "stream_unusable",
     "unknown_call",
     "guest_fault",
@@ -550,6 +552,7 @@ mod tests {
             Error::ReadOnlyPathRefused {
                 path: String::new(),
             },
+            Error::OutOfMemory { limit: 0 },
             Error::StreamUnusable { stream: 0 },
             Error::UnknownCall { nr: 0 },
             Error::GuestFault {

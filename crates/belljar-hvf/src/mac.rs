@@ -259,6 +259,8 @@ const CONTROL_DIR: u64 = CONTROL + 184;
 /// The signals the caller sends from outside the world, a bit each, which the host sets and the
 /// sentry takes (ADR hku3).
 const CONTROL_OUTSIDE: u64 = CONTROL + 200;
+/// 1 once the sentry found no block left for the world (ADR 2qux).
+const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
 /// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
 const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
 /// The CPUs a deterministic world is told of: its threads run one at a time.
@@ -1044,9 +1046,11 @@ impl HvfPlatform {
         if world.streams.is_some()
             || world.env.len() + usize::from(world.dir.is_some()) > 0
             || world.program_at.is_some()
+            || world.memory.is_some()
+            || world.cpus.is_some()
         {
             return Err(Error::SnapshotRefused {
-                reason: "a clone goes on with its snapshot's program, streams, environment and folder",
+                reason: "a clone goes on with its snapshot's program, streams, environment, folder, memory and processors",
             });
         }
         if world.deterministic.is_some() {
@@ -1443,8 +1447,10 @@ impl HvfPlatform {
         if heap_base >= program.range.1 {
             return Err(Error::SegmentOutside);
         }
-        let pool_blocks = region.pool_blocks();
+        let pool_blocks = world_blocks(world, region.pool_blocks());
         let control = (CONTROL - REGION_BASE) as usize;
+        let out = (CONTROL_MEMORY_OUT - REGION_BASE) as usize;
+        region.block.bytes_mut()[out..out + 8].fill(0);
         region.block.bytes_mut()[control + 24..control + 48].copy_from_slice(
             &[heap_base, pool_blocks, self.warm_reserve]
                 .map(u64::to_le_bytes)
@@ -1482,7 +1488,8 @@ impl HvfPlatform {
             DET_CPUS
         } else {
             world_cpus()
-        };
+        }
+        .min(world.cpus.map_or(u64::MAX, |n| u64::from(n.get())));
         block[cpus..cpus + 8].copy_from_slice(&world_cpus.to_le_bytes());
         let caps = (CONTROL_CAPS - REGION_BASE) as usize;
         let presented = mode.caps(self.caps);
@@ -1494,7 +1501,7 @@ impl HvfPlatform {
         // A deterministic world: its flag, the memory it is told of, and its fixed wall clock.
         let det = (CONTROL_DETERMINISTIC - REGION_BASE) as usize;
         let (flag, ram) = match mode.seed {
-            Some(_) => (1u64, DET_RAM),
+            Some(_) => (1u64, DET_RAM.min(pool_blocks * BLOCK)),
             None => (0, 0),
         };
         block[det..det + 16].copy_from_slice(&[flag, ram].map(u64::to_le_bytes).concat());
@@ -2002,6 +2009,23 @@ fn load_region(
     let dir_len = dir.map_or(0, |d| d.len() as u64);
     block[at..at + 16].copy_from_slice(&[dir_at, dir_len].map(u64::to_le_bytes).concat());
     Ok((sp, random_at))
+}
+
+/// The pool blocks a world may use: the region's, or fewer for its memory ceiling (ADR 2qux).
+fn world_blocks(world: &World, region_blocks: u64) -> u64 {
+    world
+        .memory
+        .map_or(region_blocks, |bytes| (bytes / BLOCK).min(region_blocks))
+}
+
+/// The memory the world may use, when the sentry found none left for it (ADR 2qux).
+fn out_of_memory(region: &Region) -> Option<u64> {
+    let block = region.block.bytes();
+    let word = |addr: u64| {
+        let at = (addr - REGION_BASE) as usize;
+        u64::from_le_bytes(block[at..at + 8].try_into().expect("8 bytes"))
+    };
+    (word(CONTROL_MEMORY_OUT) != 0).then(|| word(CONTROL + 32) * BLOCK)
 }
 
 /// Writes the world's paths that take no write into `out`, the sentry's area for them (ADR rncn).
@@ -2952,6 +2976,9 @@ unsafe fn serve(
                 // SAFETY: the caller's vCPU, stopped on this thread.
                 let (far, esr) = unsafe { (get_sys(vcpu, FAR_EL1), get_sys(vcpu, ESR_EL1)) };
                 let syndrome = if imm == 1 { esr } else { info.syndrome };
+                if let Some(limit) = out_of_memory(region) {
+                    break Err(Error::OutOfMemory { limit });
+                }
                 break Err(Error::GuestFault { syndrome, far });
             }
         }

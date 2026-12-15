@@ -1,9 +1,4 @@
 [[approval]]
-id = "4bc4"
-date = 2026-12-14
-digest = "cce3d0549a2f48b5c1b696f898a0a2aba198b1aef3511ee2f278e03803d3eba6"
-
-[[approval]]
 id = "jup3"
 date = 2026-12-14
 digest = "acef8bfc2af0d288c7e2e9347045c13c66b2020f4948e0c427239012713e614f"
@@ -39,11 +34,6 @@ date = 2026-12-14
 digest = "22e36a30b791e8cf67a03b6887a77516c0c54abc5aadcde6f87b40e2b45d4522"
 
 [[approval]]
-id = "2qux"
-date = 2026-12-14
-digest = "4406ab798e2ce12a9c6bbeb1be68864ff7e000eab0920f537962379482d4f6a4"
-
-[[approval]]
 id = "zyq4"
 date = 2026-12-14
 digest = "02820cefbb42722493078770c38e906e7da7071335cc74198191876712290f0e"
@@ -68,13 +58,6 @@ digest = "6c735028457c739062f4faf68de5f783c91721f3c186c9ce4be336311694b46d"
 id = "nz4h"
 date = 2026-12-15
 digest = "10c37488a242af43aa58c8b1e539d610844256525ede29414ccf4d6f4d0da6c5"
-
-[[approval]]
-id = "srkc"
-date = 2026-12-15
-digest = "33e62456cd0da5d3c579478c6c3dc1769541a78406e069a9cb33ecaa153f5e5e"
-
-
 
 [[approval]]
 id = "hf8d"

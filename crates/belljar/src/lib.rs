@@ -81,6 +81,14 @@ pub struct World {
     /// The first program's working folder, an absolute path of the image (ADR hf8d); the root
     /// when `None`. A path that is not a folder of the image is refused before the run starts.
     pub dir: Option<Vec<u8>>,
+    /// The most memory the world may use, in bytes, counted in whole 2 MiB blocks (rounded down):
+    /// the memory `sysinfo` and `/proc/meminfo` report, and past which the run ends with
+    /// [`Error::OutOfMemory`]. The machine's memory when `None` (ADR 2qux).
+    pub memory: Option<u64>,
+    /// The most processors the world is told of, by `sched_getaffinity`, `/proc/cpuinfo` and
+    /// `sysconf`: fewer than the platform tells by default when smaller. Its threads are not held
+    /// to that many at once (ADR 2qux).
+    pub cpus: Option<core::num::NonZeroU32>,
     /// Absolute paths of the image that take no write, as a folder mounted read-only takes none
     /// (ADR rncn): a change at or under one is `EROFS`, while the rest of the layer takes changes.
     /// A path that is not absolute, or a list too long for the sentry's area, is refused before
@@ -127,6 +135,8 @@ impl World {
             env: Vec::new(),
             dir: None,
             read_only: Vec::new(),
+            memory: None,
+            cpus: None,
             streams: None,
             signals: None,
             clone_of: None,
@@ -199,6 +209,18 @@ impl World {
     /// Starts the first program in the image's folder `path`, an absolute path.
     pub fn dir(mut self, path: impl Into<Vec<u8>>) -> World {
         self.dir = Some(path.into());
+        self
+    }
+
+    /// Sets the most memory the world may use, in bytes (ADR 2qux).
+    pub fn memory(mut self, bytes: u64) -> World {
+        self.memory = Some(bytes);
+        self
+    }
+
+    /// Sets the most processors the world is told of (ADR 2qux).
+    pub fn cpus(mut self, cpus: core::num::NonZeroU32) -> World {
+        self.cpus = Some(cpus);
         self
     }
 
@@ -456,6 +478,11 @@ pub enum Error {
         /// The path, as the world gives it.
         path: String,
     },
+    /// The world needed more memory than it may use: its [`World::memory`], or the machine's.
+    OutOfMemory {
+        /// The memory it may use, in bytes.
+        limit: u64,
+    },
     /// A path of [`World::read_only`] is not absolute or holds `.` or `..`, or the paths are
     /// longer than the sentry's area for them.
     ReadOnlyPathRefused {
@@ -572,6 +599,13 @@ impl fmt::Display for Error {
             }
             Error::FolderNotFound { path } => {
                 write!(f, "the working folder {path} is not a folder of the image")
+            }
+            Error::OutOfMemory { limit } => {
+                write!(
+                    f,
+                    "the world needed more than its {} MiB of memory",
+                    limit >> 20
+                )
             }
             Error::ReadOnlyPathRefused { path } if path.is_empty() => {
                 write!(f, "the read-only paths are too long for the world")
