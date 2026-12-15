@@ -192,7 +192,7 @@ horizon = "later"
 title = "What a sandbox product's tier needs of a world: a FIFO opened at its path"
 adr = ["rncn"]
 design = '''
-ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap when a FIFO at a path is opened: `openat` joins it to a pipe of the sentry's, where it goes to the host as unknown now (ADR rncn, decision 25). Built once a workload shows one. Several images under one layer are the item `several-images`. Given already: an image with a base (ADR kpw8), the most memory a world held at once (ADR z6eg), a terminal named `/dev/pts/0` (ADR peee), a world that goes on from an earlier run's layer (`World::resume_layer`), a layer of 4 GiB of data, FIFO and socket nodes made with `mknodat` (ADR rncn), a memory ceiling and processors (ADR 2qux), links of the boundary port for the network and host ports (ADR nz4h), a process's real-time timer (ADR srkc), the first program's environment, working folder and standard streams (ADR hf8d), and a terminal the caller gives (ADR hku3).
+ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes its last gap when a FIFO at a path is opened: `openat` joins it to a pipe of the sentry's, where it goes to the host as unknown now (ADR rncn, decision 25). Built once a workload shows one. Several images under one layer are the item `several-images`.
 '''
 
 [[item]]
