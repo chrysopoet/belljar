@@ -1,8 +1,9 @@
-/* Writes a small tree in the world's layer: a folder, files, a rename, a symlink, a
- * removal, and an image file changed in place. Each check prints its name and `ok` or `FAIL`; the
+/* Writes a small tree in the world's layer: a folder, files, a rename, a symlink, a FIFO and a
+ * socket node, a removal, and an image file changed in place. Each check prints its name and `ok` or `FAIL`; the
  * exit status is the number that failed. */
 #include "sys.h"
 
+#define SYS_mknodat 33
 #define SYS_mkdirat 34
 #define SYS_unlinkat 35
 #define SYS_symlinkat 36
@@ -63,6 +64,8 @@ void c_main(i64 argc, char **argv) {
     fd = sc(SYS_openat, AT_FDCWD, (i64)"out/tmp", O_CREAT | O_WRONLY, 0600, 0, 0);
     xclose(fd);
     check("unlink", sc(SYS_unlinkat, AT_FDCWD, (i64)"out/tmp", 0, 0, 0, 0) == 0);
+    check("fifo", sc(SYS_mknodat, AT_FDCWD, (i64)"out/pipe", 010640, 0, 0, 0) == 0);
+    check("socket node", sc(SYS_mknodat, AT_FDCWD, (i64)"out/sock", 0140755, 0, 0, 0) == 0);
     check("rmdir refuses a full folder", sc(SYS_unlinkat, AT_FDCWD, (i64)"out", AT_REMOVEDIR, 0, 0, 0) == -39);
     xexit(failed);
 }

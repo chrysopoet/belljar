@@ -42,7 +42,7 @@ const STACK_END: u64 = 0x70_0000_0000;
 /// The bottom of the stack: 8 MiB, as `prlimit64` reports.
 const STACK_START: u64 = STACK_END - (8 << 20);
 /// The window of the program's mappings, above the image's range.
-const WINDOW: (u64, u64) = (IMAGE_BASE + IMAGE_MAX, STACK_START - BLOCK);
+const WINDOW: (u64, u64) = (LAYER_BASE + LAYER_MAX, STACK_START - BLOCK);
 /// A block of the program's address space and of the pool.
 const BLOCK: u64 = 2 << 20;
 /// Where the pool starts, in the guest's physical addresses.
@@ -61,10 +61,11 @@ const _: () = assert!(SPARSE + belljar_linux::pool::MAX_BLOCKS as u64 / 8 <= CLO
 const IMAGE_BASE: u64 = 0x1_0000_0000;
 /// The most the image takes: 16 level 1 entries.
 const IMAGE_MAX: u64 = 16 << 30;
-/// Where the host maps a world's layer and the descriptors' paths, for EL1 only.
-const LAYER_BASE: u64 = 0xC000_0000;
-/// The most the layer and the paths take: one level 1 entry.
-const LAYER_MAX: u64 = 1 << 30;
+/// Where the host maps a world's layer and the descriptors' paths, for EL1 only: from the image's
+/// end.
+const LAYER_BASE: u64 = IMAGE_BASE + IMAGE_MAX;
+/// The most the layer and the paths take: 8 level 1 entries.
+const LAYER_MAX: u64 = 8 << 30;
 /// Where the frame of a thread's `clone` is copied for the host, 256 bytes a slot.
 const CLONE_FRAMES: u64 = 0x4010_2000;
 /// The frame: x0 to x30, 8 bytes each, and a word of padding.
@@ -428,12 +429,11 @@ fn note_space() -> u64 {
 }
 
 /// Whether the level 1 entry `i` is one every address space shares: the threads' stacks and the
-/// pipes, the layer (3), the image (4 to 19) and the physmap. Those are found from the
+/// pipes, the image (4 to 19), the layer (20 to 27) and the physmap. Those are found from the
 /// first space's table, so a table made for one is made for all.
 fn shared_l1(i: u64) -> bool {
     i == SENTRY_AREA >> 30
-        || i == LAYER_BASE >> 30
-        || (IMAGE_BASE >> 30..(IMAGE_BASE + IMAGE_MAX) >> 30).contains(&i)
+        || (IMAGE_BASE >> 30..(LAYER_BASE + LAYER_MAX) >> 30).contains(&i)
         || i >= PHYSMAP_L1
 }
 

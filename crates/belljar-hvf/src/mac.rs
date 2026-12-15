@@ -17,7 +17,7 @@ use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, Snap
 use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
 use carboy::layer::Capacity;
-use carboy_fs::{ExtentFile, LayerFile, MappedImage};
+use carboy_fs::{ExtentFile, LayerFile, MappedImage, Pages};
 
 use crate::batch::{Span, TouchedBatch};
 use crate::crew::{Crew, SleepEnd, WaitEnd};
@@ -183,12 +183,13 @@ const MAP_FIXED: i32 = 0x10;
 /// What a world's layer can hold: rows, path bytes, extents and data pages. A constant
 /// of the adapter: what is not used costs nothing but the tables carboy clears when it makes the
 /// layer. A folder moved in the layer takes a new row for each entry under it, so the rows hold a
-/// toolchain's tree twice, as its installer unpacks it and moves it into place.
+/// toolchain's tree twice, as its installer unpacks it and moves it into place. The data pages
+/// (4 GiB) are no table: a page costs nothing until the world writes it.
 pub const LAYER_CAPACITY: Capacity = Capacity {
     entries: 1 << 17,
     path_bytes: 4 << 20,
     extents: 1 << 16,
-    data_pages: 1 << 15,
+    data_pages: 1 << 18,
 };
 /// The data pages of 16 KiB a layer keeps in memory before a write asks for a spill: 64 MiB.
 pub const LAYER_BUDGET: u32 = 4096;
@@ -1305,8 +1306,12 @@ impl HvfPlatform {
         if let (Some(probe), Some(_)) = (self.probe, &world.layer) {
             probe("before-layer", crate::footprint::process_footprint());
         }
+        let made = |path: &Path, image| match world.resume_layer {
+            true => LayerHost::resume(path, image),
+            false => LayerHost::make(path, image),
+        };
         let mut layer = match (&world.layer, image_view.as_ref()) {
-            (Some(path), Some(image)) => match LayerHost::make(path, image) {
+            (Some(path), Some(image)) => match made(path, image) {
                 Ok(l) => Some(l),
                 Err(e) => {
                     // The region goes back to be cleared, as after any world.
@@ -1334,10 +1339,11 @@ impl HvfPlatform {
         );
         if let Some(layer) = layer {
             // The VM stops mapping the layer before its memory goes. A run that failed leaves no
-            // layer file: its contents are not those of a whole run.
+            // layer file: its contents are not those of a whole run. An earlier run's layer stays
+            // as of its last flush, which this run did not reach.
             let path = layer.file.path().to_path_buf();
             layer.unmap();
-            if outcome.is_err() {
+            if outcome.is_err() && !world.resume_layer {
                 let _ = std::fs::remove_file(&path);
             }
         }
@@ -1747,6 +1753,70 @@ impl<'i, 'a> LayerHost<'i, 'a> {
         })
     }
 
+    /// Maps the memory of the layer an earlier run wrote at `path` over `image` in the VM, and
+    /// takes the layer up from its file as of its last flush: its tables are read into the
+    /// memory, and its data pages are mapped from the file, privately and read-only, as a spill
+    /// leaves them. A file that is not there, or is not a whole layer over this image, is
+    /// `LayerRefused`, and nothing is mapped.
+    fn resume(
+        path: &std::path::Path,
+        image: &'i carboy::Image<'a>,
+    ) -> Result<LayerHost<'i, 'a>, Error> {
+        let refused = || Error::LayerRefused {
+            path: path.to_path_buf(),
+        };
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return Err(refused());
+        };
+        if !meta.is_file() {
+            return Err(refused());
+        }
+        let reader = File::open(path).map_err(|_| refused())?;
+        let mut page = vec![0u8; carboy::PAGE as usize];
+        std::os::unix::fs::FileExt::read_exact_at(&reader, &mut page, 0).map_err(|_| refused())?;
+        let header = carboy::layer::FileHeader::read(&page, image).map_err(|_| refused())?;
+        let lay = header.layout;
+        let paths_at = round_up(lay.total, HOST_PAGE);
+        let len = round_up(paths_at + LayerZone::PATHS_LEN as u64, BLOCK);
+        if len > layout::LAYER_MAX {
+            return Err(refused());
+        }
+        let mapping = Mapping::anonymous(len as usize)?;
+        // SAFETY: the mapping is kept by this value until `unmap` takes it out of the VM.
+        unsafe {
+            hv(
+                "hv_vm_map",
+                hv_vm_map(mapping.ptr.cast(), LAYER_BASE, mapping.len, HV_MEMORY_RWX),
+            )?;
+        }
+        let memory = GuestLayer {
+            ptr: mapping.ptr,
+            len: lay.total as usize,
+        };
+        let opened = LayerFile::open_in(path, image, LAYER_BUDGET, memory, Pages::Left)
+            .and_then(|mut file| file.spilled_bytes().map(|range| (file, range)));
+        let (file, range) = match opened {
+            Ok(opened) => opened,
+            Err(_) => {
+                // SAFETY: mapped just above; nothing runs.
+                unsafe { hv_vm_unmap(LAYER_BASE, mapping.len) };
+                return Err(refused());
+            }
+        };
+        let mut host = LayerHost {
+            mapping,
+            file,
+            reader,
+            paths_at,
+            mapped: true,
+        };
+        if let Err(e) = host.map_from_file(range.start, range.end - range.start) {
+            host.unmap();
+            return Err(e);
+        }
+        Ok(host)
+    }
+
     /// Writes the layer's words of the control block (see `belljar-sentry`).
     fn write_control(&self, region: &mut [u8]) {
         let at = (CONTROL - REGION_BASE) as usize + 64;
@@ -1772,7 +1842,18 @@ impl<'i, 'a> LayerHost<'i, 'a> {
         );
         let range = self.file.spill(first, count).map_err(|_| unwritable())?;
         let (start, len) = (range.start, range.end - range.start);
-        if start % HOST_PAGE != 0 || len % HOST_PAGE != 0 || range.end > self.paths_at {
+        self.map_from_file(start, len)?;
+        Ok(len)
+    }
+
+    /// Replaces the layer's memory at `start`, `len` bytes, with the file's pages at the same
+    /// offset, mapped privately and read-only, in the process and in the VM. The guest is
+    /// stopped.
+    fn map_from_file(&mut self, start: u64, len: u64) -> Result<(), Error> {
+        if len == 0 {
+            return Ok(());
+        }
+        if start % HOST_PAGE != 0 || len % HOST_PAGE != 0 || start + len > self.paths_at {
             return Err(Error::Host {
                 call: "a spill that is not whole host pages of the layer",
             });
@@ -1798,12 +1879,14 @@ impl<'i, 'a> LayerHost<'i, 'a> {
                 hv_vm_map(at.cast(), LAYER_BASE + start, len as usize, HV_MEMORY_READ),
             )?;
         }
-        Ok(len)
+        Ok(())
     }
 
+    /// Writes the layer's file whole for a reader on this system: the host's page cache holds it,
+    /// so no sync waits for the disk.
     fn flush(&mut self) -> Result<(), Error> {
         self.file
-            .flush()
+            .flush_unsynced()
             .map(|_| ())
             .map_err(|_| Error::LayerUnwritable {
                 path: self.file.path().to_path_buf(),

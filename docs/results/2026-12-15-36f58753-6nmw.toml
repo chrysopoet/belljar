@@ -1,0 +1,436 @@
+commit = "36f58753839e7491375500e473c1c027a3d03120"
+date = 2026-12-15
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::the_layer_is_the_sentrys_alone"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_new_file_is_written_and_read_back"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::create_exclusive_truncate_and_append_follow_linux"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::folders_are_made_listed_and_removed"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::rename_moves_a_file_and_noreplace_refuses_an_existing_one"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::symlinks_are_made_read_and_followed_from_the_worlds_root"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_sealed_world_refuses_every_change_and_reads_links"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::writing_a_sealed_zone_is_refused_with_erofs"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_large_write_is_short_and_the_rest_follows"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_write_past_the_budget_asks_for_a_spill_and_changes_nothing"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/layer.rs::a_program_writes_a_tree_and_the_layer_file_holds_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/layer.rs::a_run_that_fails_leaves_no_layer_file"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::a_run_with_a_layer_writes_the_layer_file"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/layer.rs::a_write_past_the_budget_spills_and_the_spilled_pages_cost_no_memory"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_read_past_the_programs_memory_gives_the_bytes_the_file_has"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::a_layer_that_exists_is_refused_and_not_truncated"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_vector_write_past_the_budget_spills_or_is_short_and_writes_each_byte_once"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_read_only_path_refuses_every_change_under_it_and_the_rest_of_the_layer_takes_them"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/layer.rs::a_read_only_path_refuses_the_writes_under_it_and_the_next_world_has_none"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/read_only.rs::a_path_covers_itself_and_what_is_under_it_and_nothing_beside_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/mac.rs::a_worlds_layer_holds_a_toolchains_tree_unpacked_and_moved_into_place"
+verdict = "pass"
+
+[[result]]
+check = "measurement belljar-layer-start median_ns layer-128k-rows-only layer-128k"
+verdict = "pass"
+note = "median_ns gains 29.0%, the bound is 25%"
+
+[[result]]
+check = "test crates/belljar-linux/tests/devices.rs::a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/layer.rs::a_world_writes_a_gib_through_its_layer_and_reads_it_back"
+verdict = "pass"
+
+[[result]]
+check = "measurement belljar-layer-start median_ns layer-4g-unsynced layer-512m-synced"
+verdict = "pass"
+note = "median_ns gains 40.6%, the bound is 25%"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/layer.rs::a_world_goes_on_from_an_earlier_runs_layer"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/layer.rs::a_layer_to_go_on_from_is_refused_unless_it_is_over_the_image"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/resume.rs::a_layer_with_an_earlier_runs_changes_is_read_from_the_first_call"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::a_run_goes_on_from_an_earlier_layer_with_resume_layer"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::openat_and_read_give_the_file_bytes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::read_advances_and_stops_at_the_end"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::lseek_moves_in_each_whence_and_refuses_bad_ones"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_missing_path_is_enoent_and_a_miss_is_recorded"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_file_is_not_a_directory_and_a_folder_is_not_a_file"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::getdents_lists_dot_dotdot_then_the_children_in_image_order"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_small_buffer_gives_every_entry_once_across_calls"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_buffer_too_small_for_one_record_is_einval"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::pointers_outside_the_program_or_into_the_image_are_efault"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_path_longer_than_path_max_is_enametoolong"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::the_host_gets_writes_to_standard_streams_exit_and_every_unknown_call"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_link_inside_the_image_is_followed_and_one_leaving_it_is_enoent"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_with_damaged_structure_is_refused_before_anything_runs"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_program_that_is_not_static_aarch64_is_refused_before_mapping"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/threads.rs::a_thread_that_faults_ends_the_world_with_the_fault"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::a_missing_image_is_refused_with_its_code_and_exit_2"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::a_program_that_is_not_an_executable_is_refused_with_exit_2"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-cli/tests/cli.rs::help_and_version_exit_0"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/elf.rs::a_fixed_program_goes_in_the_range_of_its_lowest_segment_and_a_movable_one_in_the_first"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/elf.rs::a_fixed_program_goes_where_its_lowest_segment_is_and_a_movable_one_in_the_first_range"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/elf.rs::a_dynamic_program_linked_low_has_its_interpreter_after_it_in_the_same_range"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::a_heap_has_its_two_ranges_higher_first_whichever_it_was_made_in"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::a_second_range_that_meets_the_first_or_the_window_is_refused"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::a_restart_moves_to_the_other_range_and_keeps_both"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/low.rs::a_program_linked_at_0x10000_runs_and_ends_with_its_status"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_has_a_break_and_mappings"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_runs_threads_whose_sentry_stacks_are_in_the_sentry_area"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_forks_and_each_side_sees_only_its_own_writes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/low.rs::execve_goes_from_a_low_program_to_one_above_and_back"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::an_image_of_sixteen_gib_is_mapped_whole"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::an_image_over_sixteen_gib_is_refused"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::the_tables_map_the_sentry_and_image_with_the_right_access"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::no_sentry_stack_starts_at_a_16_kib_boundary"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/copies.rs::a_read_copies_every_byte_at_every_alignment_and_nothing_beside"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/copies.rs::a_forks_write_copies_the_whole_block"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::fstat_and_newfstatat_give_the_type_size_and_entry_number"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::a_read_set_keeps_what_was_read_and_says_so_when_it_is_too_small"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::relative_paths_start_at_the_descriptor_folder"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/low.rs::a_read_below_64_kib_is_the_programs_fault_and_its_own_first_page_reads"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook summary --measurement belljar-go-criterion --condition build=default-parallelism --require-passed"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook compare --measurement belljar-go-1-hot-path-gate --observation wall_time --a head-carboy --b work-carboy --require-not-worse work-carboy"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --observation median_ns --a head --b work --require-not-worse work"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-misses --group cargo-test-cold --require-passed --require-median-at-most misses=8191"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::every_memory_call_gives_the_answer_its_linux_program_expects"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::a_huge_length_is_an_errno_and_not_a_panic"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/properties.rs::random_memory_calls_give_arena_addresses_or_errnos_and_never_panic"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::brk_grows_zeroed_and_shrinks_and_refuses_what_it_cannot_give"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::brk_does_not_grow_over_a_mapping"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::munmap_frees_pages_and_the_next_mapping_reuses_them_zeroed"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::munmap_in_the_middle_splits_a_span"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::munmap_refuses_a_misaligned_address_and_a_range_outside_the_window"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::madvise_releases_whole_blocks_zeroes_the_edges_and_keeps_the_mapping"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::mprotect_checks_the_range_is_mapped"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::mmap_refuses_what_is_not_supported_with_its_own_error"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::the_warm_reserve_of_a_world_is_64_mib"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::a_program_block_is_backed_by_the_next_pool_block_once"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::a_touch_of_an_address_nothing_maps_is_the_programs_fault"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_maps_and_touches_one_gib_backed_on_first_touch"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::too_many_spans_is_enomem_and_changes_nothing"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/heap.rs::a_block_nothing_maps_goes_back_to_the_memory"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/pool.rs::a_free_block_goes_back_after_the_hold_and_only_above_the_reserve"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/pool.rs::a_block_not_in_use_is_never_given_back"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_block_and_the_dirty_pool_blocks"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::translation_follows_the_tables_into_the_pool_and_refuses_anything_else"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/threads.rs::a_write_into_a_block_another_thread_is_backing_is_kept"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/pool.rs::a_block_used_before_is_zeroed_when_handed_out_again"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/map_shift.rs::threads_fault_on_the_same_slot_at_once"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_copy_mapped_over_written_memory_shows_the_file_with_threads"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/mincore.rs::every_page_of_a_mapping_reads_as_resident_touched_or_not"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/mincore.rs::an_address_off_a_page_an_unmapped_page_and_a_bad_vector_are_refused"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/mremap.rs::a_block_grows_and_moves_with_its_bytes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_past_its_memory_ceiling_ends_as_out_of_memory"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_is_told_of_its_memory_ceiling_and_its_processors"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::a_clone_given_a_ceiling_is_refused"
+verdict = "pass"

@@ -168,7 +168,7 @@ check = "test crates/belljar-hvf/src/layout.rs::an_image_over_sixteen_gib_is_ref
 
 [[claim]]
 id = "c34"
-text = "The program, layer and image windows do not overlap, and the image window ends where the next window starts, below the pool"
+text = "The program, image, layer and mapping windows do not overlap: the image ends where the layer's range starts, and the layer's range ends where the program's mappings start, below the pool"
 check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
 
 [[claim]]
@@ -234,4 +234,4 @@ check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --
 [[claim]]
 id = "c47"
 text = "A cold `cargo test --no-run` of a Rust workspace, in a world whose image holds its toolchain, records every miss in the read set's buffer on macOS"
-check = "command ledgerbook summary --measurement belljar-misses --group cargo-test-cold --require-passed --require-median-at-most misses=8191"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-misses --group cargo-test-cold --require-passed --require-median-at-most misses=8191"

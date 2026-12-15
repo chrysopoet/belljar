@@ -5,16 +5,16 @@
 spec = 1
 measurement = "belljar-layer-start"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example start && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/start"]
-group = "{cell}-{rows}"
+group = "{cell}-{zone}"
 repeat = 10
 warmup = 1
 order = "interleaved"
 timeout = "2m"
 
-# The layer's rows at this commit, named in the group so a change of capacity is compared with the
-# one before it.
+# The layer's zone at this commit, named in the group so a change of capacity or flush is compared
+# with the one before it.
 [grid]
-rows = ["128k-rows-only"]
+zone = ["4g-unsynced"]
 
 [[cell]]
 name = "layer"

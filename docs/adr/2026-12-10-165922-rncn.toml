@@ -118,8 +118,8 @@ check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
 
 [[claim]]
 id = "c24"
-text = "mknodat in a layer makes a regular file with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL, and gives a FIFO to the host"
-check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_refuses_a_device_and_leaves_a_fifo_to_the_host"
+text = "mknodat in a layer makes a regular file, a FIFO and a socket node with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL; a node is stated, listed, renamed, given a mode and removed, opening a socket node is ENXIO and opening a FIFO goes to the host"
+check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device"
 
 [[claim]]
 id = "c25"
@@ -131,3 +131,44 @@ id = "c26"
 text = "A world's start with a layer of four times the rows alone is at least 25 % sooner than with every table four times as large"
 check = "measurement belljar-layer-start median_ns layer-128k-rows-only layer-128k"
 bound = { min_gain_percent = 25 }
+
+[[claim]]
+id = "c27"
+text = "A FIFO and a socket node of the image are stated and listed with their types, before and after the layer's first change, opening the socket is ENXIO and opening the FIFO goes to the host"
+check = "test crates/belljar-linux/tests/devices.rs::a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it"
+
+[[claim]]
+id = "c28"
+text = "A world writes 1 GiB through its layer, past the 512 MiB the zone held below the image, reads it back whole, and its layer's file holds every byte once the run ends"
+check = "test crates/belljar-hvf/tests/layer.rs::a_world_writes_a_gib_through_its_layer_and_reads_it_back"
+
+[[claim]]
+id = "c29"
+text = "A world's start with a layer of 4 GiB of data, flushed with no sync, is at least 25 % sooner than with 512 MiB of data flushed with a sync"
+check = "measurement belljar-layer-start median_ns layer-4g-unsynced layer-512m-synced"
+bound = { min_gain_percent = 25 }
+
+[[claim]]
+id = "c30"
+text = "The layer's range lies after the image and before the program's window and the pool, and a layer of its whole 8 GiB is mapped to its last block"
+check = "test crates/belljar-hvf/src/layout.rs::the_layer_is_the_sentrys_alone"
+
+[[claim]]
+id = "c31"
+text = "A world goes on from an earlier run's layer: it reads that run's writes, adds its own to the same file past its budget, a later world sees both, and a run that fails leaves the file as it was"
+check = "test crates/belljar-hvf/tests/layer.rs::a_world_goes_on_from_an_earlier_runs_layer"
+
+[[claim]]
+id = "c32"
+text = "A layer to go on from that is not there, is not a layer, or is over another image is LayerRefused before the run, and the file is left as it was"
+check = "test crates/belljar-hvf/tests/layer.rs::a_layer_to_go_on_from_is_refused_unless_it_is_over_the_image"
+
+[[claim]]
+id = "c33"
+text = "A layer that holds an earlier run's changes is read through from the first call, and an empty one reads the image until its first change"
+check = "test crates/belljar-linux/tests/resume.rs::a_layer_with_an_earlier_runs_changes_is_read_from_the_first_call"
+
+[[claim]]
+id = "c34"
+text = "belljar run --resume-layer goes on from an earlier run's layer and reads its writes, a missing layer is layer_refused with exit 2, and both layer flags are a usage error"
+check = "test crates/belljar-cli/tests/cli.rs::a_run_goes_on_from_an_earlier_layer_with_resume_layer"
