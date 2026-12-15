@@ -50,18 +50,15 @@ const S_IFBLK: u32 = 0o060_000;
 const S_IFIFO: u32 = 0o010_000;
 const S_IFSOCK: u32 = 0o140_000;
 
-/// Whether the layer answers `mknodat` of `mode`: every type but a FIFO and a socket, which a
-/// layer cannot hold.
-pub(crate) fn mknod_answered(mode: u64) -> bool {
-    !matches!((mode as u32) & S_IFMT, S_IFIFO | S_IFSOCK)
-}
-
 /// What a layer call ends with, before it becomes a [`Step`](crate::Step).
 pub(crate) enum Flow {
     /// An error number, positive.
     Err(i64),
     /// The layer asks for these data pages to be spilled; nothing changed.
     Spill { first: u32, count: u32 },
+    /// The call goes on to the host, which refuses it as unknown: an answer the sentry would only
+    /// guess, such as opening a FIFO.
+    Forward,
 }
 
 impl From<i64> for Flow {
@@ -188,19 +185,36 @@ pub(crate) struct Found {
     pub(crate) trailing: bool,
 }
 
-fn kind_bits(kind: Kind) -> u32 {
+/// The type bits of `st_mode` for an entry of `kind`.
+pub(crate) fn kind_bits(kind: Kind) -> u32 {
     match kind {
-        Kind::File => 0o100000,
-        Kind::Folder => 0o040000,
-        Kind::Symlink => 0o120000,
+        Kind::File => S_IFREG,
+        Kind::Folder => 0o040_000,
+        Kind::Symlink => 0o120_000,
+        Kind::Fifo => S_IFIFO,
+        Kind::Socket => S_IFSOCK,
     }
 }
 
-fn d_type(kind: Kind) -> u8 {
+/// The `d_type` of a `linux_dirent64` for an entry of `kind`.
+pub(crate) fn d_type(kind: Kind) -> u8 {
     match kind {
         Kind::File => 8,
         Kind::Folder => 4,
         Kind::Symlink => 10,
+        Kind::Fifo => 1,
+        Kind::Socket => 12,
+    }
+}
+
+/// How `openat` of a node answers, as Linux does with no other end: a socket is `ENXIO`; a FIFO
+/// waits for its other end, a pipe the sentry does not join to a path, so its call goes to the
+/// host and is refused as unknown, never answered as a file.
+pub(crate) fn open_node(kind: Kind) -> Option<Result<(), Flow>> {
+    match kind {
+        Kind::Socket => Some(Err(Flow::Err(errno::ENXIO))),
+        Kind::Fifo => Some(Err(Flow::Forward)),
+        _ => None,
     }
 }
 
@@ -393,8 +407,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// `openat` to read while the layer has no change: the sealed world's lookup, by number, so a
     /// read-only start costs what a sealed one does. The path is worked out only if a change
     /// comes later and the descriptor needs it.
-    pub(crate) fn l_open_image(&mut self, dirfd: u64, addr: u64, oflags: u64) -> i64 {
-        let result = (|| -> Result<(usize, Slot), i64> {
+    pub(crate) fn l_open_image(&mut self, dirfd: u64, addr: u64, oflags: u64) -> Result<i64, Flow> {
+        let result = (|| -> Result<(usize, Slot), Flow> {
             let path = self.path(addr)?;
             let from = self.base(dirfd)?;
             let last = if oflags & open::NOFOLLOW != 0 {
@@ -406,9 +420,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.reads.record(Access::Open, entry.number());
             let folder = match entry.kind() {
                 Kind::Folder => true,
-                Kind::Symlink => return Err(errno::ELOOP),
-                Kind::File if oflags & flags::DIRECTORY != 0 => return Err(errno::ENOTDIR),
-                Kind::File => false,
+                Kind::Symlink => return Err(Flow::Err(errno::ELOOP)),
+                _ if oflags & flags::DIRECTORY != 0 => return Err(Flow::Err(errno::ENOTDIR)),
+                kind => {
+                    if let Some(Err(flow)) = open_node(kind) {
+                        return Err(flow);
+                    }
+                    false
+                }
             };
             if !folder {
                 // The lookup has the entry: its bytes are kept for the reads that follow.
@@ -431,10 +450,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 },
             ))
         })();
-        match result.and_then(|(_, slot)| self.install(slot)) {
-            Ok(fd) => fd as i64,
-            Err(e) => -e,
-        }
+        let (_, slot) = result?;
+        Ok(self.install(slot)? as i64)
     }
 
     /// `getdents64` while the layer has no change: the image's listing, by number.
@@ -481,10 +498,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 match st.kind {
                     Kind::Symlink => return Err(Flow::Err(errno::ELOOP)),
                     Kind::Folder if write => return Err(Flow::Err(errno::EISDIR)),
-                    Kind::File if oflags & flags::DIRECTORY != 0 => {
+                    Kind::Folder => {}
+                    _ if oflags & flags::DIRECTORY != 0 => {
                         return Err(Flow::Err(errno::ENOTDIR));
                     }
-                    _ => {}
+                    kind => {
+                        if let Some(Err(flow)) = open_node(kind) {
+                            return Err(flow);
+                        }
+                    }
                 }
                 if write {
                     self.writable(path.as_bytes())?;
@@ -969,11 +991,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `mknodat` as Linux answers a process without `CAP_MKNOD`, such as root in a user
-    /// namespace: a regular file is made empty, and a device is `EPERM`, after the path is found
-    /// free. A FIFO and a socket are not answered here ([`mknod_answered`]).
+    /// namespace: a regular file is made empty, a FIFO and a socket node are made with no data,
+    /// and a device is `EPERM`, after the path is found free.
     pub(crate) fn l_mknodat(&mut self, dirfd: u64, addr: u64, mode: u64) -> Result<i64, Flow> {
         let kind = (mode as u32) & S_IFMT;
-        if !matches!(kind, 0 | S_IFREG | S_IFCHR | S_IFBLK) {
+        if !matches!(kind, 0 | S_IFREG | S_IFCHR | S_IFBLK | S_IFIFO | S_IFSOCK) {
             return Err(Flow::Err(errno::EINVAL));
         }
         let mut path = PathBuf::root();
@@ -987,7 +1009,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let now = self.clock_ns();
         let p = path.as_bytes();
         let perm = (mode as u32) & 0o7777 & !self.umask;
-        self.change(p, |l| l.create_file(p, perm, now))?;
+        match kind {
+            S_IFIFO => self.change(p, |l| l.make_fifo(p, perm, now))?,
+            S_IFSOCK => self.change(p, |l| l.make_socket(p, perm, now))?,
+            _ => self.change(p, |l| l.create_file(p, perm, now))?,
+        }
         let st = self.view()?.stat(p).map_err(layer_errno)?;
         self.notify(p, st.number, false, IN_CREATE, 0, 0);
         Ok(0)

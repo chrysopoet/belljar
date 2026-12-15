@@ -90,10 +90,14 @@ pub struct Rig {
 
 impl Rig {
     pub fn new() -> Rig {
-        let mut tree = FakeTree::new();
+        Rig::of(&mut FakeTree::new())
+    }
+
+    /// A rig whose image is `tree`, with `README.md` and `bin` added.
+    pub fn of(tree: &mut FakeTree) -> Rig {
         tree.file(b"README.md", b"hello\n");
         tree.folder(b"bin");
-        let image = carboy_testkit::image_of(&tree, 1);
+        let image = carboy_testkit::image_of(tree, 1);
         let img = Image::open(&image).expect("image");
         let number_space = img.number_space();
         let total = LayerLayout::new(capacity()).unwrap().total as usize;

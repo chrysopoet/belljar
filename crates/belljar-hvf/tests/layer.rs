@@ -54,6 +54,7 @@ fn changes(layer: &Path, image: &Path) -> Vec<(String, String)> {
             }
             Change::Folder { .. } => "folder".into(),
             Change::Symlink { target, .. } => format!("link {}", String::from_utf8_lossy(target)),
+            Change::Node { kind, mode, .. } => format!("node {kind:?} {:o}", mode & 0o7777),
             Change::Removed => "removed".into(),
         };
         out.push((String::from_utf8_lossy(p).into_owned(), what));
@@ -92,6 +93,8 @@ fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
                 "out/greeting.txt".into(),
                 "file hello, layer\nagain\n".into()
             ),
+            ("out/pipe".into(), "node Fifo 640".into()),
+            ("out/sock".into(), "node Socket 755".into()),
         ]
     );
     // The image the world wrote over is unchanged.

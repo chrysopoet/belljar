@@ -396,6 +396,8 @@ pub mod errno {
     pub const EPERM: i64 = 1;
     /// No such file or directory.
     pub const ENOENT: i64 = 2;
+    /// No such device or address: opening a socket node.
+    pub const ENXIO: i64 = 6;
     /// Argument list too long.
     pub const E2BIG: i64 = 7;
     /// Not a format the loader runs.
@@ -1315,7 +1317,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             },
             nr::FACCESSAT => self.faccessat(args[0], args[1], args[2], 0),
             nr::FACCESSAT2 => self.faccessat(args[0], args[1], args[2], args[3]),
-            nr::OPENAT => self.openat(args[0], args[1], args[2]),
+            nr::OPENAT => match self.openat(args[0], args[1], args[2]) {
+                Some(v) => v,
+                None => return Step::Forward { nr, args },
+            },
             nr::CLOSE => self.close(args[0]),
             nr::READ => self.read(args[0], args[1], args[2]),
             nr::LSEEK => self.lseek(args[0], args[1] as i64, args[2]),
@@ -1401,7 +1406,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             let read_only =
                 a[2] & (flags::ACCMODE | flags::CREAT | flags::TRUNC | flags::APPEND) == 0;
             let r = match nr {
-                nr::OPENAT if read_only => Some(self.l_open_image(a[0], a[1], a[2])),
+                nr::OPENAT if read_only => match self.l_open_image(a[0], a[1], a[2]) {
+                    Ok(fd) => Some(fd),
+                    Err(Flow::Err(e)) => Some(-e),
+                    Err(Flow::Forward) => return Some(Step::Forward { nr, args: a }),
+                    Err(Flow::Spill { first, count }) => return Some(Step::Spill { first, count }),
+                },
                 nr::NEWFSTATAT => Some(self.newfstatat(a[0], a[1], a[2], a[3])),
                 nr::FSTAT => Some(self.fstat(a[0], a[1])),
                 nr::READLINKAT => Some(self.readlinkat(a[0], a[1], a[2], a[3])),
@@ -1450,12 +1460,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::STATFS => Ok(self.l_statfs(a[0], a[1])),
             nr::FACCESSAT2 => Ok(self.l_faccessat(a[0], a[1], a[2], a[3])),
             nr::MKDIRAT => self.l_mkdirat(a[0], a[1], a[2]),
-            // A FIFO or a socket at a path is a kind the layer does not hold: the call goes on to
-            // the host, which refuses it as unknown, so the program never sees a node that is not
-            // there.
-            nr::MKNODAT if !layer::mknod_answered(a[2]) => {
-                return Some(Step::Forward { nr, args: a });
-            }
             nr::MKNODAT => self.l_mknodat(a[0], a[1], a[2]),
             nr::UNLINKAT => self.l_unlinkat(a[0], a[1], a[2]),
             nr::RENAMEAT => self.l_renameat2(a[0], a[1], a[2], a[3], 0),
@@ -1475,6 +1479,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(v) => Step::Return(v),
             Err(Flow::Err(e)) => Step::Return(-e),
             Err(Flow::Spill { first, count }) => Step::Spill { first, count },
+            Err(Flow::Forward) => Step::Forward { nr, args: a },
         })
     }
 
@@ -1681,11 +1686,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(self.file.1)
     }
 
-    fn openat(&mut self, dirfd: u64, path_addr: u64, open_flags: u64) -> i64 {
+    /// `openat` in a sealed world; `None` sends the call on to the host ([`layer::open_node`]).
+    fn openat(&mut self, dirfd: u64, path_addr: u64, open_flags: u64) -> Option<i64> {
         if open_flags & (flags::CREAT | flags::TRUNC | flags::APPEND) != 0
             || open_flags & flags::ACCMODE != 0
         {
-            return -errno::EROFS;
+            return Some(-errno::EROFS);
         }
         let result = (|| {
             let path = self.path(path_addr)?;
@@ -1698,18 +1704,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     number,
                     position: 0,
                 },
-                _ if open_flags & flags::DIRECTORY != 0 => return Err(errno::ENOTDIR),
-                _ => {
+                _ if open_flags & flags::DIRECTORY != 0 => return Err(Some(errno::ENOTDIR)),
+                kind => {
+                    match layer::open_node(kind) {
+                        Some(Err(Flow::Err(e))) => return Err(Some(e)),
+                        Some(_) => return Err(None),
+                        None => {}
+                    }
                     // The lookup has the entry: its bytes are kept for the reads that follow.
                     self.file = (number, self.image.content(&entry).map_err(|_| errno::EIO)?);
                     Slot::File { number, offset: 0 }
                 }
             };
-            self.install(slot)
+            Ok(self.install(slot)?)
         })();
         match result {
-            Ok(fd) => fd as i64,
-            Err(e) => -e,
+            Ok(fd) => Some(fd as i64),
+            Err(Some(e)) => Some(-e),
+            Err(None) => None,
         }
     }
 
@@ -2070,11 +2082,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Some(out) => out,
             None => return -errno::EFAULT,
         };
-        let kind_bits: u32 = match entry.kind() {
-            Kind::File => 0o100000,
-            Kind::Folder => 0o040000,
-            Kind::Symlink => 0o120000,
-        };
+        let kind_bits = layer::kind_bits(entry.kind());
         let (secs, nanos) = entry.modified();
         out.fill(0);
         put_u64(out, 0, 1); // st_dev: one device, the image's
@@ -2159,12 +2167,7 @@ pub fn dirent_len(name_len: usize) -> usize {
 }
 
 fn write_dirent(out: &mut [u8], ino: u64, position: u64, name: &[u8], kind: Kind, len: usize) {
-    let d_type: u8 = match kind {
-        Kind::File => 8,
-        Kind::Folder => 4,
-        Kind::Symlink => 10,
-    };
-    write_dirent_kind(out, ino, position, name, d_type, len);
+    write_dirent_kind(out, ino, position, name, layer::d_type(kind), len);
 }
 
 fn write_dirent_kind(out: &mut [u8], ino: u64, position: u64, name: &[u8], d_type: u8, len: usize) {

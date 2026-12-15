@@ -118,8 +118,8 @@ check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
 
 [[claim]]
 id = "c24"
-text = "mknodat in a layer makes a regular file with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL, and gives a FIFO to the host"
-check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_refuses_a_device_and_leaves_a_fifo_to_the_host"
+text = "mknodat in a layer makes a regular file, a FIFO and a socket node with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL; a node is stated, listed, renamed, given a mode and removed, opening a socket node is ENXIO and opening a FIFO goes to the host"
+check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device"
 
 [[claim]]
 id = "c25"
@@ -131,3 +131,8 @@ id = "c26"
 text = "A world's start with a layer of four times the rows alone is at least 25 % sooner than with every table four times as large"
 check = "measurement belljar-layer-start median_ns layer-128k-rows-only layer-128k"
 bound = { min_gain_percent = 25 }
+
+[[claim]]
+id = "c27"
+text = "A FIFO and a socket node of the image are stated and listed with their types, before and after the layer's first change, opening the socket is ENXIO and opening the FIFO goes to the host"
+check = "test crates/belljar-linux/tests/devices.rs::a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it"
