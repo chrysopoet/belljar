@@ -1,0 +1,6 @@
+commit = "4d5a01dea6b120d4ff488078df31755a9842b2e5"
+date = 2026-12-15
+
+[[result]]
+check = "test crates/belljar-linux/tests/devices.rs::tee_is_refused_as_on_a_descriptor_that_is_not_a_pipe_so_a_shell_reads_bytes"
+verdict = "pass"
