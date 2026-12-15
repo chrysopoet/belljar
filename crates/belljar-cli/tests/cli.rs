@@ -329,6 +329,87 @@ fn a_run_with_a_layer_writes_the_layer_file() {
     assert!(layer.exists(), "the layer file is written");
 }
 
+/// With `--resume-layer`, a run goes on from an earlier run's layer and reads its writes; a
+/// layer to go on from that is not there is `layer_refused`, exit 2; both layer flags are usage.
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn a_run_goes_on_from_an_earlier_layer_with_resume_layer() {
+    let image = image_with_readme();
+    let writer = program(belljar_testkit::WRITE_TREE, "write_tree.elf");
+    let cat = program(belljar_testkit::CAT, "cat.elf");
+    let dir = scratch("resume-layer");
+    let layer = dir.join("run.layer");
+    let _ = std::fs::remove_file(&layer);
+    let (image, layer_s) = (image.to_str().unwrap(), layer.to_str().unwrap());
+    let out = belljar(&[
+        "run",
+        "--image",
+        image,
+        "--layer",
+        layer_s,
+        "--",
+        writer.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        image,
+        "--resume-layer",
+        layer_s,
+        "--",
+        cat.to_str().unwrap(),
+        "out/greeting.txt",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = stdout_json(&out);
+    assert_eq!(v["output"], "hello, layer\nagain\n");
+    let missing = dir.join("missing.layer");
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        image,
+        "--resume-layer",
+        missing.to_str().unwrap(),
+        "--",
+        cat.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let e = stderr_json(&out);
+    assert_eq!(e["code"], "layer_refused");
+    assert!(!missing.exists());
+}
+
+#[test]
+fn both_layer_flags_are_a_usage_error() {
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        "x.img",
+        "--layer",
+        "a",
+        "--resume-layer",
+        "b",
+        "--",
+        "p",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["code"], "usage");
+}
+
 #[test]
 fn a_layer_flag_without_a_path_is_a_usage_error() {
     let out = belljar(&["run", "--json", "--image", "x.img", "--layer"]);

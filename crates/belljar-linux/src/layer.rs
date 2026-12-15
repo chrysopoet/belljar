@@ -233,9 +233,17 @@ const UTIME_NOW: i64 = (1 << 30) - 1;
 const UTIME_OMIT: i64 = (1 << 30) - 2;
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// Gives the sentry a layer for the program's writes. Without one, the world is
-    /// read-only and every write is `EROFS`.
+    /// Gives the sentry a layer for the program's writes: an empty one, or one an earlier run
+    /// wrote. Without one, the world is read-only and every write is `EROFS`.
     pub fn with_layer(mut self, zone: LayerZone<'a>) -> Sentry<'a, M> {
+        // A layer an earlier run wrote holds changes already: the reads go through it from the
+        // start, as after a first change.
+        let rows = Layer::reopen(&mut *zone.mem, &self.image, zone.budget)
+            .map(|l| l.used_tables()[0].1)
+            .unwrap_or(0);
+        if rows > 0 {
+            self.changes = 1;
+        }
         self.layer = Some(zone);
         self
     }

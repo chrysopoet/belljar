@@ -67,9 +67,14 @@ pub struct World {
     pub args: Vec<Vec<u8>>,
     /// The sealed read zone: a carboy image. The program sees it as its root.
     pub image: Option<PathBuf>,
-    /// The layer the run writes, over the image: a carboy layer file made new at this path
-    ///. Without one, the world is read-only and every write is `EROFS`.
+    /// The layer the run writes, over the image: a carboy layer file made new at this path, or an
+    /// earlier run's that this run goes on writing ([`World::resume_layer`]). Without one, the
+    /// world is read-only and every write is `EROFS`.
     pub layer: Option<PathBuf>,
+    /// Whether [`World::layer`] is an earlier run's layer over the same image, which the world
+    /// sees as it was at that run's end and goes on writing (ADR rncn). A run that fails leaves
+    /// it as it was.
+    pub resume_layer: bool,
     /// What ends the run from outside it: once cancelled, the run ends with
     /// [`Error::Cancelled`] and leaves no layer file.
     pub cancel: Option<Cancel>,
@@ -130,6 +135,7 @@ impl World {
             args: Vec::new(),
             image: None,
             layer: None,
+            resume_layer: false,
             cancel: None,
             input: Vec::new(),
             env: Vec::new(),
@@ -185,6 +191,17 @@ impl World {
     /// Has the run write its changes to a new carboy layer file at `path`, over the image.
     pub fn layer(mut self, path: impl AsRef<Path>) -> World {
         self.layer = Some(path.as_ref().to_path_buf());
+        self.resume_layer = false;
+        self
+    }
+
+    /// Has the run go on from the layer file at `path`, which an earlier run wrote over the same
+    /// image: the world sees the image under that run's changes and adds its own to the same file.
+    /// A file that is not there, or is not a whole layer over this image, is refused before the
+    /// run with [`Error::LayerRefused`]; a run that fails leaves the file as it was.
+    pub fn resume_layer(mut self, path: impl AsRef<Path>) -> World {
+        self.layer = Some(path.as_ref().to_path_buf());
+        self.resume_layer = true;
         self
     }
 
@@ -449,6 +466,12 @@ pub enum Error {
         /// The file.
         path: PathBuf,
     },
+    /// The earlier layer a world was to go on from is not there, or is not a whole layer over the
+    /// world's image ([`World::resume_layer`]). Nothing ran, and the file is as it was.
+    LayerRefused {
+        /// The file.
+        path: PathBuf,
+    },
     /// The program file could not be read.
     ProgramUnreadable {
         /// The file.
@@ -577,6 +600,13 @@ impl fmt::Display for Error {
             }
             Error::LayerUnwritable { path } => {
                 write!(f, "cannot write the layer {}", path.display())
+            }
+            Error::LayerRefused { path } => {
+                write!(
+                    f,
+                    "the layer {} is not a layer over this image to go on from",
+                    path.display()
+                )
             }
             Error::LayerExists { path } => {
                 write!(f, "the layer {} already exists", path.display())

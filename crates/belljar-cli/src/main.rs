@@ -15,7 +15,7 @@ belljar runs an aarch64 Linux program in a world: its files are a carboy image, 
 unless the run writes a layer.
 
 Usage:
-  belljar run --image PATH [--layer PATH] [--json] -- PROGRAM [ARGS...]
+  belljar run --image PATH [--layer PATH | --resume-layer PATH] [--json] -- PROGRAM [ARGS...]
   belljar schema
   belljar --help | --version
 
@@ -25,12 +25,14 @@ Usage:
           --layer PATH: the program's writes go to a new carboy layer file at PATH, over the image,
           written when the program ends; a failed run leaves no file. Without it every write is
           refused (EROFS).
+          --resume-layer PATH: the run goes on from the layer file an earlier run wrote at PATH
+          over the same image, and adds its writes to it; a failed run leaves it as it was.
   schema  prints the JSON Schema of the --json output and of the errors.
 
 Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
 or the platform failed); 2 the request was wrong or refused (a damaged or missing image, a
 program that is missing or is not an aarch64 Linux executable, an interpreter the image lacks, a
-layer file that already exists); 130 interrupted by Ctrl-C, which leaves no layer file (a second
+layer file that already exists, or one to resume that is not a layer over the image); 130 interrupted by Ctrl-C, which leaves no layer file (a second
 Ctrl-C ends belljar at once); 141 the output was closed. `belljar schema` lists every error code.
 ";
 
@@ -109,6 +111,7 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::ImageTooLarge { .. } => ("image_too_large", 2),
         Error::LayerUnwritable { .. } => ("layer_unwritable", 1),
         Error::LayerExists { .. } => ("layer_exists", 2),
+        Error::LayerRefused { .. } => ("layer_refused", 2),
         Error::ProgramUnreadable { .. } => ("program_unreadable", 2),
         Error::NotAarch64Program { .. } => ("not_aarch64_program", 2),
         Error::InterpreterNotFound { .. } => ("interpreter_not_found", 2),
@@ -134,13 +137,14 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 27] = [
+const CODES: [&str; 28] = [
     "usage",
     "image_damaged",
     "image_unreadable",
     "image_too_large",
     "layer_unwritable",
     "layer_exists",
+    "layer_refused",
     "program_unreadable",
     "not_aarch64_program",
     "interpreter_not_found",
@@ -260,6 +264,8 @@ enum Request {
     Run {
         image: String,
         layer: Option<String>,
+        /// Whether `layer` is an earlier run's, to go on from.
+        resume: bool,
         json: bool,
         program: String,
         args: Vec<String>,
@@ -302,6 +308,7 @@ fn parse(args: &[String]) -> Result<Request, Usage> {
 fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut image = None;
     let mut layer = None;
+    let mut resume = false;
     let mut json = false;
     let mut i = 0;
     while i < args.len() {
@@ -314,13 +321,19 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                         .clone(),
                 );
             }
-            "--layer" => {
+            flag @ ("--layer" | "--resume-layer") => {
+                if layer.is_some() {
+                    return Err(Usage(
+                        "run takes one of --layer and --resume-layer, once".into(),
+                    ));
+                }
                 i += 1;
                 layer = Some(
                     args.get(i)
-                        .ok_or(Usage("--layer needs a path".into()))?
+                        .ok_or(Usage(format!("{flag} needs a path")))?
                         .clone(),
                 );
+                resume = flag == "--resume-layer";
             }
             "--json" => json = true,
             "--" => {
@@ -346,6 +359,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
     Ok(Request::Run {
         image,
         layer,
+        resume,
         json,
         program,
         args: args[i + 1..].to_vec(),
@@ -365,10 +379,17 @@ fn main() -> ExitCode {
         Ok(Request::Run {
             image,
             layer,
+            resume,
             json,
             program,
             args,
-        }) => run(&image, layer.as_deref(), json, &program, args),
+        }) => run(
+            &image,
+            layer.as_deref().map(|l| (l, resume)),
+            json,
+            &program,
+            args,
+        ),
         Err(Usage(message)) => {
             if json_requested {
                 eprintln!(
@@ -383,9 +404,10 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs the program; `layer` is the layer's path and whether it is an earlier run's to go on from.
 fn run(
     image: &str,
-    layer: Option<&str>,
+    layer: Option<(&str, bool)>,
     json: bool,
     program_path: &str,
     args: Vec<String>,
@@ -423,9 +445,11 @@ fn run(
         .image(image)
         .args(argv)
         .cancelled_by(&cancel);
-    if let Some(layer) = layer {
-        world = world.layer(layer);
-    }
+    world = match layer {
+        Some((path, true)) => world.resume_layer(path),
+        Some((path, false)) => world.layer(path),
+        None => world,
+    };
     let mut platform = match HvfPlatform::new() {
         Ok(p) => p,
         Err(e) => return fail(e),
@@ -537,6 +561,7 @@ mod tests {
             Error::ImageTooLarge { len: 0 },
             Error::LayerUnwritable { path: path() },
             Error::LayerExists { path: path() },
+            Error::LayerRefused { path: path() },
             Error::ProgramUnreadable { path: path() },
             Error::NotAarch64Program { reason: "" },
             Error::InterpreterNotFound {

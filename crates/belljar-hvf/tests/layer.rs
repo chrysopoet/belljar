@@ -319,3 +319,146 @@ fn a_world_writes_a_gib_through_its_layer_and_reads_it_back() {
     assert_eq!(sizes, vec![("big.bin".to_string(), 1u64 << 30)]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A world goes on from an earlier run's layer: it reads that run's writes, adds its own to the
+/// same file, spills past its budget, and a later world sees both; a run that fails leaves the
+/// file as it was (ADR rncn).
+#[test]
+fn a_world_goes_on_from_an_earlier_runs_layer() {
+    let _turn = turn();
+    let dir = scratch("resume");
+    let img = image(&dir);
+    let layer = dir.join("run.layer");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let first = platform
+        .run(
+            &World::new(belljar_testkit::WRITE_TREE.to_vec())
+                .image(&img)
+                .layer(&layer),
+        )
+        .expect("the first world runs");
+    assert_eq!(
+        first.status,
+        0,
+        "{}",
+        String::from_utf8_lossy(&first.output)
+    );
+    let earlier = changes(&layer, &img);
+    // A world that only reads sees the earlier run's files.
+    let cat = |path: &str| {
+        World::new(belljar_testkit::CAT.to_vec())
+            .args(vec![b"cat".to_vec(), path.as_bytes().to_vec()])
+            .image(&img)
+            .resume_layer(&layer)
+    };
+    let read = platform
+        .run(&cat("out/greeting.txt"))
+        .expect("the reader runs");
+    assert_eq!(read.status, 0);
+    assert_eq!(read.output, b"hello, layer\nagain\n");
+    let read = platform.run(&cat("README.md")).expect("the reader runs");
+    assert_eq!(read.output, b"HELLO");
+    assert_eq!(changes(&layer, &img), earlier, "a reader changes nothing");
+    // A world that writes past its budget adds to the same layer.
+    let wrote = platform
+        .run(
+            &World::new(belljar_testkit::SPILL_BIG.to_vec())
+                .args(vec![b"spill_big".to_vec(), b"80".to_vec()])
+                .image(&img)
+                .resume_layer(&layer),
+        )
+        .expect("the writer runs");
+    assert_eq!(
+        wrote.status,
+        0,
+        "{}",
+        String::from_utf8_lossy(&wrote.output)
+    );
+    assert!(wrote.spills >= 1);
+    let paths = |layer: &Path| -> Vec<String> {
+        changes(layer, &img).into_iter().map(|(p, _)| p).collect()
+    };
+    let mut want: Vec<String> = earlier.iter().map(|(p, _)| p.clone()).collect();
+    want.push("big.bin".into());
+    want.sort();
+    assert_eq!(
+        paths(&layer),
+        want,
+        "the earlier run's changes and this one's"
+    );
+    let kept = std::fs::read(&layer).expect("the layer");
+    // A run that fails leaves the layer as it was, and a later world still reads it.
+    let failed = platform.run(
+        &World::new(belljar_testkit::FAULT.to_vec())
+            .image(&img)
+            .resume_layer(&layer),
+    );
+    assert!(failed.is_err(), "{failed:?}");
+    assert!(layer.exists(), "the earlier layer stays");
+    assert_eq!(paths(&layer), want, "as it was before the run that failed");
+    let header = carboy::PAGE as usize;
+    assert_eq!(&std::fs::read(&layer).unwrap()[..header], &kept[..header]);
+    let read = platform
+        .run(&cat("out/greeting.txt"))
+        .expect("the reader runs");
+    assert_eq!(read.output, b"hello, layer\nagain\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A layer to go on from that is not there, is not a layer, or is over another image is refused
+/// before the run, and the file is left as it was.
+#[test]
+fn a_layer_to_go_on_from_is_refused_unless_it_is_over_the_image() {
+    let _turn = turn();
+    let dir = scratch("resume-refused");
+    let img = image(&dir);
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let run = |platform: &mut HvfPlatform, image: &Path, layer: &Path| {
+        platform.run(
+            &World::new(belljar_testkit::EXIT_STATUS.to_vec())
+                .image(image)
+                .resume_layer(layer),
+        )
+    };
+    let missing = dir.join("missing.layer");
+    assert!(matches!(
+        run(&mut platform, &img, &missing),
+        Err(Error::LayerRefused { path }) if path == missing
+    ));
+    assert!(!missing.exists());
+    let junk = dir.join("junk.layer");
+    std::fs::write(&junk, b"not a layer").unwrap();
+    assert!(matches!(
+        run(&mut platform, &img, &junk),
+        Err(Error::LayerRefused { .. })
+    ));
+    assert_eq!(std::fs::read(&junk).unwrap(), b"not a layer");
+    // A layer over another image.
+    let other_dir = dir.join("other");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.file(b"OTHER.md", b"other\n");
+    let other = other_dir.join("tree.img");
+    std::fs::write(&other, carboy_testkit::image_of(&tree, 1)).unwrap();
+    let theirs = dir.join("theirs.layer");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::WRITE_TREE.to_vec())
+                .image(&other)
+                .layer(&theirs),
+        )
+        .expect("the other world runs");
+    let _ = out;
+    let before = std::fs::read(&theirs).unwrap();
+    assert!(matches!(
+        run(&mut platform, &img, &theirs),
+        Err(Error::LayerRefused { .. })
+    ));
+    assert_eq!(std::fs::read(&theirs).unwrap(), before);
+    // The platform runs the next world as before.
+    let ok = platform
+        .run(&World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&img))
+        .expect("the next world runs");
+    let _ = ok;
+    let _ = std::fs::remove_dir_all(&dir);
+}
