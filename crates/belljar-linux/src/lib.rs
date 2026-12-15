@@ -166,6 +166,10 @@ pub mod nr {
     pub const FCHOWN: u64 = 55;
     /// `copy_file_range`, `sendfile` and `splice`: not carried.
     pub const COPY_FILE_RANGE: u64 = 285;
+    /// `openat2(dirfd, path, how, size)`, answered `ENOSYS`.
+    pub const OPENAT2: u64 = 437;
+    /// `fchmodat2(dirfd, path, mode, flags)`, answered `ENOSYS`.
+    pub const FCHMODAT2: u64 = 452;
     /// `sendfile`.
     pub const SENDFILE: u64 = 71;
     /// `splice`.

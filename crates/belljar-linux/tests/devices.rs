@@ -67,6 +67,18 @@ fn the_kernel_side_copies_are_not_carried_so_a_copy_falls_back_to_read_and_write
     }
 }
 
+#[test]
+fn openat2_and_fchmodat2_are_not_there_so_a_program_falls_back() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    for call in [nr::OPENAT2, nr::FCHMODAT2] {
+        assert_eq!(
+            ret(&mut s, call, [0xffff_ff9c, 0, 0, 0x100, 0, 0]),
+            -errno::ENOSYS
+        );
+    }
+}
+
 /// The mode `newfstatat` gives for `path`, or the error.
 fn mode_of(
     s: &mut belljar_linux::Sentry<'_, belljar_linux::SliceMemory<'_>>,
