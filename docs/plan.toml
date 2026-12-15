@@ -182,7 +182,7 @@ id = "tier-needs"
 horizon = "later"
 title = "What a sandbox product's tier needs of a world"
 design = '''
-ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; a terminal; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; and every system call the workloads make. Several images under one layer are the item `several-images`. The network and host ports are links of the boundary port (ADR nz4h), a process's real-time timer is answered (ADR srkc), and the first program's environment, working folder and standard streams are the caller's (ADR hf8d).
+ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; and every system call the workloads make. Several images under one layer are the item `several-images`. The network and host ports are links of the boundary port (ADR nz4h), a process's real-time timer is answered (ADR srkc), the first program's environment, working folder and standard streams are the caller's (ADR hf8d), and a terminal the caller gives answers its calls and takes its signals (ADR hku3).
 '''
 
 [[item]]
@@ -266,12 +266,12 @@ design = '''
 '''
 
 [[item]]
-id = "boundary-terminal"
+id = "signal-without-calls"
 horizon = "later"
-title = "A boundary crossing for a terminal"
-adr = ["nz4h"]
+title = "A signal that reaches a thread making no system call"
+adr = ["hku3", "srkc"]
 design = '''
-A terminal is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today a terminal call is ENOTTY. Needs its own decision for what a caller's terminal is, and gap (6) of ampoule's tier needs (ampoule's item belljar-tier-needs).
+A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a thread at its next call or as its wait ends, so an interrupt key does not stop a program that computes without calls. Needs an interrupt the host raises in the vCPU and a vector of the sentry's that takes it, delivering the signal as a call's return does. A caller's cancel ends such a world meanwhile.
 '''
 
 [[item]]
