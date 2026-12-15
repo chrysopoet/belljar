@@ -1209,3 +1209,109 @@ fn a_read_only_path_refuses_every_change_under_it_and_the_rest_of_the_layer_take
         0
     );
 }
+
+const AT_SYMLINK_FOLLOW: u64 = 0x400;
+
+/// `linkat` makes the new name a copy (ADR rncn): a file of the image or of the layer comes back
+/// with its bytes and mode, a symlink linked as itself stays a symlink, and a folder, a name
+/// taken and a missing file are refused as Linux refuses them.
+#[test]
+fn a_link_is_a_copy_of_what_the_old_name_names() {
+    let mut r = Rig::new(1024);
+    let (readme, copy, abs, abs_copy, src, src_copy, missing, followed) = (
+        r.path("/README.md"),
+        r.path("/README.copy"),
+        r.path("/abs"),
+        r.path("/abs.copy"),
+        r.path("/src"),
+        r.path("/src.copy"),
+        r.path("/missing"),
+        r.path("/main.copy"),
+    );
+    let (buf, linkbuf) = (r.area(64), r.area(64));
+    let mut s = r.sentry();
+    let link = |s: &mut Sentry<'_, SliceMemory<'_>>, old: u64, new: u64, flags: u64| {
+        ret(s, nr::LINKAT, [AT_FDCWD, old, AT_FDCWD, new, flags, 0])
+    };
+    assert_eq!(link(&mut s, readme, copy, 0), 0);
+    let fd = openat(&mut s, copy, O_RDONLY, 0);
+    assert_eq!(read_all(&mut s, fd, buf), b"hello\n");
+    assert_eq!(link(&mut s, readme, copy, 0), -errno::EEXIST);
+    assert_eq!(link(&mut s, abs, abs_copy, 0), 0);
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::READLINKAT,
+            [AT_FDCWD, abs_copy, linkbuf, 64, 0, 0]
+        ),
+        12,
+        "a symlink linked as itself"
+    );
+    assert_eq!(link(&mut s, abs, followed, AT_SYMLINK_FOLLOW), 0);
+    let fd = openat(&mut s, followed, O_RDONLY, 0);
+    assert_eq!(read_all(&mut s, fd, buf), b"fn main() {}\n");
+    assert_eq!(link(&mut s, src, src_copy, 0), -errno::EPERM);
+    assert_eq!(link(&mut s, missing, src_copy, 0), -errno::ENOENT);
+    assert_eq!(link(&mut s, readme, src_copy, 0x8), -errno::EINVAL);
+}
+
+/// A link whose copy a spill cuts short asks for the spill, and the call asked again goes on from
+/// where it stopped: the copy holds every byte once.
+#[test]
+fn a_link_cut_short_by_a_spill_goes_on_when_asked_again() {
+    let mut r = Rig::new(2);
+    let (big, copy) = (r.path("/big"), r.path("/big.copy"));
+    let bytes: Vec<u8> = (0..4 * PAGE).map(|i| (i % 251) as u8).collect();
+    let data = r.put(&bytes);
+    let buf = r.area(PAGE);
+    let mut s = r.sentry();
+    // The host's part of a spill: the pages go to the file, and are recorded as spilled.
+    let spill = |s: &mut Sentry<'_, SliceMemory<'_>>, first: u32, count: u32| {
+        s.with_layer_memory(|mem, image| {
+            Layer::reopen(mem, image, 2)
+                .unwrap()
+                .spilled(first, count)
+                .unwrap();
+        });
+    };
+    let fd = openat(&mut s, big, O_CREAT | O_WRONLY, 0o640) as u64;
+    for k in 0..4u64 {
+        loop {
+            match s.syscall(
+                nr::WRITE,
+                [fd, data + k * PAGE as u64, PAGE as u64, 0, 0, 0],
+            ) {
+                Step::Spill { first, count } => spill(&mut s, first, count),
+                Step::Return(n) => {
+                    assert_eq!(n, PAGE as i64);
+                    break;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    let mut spills = 0;
+    loop {
+        match s.syscall(nr::LINKAT, [AT_FDCWD, big, AT_FDCWD, copy, 0, 0]) {
+            Step::Spill { first, count } => {
+                spills += 1;
+                spill(&mut s, first, count);
+            }
+            Step::Return(0) => break,
+            other => panic!("{other:?}"),
+        }
+        assert!(spills < 64, "the link goes on");
+    }
+    assert!(spills >= 1, "the budget of two pages asked for a spill");
+    let fd = openat(&mut s, copy, O_RDONLY, 0);
+    let mut got: Vec<u8> = Vec::new();
+    loop {
+        let n = ret(&mut s, nr::READ, [fd as u64, buf, PAGE as u64, 0, 0, 0]);
+        assert!(n >= 0, "read failed with {n}");
+        if n == 0 {
+            break;
+        }
+        got.extend(s.memory().bytes(buf, n as usize).unwrap());
+    }
+    assert!(got == bytes, "every byte copied once");
+}

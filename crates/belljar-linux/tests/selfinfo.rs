@@ -118,19 +118,26 @@ fn getrusage_gives_zeros_and_checks_its_arguments() {
 }
 
 #[test]
-fn a_hard_link_is_not_carried_so_a_program_copies() {
+fn a_hard_link_is_a_copy_and_a_missing_file_is_enoent() {
     let mut rig = Rig::new();
     let data = rig.put(b"abc");
+    let buf = rig.put(&[0; 8]);
     let (old, new) = (rig.cstr(b"/a"), rig.cstr(b"/b"));
-    let missing = rig.cstr(b"/none");
+    let (missing, other) = (rig.cstr(b"/none"), rig.cstr(b"/c"));
     let mut s = rig.sentry();
     write_file(&mut s, old, data, 3, 0o644);
-    let link = |s: &mut S<'_>, from: u64| ret(s, nr::LINKAT, [AT_FDCWD, from, AT_FDCWD, new, 0, 0]);
-    assert_eq!(link(&mut s, old), -EPERM);
-    assert_eq!(link(&mut s, missing), -errno::ENOENT);
+    let link = |s: &mut S<'_>, from: u64, to: u64| {
+        ret(s, nr::LINKAT, [AT_FDCWD, from, AT_FDCWD, to, 0, 0])
+    };
+    assert_eq!(link(&mut s, old, new), 0);
+    let fd = ret(&mut s, nr::OPENAT, [AT_FDCWD, new, O_RDONLY, 0, 0, 0]);
+    assert!(fd >= 3, "the new name is there: {fd}");
+    assert_eq!(ret(&mut s, nr::READ, [fd as u64, buf, 8, 0, 0, 0]), 3);
+    assert_eq!(s.memory().bytes(buf, 3).unwrap(), b"abc");
+    assert_eq!(link(&mut s, missing, other), -errno::ENOENT);
     // The new name was not made.
     assert_eq!(
-        ret(&mut s, nr::OPENAT, [AT_FDCWD, new, O_RDONLY, 0, 0, 0]),
+        ret(&mut s, nr::OPENAT, [AT_FDCWD, other, O_RDONLY, 0, 0, 0]),
         -errno::ENOENT
     );
 }

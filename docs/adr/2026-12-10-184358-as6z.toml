@@ -533,8 +533,8 @@ check = "test crates/belljar-linux/tests/selfinfo.rs::getrusage_gives_zeros_and_
 
 [[claim]]
 id = "c107"
-text = "A hard link is refused, with EPERM for an existing file and ENOENT for a missing one, so a program copies"
-check = "test crates/belljar-linux/tests/selfinfo.rs::a_hard_link_is_not_carried_so_a_program_copies"
+text = "A hard link to an existing file makes the new name a copy of its bytes, and one to a missing file is ENOENT and makes nothing"
+check = "test crates/belljar-linux/tests/selfinfo.rs::a_hard_link_is_a_copy_and_a_missing_file_is_enoent"
 
 [[claim]]
 id = "c108"
@@ -580,3 +580,13 @@ check = "test crates/belljar-linux/tests/exec.rs::a_dynamic_program_whose_interp
 id = "c116"
 text = "pidfd_open and pidfd_send_signal are ENOSYS, so a program goes on without process descriptors"
 check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
+
+[[claim]]
+id = "c117"
+text = "linkat makes the new name a copy of a file of the image or the layer, a symlink as itself or followed, with its bytes and mode; a folder is EPERM, a name taken EEXIST, a missing file ENOENT, an unknown flag EINVAL"
+check = "test crates/belljar-linux/tests/layer.rs::a_link_is_a_copy_of_what_the_old_name_names"
+
+[[claim]]
+id = "c118"
+text = "A link whose copy a spill cuts short asks for the spill, and the call asked again goes on and copies every byte once"
+check = "test crates/belljar-linux/tests/layer.rs::a_link_cut_short_by_a_spill_goes_on_when_asked_again"

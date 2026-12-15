@@ -521,6 +521,25 @@ fn an_entry_of_a_socket_reports_the_peers_close_as_asked() {
     );
 }
 
+/// A world's process holds no capability, so a mount and an unmount are `EPERM`, as Linux gives a
+/// process without `CAP_SYS_ADMIN`, whatever they name.
+#[test]
+fn a_mount_and_an_unmount_are_refused_as_without_the_capability() {
+    let mut rig = Rig::new();
+    let source = rig.put(b"proc\0");
+    let target = rig.put(b"/tmp/root/proc\0");
+    let mut s = rig.sentry();
+    assert_eq!(
+        ret(&mut s, nr::MOUNT, [source, target, source, 0, 0, 0]),
+        -errno::EPERM
+    );
+    assert_eq!(ret(&mut s, nr::MOUNT, [0, 0, 0, 0, 0, 0]), -errno::EPERM);
+    assert_eq!(
+        ret(&mut s, nr::UMOUNT2, [target, 2, 0, 0, 0, 0]),
+        -errno::EPERM
+    );
+}
+
 #[test]
 fn capget_reports_no_capability() {
     let mut rig = Rig::new();

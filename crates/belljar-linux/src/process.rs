@@ -127,6 +127,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::PRLIMIT64 => self.prlimit(a[0], a[1], a[2], a[3]),
             nr::UNAME => self.uname(a[0]),
             nr::CAPGET => self.capget(a[0], a[1]),
+            // A world has no table of mounts: its `/proc`, `/dev` and `/tmp` are the sentry's own,
+            // and its process holds no capability (`capget`), so a mount is refused as Linux
+            // refuses one without `CAP_SYS_ADMIN`. apk mounts `/proc` under the root it installs
+            // into, and goes on without it.
+            nr::MOUNT | nr::UMOUNT2 => -errno::EPERM,
             nr::IOCTL => match a[1] {
                 TCGETS | TIOCGWINSZ => -ENOTTY,
                 _ => -ENOTTY,

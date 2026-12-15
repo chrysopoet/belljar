@@ -1186,21 +1186,72 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// `linkat`: a layer keeps no hard links, so a link is `EPERM` for a file that exists, which is
     /// what Linux answers for a filesystem that has none, and a program copies.
+    /// `linkat`: a layer holds no hard link, and nor does an image, so the new name is a copy of
+    /// what the old one names, with its mode and time (ADR rncn): a file's bytes, a symlink's
+    /// target, a FIFO or a socket node. A later change through one name is not seen through the
+    /// other. A folder is `EPERM`, as Linux gives. A spill that cuts a file's copy short is kept in
+    /// `link_copy`, and the call asked again goes on from it.
     pub(crate) fn l_linkat(
         &mut self,
         olddir: u64,
         old: u64,
         newdir: u64,
+        new: u64,
         at_flags: u64,
     ) -> Result<i64, Flow> {
-        let _ = newdir;
-        let mut path = PathBuf::root();
-        let follow = at_flags & flags::AT_SYMLINK_FOLLOW != 0;
-        let found = self.lookup_in_layer(olddir, old, follow, &mut path)?;
-        match found.stat {
-            Some(_) => Err(Flow::Err(errno::EPERM)),
-            None => Err(Flow::Err(errno::ENOENT)),
+        if at_flags & !(flags::AT_SYMLINK_FOLLOW | flags::AT_EMPTY_PATH) != 0 {
+            return Err(Flow::Err(errno::EINVAL));
         }
+        let follow = at_flags & flags::AT_SYMLINK_FOLLOW != 0;
+        let (mut from_path, mut to_path) = (PathBuf::root(), PathBuf::root());
+        let from = self.lookup_in_layer(olddir, old, follow, &mut from_path)?;
+        let src = from.stat.ok_or(Flow::Err(errno::ENOENT))?;
+        let to = self.lookup_in_layer(newdir, new, false, &mut to_path)?;
+        let resume = match (to.stat, self.link_copy.take()) {
+            (None, _) => None,
+            (Some(_), Some((number, done))) if number == src.number && src.kind == Kind::File => {
+                Some(done)
+            }
+            (Some(_), _) => return Err(Flow::Err(errno::EEXIST)),
+        };
+        let (f, t) = (from_path.as_bytes(), to_path.as_bytes());
+        let (mode, time) = (src.mode, src.modified);
+        match src.kind {
+            Kind::Folder => return Err(Flow::Err(errno::EPERM)),
+            Kind::Symlink => {
+                let mut target = PathBuf::root();
+                target.set(self.view()?.read_link(f).map_err(layer_errno)?)?;
+                self.change(t, |l| l.symlink(t, target.as_bytes(), time))?;
+            }
+            Kind::Fifo => self.change(t, |l| l.make_fifo(t, mode, time))?,
+            Kind::Socket => self.change(t, |l| l.make_socket(t, mode, time))?,
+            Kind::File => {
+                let mut done = resume.unwrap_or(0);
+                let copied = self.change(t, |l| {
+                    if resume.is_none() {
+                        l.create_file(t, mode, time)?;
+                    }
+                    let mut buf = [0u8; 4096];
+                    while done < src.size {
+                        let n = l.read_at(f, done, &mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        l.write(t, done, &buf[..n], time)?;
+                        done += n as u64;
+                    }
+                    l.set_time(t, time)
+                });
+                if let Err(Flow::Spill { .. }) = copied
+                    && self.layer_stat(t).is_some()
+                {
+                    self.link_copy = Some((src.number, done));
+                }
+                copied?;
+            }
+        }
+        self.notify_path(t, IN_CREATE, 0);
+        Ok(0)
     }
 
     /// `fchown`: every file of a world belongs to user 0 and group 0, so those, and `-1` for

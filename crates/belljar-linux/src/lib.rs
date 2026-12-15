@@ -132,6 +132,10 @@ pub mod nr {
     pub const SHUTDOWN: u64 = 210;
     /// `capget(header, data)`.
     pub const CAPGET: u64 = 90;
+    /// `mount(source, target, type, flags, data)`, answered `EPERM`.
+    pub const MOUNT: u64 = 40;
+    /// `umount2(target, flags)`, answered `EPERM`.
+    pub const UMOUNT2: u64 = 39;
     /// `io_uring_setup`, answered `ENOSYS`.
     pub const IO_URING_SETUP: u64 = 425;
     /// `io_uring_enter`.
@@ -883,6 +887,9 @@ pub struct Sentry<'a, M: Memory> {
     umask: u32,
     /// The path of the program the running process runs, which `/proc/self/exe` reads.
     exe: selfinfo::ExePath,
+    /// A `linkat` whose copy a spill cut short (ADR rncn): the entry number of the file it copies
+    /// and the bytes copied, so the call asked again goes on from there.
+    link_copy: Option<(Number, u64)>,
 }
 
 /// The calls whose first argument is a C `int`: a descriptor, `AT_FDCWD` or a process ID, which the
@@ -1065,6 +1072,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             cwd: None,
             umask: cwd::DEFAULT_UMASK,
             exe: selfinfo::ExePath::NONE,
+            link_copy: None,
             sigs,
         }
     }
@@ -1470,7 +1478,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::FTRUNCATE => self.l_ftruncate(a[0], a[1]),
             nr::FCHMOD => self.l_fchmod(a[0], a[1]),
             nr::FCHMODAT => self.l_fchmodat(a[0], a[1], a[2]),
-            nr::LINKAT => self.l_linkat(a[0], a[1], a[2], a[4]),
+            nr::LINKAT => self.l_linkat(a[0], a[1], a[2], a[3], a[4]),
             nr::FCHOWN => self.l_fchown(a[0], a[1], a[2]),
             nr::FCHOWNAT => self.l_fchownat(a[0], a[1], a[2], a[3], a[4]),
             nr::UTIMENSAT => self.l_utimensat(a[0], a[1], a[2], a[3]),
