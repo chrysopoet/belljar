@@ -34,11 +34,6 @@ date = 2026-12-14
 digest = "02820cefbb42722493078770c38e906e7da7071335cc74198191876712290f0e"
 
 [[approval]]
-id = "x397"
-date = 2026-12-14
-digest = "13b024342a5d5e3dcab0631d7f0a7e9d736fb51a000a908ebe61535e7c331a06"
-
-[[approval]]
 id = "pn7j"
 date = 2026-12-14
 digest = "6eb310fd21197217250b3c97adf11520cdb4b2944482ba0922ecde41c33ee0f2"
@@ -60,11 +55,6 @@ date = 2026-12-15
 digest = "a9458bc35c18cff6b2a0d18755cb21734d1a502c84bb86d895aa5326b97b2adb"
 
 [[approval]]
-id = "2qux"
-date = 2026-12-15
-digest = "90949ba3dba10566593034407c0fce134a492f57b13c5e70ecaddeac2534a8d2"
-
-[[approval]]
 id = "srkc"
 date = 2026-12-15
 digest = "eaca61ca868eab22d21cbf855d7398083cd6d1d35ef882cdf3142fe6b17002a8"
@@ -73,11 +63,6 @@ digest = "eaca61ca868eab22d21cbf855d7398083cd6d1d35ef882cdf3142fe6b17002a8"
 id = "4bc4"
 date = 2026-12-15
 digest = "302584464396761ae89b580a4ea3a1a11c6fdcdaf8427b79ac263fed9f55828a"
-
-[[approval]]
-id = "rncn"
-date = 2026-12-15
-digest = "02a00e8bb809e2a5c253c6c214d74b3aec343eecc7af068493ace62f9a68dd05"
 
 [[approval]]
 id = "dpam"
