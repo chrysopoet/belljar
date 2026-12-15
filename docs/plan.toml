@@ -91,15 +91,6 @@ Everything a program can observe comes from a versioned document named by its di
 '''
 
 [[item]]
-id = "boundary-port"
-horizon = "next"
-title = "The boundary port carries an allowed socket's connection"
-adr = ["nz4h"]
-design = '''
-ADR nz4h decides a socket call outside the world's pairs and answers an allowed one with ENOSYS. Carry the connection: an allowed socket is made, connected to the address the port allowed, and its bytes pumped both ways through the host, with the port's answer on each connect. Needs an ADR for the connection's shape before the work.
-'''
-
-[[item]]
 id = "host-sandbox"
 horizon = "later"
 title = "The host process confined by the system's own sandbox"
@@ -191,7 +182,7 @@ id = "tier-needs"
 horizon = "later"
 title = "What a sandbox product's tier needs of a world"
 design = '''
-ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; an environment and a working folder for the first program; standard error apart from standard output; output streamed while the program runs, and the output so far of a cancelled run; a terminal; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; and every system call the workloads make. Several images under one layer are the item `several-images`, and the network and host ports the item `boundary-port`.
+ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; an environment and a working folder for the first program; standard error apart from standard output; output streamed while the program runs, and the output so far of a cancelled run; a terminal; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; and every system call the workloads make. Several images under one layer are the item `several-images`. The network and host ports are links of the boundary port (ADR nz4h), and a process's real-time timer is answered (ADR srkc).
 '''
 
 [[item]]
@@ -244,7 +235,6 @@ Turns hand over only at a wait, a sleep or an end, so a program that spins on a 
 id = "deterministic-clones"
 horizon = "later"
 title = "Snapshots and clones of a deterministic world, and a log of boundary calls for replay"
-after = ["boundary-port"]
 adr = ["h5d2", "pn7j"]
 design = '''
 A deterministic world refuses a snapshot, since its turns, its clock and its generator are not kept. Keep them in the state. With the boundary port, record the boundary calls of a run that has outside input, so a run replays from its log.
