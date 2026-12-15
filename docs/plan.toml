@@ -170,15 +170,6 @@ design = '''
 '''
 
 [[item]]
-id = "several-images"
-horizon = "later"
-title = "Several images in one world, with a layer over them"
-adr = ["x397"]
-design = '''
-For packs. It needs carboy to decide a layer over several images first.
-'''
-
-[[item]]
 id = "gate-all-in-ledgerbook"
 horizon = "later"
 title = "Move gate-all's status check from `build.sh` to ledgerbook"
