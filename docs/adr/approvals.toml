@@ -29,11 +29,6 @@ date = 2026-12-14
 digest = "ad8094f9ce4ee25f52f883cc8802ec6dd65b720e81988e426b62a20065843e57"
 
 [[approval]]
-id = "dpam"
-date = 2026-12-14
-digest = "22e36a30b791e8cf67a03b6887a77516c0c54abc5aadcde6f87b40e2b45d4522"
-
-[[approval]]
 id = "zyq4"
 date = 2026-12-14
 digest = "02820cefbb42722493078770c38e906e7da7071335cc74198191876712290f0e"

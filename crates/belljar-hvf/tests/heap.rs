@@ -175,3 +175,21 @@ fn a_clone_given_a_ceiling_is_refused() {
         ));
     }
 }
+
+/// `/proc/meminfo` gives a world's memory ceiling, as `sysinfo` does (ADR 2qux).
+#[test]
+fn proc_meminfo_gives_the_memory_ceiling() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::CAT.to_vec())
+                .image(image())
+                .args(vec![b"cat".to_vec(), b"/proc/meminfo".to_vec()])
+                .memory(256 << 20),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(out.status, 0, "{text}");
+    assert!(text.starts_with("MemTotal:         262144 kB\n"), "{text}");
+}

@@ -1,6 +1,6 @@
-//! The files of `/proc` about the machine: `/proc/stat` and `/proc/cpuinfo`, made by the
-//! sentry from the world's own machine (its processors, its counter and its clock) each time they
-//! are read. A read writes the bytes of the asked range only, with no buffer for the whole file.
+//! The files of `/proc` about the machine: `/proc/stat`, `/proc/cpuinfo` and `/proc/meminfo`,
+//! made by the sentry from the world's own machine (its processors, its memory, its counter and its
+//! clock) each time they are read. A read writes the bytes of the asked range only, with no buffer for the whole file.
 
 use core::fmt::{self, Write};
 
@@ -13,6 +13,8 @@ pub(crate) enum ProcFile {
     Stat,
     /// `/proc/cpuinfo`: each processor, as the world defines it.
     Cpuinfo,
+    /// `/proc/meminfo`: the world's memory and what of it is free, as `sysinfo` gives them.
+    Meminfo,
 }
 
 impl ProcFile {
@@ -21,6 +23,7 @@ impl ProcFile {
         match path {
             b"/proc/stat" => Some(ProcFile::Stat),
             b"/proc/cpuinfo" => Some(ProcFile::Cpuinfo),
+            b"/proc/meminfo" => Some(ProcFile::Meminfo),
             _ => None,
         }
     }
@@ -30,6 +33,7 @@ impl ProcFile {
         match self {
             ProcFile::Stat => 4026531900,
             ProcFile::Cpuinfo => 4026531901,
+            ProcFile::Meminfo => 4026531902,
         }
     }
 }
@@ -52,6 +56,8 @@ pub(crate) struct Machine {
     /// The counter's frequency, in ticks per second.
     pub(crate) frequency: u64,
     pub(crate) caps: crate::caps::Caps,
+    /// The world's memory and the bytes of it not in use.
+    pub(crate) ram: crate::Ram,
 }
 
 /// Writes `file`'s text for `machine` to `out`.
@@ -91,6 +97,27 @@ pub(crate) fn write_text(file: ProcFile, m: &Machine, out: &mut impl Write) -> f
                 writeln!(out, "CPU part\t: 0x000")?;
                 writeln!(out, "CPU revision\t: 0")?;
                 writeln!(out)?;
+            }
+            Ok(())
+        }
+        ProcFile::Meminfo => {
+            // No page cache, buffers or swap: every byte in use is the program's.
+            let (total, free) = (m.ram.total >> 10, m.ram.free >> 10);
+            for (name, kib) in [
+                ("MemTotal:", total),
+                ("MemFree:", free),
+                ("MemAvailable:", free),
+                ("Buffers:", 0),
+                ("Cached:", 0),
+                ("SwapCached:", 0),
+                ("Active:", total - free.min(total)),
+                ("Inactive:", 0),
+                ("SwapTotal:", 0),
+                ("SwapFree:", 0),
+                ("Shmem:", 0),
+                ("SReclaimable:", 0),
+            ] {
+                writeln!(out, "{name:<16}{kib:>8} kB")?;
             }
             Ok(())
         }
@@ -155,6 +182,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             processes: (self.threads.next_tid - crate::PID) as u64,
             frequency: clock.frequency,
             caps: self.caps,
+            ram: self
+                .mem
+                .measure_ram()
+                .unwrap_or(crate::Ram { total: 0, free: 0 }),
         }
     }
 
@@ -262,6 +293,10 @@ mod tests {
             hwcap: 0b1_0000_0011,
             hwcap2: 0,
         },
+        ram: crate::Ram {
+            total: 256 << 20,
+            free: 200 << 20,
+        },
     };
 
     fn text(file: ProcFile) -> std::string::String {
@@ -301,6 +336,17 @@ mod tests {
         let mut t = Text(std::string::String::new());
         write_text(ProcFile::Cpuinfo, &none, &mut t).unwrap();
         assert!(t.0.contains("\nFeatures\t:\n"), "{}", t.0);
+    }
+
+    #[test]
+    fn proc_meminfo_gives_the_worlds_memory_in_linuxs_format() {
+        let t = text(ProcFile::Meminfo);
+        let lines: std::vec::Vec<&str> = t.lines().collect();
+        assert_eq!(lines[0], "MemTotal:         262144 kB");
+        assert_eq!(lines[1], "MemFree:          204800 kB");
+        assert_eq!(lines[2], "MemAvailable:     204800 kB");
+        assert!(t.contains("\nActive:            57344 kB\n"), "{t}");
+        assert!(t.contains("\nSwapTotal:             0 kB\n"), "{t}");
     }
 
     #[test]
