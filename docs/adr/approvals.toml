@@ -50,11 +50,6 @@ digest = "6c735028457c739062f4faf68de5f783c91721f3c186c9ce4be336311694b46d"
 
 
 [[approval]]
-id = "nz4h"
-date = 2026-12-15
-digest = "10c37488a242af43aa58c8b1e539d610844256525ede29414ccf4d6f4d0da6c5"
-
-[[approval]]
 id = "hf8d"
 date = 2026-12-15
 digest = "e3a798df74a8edc8c7ad1bd8aa41d91de5c48d99420ed7caf07254ce926015ec"
@@ -78,11 +73,6 @@ digest = "eaca61ca868eab22d21cbf855d7398083cd6d1d35ef882cdf3142fe6b17002a8"
 id = "4bc4"
 date = 2026-12-15
 digest = "302584464396761ae89b580a4ea3a1a11c6fdcdaf8427b79ac263fed9f55828a"
-
-[[approval]]
-id = "dpam"
-date = 2026-12-15
-digest = "ba6c4eca6b1e989014892494e208326fa3654c56f06a393289c6f12abe47f739"
 
 [[approval]]
 id = "rncn"
