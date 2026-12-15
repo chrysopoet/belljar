@@ -75,11 +75,6 @@ date = 2026-12-15
 digest = "b9135fa7dc13e79fbc1209dd0ec8dae5b8b428a5167883c38b561f3e877c8371"
 
 [[approval]]
-id = "rncn"
-date = 2026-12-15
-digest = "a94e3aea503ab07c3f00739128244aa94e906d5a25f0075448b0acf6fb380574"
-
-[[approval]]
 id = "x397"
 date = 2026-12-15
 digest = "db9a903af47f585a621bf46ac96e3ffc9e16d18a2efe646cc9cb5ab405569acb"
@@ -103,3 +98,8 @@ digest = "26e8d88d96994bd050d738b11ba901a455ca1b0fc5477aa908b01f4b0fdb5b51"
 id = "kpw8"
 date = 2026-12-15
 digest = "104bcf8a2372cce17032c4cdf95f1ec945a6ff0f98b48d6561c3d4a25fb193a3"
+
+[[approval]]
+id = "rncn"
+date = 2026-12-15
+digest = "cc28b3818d0451dd98cfa9c7b764cb1c8e90a6ef915ff4b6ec1231af9e641da0"
