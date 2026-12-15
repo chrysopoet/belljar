@@ -178,11 +178,20 @@ The host cells print no run JSON, so `equals` needs the host path changed first.
 '''
 
 [[item]]
+id = "layer-room"
+horizon = "later"
+title = "A world's layer with room for more than 512 MiB of data"
+adr = ["rncn"]
+design = '''
+The layer's zone is a 1 GiB window of the guest layout, from `LAYER_BASE` (0xC000_0000) to the image, and holds 32,768 data pages of 16 KiB (ADR rncn, decision 3). Rust's toolchain writes more when it installs, and the install ends with `No space left on device`; four times the extents does not help. A larger zone means moving it above the image or keeping spilled ranges outside it, a rewrite of rncn's decision 3 and of the layout (ADR x397). Measure the start with `examples/layer-start.toml` against 131,072 rows now (carboy's flush is most of a start's cost, its item `carboy-layer-flush-cost`). ampoule's item `belljar-tier-needs` (gap 12) waits for this.
+'''
+
+[[item]]
 id = "tier-needs"
 horizon = "later"
 title = "What a sandbox product's tier needs of a world"
 design = '''
-ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; and every system call the workloads make. Several images under one layer are the item `several-images`. The network and host ports are links of the boundary port (ADR nz4h), a process's real-time timer is answered (ADR srkc), the first program's environment, working folder and standard streams are the caller's (ADR hf8d), and a terminal the caller gives answers its calls and takes its signals (ADR hku3).
+ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: a run that starts from an earlier run's layer; a ceiling on memory and a number of processors; an image with a base, shared between worlds; the footprint of one world; every system call the workloads make, of which a FIFO or a socket node made with `mknodat` waits for carboy's item `carboy-special-nodes`; a layer with more than 512 MiB of data (item `layer-room`); and a terminal's descriptors that `ttyname` names, as `tty` says `not a tty` with no path under `/dev/pts`. Several images under one layer are the item `several-images`. The network and host ports are links of the boundary port (ADR nz4h), a process's real-time timer is answered (ADR srkc), the first program's environment, working folder and standard streams are the caller's (ADR hf8d), and a terminal the caller gives answers its calls and takes its signals (ADR hku3).
 '''
 
 [[item]]
