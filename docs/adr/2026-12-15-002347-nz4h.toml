@@ -1,0 +1,8 @@
+area = "interfaces"
+needs = ["4bc4", "x397"]
+
+# Each claim is what must be true for the decision to be built, with the check that shows it:
+# [[claim]]
+# id = "c1"
+# text = "..."
+# check = "test <path>::<name>"   # or "command <command>", "measurement <name>"
