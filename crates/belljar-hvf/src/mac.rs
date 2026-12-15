@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 
 use std::path::Path;
 
+use belljar::boundary::{self, Crossing, Decision};
 use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World};
 use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
@@ -258,6 +259,22 @@ const DET_CAPS: Caps = Caps {
     hwcap: 0b11,
     hwcap2: 0,
 };
+
+/// What ends a run from outside and decides its crossings: the world's cancel and boundary port.
+#[derive(Clone, Copy)]
+struct Ends<'a> {
+    cancel: Option<&'a Cancel>,
+    boundary: &'a boundary::Port,
+}
+
+impl<'a> Ends<'a> {
+    fn of(world: &'a World) -> Ends<'a> {
+        Ends {
+            cancel: world.cancel.as_ref(),
+            boundary: &world.boundary,
+        }
+    }
+}
 
 /// How a world runs: with the ring, or deterministic with a seed.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1106,7 +1123,7 @@ impl HvfPlatform {
         let ended = self.run_threads(
             region,
             None,
-            world.cancel.as_ref(),
+            Ends::of(world),
             input,
             state.slot,
             Mode::default(),
@@ -1385,7 +1402,7 @@ impl HvfPlatform {
         let mut ended = self.run_threads(
             region,
             layer.as_deref_mut(),
-            world.cancel.as_ref(),
+            Ends::of(world),
             input,
             0,
             mode,
@@ -2039,11 +2056,12 @@ impl HvfPlatform {
         &mut self,
         region: &Region,
         layer: Option<&mut LayerHost<'_, '_>>,
-        cancel: Option<&Cancel>,
+        ends: Ends<'_>,
         input: Input,
         slot: u32,
         mode: Mode,
     ) -> Result<Ended, Error> {
+        let (cancel, boundary) = (ends.cancel, ends.boundary);
         let ring = mode.ring;
         let vcpu = self.vcpu;
         // The world's output, shared with the ring's thread: a write by either goes here in order.
@@ -2085,6 +2103,7 @@ impl HvfPlatform {
             spills: AtomicU64::new(0),
             spilled_bytes: AtomicU64::new(0),
             input: Mutex::new(input),
+            boundary: boundary.clone(),
             paused: Mutex::new(None),
             random: mode.seed.map(|seed| Mutex::new(Seeded::new(seed))),
             counter_el0: mode.counter_el0(),
@@ -2210,6 +2229,8 @@ struct Shared<'w, 'l, 'a, 'b> {
     spilled_bytes: AtomicU64,
     /// The world's standard input.
     input: Mutex<Input>,
+    /// The boundary port that decides the world's crossings (ADR nz4h).
+    boundary: boundary::Port,
     /// The registers of the thread that waited for input, when the world is kept there.
     paused: Mutex<Option<State>>,
     /// The random bytes of a deterministic world, from its seed.
@@ -2682,6 +2703,23 @@ unsafe fn serve(
         // SAFETY: the caller's vCPU, stopped on this thread.
         let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
         match call {
+            nr::SOCKET => {
+                // A socket outside the world's pairs crosses its boundary: the port decides it. An
+                // allowed one has no socket yet, so it fails with `ENOSYS` until the port carries
+                // the connection (ADR nz4h).
+                const ENOSYS: i64 = 38;
+                let crossing = Crossing::Socket {
+                    domain: args[0],
+                    kind: args[1],
+                    protocol: args[2],
+                };
+                let answer = match shared.boundary.decide(&crossing) {
+                    Decision::Refuse { errno } => -i64::from(errno),
+                    Decision::Allow => -ENOSYS,
+                };
+                set_x0(answer as u64)?;
+                continue;
+            }
             nr::WRITE => {
                 // The sentry's ordinary write: the fallback, or a write the ring does not carry. A
                 // burst that starts here wakes the ring's thread.

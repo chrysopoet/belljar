@@ -42,6 +42,8 @@
 
 #![warn(missing_docs)]
 
+pub mod boundary;
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -72,6 +74,9 @@ pub struct World {
     /// the seed, and the processor's features, the CPUs and the memory it is told of are fixed
     /// values, so the same world gives the same output every time (ADR h5d2).
     pub deterministic: Option<u64>,
+    /// The boundary port that decides every crossing of the world (ADR nz4h). The default
+    /// refuses every crossing.
+    pub boundary: boundary::Port,
 }
 
 impl World {
@@ -86,6 +91,7 @@ impl World {
             input: Vec::new(),
             clone_of: None,
             deterministic: None,
+            boundary: boundary::Port::default(),
         }
     }
 
@@ -98,6 +104,12 @@ impl World {
             clone_of: Some(snapshot.as_ref().to_path_buf()),
             ..World::new(Vec::new())
         }
+    }
+
+    /// Gives the world the boundary port `port`, which decides each of its crossings (ADR nz4h).
+    pub fn boundary(mut self, port: impl boundary::Boundary + 'static) -> World {
+        self.boundary = boundary::Port::new(port);
+        self
     }
 
     /// Makes the run deterministic, with random bytes from `seed`, as the field of that name says.

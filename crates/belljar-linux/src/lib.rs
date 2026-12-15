@@ -1092,6 +1092,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return step;
             }
         }
+        // A socket of a family other than the world's own pairs leaves the world: the host's
+        // boundary port decides it (ADR nz4h).
+        if nr == nr::SOCKET && args[0] != socket::AF_UNIX {
+            return Step::Forward { nr, args };
+        }
         // A call on a standard stream or a pipe, or one that makes descriptors.
         if let Some(step) = self.descriptor_call(nr, args) {
             return self.check_forward(step);

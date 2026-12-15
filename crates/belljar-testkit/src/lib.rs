@@ -14,6 +14,9 @@ pub const READ_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/read_tree
 /// Writes the file named by its first argument to standard output.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const CAT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cat.elf"));
+/// Makes a socket of the family its first argument names and prints the result (`programs/socket.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const SOCKET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/socket.elf"));
 /// Writes one line, and ends with status 42.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EXIT_STATUS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exit_status.elf"));
