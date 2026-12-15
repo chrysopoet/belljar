@@ -234,4 +234,4 @@ check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --
 [[claim]]
 id = "c47"
 text = "A cold `cargo test --no-run` of a Rust workspace, in a world whose image holds its toolchain, records every miss in the read set's buffer on macOS"
-check = "command ledgerbook summary --measurement belljar-misses --group cargo-test-cold --require-passed --require-median-at-most misses=8191"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-misses --group cargo-test-cold --require-passed --require-median-at-most misses=8191"
