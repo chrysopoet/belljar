@@ -300,3 +300,12 @@ adr = ["nz4h"]
 design = '''
 Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.
 '''
+
+[[item]]
+id = "node-tests-pinned-root"
+horizon = "later"
+title = "Run belljar's Node tests on the pinned root"
+adr = ["srkc"]
+design = '''
+`tests/node.rs` (ignored) needs Node 26 on the root `make-root.sh` builds at `/tmp/belljar-6h/node.img`, pinned by digest. That root is not on the development machine, so the tests were not run after the epoll and link changes of 2026-12-15 (ADR dpam, nz4h). Build the root, run the ignored tests in the 1 h group, and record the result. Until then the Node path is unverified against the epoll edges.
+'''
