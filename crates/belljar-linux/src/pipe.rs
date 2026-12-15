@@ -22,6 +22,8 @@ pub(crate) const F_SETPIPE_SZ: u64 = 1031;
 pub(crate) const F_GETPIPE_SZ: u64 = 1032;
 /// Permission denied: a pipe larger than it is.
 pub(crate) const EPERM: i64 = 1;
+/// No such device or address: a FIFO opened to write without waiting has no reader.
+const ENXIO: i64 = 6;
 /// Too many open files in the system: every pipe is in use.
 const ENFILE: i64 = 23;
 /// Broken pipe: no reader is open.
@@ -45,6 +47,15 @@ impl Pieces {
     }
 }
 
+/// An open of a FIFO that waits for its other end: the pipe, the end it opens, and the other
+/// end's count of opens when it began to wait.
+#[derive(Clone, Copy)]
+struct FifoWait {
+    pipe: u16,
+    write: bool,
+    seen: u16,
+}
+
 /// One pipe's state. Its bytes are the memory's ([`Memory::pipe_copy`]). A pipe of zeroes is
 /// free.
 #[derive(Clone, Copy, Default)]
@@ -61,6 +72,11 @@ pub(crate) struct Pipe {
     word: u64,
     /// Whether a thread waits on the counter, so a change must wake it.
     waiting: bool,
+    /// The FIFO this pipe is joined to, by its entry's number; `None` for a pipe of `pipe2`.
+    node: Option<carboy::Number>,
+    /// The opens of a FIFO's read end and of its write end so far, each wrapping, so an open
+    /// that waits sees the other end come even if it went again before the wait ended.
+    opens: [u16; 2],
 }
 
 impl Pipe {
@@ -76,6 +92,8 @@ impl Pipe {
 pub(crate) struct Pipes<'a> {
     pub(crate) pipes: &'a mut [Pipe; PIPES],
     written: [u32; MAX_THREADS],
+    /// Each thread's open of a FIFO that waits for the other end, counted in the pipe already.
+    fifo_waits: [Option<FifoWait>; MAX_THREADS],
     /// The pipes whose waiters must be woken, a bit each; bit [`PIPES`] is the word a `poll`
     /// waits on.
     wakes: Wakes,
@@ -126,6 +144,8 @@ impl Pipe {
         seq: 0,
         word: 0,
         waiting: false,
+        node: None,
+        opens: [0; 2],
     };
 }
 
@@ -136,6 +156,7 @@ impl<'a> Pipes<'a> {
         Pipes {
             pipes: table,
             written: [0; MAX_THREADS],
+            fifo_waits: [None; MAX_THREADS],
             wakes: Wakes([0; WAKE_WORDS]),
             poll: PollWord::default(),
         }
@@ -167,6 +188,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         for (i, write) in [false, true].into_iter().enumerate() {
             let Ok(fd) = self.install(Slot::Pipe {
                 pipe: p as u16,
+                read: !write,
                 write,
             }) else {
                 return -errno::EMFILE;
@@ -203,6 +225,154 @@ impl<'a, M: Memory> Sentry<'a, M> {
         pipe.word = self.mem.set_wait_word(p, seq);
     }
 
+    /// `openat` of the FIFO whose entry is `number`, with `oflags`, as `fifo(7)` says (ADR rncn,
+    /// decision 28): the opener
+    /// joins the FIFO's pipe, made when no end is open. An open to read waits for a writer, and
+    /// one to write for a reader, unless `O_NONBLOCK`, with which an open to read goes on and one
+    /// to write with no reader is `ENXIO`; `O_RDWR` is both ends and never waits. A wait is asked
+    /// again as the call, counted in the pipe meanwhile so the other end's open sees it, and taken
+    /// out again when a signal cuts it short.
+    pub(crate) fn open_fifo(&mut self, number: carboy::Number, oflags: u64) -> Step {
+        let me = self.threads.slot();
+        let (read, write) = match oflags & 3 {
+            0 => (true, false),
+            1 => (false, true),
+            2 => (true, true),
+            _ => return Step::Return(-errno::EINVAL),
+        };
+        if let Some(wait) = self.pipes.fifo_waits[me] {
+            let p = usize::from(wait.pipe);
+            let same = self.pipes.pipes[p].used && self.pipes.pipes[p].node == Some(number);
+            if same && wait.write == write && read != write {
+                return self.fifo_wait_again(p, wait, oflags);
+            }
+            // A wait left from another call: its count goes before this open.
+            self.fifo_wait_ends(me);
+        }
+        if self.free_fds() < 1 || self.free_descs() < 1 {
+            return Step::Return(-errno::EMFILE);
+        }
+        let found = (0..PIPES).find(|&p| {
+            let pipe = &self.pipes.pipes[p];
+            pipe.used && pipe.node == Some(number)
+        });
+        let p = match found {
+            Some(p) => p,
+            None => {
+                if !read && oflags & O_NONBLOCK != 0 {
+                    return Step::Return(-ENXIO);
+                }
+                let Some(p) = self.pipes.pipes.iter().position(|p| !p.used) else {
+                    return Step::Return(-ENFILE);
+                };
+                if !self.mem.back_pipe(p) {
+                    return Step::Return(-errno::ENOMEM);
+                }
+                self.start_pipe(p);
+                let pipe = &mut self.pipes.pipes[p];
+                (pipe.readers, pipe.writers, pipe.node) = (0, 0, Some(number));
+                p
+            }
+        };
+        let pipe = &mut self.pipes.pipes[p];
+        if !read && pipe.readers == 0 && oflags & O_NONBLOCK != 0 {
+            return Step::Return(-ENXIO);
+        }
+        if read {
+            pipe.readers = pipe.readers.saturating_add(1);
+            pipe.opens[0] = pipe.opens[0].wrapping_add(1);
+        }
+        if write {
+            pipe.writers = pipe.writers.saturating_add(1);
+            pipe.opens[1] = pipe.opens[1].wrapping_add(1);
+        }
+        let other_open = if read { pipe.writers } else { pipe.readers } > 0;
+        let seen = pipe.opens[usize::from(read)];
+        self.changed(p);
+        if read && write || other_open || oflags & O_NONBLOCK != 0 {
+            return self.fifo_install(p, (read, write), oflags);
+        }
+        let wait = FifoWait {
+            pipe: p as u16,
+            write,
+            seen,
+        };
+        self.pipes.fifo_waits[me] = Some(wait);
+        self.fifo_block(p)
+    }
+
+    /// An open of FIFO pipe `p` that waited is asked again: it goes on once the other end is open,
+    /// or was opened since it began to wait, and waits again otherwise.
+    fn fifo_wait_again(&mut self, p: usize, wait: FifoWait, oflags: u64) -> Step {
+        let pipe = &self.pipes.pipes[p];
+        let (others, opens) = if wait.write {
+            (pipe.readers, pipe.opens[0])
+        } else {
+            (pipe.writers, pipe.opens[1])
+        };
+        if others > 0 || opens != wait.seen {
+            self.pipes.fifo_waits[self.threads.slot()] = None;
+            return self.fifo_install(p, (!wait.write, wait.write), oflags);
+        }
+        self.fifo_block(p)
+    }
+
+    /// Waits on FIFO pipe `p` for its other end; a wait a signal cuts short takes the open's
+    /// count out of the pipe.
+    fn fifo_block(&mut self, p: usize) -> Step {
+        let step = self.block_on(p);
+        if let Step::Return(_) = step {
+            self.fifo_wait_ends(self.threads.slot());
+        }
+        step
+    }
+
+    /// The open of FIFO pipe `p`, counted already, gets its descriptor: `O_NONBLOCK` is its status.
+    fn fifo_install(&mut self, p: usize, (read, write): (bool, bool), oflags: u64) -> Step {
+        let slot = Slot::Pipe {
+            pipe: p as u16,
+            read,
+            write,
+        };
+        match self.install(slot) {
+            Ok(fd) => {
+                if oflags & O_NONBLOCK != 0
+                    && let Some(desc) = self.desc_index(fd as u64).and_then(|d| self.desc_at_mut(d))
+                {
+                    desc.nonblock = true;
+                }
+                Step::Return(fd as i64)
+            }
+            Err(e) => {
+                if read {
+                    self.pipe_end_closed(p, false);
+                }
+                if write {
+                    self.pipe_end_closed(p, true);
+                }
+                Step::Return(-e)
+            }
+        }
+    }
+
+    /// The open of a FIFO that the thread in `slot` waited in ends with no descriptor: its count
+    /// leaves the pipe.
+    fn fifo_wait_ends(&mut self, slot: usize) {
+        if let Some(wait) = self.pipes.fifo_waits[slot].take() {
+            self.pipe_end_closed(usize::from(wait.pipe), wait.write);
+        }
+    }
+
+    /// The threads in `slots`, a bit each, stop with their process: an open of a FIFO that one
+    /// waited in leaves its pipe.
+    pub(crate) fn fifo_threads_stopped(&mut self, slots: u64) {
+        for slot in 0..MAX_THREADS.min(64) {
+            if slots & 1 << slot != 0 {
+                self.fifo_wait_ends(slot);
+            }
+        }
+    }
+
     /// Two pipes that are free, or `None`.
     pub(crate) fn two_free_pipes(&self) -> Option<(usize, usize)> {
         let mut free = (0..PIPES).filter(|&p| !self.pipes.pipes[p].used);
@@ -213,13 +383,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub(crate) fn on_pipe(
         &mut self,
         p: usize,
-        write: bool,
+        (read, write): (bool, bool),
         nonblock: bool,
         nr: u64,
         a: [u64; 6],
     ) -> Option<Step> {
         Some(match nr {
-            nr::READ if !write => self.pipe_read(p, nonblock, a[1], a[2]),
+            nr::READ if read => self.pipe_read(p, nonblock, a[1], a[2]),
             nr::WRITE if write => self.pipe_write(p, nonblock, Pieces::One(a[1], a[2]), true),
             nr::WRITEV if write && a[2] > UIO_MAXIOV => Step::Return(-errno::EINVAL),
             nr::WRITEV if write => self.pipe_write(p, nonblock, Pieces::Vector(a[1], a[2]), true),

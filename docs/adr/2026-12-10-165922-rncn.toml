@@ -118,7 +118,7 @@ check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
 
 [[claim]]
 id = "c24"
-text = "mknodat in a layer makes a regular file, a FIFO and a socket node with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL; a node is stated, listed, renamed, given a mode and removed, opening a socket node is ENXIO and opening a FIFO goes to the host"
+text = "mknodat in a layer makes a regular file, a FIFO and a socket node with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL; a node is stated, listed, renamed, given a mode and removed, opening a socket node is ENXIO, and a FIFO opened at its path joins its pipe as fifo(7) says, an open to read waiting for a writer"
 check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device"
 
 [[claim]]
@@ -134,7 +134,7 @@ bound = { min_gain_percent = 25 }
 
 [[claim]]
 id = "c27"
-text = "A FIFO and a socket node of the image are stated and listed with their types, before and after the layer's first change, opening the socket is ENXIO and opening the FIFO goes to the host"
+text = "A FIFO and a socket node of the image are stated and listed with their types, before and after the layer's first change, opening the socket is ENXIO, and a reader of the FIFO opened before the change is the one a writer finds after it"
 check = "test crates/belljar-linux/tests/devices.rs::a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it"
 
 [[claim]]
@@ -172,3 +172,13 @@ check = "test crates/belljar-linux/tests/resume.rs::a_layer_with_an_earlier_runs
 id = "c34"
 text = "belljar run --resume-layer goes on from an earlier run's layer and reads its writes, a missing layer is layer_refused with exit 2, and both layer flags are a usage error"
 check = "test crates/belljar-cli/tests/cli.rs::a_run_goes_on_from_an_earlier_layer_with_resume_layer"
+
+[[claim]]
+id = "c35"
+text = "A FIFO of a sealed world opens to write and to read and joins its pipe, an open that waits counts as its end for another process's open, and a signal that cuts it short or the end of its process takes it out"
+check = "test crates/belljar-linux/tests/devices.rs::a_fifo_of_a_sealed_world_is_opened_to_write_as_well_as_to_read"
+
+[[claim]]
+id = "c36"
+text = "On the hypervisor, two processes of a world open a FIFO made in its layer at its path, each way, each waiting for the other, and pass bytes and the end through it; O_NONBLOCK and O_RDWR answer as on Linux"
+check = "test crates/belljar-hvf/tests/layer.rs::a_fifo_made_in_the_layer_joins_two_processes_that_open_it_at_its_path"

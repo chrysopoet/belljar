@@ -97,7 +97,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Some(match flow {
                 Flow::Spill { first, count } => Step::Spill { first, count },
                 Flow::Err(e) => Step::Return(-e),
-                Flow::Forward => Step::Forward { nr, args: a },
+                // A write-back opens nothing.
+                Flow::Fifo(_) => Step::Return(-errno::EIO),
             });
         }
         match nr {

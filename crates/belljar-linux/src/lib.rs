@@ -777,7 +777,9 @@ enum Slot {
     Pipe {
         /// The pipe's index.
         pipe: u16,
-        /// The write end, or the read end.
+        /// Whether it reads the pipe: a read end, or a FIFO opened `O_RDWR`.
+        read: bool,
+        /// Whether it writes the pipe: a write end, or a FIFO opened `O_RDWR`.
         write: bool,
     },
     /// One end of a pair of connected sockets, which is two pipes, one for each direction.
@@ -1318,8 +1320,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::FACCESSAT => self.faccessat(args[0], args[1], args[2], 0),
             nr::FACCESSAT2 => self.faccessat(args[0], args[1], args[2], args[3]),
             nr::OPENAT => match self.openat(args[0], args[1], args[2]) {
-                Some(v) => v,
-                None => return Step::Forward { nr, args },
+                Ok(v) => v,
+                Err(number) => return self.open_fifo(number, args[2]),
             },
             nr::CLOSE => self.close(args[0]),
             nr::READ => self.read(args[0], args[1], args[2]),
@@ -1409,7 +1411,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 nr::OPENAT if read_only => match self.l_open_image(a[0], a[1], a[2]) {
                     Ok(fd) => Some(fd),
                     Err(Flow::Err(e)) => Some(-e),
-                    Err(Flow::Forward) => return Some(Step::Forward { nr, args: a }),
+                    Err(Flow::Fifo(number)) => return Some(self.open_fifo(number, a[2])),
                     Err(Flow::Spill { first, count }) => return Some(Step::Spill { first, count }),
                 },
                 nr::NEWFSTATAT => Some(self.newfstatat(a[0], a[1], a[2], a[3])),
@@ -1479,7 +1481,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(v) => Step::Return(v),
             Err(Flow::Err(e)) => Step::Return(-e),
             Err(Flow::Spill { first, count }) => Step::Spill { first, count },
-            Err(Flow::Forward) => Step::Forward { nr, args: a },
+            Err(Flow::Fifo(number)) => self.open_fifo(number, a[2]),
         })
     }
 
@@ -1686,30 +1688,47 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(self.file.1)
     }
 
-    /// `openat` in a sealed world; `None` sends the call on to the host ([`layer::open_node`]).
-    fn openat(&mut self, dirfd: u64, path_addr: u64, open_flags: u64) -> Option<i64> {
-        if open_flags & (flags::CREAT | flags::TRUNC | flags::APPEND) != 0
-            || open_flags & flags::ACCMODE != 0
-        {
-            return Some(-errno::EROFS);
+    /// `openat` in a sealed world. Nothing is written to, but a FIFO, which an open to write
+    /// joins as one to read does ([`Self::open_fifo`]); `Err` is the FIFO's entry.
+    fn openat(
+        &mut self,
+        dirfd: u64,
+        path_addr: u64,
+        open_flags: u64,
+    ) -> Result<i64, carboy::Number> {
+        if open_flags & (flags::CREAT | flags::TRUNC | flags::APPEND) != 0 {
+            return Ok(-errno::EROFS);
         }
-        let result = (|| {
+        let write = open_flags & flags::ACCMODE != 0;
+        let result = (|| -> Result<usize, Flow> {
             let path = self.path(path_addr)?;
             let from = self.base(dirfd)?;
-            let entry = self.lookup(from, path, Last::Follow)?;
+            let entry = match self.lookup(from, path, Last::Follow) {
+                Ok(entry) => entry,
+                Err(_) if write => return Err(Flow::Err(errno::EROFS)),
+                Err(e) => return Err(Flow::Err(e)),
+            };
             let number = entry.number();
+            if entry.kind() == Kind::Fifo && open_flags & flags::DIRECTORY != 0 {
+                return Err(Flow::Err(errno::ENOTDIR));
+            }
+            if let Some(Err(fifo @ Flow::Fifo(_))) = layer::open_node(entry.kind(), number) {
+                self.reads.record(Access::Open, number);
+                return Err(fifo);
+            }
+            if write {
+                return Err(Flow::Err(errno::EROFS));
+            }
             self.reads.record(Access::Open, number);
             let slot = match entry.kind() {
                 Kind::Folder => Slot::Folder {
                     number,
                     position: 0,
                 },
-                _ if open_flags & flags::DIRECTORY != 0 => return Err(Some(errno::ENOTDIR)),
+                _ if open_flags & flags::DIRECTORY != 0 => return Err(Flow::Err(errno::ENOTDIR)),
                 kind => {
-                    match layer::open_node(kind) {
-                        Some(Err(Flow::Err(e))) => return Err(Some(e)),
-                        Some(_) => return Err(None),
-                        None => {}
+                    if let Some(Err(flow)) = layer::open_node(kind, number) {
+                        return Err(flow);
                     }
                     // The lookup has the entry: its bytes are kept for the reads that follow.
                     self.file = (number, self.image.content(&entry).map_err(|_| errno::EIO)?);
@@ -1719,9 +1738,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(self.install(slot)?)
         })();
         match result {
-            Ok(fd) => Some(fd as i64),
-            Err(Some(e)) => Some(-e),
-            Err(None) => None,
+            Ok(fd) => Ok(fd as i64),
+            Err(Flow::Fifo(number)) => Err(number),
+            Err(Flow::Err(e)) => Ok(-e),
+            Err(Flow::Spill { .. }) => Ok(-errno::EIO),
         }
     }
 
@@ -2109,7 +2129,10 @@ pub(crate) fn access_mode(slot: &Slot) -> u64 {
         Slot::Device(_) => 2,
         Slot::Folder { .. } => flags::DIRECTORY,
         Slot::Stream(n) => u64::from(n != 0),
-        Slot::Pipe { write, .. } => u64::from(write),
+        Slot::Pipe { read, write, .. } => match (read, write) {
+            (true, true) => 2,
+            (_, write) => u64::from(write),
+        },
         Slot::Socket { .. } | Slot::Link { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
         Slot::Inotify(_) => 0,
         Slot::Node {

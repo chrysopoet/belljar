@@ -390,7 +390,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
         match slot {
             Slot::Stream(0) => EPOLLHUP,
             Slot::Stream(_) => write,
-            Slot::Pipe { pipe, write: w } => {
+            // A FIFO opened `O_RDWR` is both ends, so it is never hung up or in error.
+            Slot::Pipe {
+                pipe,
+                read: true,
+                write: true,
+            } => {
+                let (readable, ..) = self.pipe_events(usize::from(pipe), false);
+                let (_, writable, _) = self.pipe_events(usize::from(pipe), true);
+                (if readable { read } else { 0 }) | if writable { write } else { 0 }
+            }
+            Slot::Pipe { pipe, write: w, .. } => {
                 let (readable, writable, broken) = self.pipe_events(usize::from(pipe), w);
                 let mut r = 0;
                 if readable {

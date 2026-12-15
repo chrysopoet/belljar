@@ -105,6 +105,29 @@ fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
 }
 
 #[test]
+fn a_fifo_made_in_the_layer_joins_two_processes_that_open_it_at_its_path() {
+    let _turn = turn();
+    let dir = scratch("fifo");
+    let img = image(&dir);
+    let layer = dir.join("run.layer");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::FIFO.to_vec())
+                .image(&img)
+                .layer(&layer),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(out.status, 0, "{text}");
+    assert!(!text.contains("FAIL"), "{text}");
+    assert!(
+        text.contains("open to read waits for the writer ok"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_sealed_world_refuses_the_writes() {
     let _turn = turn();
     let dir = scratch("sealed");

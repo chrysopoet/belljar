@@ -171,6 +171,26 @@ impl Rig {
     }
 }
 
+impl Rig {
+    /// A sentry of a sealed world: the image alone, with no layer.
+    pub fn sealed(&mut self) -> Sentry<'_, SliceMemory<'_>> {
+        let mem = SliceMemory::new(PROGRAM_BASE, &mut self.program, IMAGE_BASE, &self.image)
+            .with_pipes(&mut self.pipes)
+            .with_records(&mut self.heaps);
+        let heap = Heap::split(0x4040_0000, BRK_LIMIT, WINDOW.0, WINDOW.1)
+            .and_then(|h| h.with_floor(PROGRAM_BASE))
+            .and_then(|h| h.with_stack(STACK.0, STACK.1))
+            .expect("the layout");
+        Sentry::new(
+            Image::open(&self.image).expect("image"),
+            mem,
+            ReadSet::new(&self.bits, &self.misses),
+            &mut self.table,
+        )
+        .with_heap(heap)
+    }
+}
+
 pub fn ret(s: &mut Sentry<'_, SliceMemory<'_>>, nr: u64, args: [u64; 6]) -> i64 {
     match s.syscall(nr, args) {
         Step::Return(v) => v,
