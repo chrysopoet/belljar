@@ -182,9 +182,10 @@ const MAP_FIXED: i32 = 0x10;
 
 /// What a world's layer can hold: rows, path bytes, extents and data pages. A constant
 /// of the adapter: what is not used costs nothing but the tables carboy clears when it makes the
-/// layer.
+/// layer. A folder moved in the layer takes a new row for each entry under it, so the rows hold a
+/// toolchain's tree twice, as its installer unpacks it and moves it into place.
 pub const LAYER_CAPACITY: Capacity = Capacity {
-    entries: 1 << 15,
+    entries: 1 << 17,
     path_bytes: 4 << 20,
     extents: 1 << 16,
     data_pages: 1 << 15,
@@ -3387,5 +3388,60 @@ mod remap_tests {
     fn an_empty_range_remaps_nothing() {
         assert_eq!(touched_pages(0, 0, 1 << 20), None);
         assert_eq!(touched_pages(1 << 20, 16, 1 << 20), None);
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    use carboy::layer::Layer;
+
+    /// Makes a tree of `folders` folders of 100 files each under `work/unpack/go` in a layer of
+    /// `capacity`, and moves it to `usr/local/go`, as a toolchain's installer unpacks and places
+    /// its tree.
+    fn unpack_and_move(capacity: Capacity, folders: u32) -> Result<(), carboy::layer::LayerError> {
+        let mut tree = carboy_testkit::FakeTree::new();
+        tree.file(b"README.md", b"hello\n");
+        let bytes = carboy_testkit::image_of(&tree, 1);
+        let image = carboy::Image::open(&bytes).unwrap();
+        let total = carboy::layer::LayerLayout::new(capacity).unwrap().total as usize;
+        let mut mem = vec![0u8; total];
+        let mut layer = Layer::new(&mut mem, &image, capacity, LAYER_BUDGET)?;
+        for at in [
+            &b"work"[..],
+            b"work/unpack",
+            b"work/unpack/go",
+            b"usr",
+            b"usr/local",
+        ] {
+            layer.mkdir(at, 0o755, 0)?;
+        }
+        for f in 0..folders {
+            let folder = format!("work/unpack/go/src/pkg{f:04}");
+            if f == 0 {
+                layer.mkdir(b"work/unpack/go/src", 0o755, 0)?;
+            }
+            layer.mkdir(folder.as_bytes(), 0o755, 0)?;
+            for n in 0..100 {
+                layer.create_file(format!("{folder}/file{n:03}.go").as_bytes(), 0o644, 0)?;
+            }
+        }
+        layer.rename(b"work/unpack/go", b"usr/local/go")
+    }
+
+    #[test]
+    fn a_worlds_layer_holds_a_toolchains_tree_unpacked_and_moved_into_place() {
+        // 24,000 files, as a Go toolchain has more than 16,000 entries: a move gives each a new
+        // row, so the rows must hold the tree twice.
+        assert_eq!(unpack_and_move(LAYER_CAPACITY, 240), Ok(()));
+        let before = Capacity {
+            entries: 1 << 15,
+            ..LAYER_CAPACITY
+        };
+        assert_eq!(
+            unpack_and_move(before, 240),
+            Err(carboy::layer::LayerError::Full),
+            "the rows before held the tree once"
+        );
     }
 }

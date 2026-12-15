@@ -1,0 +1,47 @@
+# A world's start with a new layer, as every world that may write has, against one with none: the
+# cost of making the layer, whose tables carboy clears, at the layer capacity of this commit.
+# Run from the repository's root:
+#   ledgerbook spec run crates/belljar-hvf/examples/layer-start.toml
+spec = 1
+measurement = "belljar-layer-start"
+setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example start && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/start"]
+group = "{cell}-{rows}"
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "2m"
+
+# The layer's rows at this commit, named in the group so a change of capacity is compared with the
+# one before it.
+[grid]
+rows = ["128k-rows-only"]
+
+[[cell]]
+name = "layer"
+command = ["target/release/examples/start", "--worlds", "51", "--gap-ms", "20", "--layer"]
+
+[[cell]]
+name = "none"
+command = ["target/release/examples/start", "--worlds", "51", "--gap-ms", "20"]
+
+[conditions_from]
+commit = ["git", "rev-parse", "--short", "HEAD"]
+capacity = ["sh", "-c", "grep -A4 'pub const LAYER_CAPACITY' crates/belljar-hvf/src/mac.rs | tr -d ' \\n'"]
+
+[[observe]]
+name = "ran"
+pointer = "/ran"
+kind = "flag"
+equals = true
+
+[[observe]]
+name = "median_ns"
+pointer = "/median_ns"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "idle_footprint_bytes"
+pointer = "/idle_footprint_bytes"
+unit = "bytes"
+better = "lower"
