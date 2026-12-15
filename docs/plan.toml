@@ -187,15 +187,6 @@ The host cells print no run JSON, so `equals` needs the host path changed first.
 '''
 
 [[item]]
-id = "tier-needs"
-horizon = "later"
-title = "What a sandbox product's tier needs of a world: a FIFO opened at its path"
-adr = ["rncn"]
-design = '''
-ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes its last gap when a FIFO at a path is opened: `openat` joins it to a pipe of the sentry's, where it goes to the host as unknown now (ADR rncn, decision 25). Built once a workload shows one. Several images under one layer are the item `several-images`.
-'''
-
-[[item]]
 id = "clone-idle-cost"
 horizon = "later"
 title = "A clone after the platform is idle misses the 1 ms gate"
