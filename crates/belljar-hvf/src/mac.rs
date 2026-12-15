@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 
 use std::path::Path;
 
+use belljar::boundary;
 use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World};
 use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
@@ -23,8 +24,8 @@ use crate::crew::{Crew, SleepEnd, WaitEnd};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
-    PROGRAM_LOW, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP, SENTRY_START,
-    SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
+    PROGRAM_LOW, READ_ONLY, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP,
+    SENTRY_START, SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
 };
 use crate::snapshot::{self, State};
 use crate::spares::Spares;
@@ -181,9 +182,10 @@ const MAP_FIXED: i32 = 0x10;
 
 /// What a world's layer can hold: rows, path bytes, extents and data pages. A constant
 /// of the adapter: what is not used costs nothing but the tables carboy clears when it makes the
-/// layer.
+/// layer. A folder moved in the layer takes a new row for each entry under it, so the rows hold a
+/// toolchain's tree twice, as its installer unpacks it and moves it into place.
 pub const LAYER_CAPACITY: Capacity = Capacity {
-    entries: 1 << 15,
+    entries: 1 << 17,
     path_bytes: 4 << 20,
     extents: 1 << 16,
     data_pages: 1 << 15,
@@ -246,6 +248,20 @@ const CONTROL_CAPS: u64 = CONTROL + 128;
 const CONTROL_EPOCH: u64 = CONTROL + 56;
 /// 1 in a deterministic world, then the memory it is told of, in bytes (ADR h5d2).
 const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
+/// 1 when the world has a boundary port of its caller's (ADR nz4h).
+const CONTROL_BOUNDARY: u64 = CONTROL + 168;
+/// The standard streams the caller gave as links, a bit each for descriptors 0 to 2, in the next
+/// byte those of them that are sockets (ADR hf8d), and in the third those that are terminals
+/// (ADR hku3).
+const CONTROL_STREAMS: u64 = CONTROL + 176;
+/// The first program's working folder: the address of its path in the stack's top block and its
+/// length, or zeroes for the root (ADR hf8d).
+const CONTROL_DIR: u64 = CONTROL + 184;
+/// The signals the caller sends from outside the world, a bit each, which the host sets and the
+/// sentry takes (ADR hku3).
+const CONTROL_OUTSIDE: u64 = CONTROL + 200;
+/// 1 once the sentry found no block left for the world (ADR 2qux).
+const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
 /// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
 const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
 /// The CPUs a deterministic world is told of: its threads run one at a time.
@@ -258,6 +274,28 @@ const DET_CAPS: Caps = Caps {
     hwcap: 0b11,
     hwcap2: 0,
 };
+
+/// What ends a run from outside and decides its crossings: the world's cancel and boundary port.
+#[derive(Clone, Copy)]
+struct Ends<'a> {
+    cancel: Option<&'a Cancel>,
+    boundary: &'a boundary::Port,
+    /// The standard streams the caller gave (ADR hf8d).
+    streams: Option<&'a belljar::Streams>,
+    /// What sends signals into the world from outside (ADR hku3).
+    signals: Option<&'a belljar::Signaller>,
+}
+
+impl<'a> Ends<'a> {
+    fn of(world: &'a World) -> Ends<'a> {
+        Ends {
+            cancel: world.cancel.as_ref(),
+            boundary: &world.boundary,
+            streams: world.streams.as_ref(),
+            signals: world.signals.as_ref(),
+        }
+    }
+}
 
 /// How a world runs: with the ring, or deterministic with a seed.
 #[derive(Debug, Clone, Copy, Default)]
@@ -870,6 +908,11 @@ impl Platform for HvfPlatform {
                 reason: "a world with a layer",
             });
         }
+        if world.streams.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a world with streams of its caller",
+            });
+        }
         if self.ring {
             return Err(Error::SnapshotRefused {
                 reason: "the ring is on",
@@ -1001,6 +1044,16 @@ impl HvfPlatform {
                 reason: "a clone keeps no layer",
             });
         }
+        if world.streams.is_some()
+            || world.env.len() + usize::from(world.dir.is_some()) > 0
+            || world.program_at.is_some()
+            || world.memory.is_some()
+            || world.cpus.is_some()
+        {
+            return Err(Error::SnapshotRefused {
+                reason: "a clone goes on with its snapshot's program, streams, environment, folder, memory and processors",
+            });
+        }
         if world.deterministic.is_some() {
             return Err(Error::SnapshotRefused {
                 reason: "a deterministic clone",
@@ -1106,7 +1159,7 @@ impl HvfPlatform {
         let ended = self.run_threads(
             region,
             None,
-            world.cancel.as_ref(),
+            Ends::of(world),
             input,
             state.slot,
             Mode::default(),
@@ -1125,6 +1178,64 @@ impl HvfPlatform {
         })
     }
 
+    /// The world with the program at `path` of its image as its program, found as `execve` finds
+    /// it (ADR hf8d): from the working folder, each `#!` script replaced by its interpreter, with
+    /// the interpreter, its argument and the script's path before the arguments after the first.
+    fn program_of(
+        &self,
+        world: &World,
+        image_path: &Path,
+        len: u64,
+        path: &[u8],
+    ) -> Result<World, Error> {
+        let kept = self.image.as_ref().ok_or(Error::Host {
+            call: "no kept image",
+        })?;
+        let image = carboy::Image::open(&kept.mapping.bytes()[..len as usize]).map_err(|e| {
+            Error::ImageDamaged {
+                path: image_path.to_path_buf(),
+                reason: e.to_string(),
+            }
+        })?;
+        let dir = world.dir.as_deref().unwrap_or(b"/");
+        let mut args = world.args.clone();
+        let mut path = path.to_vec();
+        for _ in 0..=belljar_linux::SCRIPT_REWRITES {
+            let missing = || Error::ProgramNotFound {
+                path: String::from_utf8_lossy(&path).into_owned(),
+            };
+            let full = match path.first() {
+                Some(b'/') => path.clone(),
+                Some(_) => [dir, b"/", &path].concat(),
+                None => return Err(missing()),
+            };
+            let entry = entry_in(&image, &full).ok_or_else(missing)?;
+            if entry.kind() != carboy::Kind::File || entry.mode() & 0o111 == 0 {
+                return Err(missing());
+            }
+            let bytes = image.content(&entry).map_err(|_| missing())?;
+            let Some((interp, arg)) = belljar_linux::script(bytes) else {
+                return Ok(World {
+                    program: bytes.to_vec(),
+                    program_at: None,
+                    args,
+                    ..world.clone()
+                });
+            };
+            // Linux's order: the interpreter, its argument, the script's path, then what came
+            // after the old first word.
+            let mut next = vec![interp.to_vec()];
+            next.extend(arg.map(<[u8]>::to_vec));
+            next.push(path.clone());
+            next.extend(args.into_iter().skip(1));
+            args = next;
+            path = interp.to_vec();
+        }
+        Err(Error::ProgramNotFound {
+            path: String::from_utf8_lossy(&path).into_owned(),
+        })
+    }
+
     /// Runs a world from its program; with `keep`, until it waits for input, kept at that path.
     fn run_fresh(&mut self, world: &World, keep: Option<&Path>) -> Result<Done, Error> {
         // A cancel before the run ends it before anything is made.
@@ -1136,10 +1247,21 @@ impl HvfPlatform {
             .as_deref()
             .ok_or(Error::Host { call: "no image" })?;
         let (file, key, len) = self.check_image(image_path)?;
-        // The program is checked before the image is mapped: a file that is not one is refused
-        // first. Its interpreter, if it names one, is read from the image.
-        elf::check(&world.program)?;
+        // A program given as bytes is checked before the image is mapped: a file that is not one
+        // is refused first. Its interpreter, if it names one, is read from the image. A program
+        // named by its path is found in the image once it is mapped.
+        if world.program_at.is_none() {
+            elf::check(&world.program)?;
+        }
         self.keep_image(&file, key, len)?;
+        let found = match &world.program_at {
+            Some(path) => Some(self.program_of(world, image_path, len, path)?),
+            None => None,
+        };
+        let world = found.as_ref().unwrap_or(world);
+        if found.is_some() {
+            elf::check(&world.program)?;
+        }
         let (program, interp, image_digest) = {
             let kept = self.image.as_ref().ok_or(Error::Host {
                 call: "no kept image",
@@ -1154,6 +1276,13 @@ impl HvfPlatform {
                 elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
                     interpreter_in(&image, path)
                 })?;
+            if let Some(dir) = &world.dir
+                && !is_folder_in(&image, dir)
+            {
+                return Err(Error::FolderNotFound {
+                    path: String::from_utf8_lossy(dir).into_owned(),
+                });
+            }
             let caps = Mode::of(world, false).caps(self.caps);
             program.aux.hwcap = caps.hwcap;
             program.aux.hwcap2 = caps.hwcap2;
@@ -1296,7 +1425,11 @@ impl HvfPlatform {
             &world.program,
             interp,
             program,
-            &world.args,
+            FirstStart {
+                args: &world.args,
+                env: &world.env,
+                dir: world.dir.as_deref(),
+            },
             len,
             layer.as_ref().map_or(0, |l| l.mapping.len as u64),
         )?;
@@ -1315,8 +1448,10 @@ impl HvfPlatform {
         if heap_base >= program.range.1 {
             return Err(Error::SegmentOutside);
         }
-        let pool_blocks = region.pool_blocks();
+        let pool_blocks = world_blocks(world, region.pool_blocks());
         let control = (CONTROL - REGION_BASE) as usize;
+        let out = (CONTROL_MEMORY_OUT - REGION_BASE) as usize;
+        region.block.bytes_mut()[out..out + 8].fill(0);
         region.block.bytes_mut()[control + 24..control + 48].copy_from_slice(
             &[heap_base, pool_blocks, self.warm_reserve]
                 .map(u64::to_le_bytes)
@@ -1354,7 +1489,8 @@ impl HvfPlatform {
             DET_CPUS
         } else {
             world_cpus()
-        };
+        }
+        .min(world.cpus.map_or(u64::MAX, |n| u64::from(n.get())));
         block[cpus..cpus + 8].copy_from_slice(&world_cpus.to_le_bytes());
         let caps = (CONTROL_CAPS - REGION_BASE) as usize;
         let presented = mode.caps(self.caps);
@@ -1366,7 +1502,7 @@ impl HvfPlatform {
         // A deterministic world: its flag, the memory it is told of, and its fixed wall clock.
         let det = (CONTROL_DETERMINISTIC - REGION_BASE) as usize;
         let (flag, ram) = match mode.seed {
-            Some(_) => (1u64, DET_RAM),
+            Some(_) => (1u64, DET_RAM.min(pool_blocks * BLOCK)),
             None => (0, 0),
         };
         block[det..det + 16].copy_from_slice(&[flag, ram].map(u64::to_le_bytes).concat());
@@ -1374,6 +1510,18 @@ impl HvfPlatform {
             let epoch = (CONTROL_EPOCH - REGION_BASE) as usize;
             block[epoch..epoch + 8].copy_from_slice(&DET_EPOCH_NS.to_le_bytes());
         }
+
+        // Whether the world has a port of its caller's, so its sockets make links.
+        let open = (CONTROL_BOUNDARY - REGION_BASE) as usize;
+        block[open..open + 8].copy_from_slice(&u64::from(world.boundary.is_open()).to_le_bytes());
+
+        // The standard streams the caller gave, and which of them are sockets.
+        let at = (CONTROL_STREAMS - REGION_BASE) as usize;
+        block[at..at + 8].copy_from_slice(&standard_streams(world)?.to_le_bytes());
+
+        // The paths that take no write, in the sentry's own memory.
+        let at = (READ_ONLY - REGION_BASE) as usize;
+        read_only_list(world, &mut block[at..at + belljar_linux::read_only::MAX])?;
 
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;
@@ -1385,7 +1533,7 @@ impl HvfPlatform {
         let mut ended = self.run_threads(
             region,
             layer.as_deref_mut(),
-            world.cancel.as_ref(),
+            Ends::of(world),
             input,
             0,
             mode,
@@ -1764,6 +1912,14 @@ fn poke(
     Ok(())
 }
 
+/// What the first program starts with: its arguments, its environment and its working folder.
+#[derive(Clone, Copy)]
+struct FirstStart<'a> {
+    args: &'a [Vec<u8>],
+    env: &'a [Vec<u8>],
+    dir: Option<&'a [u8]>,
+}
+
 /// Puts the sentry, the control block, the tables, the program and its stack in the region; gives
 /// the program's stack pointer. The program's blocks are backed by the pool's first blocks, and
 /// the control block says how many, and how many tables are written.
@@ -1772,7 +1928,7 @@ fn load_region(
     file: &[u8],
     interp: Option<&[u8]>,
     program: &elf::Program,
-    args: &[Vec<u8>],
+    FirstStart { args, env, dir }: FirstStart<'_>,
     image_len: u64,
     layer_len: u64,
 ) -> Result<(u64, u64), Error> {
@@ -1841,24 +1997,98 @@ fn load_region(
     } else {
         args
     };
-    let stack = write_stack(&mut tables, pool, args, &program.aux)?;
+    let (sp, random_at, dir_at) = write_stack(
+        &mut tables,
+        pool,
+        FirstStart { args, env, dir },
+        &program.aux,
+    )?;
     let (loaded, used) = (tables.loaded(), tables.used() as u64);
     block[control + 104..control + 120]
         .copy_from_slice(&[loaded, used].map(u64::to_le_bytes).concat());
-    Ok(stack)
+    let at = (CONTROL_DIR - REGION_BASE) as usize;
+    let dir_len = dir.map_or(0, |d| d.len() as u64);
+    block[at..at + 16].copy_from_slice(&[dir_at, dir_len].map(u64::to_le_bytes).concat());
+    Ok((sp, random_at))
+}
+
+/// The pool blocks a world may use: the region's, or fewer for its memory ceiling (ADR 2qux).
+fn world_blocks(world: &World, region_blocks: u64) -> u64 {
+    world
+        .memory
+        .map_or(region_blocks, |bytes| (bytes / BLOCK).min(region_blocks))
+}
+
+/// The memory the world may use, when the sentry found none left for it (ADR 2qux).
+fn out_of_memory(region: &Region) -> Option<u64> {
+    let block = region.block.bytes();
+    let word = |addr: u64| {
+        let at = (addr - REGION_BASE) as usize;
+        u64::from_le_bytes(block[at..at + 8].try_into().expect("8 bytes"))
+    };
+    (word(CONTROL_MEMORY_OUT) != 0).then(|| word(CONTROL + 32) * BLOCK)
+}
+
+/// Writes the world's paths that take no write into `out`, the sentry's area for them (ADR rncn).
+fn read_only_list(world: &World, out: &mut [u8]) -> Result<(), Error> {
+    use belljar_linux::read_only::{Refused, encode};
+    for path in &world.read_only {
+        if encode([path.as_slice()], out) == Err(Refused::NotAbsolute) {
+            return Err(Error::ReadOnlyPathRefused {
+                path: String::from_utf8_lossy(path).into_owned(),
+            });
+        }
+    }
+    encode(world.read_only.iter().map(Vec::as_slice), out)
+        .map(drop)
+        .map_err(|_| Error::ReadOnlyPathRefused {
+            path: String::new(),
+        })
+}
+
+/// The control word of the world's standard streams (ADR hf8d): a bit for each of descriptors 0 to
+/// 2 the caller gave a stream, and in the next byte a bit for each that is a socket.
+fn standard_streams(world: &World) -> Result<u64, Error> {
+    let mut word = 0u64;
+    for n in 0..3u8 {
+        let Some(stream) = world.streams.as_ref().and_then(|s| s.of(n)) else {
+            continue;
+        };
+        let kind =
+            crate::links::stream_kind(stream.as_fd()).ok_or(Error::StreamUnusable { stream: n })?;
+        let socket = kind == crate::links::StreamKind::Socket;
+        let terminal = kind == crate::links::StreamKind::Terminal;
+        word |= 1 << n | u64::from(socket) << (8 + n) | u64::from(terminal) << (16 + n);
+    }
+    Ok(word)
 }
 
 /// The most symbolic links followed to find an interpreter, as Linux's own limit.
 const MAX_LINKS: usize = 40;
 
-/// The bytes of the interpreter at `path` in the image, following its symbolic links as Linux does:
-/// a link's target is taken from the root when absolute, from the link's folder otherwise.
+/// The bytes of the interpreter at `path` in the image.
 fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8], Error> {
     let missing = || Error::InterpreterNotFound {
         path: String::from_utf8_lossy(path).into_owned(),
     };
+    let file = entry_in(image, path).ok_or_else(missing)?;
+    if file.kind() != carboy::Kind::File {
+        return Err(missing());
+    }
+    image.content(&file).map_err(|_| missing())
+}
+
+/// Whether `path`, an absolute path, is a folder of the image.
+fn is_folder_in(image: &carboy::Image<'_>, path: &[u8]) -> bool {
+    path.first() == Some(&b'/')
+        && entry_in(image, path).is_some_and(|e| e.kind() == carboy::Kind::Folder)
+}
+
+/// The entry at `path` in the image, following its symbolic links as Linux does: a link's target
+/// is taken from the root when absolute, from the link's folder otherwise.
+fn entry_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Option<carboy::Entry<'a>> {
     // The folders walked so far, as entries from the root; a file ends the walk.
-    let root = image.root().map_err(|_| missing())?;
+    let root = image.root().ok()?;
     let mut stack = vec![root];
     let mut rest: Vec<Vec<u8>> = path
         .split(|b| *b == b'/')
@@ -1878,21 +2108,18 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
             }
             _ => {}
         }
-        let folder = stack.last().ok_or_else(missing)?;
+        let folder = stack.last()?;
         if folder.kind() != carboy::Kind::Folder {
-            return Err(missing());
+            return None;
         }
-        let entry = image
-            .find_child(folder, &name)
-            .map_err(|_| missing())?
-            .ok_or_else(missing)?;
+        let entry = image.find_child(folder, &name).ok()??;
         match entry.kind() {
             carboy::Kind::Symlink => {
                 links += 1;
                 if links > MAX_LINKS {
-                    return Err(missing());
+                    return None;
                 }
-                let target = image.link_target(&entry).map_err(|_| missing())?;
+                let target = image.link_target(&entry).ok()?;
                 if target.first() == Some(&b'/') {
                     stack.truncate(1);
                 }
@@ -1907,45 +2134,50 @@ fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8]
             _ => stack.push(entry),
         }
     }
-    let file = stack.last().ok_or_else(missing)?;
-    if file.kind() != carboy::Kind::File {
-        return Err(missing());
-    }
-    image.content(file).map_err(|_| missing())
+    stack.pop()
 }
 
 /// Writes the program's arguments and its initial stack at the top of its stack, the way Linux
 /// lays out `argc`, `argv`, `envp` and `auxv` (`belljar_linux::elf::write_stack`, which the
-/// sentry's `execve` uses too). The environment is empty. Gives the stack pointer and where
-/// `AT_RANDOM`'s bytes are. The stack's
-/// top block is backed here; the rest is backed when the program touches it.
+/// sentry's `execve` uses too), with the world's environment (ADR hf8d). The working folder's
+/// path, when there is one, is above it, ended by a zero, where the sentry reads it to change to
+/// it before the program runs. Gives the stack pointer, where `AT_RANDOM`'s bytes are, and where
+/// the folder's path is (0 for none). The stack's top block is backed here; the rest is backed
+/// when the program touches it.
 fn write_stack(
     tables: &mut Tables<'_>,
     pool: &mut [u8],
-    args: &[Vec<u8>],
+    FirstStart { args, env, dir }: FirstStart<'_>,
     aux: &elf::Aux,
-) -> Result<(u64, u64), Error> {
-    let top = STACK_END - 64;
+) -> Result<(u64, u64, u64), Error> {
+    let mut top = STACK_END - 64;
+    let mut dir_at = 0;
+    if let Some(dir) = dir {
+        let room = (dir.len() as u64 + 1).next_multiple_of(16);
+        if room > BLOCK / 4 {
+            return Err(Error::SegmentOutside);
+        }
+        top -= room;
+        let mut bytes = dir.to_vec();
+        bytes.push(0);
+        poke(tables, pool, top, &bytes, false)?;
+        dir_at = top;
+    }
     // AT_RANDOM's 16 bytes, which the C library seeds its stack guard and pointer guard from.
     let mut random = [0u8; 16];
     getrandom(&mut random)?;
     let strings = || args.iter().map(Vec::as_slice);
+    let vars = || env.iter().map(Vec::as_slice);
     let execfn = args.first().map_or(&b""[..], Vec::as_slice);
-    let len = belljar_linux::elf::stack_len(strings(), std::iter::empty(), execfn);
-    if len as u64 > BLOCK - 64 {
+    let len = belljar_linux::elf::stack_len(strings(), vars(), execfn);
+    // The arguments, the environment and the folder's path fit the stack's top block.
+    if len as u64 > top - (STACK_END - BLOCK) {
         return Err(Error::SegmentOutside);
     }
     let mut out = vec![0u8; len];
-    let stack = belljar_linux::elf::write_stack(
-        &mut out,
-        top,
-        strings(),
-        std::iter::empty(),
-        execfn,
-        aux,
-        random,
-    )
-    .map_err(|_| Error::SegmentOutside)?;
+    let stack =
+        belljar_linux::elf::write_stack(&mut out, top, strings(), vars(), execfn, aux, random)
+            .map_err(|_| Error::SegmentOutside)?;
     let floor = top - len as u64;
     poke(
         tables,
@@ -1954,7 +2186,7 @@ fn write_stack(
         &out[(stack.sp - floor) as usize..],
         false,
     )?;
-    Ok((stack.sp, stack.random_at))
+    Ok((stack.sp, stack.random_at, dir_at))
 }
 
 impl HvfPlatform {
@@ -2039,11 +2271,12 @@ impl HvfPlatform {
         &mut self,
         region: &Region,
         layer: Option<&mut LayerHost<'_, '_>>,
-        cancel: Option<&Cancel>,
+        ends: Ends<'_>,
         input: Input,
         slot: u32,
         mode: Mode,
     ) -> Result<Ended, Error> {
+        let (cancel, boundary) = (ends.cancel, ends.boundary);
         let ring = mode.ring;
         let vcpu = self.vcpu;
         // The world's output, shared with the ring's thread: a write by either goes here in order.
@@ -2085,6 +2318,7 @@ impl HvfPlatform {
             spills: AtomicU64::new(0),
             spilled_bytes: AtomicU64::new(0),
             input: Mutex::new(input),
+            links: crate::links::Links::new(boundary.clone(), mode.seed.is_some(), ends.streams)?,
             paused: Mutex::new(None),
             random: mode.seed.map(|seed| Mutex::new(Seeded::new(seed))),
             counter_el0: mode.counter_el0(),
@@ -2099,6 +2333,21 @@ impl HvfPlatform {
         let watch = cancel.map(|c| {
             let crew = shared.crew.clone();
             c.watch(move || stop(&crew.finish(Err(Error::Cancelled))))
+        });
+        // A signal from outside is set in the control block's word, and every wait is cut short so
+        // the sentry finds it (ADR hku3).
+        let outside = (CONTROL_OUTSIDE - REGION_BASE) as usize;
+        let word = region.block.ptr as usize + outside;
+        let signal_watch = ends.signals.map(|s| {
+            let crew = shared.crew.clone();
+            s.watch(move |signal| {
+                // SAFETY: the word lies in the sentry's block, mapped until the world ends, which
+                // is after this watch is dropped; it is aligned, and the sentry takes it only
+                // atomically.
+                let word = unsafe { &*(word as *const std::sync::atomic::AtomicU64) };
+                word.fetch_or(1 << signal.number(), Ordering::AcqRel);
+                crew.interrupt_all();
+            })
         });
         // The sampler, on a thread of its own until the world ends.
         let sampler = self
@@ -2116,6 +2365,7 @@ impl HvfPlatform {
         shared.crew.leave(slot);
         finish(&shared, left);
         let end = shared.crew.wait_end(slot, STOP_EVERY, stop);
+        drop(signal_watch);
         drop(watch);
         self.last_profile = match (sampler, self.sample_every) {
             (Some(thread), Some(every)) => {
@@ -2210,6 +2460,8 @@ struct Shared<'w, 'l, 'a, 'b> {
     spilled_bytes: AtomicU64,
     /// The world's standard input.
     input: Mutex<Input>,
+    /// The world's links, which its boundary port gave (ADR nz4h).
+    links: crate::links::Links,
     /// The registers of the thread that waited for input, when the world is kept there.
     paused: Mutex<Option<State>>,
     /// The random bytes of a deterministic world, from its seed.
@@ -2595,6 +2847,58 @@ unsafe fn serve(
                 set_x0(start_thread(t, shared) as u64)?;
                 continue;
             }
+            7 => {
+                // A link call of the sentry (ADR nz4h): answered at once, or a wait that also
+                // watches the host's streams.
+                // SAFETY: the caller's vCPU, stopped on this thread.
+                let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
+                let image = shared.image();
+                let args = [reg(1), reg(2), reg(3), reg(4), reg(5)];
+                let answer: i64 = if reg(0) == belljar_linux::link::op::WAIT {
+                    let watched = shared.links.watched(args[0], args[1]);
+                    let timeout = match args[4] {
+                        u64::MAX => None,
+                        ns => Some(std::time::Duration::from_nanos(ns)),
+                    };
+                    let addr = args[2];
+                    let key = futex_key(addr, ttbr0);
+                    let word = || wait_word(region, image, ttbr0, addr);
+                    let end = match shared.links.waker(slot) {
+                        Some(waker) => shared.crew.wait_with(
+                            slot,
+                            key,
+                            args[3] as u32,
+                            u32::MAX,
+                            timeout,
+                            word,
+                            waker.clone(),
+                            |left| crate::links::Links::sleep(&watched, &waker, left),
+                        ),
+                        None => {
+                            shared
+                                .crew
+                                .wait(slot, key, args[3] as u32, u32::MAX, timeout, word)
+                        }
+                    };
+                    match end {
+                        WaitEnd::Woken => 0,
+                        WaitEnd::Changed => -EAGAIN,
+                        WaitEnd::TimedOut => -ETIMEDOUT,
+                        WaitEnd::Unmapped => -EFAULT,
+                        WaitEnd::Ended => break 'run Ok(Leave::Stopped),
+                        WaitEnd::Interrupted => -EINTR,
+                    }
+                } else {
+                    let program = Program {
+                        region,
+                        image,
+                        ttbr0,
+                    };
+                    shared.links.call(reg(0), args, &program)
+                };
+                set_x0(answer as u64)?;
+                continue;
+            }
             6 => {
                 // A call about this thread, made without the sentry's lock.
                 // SAFETY: the caller's vCPU, stopped on this thread.
@@ -2673,6 +2977,9 @@ unsafe fn serve(
                 // SAFETY: the caller's vCPU, stopped on this thread.
                 let (far, esr) = unsafe { (get_sys(vcpu, FAR_EL1), get_sys(vcpu, ESR_EL1)) };
                 let syndrome = if imm == 1 { esr } else { info.syndrome };
+                if let Some(limit) = out_of_memory(region) {
+                    break Err(Error::OutOfMemory { limit });
+                }
                 break Err(Error::GuestFault { syndrome, far });
             }
         }
@@ -2822,6 +3129,30 @@ fn program_pieces(
         syndrome: 0,
         far: addr,
     })
+}
+
+/// The program's memory as a link call reads and writes it.
+struct Program<'r> {
+    region: &'r Region,
+    image: &'r [u8],
+    ttbr0: u64,
+}
+
+impl crate::links::ProgramMemory for Program<'_> {
+    fn read(&self, addr: u64, len: u64) -> Option<Vec<u8>> {
+        program_read(self.region, self.image, self.ttbr0, addr, len).ok()
+    }
+
+    fn places(&self, addr: u64, len: u64) -> Option<Vec<(*mut u8, usize)>> {
+        let pieces = layout::pieces(&guest(self.region, self.image), self.ttbr0, addr, len, true)?;
+        Some(
+            pieces
+                .into_iter()
+                // SAFETY: a writable piece lies in the pool, `len` bytes from `at`.
+                .map(|p| (unsafe { self.region.pool.ptr.add(p.at) }, p.len))
+                .collect(),
+        )
+    }
 }
 
 /// A copy of the program's `len` bytes at `addr`.
@@ -3057,5 +3388,60 @@ mod remap_tests {
     fn an_empty_range_remaps_nothing() {
         assert_eq!(touched_pages(0, 0, 1 << 20), None);
         assert_eq!(touched_pages(1 << 20, 16, 1 << 20), None);
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    use carboy::layer::Layer;
+
+    /// Makes a tree of `folders` folders of 100 files each under `work/unpack/go` in a layer of
+    /// `capacity`, and moves it to `usr/local/go`, as a toolchain's installer unpacks and places
+    /// its tree.
+    fn unpack_and_move(capacity: Capacity, folders: u32) -> Result<(), carboy::layer::LayerError> {
+        let mut tree = carboy_testkit::FakeTree::new();
+        tree.file(b"README.md", b"hello\n");
+        let bytes = carboy_testkit::image_of(&tree, 1);
+        let image = carboy::Image::open(&bytes).unwrap();
+        let total = carboy::layer::LayerLayout::new(capacity).unwrap().total as usize;
+        let mut mem = vec![0u8; total];
+        let mut layer = Layer::new(&mut mem, &image, capacity, LAYER_BUDGET)?;
+        for at in [
+            &b"work"[..],
+            b"work/unpack",
+            b"work/unpack/go",
+            b"usr",
+            b"usr/local",
+        ] {
+            layer.mkdir(at, 0o755, 0)?;
+        }
+        for f in 0..folders {
+            let folder = format!("work/unpack/go/src/pkg{f:04}");
+            if f == 0 {
+                layer.mkdir(b"work/unpack/go/src", 0o755, 0)?;
+            }
+            layer.mkdir(folder.as_bytes(), 0o755, 0)?;
+            for n in 0..100 {
+                layer.create_file(format!("{folder}/file{n:03}.go").as_bytes(), 0o644, 0)?;
+            }
+        }
+        layer.rename(b"work/unpack/go", b"usr/local/go")
+    }
+
+    #[test]
+    fn a_worlds_layer_holds_a_toolchains_tree_unpacked_and_moved_into_place() {
+        // 24,000 files, as a Go toolchain has more than 16,000 entries: a move gives each a new
+        // row, so the rows must hold the tree twice.
+        assert_eq!(unpack_and_move(LAYER_CAPACITY, 240), Ok(()));
+        let before = Capacity {
+            entries: 1 << 15,
+            ..LAYER_CAPACITY
+        };
+        assert_eq!(
+            unpack_and_move(before, 240),
+            Err(carboy::layer::LayerError::Full),
+            "the rows before held the tree once"
+        );
     }
 }

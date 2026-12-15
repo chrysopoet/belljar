@@ -23,6 +23,11 @@
      chldsleep  the same while the parent sleeps: the sleep is cut short and the handler runs;
                 prints "chldsleep ok"
      altstack   a handler with `SA_ONSTACK` runs on the alternate stack; prints "altstack ok"
+     alarm      a timer (`setitimer`, `ITIMER_REAL`) cuts short a `read` of a pipe, a `nanosleep`
+                and a futex wait, each `EINTR` in under 5 s after its handler ran with `SI_KERNEL`;
+                `getitimer` reads it back; an interval timer runs its handler again and again;
+                prints "alarm ok"
+     alarmkill  a timer whose `SIGALRM` is not caught ends a sleeping world with 128 + 14
      bench M    M signals to oneself, each with its handler; prints {"signal","rounds","frequency"}
 
    The exit status is 0, or the number of the check that failed. */
@@ -43,6 +48,9 @@
 #define SIGPIPE 13
 #define SIGTERM 15
 #define SIGCHLD 17
+#define SIGALRM 14
+#define SYS_getitimer 102
+#define SYS_setitimer 103
 #define SA_ONSTACK 0x08000000UL
 #define SA_RESTART 0x10000000UL
 #define SIG_IGN 1UL
@@ -182,6 +190,60 @@ static void sleep_case(void) {
     if (took >= 5) xexit(33);
     if (runs != 1) xexit(34);
     put("sleep ok\n");
+}
+
+/* Sets the real-time timer to `value_ms`, then every `every_ms`. */
+static i64 alarm_in(u64 value_ms, u64 every_ms) {
+    u64 t[4] = {every_ms / 1000, (every_ms % 1000) * 1000, value_ms / 1000, (value_ms % 1000) * 1000};
+    return sc(SYS_setitimer, 0, (i64)t, 0, 0, 0, 0);
+}
+
+/* Checks a call `r` that the timer cut short, `t0` its start: check numbers from `n`. */
+static void cut_short(i64 r, u64 t0, int want_runs, int n) {
+    if (r != -EINTR) xexit(n);
+    if ((guest_ticks() - t0) / guest_ticks_per_second() >= 5) xexit(n + 1);
+    if (runs != want_runs || got_sig != SIGALRM || got_code != 0x80) xexit(n + 2);
+}
+
+static void alarm_case(void) {
+    if (sigaction(SIGALRM, (u64)handler, 0) != 0) xexit(130);
+    /* A read of a pipe nothing writes to. */
+    int fds[2];
+    pipe2_(fds);
+    if (alarm_in(1000, 0) != 0) xexit(131);
+    u64 left[4] = {9, 9, 9, 9};
+    if (sc(SYS_getitimer, 0, (i64)left, 0, 0, 0, 0) != 0) xexit(132);
+    if (left[0] != 0 || left[1] != 0 || left[2] != 0 || left[3] == 0 || left[3] > 1000000) xexit(133);
+    if (alarm_in(50, 0) != 0) xexit(134);
+    char b;
+    u64 t0 = guest_ticks();
+    cut_short(sc(SYS_read, fds[0], (i64)&b, 1, 0, 0, 0), t0, 1, 135);
+    if (sc(SYS_getitimer, 0, (i64)left, 0, 0, 0, 0) != 0) xexit(138);
+    if (left[2] != 0 || left[3] != 0) xexit(139);
+    /* A sleep. */
+    if (alarm_in(50, 0) != 0) xexit(140);
+    u64 ts[2] = {30, 0};
+    t0 = guest_ticks();
+    cut_short(sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0), t0, 2, 141);
+    /* A futex wait with no time limit. */
+    static volatile int word;
+    if (alarm_in(50, 0) != 0) xexit(144);
+    t0 = guest_ticks();
+    cut_short(sc(SYS_futex, (i64)&word, 0 | 128, 0, 0, 0, 0), t0, 3, 145);
+    /* An interval: its handler runs again until the timer is stopped. */
+    if (alarm_in(10, 10) != 0) xexit(148);
+    u64 none = 0;
+    while (runs < 6) {
+        if (sc(SYS_rt_sigsuspend, (i64)&none, 8, 0, 0, 0, 0) != -EINTR) xexit(149);
+    }
+    if (alarm_in(0, 0) != 0) xexit(150);
+    put("alarm ok\n");
+}
+
+static void alarmkill_case(void) {
+    if (alarm_in(20, 0) != 0) xexit(160);
+    nap(30000);
+    xexit(161);
 }
 
 static void mask_case(void) {
@@ -349,6 +411,8 @@ void c_main(i64 argc, char **argv) {
     else if (same(c, "altstack")) altstack_case();
     else if (same(c, "chldsleep")) chldsleep_case();
     else if (same(c, "suspend")) suspend_case();
+    else if (same(c, "alarm")) alarm_case();
+    else if (same(c, "alarmkill")) alarmkill_case();
     else if (same(c, "bench") && argc > 2) bench_case(number(argv[2]));
     else xexit(2);
 }

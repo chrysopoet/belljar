@@ -190,3 +190,18 @@ check = "test crates/belljar-linux/tests/mincore.rs::an_address_off_a_page_an_un
 id = "c38"
 text = "mremap grows a block, moving it with its bytes when it must, and refuses what is not supported with its own errno"
 check = "test crates/belljar-linux/tests/mremap.rs::a_block_grows_and_moves_with_its_bytes"
+
+[[claim]]
+id = "c39"
+text = "A world runs within its memory ceiling, ends as out of memory past it or when it cannot hold the program, and the platform's next world has the machine's memory"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_past_its_memory_ceiling_ends_as_out_of_memory"
+
+[[claim]]
+id = "c40"
+text = "sysinfo reports a world's memory ceiling, in a free world and a deterministic one"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_is_told_of_its_memory_ceiling_and_its_processors"
+
+[[claim]]
+id = "c41"
+text = "A clone given a memory ceiling or a processor ceiling is refused"
+check = "test crates/belljar-hvf/tests/heap.rs::a_clone_given_a_ceiling_is_refused"

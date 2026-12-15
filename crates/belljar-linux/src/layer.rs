@@ -42,6 +42,20 @@ impl<'a> LayerZone<'a> {
     pub const PATHS_LEN: usize = FDS * PATH_MAX;
 }
 
+/// The type bits of a mode, and the types `mknodat` names.
+const S_IFMT: u32 = 0o170_000;
+const S_IFREG: u32 = 0o100_000;
+const S_IFCHR: u32 = 0o020_000;
+const S_IFBLK: u32 = 0o060_000;
+const S_IFIFO: u32 = 0o010_000;
+const S_IFSOCK: u32 = 0o140_000;
+
+/// Whether the layer answers `mknodat` of `mode`: every type but a FIFO and a socket, which a
+/// layer cannot hold.
+pub(crate) fn mknod_answered(mode: u64) -> bool {
+    !matches!((mode as u32) & S_IFMT, S_IFIFO | S_IFSOCK)
+}
+
 /// What a layer call ends with, before it becomes a [`Step`](crate::Step).
 pub(crate) enum Flow {
     /// An error number, positive.
@@ -277,14 +291,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Runs `f` on the layer, as carboy's `Layer` over the zone's memory, and counts a change.
     fn change<R>(
         &mut self,
+        at: &[u8],
         f: impl FnOnce(&mut Layer<'_, '_, 'a>) -> Result<R, LayerError>,
     ) -> Result<R, Flow> {
+        self.writable(at)?;
         let zone = self.layer.as_mut().ok_or(Flow::Err(errno::EROFS))?;
         let mut layer =
             Layer::reopen(zone.mem, &self.image, zone.budget).map_err(|_| Flow::Err(errno::EIO))?;
         let r = f(&mut layer)?;
         self.changes += 1;
         Ok(r)
+    }
+
+    /// `EROFS` when `path` is at or under a path that takes no write (ADR rncn).
+    fn writable(&self, path: &[u8]) -> Result<(), Flow> {
+        match crate::read_only::covers(self.read_only, path) {
+            true => Err(Flow::Err(errno::EROFS)),
+            false => Ok(()),
+        }
     }
 
     /// The path an open descriptor names, from the pool, or from the image for one opened while
@@ -462,9 +486,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     }
                     _ => {}
                 }
+                if write {
+                    self.writable(path.as_bytes())?;
+                }
                 if write && st.kind == Kind::File && oflags & flags::TRUNC != 0 && st.size != 0 {
                     let p = path.as_bytes();
-                    self.change(|l| l.truncate(p, 0, now))?;
+                    self.change(p, |l| l.truncate(p, 0, now))?;
                     self.notify(p, st.number, false, IN_MODIFY, IN_MODIFY, 0);
                     self.view()?.stat(p).map_err(layer_errno)?
                 } else {
@@ -480,7 +507,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 let p = path.as_bytes();
                 let perm = (mode as u32) & 0o7777 & !self.umask;
-                self.change(|l| l.create_file(p, perm, now))?;
+                self.change(p, |l| l.create_file(p, perm, now))?;
                 let st = self.view()?.stat(p).map_err(layer_errno)?;
                 self.notify(p, st.number, false, IN_CREATE, 0, 0);
                 st
@@ -905,7 +932,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let follow = at_flags & flags::AT_SYMLINK_NOFOLLOW == 0;
         let mut path = PathBuf::root();
         match self.lookup_in_layer(dirfd, addr, follow, &mut path) {
-            Ok(Found { stat: Some(st), .. }) => crate::access_answer(st.kind, st.mode, mode, false),
+            Ok(Found { stat: Some(st), .. }) => {
+                let sealed = crate::read_only::covers(self.read_only, path.as_bytes());
+                crate::access_answer(st.kind, st.mode, mode, sealed)
+            }
             Ok(Found { stat: None, .. }) => -errno::ENOENT,
             Err(e) => -e,
         }
@@ -915,7 +945,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub(crate) fn l_statfs(&mut self, addr: u64, buf: u64) -> i64 {
         let mut path = PathBuf::root();
         match self.lookup_in_layer(flags::AT_FDCWD, addr, true, &mut path) {
-            Ok(Found { stat: Some(_), .. }) => self.write_statfs(buf),
+            Ok(Found { stat: Some(_), .. }) => {
+                let sealed = crate::read_only::covers(self.read_only, path.as_bytes());
+                self.write_statfs(buf, sealed)
+            }
             Ok(Found { stat: None, .. }) => -errno::ENOENT,
             Err(e) => -e,
         }
@@ -930,8 +963,33 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let now = self.clock_ns();
         let p = path.as_bytes();
         let perm = (mode as u32) & 0o7777 & !self.umask;
-        self.change(|l| l.mkdir(p, perm, now))?;
+        self.change(p, |l| l.mkdir(p, perm, now))?;
         self.notify_path(p, IN_CREATE, 0);
+        Ok(0)
+    }
+
+    /// `mknodat` as Linux answers a process without `CAP_MKNOD`, such as root in a user
+    /// namespace: a regular file is made empty, and a device is `EPERM`, after the path is found
+    /// free. A FIFO and a socket are not answered here ([`mknod_answered`]).
+    pub(crate) fn l_mknodat(&mut self, dirfd: u64, addr: u64, mode: u64) -> Result<i64, Flow> {
+        let kind = (mode as u32) & S_IFMT;
+        if !matches!(kind, 0 | S_IFREG | S_IFCHR | S_IFBLK) {
+            return Err(Flow::Err(errno::EINVAL));
+        }
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(dirfd, addr, false, &mut path)?;
+        if found.stat.is_some() {
+            return Err(Flow::Err(errno::EEXIST));
+        }
+        if matches!(kind, S_IFCHR | S_IFBLK) {
+            return Err(Flow::Err(errno::EPERM));
+        }
+        let now = self.clock_ns();
+        let p = path.as_bytes();
+        let perm = (mode as u32) & 0o7777 & !self.umask;
+        self.change(p, |l| l.create_file(p, perm, now))?;
+        let st = self.view()?.stat(p).map_err(layer_errno)?;
+        self.notify(p, st.number, false, IN_CREATE, 0, 0);
         Ok(0)
     }
 
@@ -951,7 +1009,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(Flow::Err(errno::EISDIR));
         }
         let p = path.as_bytes();
-        self.change(|l| l.remove(p))?;
+        self.change(p, |l| l.remove(p))?;
         self.notify(p, st.number, folder, IN_DELETE, IN_DELETE_SELF, 0);
         Ok(0)
     }
@@ -982,7 +1040,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         }
         let (f, t) = (from_path.as_bytes(), to_path.as_bytes());
-        self.change(|l| l.rename(f, t))?;
+        self.writable(t)?;
+        self.change(f, |l| l.rename(f, t))?;
         if self.watching() && f != t {
             let folder = src.kind == Kind::Folder;
             if let Some(dst) = to.stat {
@@ -1008,7 +1067,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.symlink(p, t.as_bytes(), now))?;
+        self.change(p, |l| l.symlink(p, t.as_bytes(), now))?;
         self.notify_path(p, IN_CREATE, 0);
         Ok(0)
     }
@@ -1058,7 +1117,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.truncate(p, len, now))?;
+        self.change(p, |l| l.truncate(p, len, now))?;
         self.notify_path(p, IN_MODIFY, IN_MODIFY);
         Ok(0)
     }
@@ -1068,7 +1127,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.node(fd, &mut path)?;
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        self.change(p, |l| l.chmod(p, (mode as u32) & 0o7777, now))?;
         self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }
@@ -1081,7 +1140,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let now = self.clock_ns();
         let p = path.as_bytes();
-        self.change(|l| l.chmod(p, (mode as u32) & 0o7777, now))?;
+        self.change(p, |l| l.chmod(p, (mode as u32) & 0o7777, now))?;
         self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }
@@ -1165,7 +1224,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
         };
         let p = path.as_bytes();
-        self.change(|l| l.set_time(p, time))?;
+        self.change(p, |l| l.set_time(p, time))?;
         self.notify_path(p, IN_ATTRIB, IN_ATTRIB);
         Ok(0)
     }

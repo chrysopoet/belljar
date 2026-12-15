@@ -188,6 +188,9 @@ fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
                 // A random path that names a program replaces the one running.
                 Step::Exec(_) => {}
                 Step::ExecFailed => panic!("seed {seed}: an execve failed past its checks"),
+                Step::BlockLinks { .. } => {
+                    panic!("seed {seed}: a world with no port waited on a link")
+                }
             }
         }
     }

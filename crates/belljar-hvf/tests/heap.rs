@@ -88,3 +88,108 @@ fn a_touch_of_an_address_nothing_maps_is_the_programs_fault() {
         other => panic!("not a fault: {other:?}"),
     }
 }
+
+/// A world with a memory ceiling is told of it, runs within it, and ends as out of memory when it
+/// touches more; a fault past it is not the program's fault, and the platform's next world has
+/// the machine's memory again (ADR 2qux).
+#[test]
+fn a_world_past_its_memory_ceiling_ends_as_out_of_memory() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let touch = |mib: &str| {
+        World::new(belljar_testkit::TOUCH_BIG.to_vec())
+            .image(image())
+            .args(vec![b"touch_big".to_vec(), mib.as_bytes().to_vec()])
+    };
+    let within = platform
+        .run(&touch("16").memory(64 << 20))
+        .expect("the world runs within its ceiling");
+    assert_eq!(within.status, 0);
+    match platform.run(&touch("128").memory(64 << 20)) {
+        Err(belljar::Error::OutOfMemory { limit }) => assert_eq!(limit, 64 << 20),
+        other => panic!("not out of memory: {other:?}"),
+    }
+    // Rounded down to whole blocks, and too small for the program itself.
+    match platform.run(&touch("1").memory((1 << 20) + 5)) {
+        Err(belljar::Error::OutOfMemory { limit }) => assert_eq!(limit, 0),
+        other => panic!("not out of memory: {other:?}"),
+    }
+    let after = platform
+        .run(&touch("128"))
+        .expect("no ceiling is left over");
+    assert_eq!(after.status, 0);
+}
+
+/// `sysinfo` reports the ceiling, and `sched_getaffinity` the processors the world may be told
+/// of, in a free world and a deterministic one alike (ADRs 2qux and srkc).
+#[test]
+fn a_world_is_told_of_its_memory_ceiling_and_its_processors() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let one = std::num::NonZeroU32::new(1).unwrap();
+    let field = |text: &str, name: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name}=")).map(str::to_owned))
+            .unwrap_or_else(|| panic!("no {name} in {text}"))
+    };
+    let world = World::new(belljar_testkit::DETERMINISM.to_vec())
+        .image(image())
+        .memory(256 << 20)
+        .cpus(one);
+    let out = platform.run(&world).expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(field(&text, "totalram"), (256u64 << 20).to_string());
+    assert_eq!(field(&text, "cpus"), "1");
+    let out = platform
+        .run(&world.clone().deterministic(1))
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(field(&text, "totalram"), (256u64 << 20).to_string());
+    let free = World::new(belljar_testkit::DETERMINISM.to_vec()).image(image());
+    let told = |platform: &mut HvfPlatform, world: &World| {
+        let out = platform.run(world).expect("the world runs");
+        field(&String::from_utf8_lossy(&out.output), "cpus")
+    };
+    let many = std::num::NonZeroU32::new(64).unwrap();
+    assert_eq!(
+        told(&mut platform, &free.clone().cpus(many)),
+        told(&mut platform, &free),
+        "a ceiling above the platform's tells the platform's"
+    );
+}
+
+/// A clone goes on with its snapshot's memory and processors, so one given a ceiling is refused
+/// (ADRs 2qux and srkc).
+#[test]
+fn a_clone_given_a_ceiling_is_refused() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let clone = World::clone_of(std::env::temp_dir().join("no-such.state")).image(image());
+    for world in [
+        clone.clone().memory(64 << 20),
+        clone.cpus(std::num::NonZeroU32::new(1).unwrap()),
+    ] {
+        assert!(matches!(
+            platform.run(&world),
+            Err(belljar::Error::SnapshotRefused { .. })
+        ));
+    }
+}
+
+/// `/proc/meminfo` gives a world's memory ceiling, as `sysinfo` does (ADR 2qux).
+#[test]
+fn proc_meminfo_gives_the_memory_ceiling() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::CAT.to_vec())
+                .image(image())
+                .args(vec![b"cat".to_vec(), b"/proc/meminfo".to_vec()])
+                .memory(256 << 20),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(out.status, 0, "{text}");
+    assert!(text.starts_with("MemTotal:         262144 kB\n"), "{text}");
+}

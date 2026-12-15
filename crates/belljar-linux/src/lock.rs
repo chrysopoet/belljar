@@ -302,6 +302,7 @@ fn file_of(d: usize, slot: &Slot) -> u64 {
         Slot::Pipe { pipe, .. } => 1 << 32 | u64::from(pipe),
         Slot::Stream(n) => 2 << 32 | u64::from(n),
         Slot::Socket { .. }
+        | Slot::Link { .. }
         | Slot::Device(_)
         | Slot::Proc { .. }
         | Slot::Event(_)

@@ -1,0 +1,6 @@
+commit = "e74d792a340bbbb8bea996147e1cb9406a66c231"
+date = 2026-12-15
+
+[[result]]
+check = "test crates/belljar-hvf/tests/boundary.rs::an_edge_triggered_entry_reported_writable_reports_the_answer_that_comes_after"
+verdict = "pass"

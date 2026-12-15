@@ -14,6 +14,17 @@ pub const READ_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/read_tree
 /// Writes the file named by its first argument to standard output.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const CAT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cat.elf"));
+/// Sockets whose connections leave the world; its first argument names the case, listed in
+/// `programs/link.c`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const LINK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/link.elf"));
+/// The first program's start and its standard streams (ADR hf8d): `cwd`, `streams`, `slow`
+/// (listed in `programs/stdio.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const STDIO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/stdio.elf"));
+/// A terminal the caller gives (ADR hku3): `attrs`, `signal` (listed in `programs/tty.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const TTY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tty.elf"));
 /// Writes one line, and ends with status 42.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EXIT_STATUS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exit_status.elf"));

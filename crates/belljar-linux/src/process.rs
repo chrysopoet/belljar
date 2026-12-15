@@ -79,9 +79,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 };
                 self.xattr(nr, a[0], refused)
             }
-            // A world reaches no socket outside it: no network, no other process (deny by
-            // default). A pair of connected sockets is inside it.
-            nr::SOCKET => -errno::EACCES,
+            // A socket outside the world is a link when the world has a port, and refused when it
+            // has none (ADR nz4h). A pair of connected sockets is inside it.
+            nr::SOCKET => self.link_socket(a[0], a[1], a[2]),
             // Only a socket pair is a socket, and its calls are answered with the
             // descriptors'; any other descriptor is not: bash asks of its input at start.
             nr::GETSOCKNAME
@@ -89,7 +89,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::GETSOCKOPT
             | nr::SHUTDOWN
             | nr::RECVFROM
-            | nr::SENDTO => match self.is_open(a[0]) {
+            | nr::SENDTO
+            | nr::CONNECT
+            | nr::SETSOCKOPT => match self.is_open(a[0]) {
                 true => -errno::ENOTSOCK,
                 false => -errno::EBADF,
             },

@@ -98,12 +98,40 @@ const CONTROL_CAPS: u64 = CONTROL + 128;
 const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end: the magic, the ticks and the read set.
 const RESULT: u64 = 0x4010_0100;
+/// The paths that take no write, as `belljar_linux::read_only` writes them (ADR rncn).
+const READ_ONLY: u64 = 0x4010_0800;
 const MAGIC_CONTROL: u64 = 0x424a_4354_524c_0001;
 /// The host's wall clock at the run's start, in nanoseconds since the Unix epoch.
 const CONTROL_EPOCH: u64 = CONTROL + 56;
 /// 1 when the world is deterministic (ADR h5d2), then the memory it is told of, in bytes.
 const CONTROL_DETERMINISTIC: u64 = CONTROL + 144;
 const CONTROL_RAM: u64 = CONTROL + 152;
+/// 1 when the world has a boundary port of its caller's, so a `socket` makes a link (ADR nz4h).
+const CONTROL_BOUNDARY: u64 = CONTROL + 168;
+/// The standard streams the caller gave as links, a bit each, in the next byte those that are
+/// sockets (ADR hf8d), and in the third those that are terminals (ADR hku3).
+const CONTROL_STREAMS: u64 = CONTROL + 176;
+/// The first program's working folder: its path's address and length, or zeroes (ADR hf8d).
+const CONTROL_DIR: u64 = CONTROL + 184;
+/// The signals the caller sends from outside the world, a bit each, which the host sets and the
+/// sentry takes (ADR hku3).
+const CONTROL_OUTSIDE: u64 = CONTROL + 200;
+/// 1 once the world needed a block of memory and its pool had none left (ADR 2qux): the host
+/// ends the run as out of memory.
+const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
+
+/// The word of signals from outside, in the control block.
+fn outside_word() -> &'static AtomicU64 {
+    // SAFETY: the control block is mapped for the sentry's whole life, the word is aligned, and the
+    // host and the sentry touch it only atomically.
+    unsafe { &*(CONTROL_OUTSIDE as *const AtomicU64) }
+}
+/// The list of paths that take no write, which the host wrote before the run.
+fn read_only_list() -> &'static [u8] {
+    // SAFETY: the area is in the sentry's block, mapped for the sentry's whole life, which only
+    // the host writes, and only before the run.
+    unsafe { core::slice::from_raw_parts(READ_ONLY as *const u8, belljar_linux::read_only::MAX) }
+}
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
 /// Bits for the read set: one for each entry of an image of up to 2^20 entries.
 const BITS_WORDS: usize = 1 << 14;
@@ -178,6 +206,9 @@ static DETERMINISTIC: AtomicBool = AtomicBool::new(false);
 static RUN_TICKS: AtomicU64 = AtomicU64::new(0);
 /// The ticks of a microsecond.
 static TICKS_PER_US: AtomicU64 = AtomicU64::new(1);
+/// The counter at the world's next timer, which the sentry keeps, or `u64::MAX`: a thread waits
+/// no longer than this, then fires it (`alarm_rang`).
+static ALARM_TICKS: AtomicU64 = AtomicU64::new(u64::MAX);
 
 struct Guard(u64);
 
@@ -1410,6 +1441,14 @@ impl GuestMemory {
 }
 
 impl Memory for GuestMemory {
+    fn host_link(&self, op: u64, args: [u64; 5]) -> i64 {
+        host_link_call(op, args) as i64
+    }
+
+    fn boundary_open(&self) -> bool {
+        read_u64(CONTROL_BOUNDARY) == 1
+    }
+
     fn bytes(&self, addr: u64, len: usize) -> Option<&[u8]> {
         let image = (IMAGE_BASE, IMAGE_BASE + self.image_len);
         if in_program(addr, len as u64) {
@@ -1877,6 +1916,15 @@ fn frequency() -> u64 {
 }
 
 /// Ends the run with an unexpected condition: the host reports it as a fault.
+/// Ends the run as out of memory when the pool has no block left, else as a fault.
+fn fault_or_out_of_memory() -> ! {
+    let pool = pool();
+    if pool.count_used() >= pool.blocks() {
+        write_u64(CONTROL_MEMORY_OUT, 1);
+    }
+    fault()
+}
+
 fn fault() -> ! {
     // SAFETY: `hvc` to the host, which ends the run.
     unsafe { asm!("hvc #2", options(noreturn)) }
@@ -1922,11 +1970,15 @@ extern "C" fn sentry_start() {
     }
     TABLES_USED.store(tables, Ordering::Relaxed);
     if pool().reset(pool_blocks as usize, loaded as usize, reserve, hold).is_none() {
+        // The host loaded more blocks than the world may use.
+        if loaded > pool_blocks {
+            write_u64(CONTROL_MEMORY_OUT, 1);
+        }
         fault();
     }
     // The table of processes, in a block of its own.
     if back_as(PROCESSES_VA, STACK_ATTRS).is_none() {
-        fault();
+        fault_or_out_of_memory();
     }
     // A program the host loaded in the first block: the block becomes a slot with its guard pages.
     if let Some(e) = entry(0, false) {
@@ -2003,7 +2055,7 @@ extern "C" fn sentry_start() {
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *(PROCESSES_VA as *mut Processes);
-        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS);
+        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS).with_outside_word(outside_word()).with_read_only(read_only_list());
         (*state).sentry.write(match layer {
             Some(zone) => made().with_layer(zone),
             None => made(),
@@ -2012,6 +2064,24 @@ extern "C" fn sentry_start() {
         (*state).frequency = frequency();
         (*state).start = ticks();
         (*state).ring_on = read_u64(ring::CONTROL_RING_ON) != 0;
+        // The first program's standard streams and working folder, as the caller gave them.
+        if let Some(sentry) = (*state).sentry() {
+            let streams = read_u64(CONTROL_STREAMS);
+            sentry.with_standard_links(
+                streams as u8 & 7,
+                (streams >> 8) as u8 & 7,
+                (streams >> 16) as u8 & 7,
+            );
+            let (dir, dir_len) = (read_u64(CONTROL_DIR), read_u64(CONTROL_DIR + 8));
+            if dir != 0 && dir_len != 0 {
+                sentry.on_thread(0);
+                sentry.at(clock_ticks());
+                // The host found the folder in the image before the run started.
+                if sentry.syscall(belljar_linux::nr::CHDIR, [dir, 0, 0, 0, 0, 0]) != Step::Return(0) {
+                    fault();
+                }
+            }
+        }
     }
 }
 
@@ -2188,8 +2258,19 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             other => other,
         }
     };
+    // A wait that the world's next timer cuts short is asked again, and the call then finds the
+    // timer's signal.
     if let Step::Block(w) = later {
-        host_wait(w.addr, w.value, w.bitset, w.timeout_ns);
+        host_wait(w.addr, w.value, w.bitset, alarm_capped(w.timeout_ns).0);
+        continue;
+    }
+    // A wait that involves links waits on the host's streams too, then the call is asked again.
+    if let Step::BlockLinks { wait, read, write } = later {
+        let limit = alarm_capped(wait.timeout_ns).0;
+        let answer = host_link_call(belljar_linux::link::op::WAIT, [read, write, wait.addr, u64::from(wait.value), limit.unwrap_or(u64::MAX)]);
+        if let Some(ns) = limit.filter(|_| answer as i64 == -errno::ETIMEDOUT) {
+            pass_time(ns);
+        }
         continue;
     }
     if let Step::ExitProcess(e) = later {
@@ -2230,10 +2311,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
             }
         },
         // A wait that a signal ended with none due is a wake the program may see.
-        Step::Wait(w) => match host_wait(w.addr, w.value, w.bitset, w.timeout_ns) {
-            r if r as i64 == -errno::EINTR && !signal_due(slot) => 0,
-            r => r,
-        },
+        Step::Wait(w) => futex_wait(slot, w),
         Step::Wake(w) => host_thread_call(1, [w.addr, u64::from(w.count), u64::from(w.bitset), 0]),
         Step::Sleep(ns) => sleep(slot, ns),
         Step::ExitThread(e) => {
@@ -2308,8 +2386,9 @@ fn free_slots(slot: u32, mask: u64) {
 /// Whether a signal is due for the thread in `slot`.
 #[inline(never)]
 fn signal_due(slot: u32) -> bool {
-    // No signal was sent to the thread and its mask did not change: nothing is due.
-    if SIGNAL_SLOTS.load(Ordering::Acquire) & (1 << slot) == 0 {
+    // No signal was sent to the thread, none from outside the world, and its mask did not change:
+    // nothing is due.
+    if SIGNAL_SLOTS.load(Ordering::Acquire) & (1 << slot) == 0 && outside_word().load(Ordering::Acquire) == 0 {
         return false;
     }
     let _guard = lock();
@@ -2319,6 +2398,9 @@ fn signal_due(slot: u32) -> bool {
         return false;
     };
     sentry.on_thread(slot);
+    // A signal from outside goes to the foreground group, and cuts short its other waits.
+    sentry.take_outside();
+    wake_waiters(sentry);
     sentry.signal_due()
 }
 
@@ -2329,23 +2411,110 @@ fn sleep(slot: u32, ns: u64) -> u64 {
     let (start, frequency) = (ticks(), frequency().max(1));
     let mut left = ns;
     loop {
-        let answer = host_thread_call(2, [left, 0, 0, 0]);
+        let (asked, cut) = match alarm_capped(Some(left)) {
+            (Some(asked), cut) => (asked, cut),
+            (None, _) => (left, false),
+        };
+        let answer = host_thread_call(2, [asked, 0, 0, 0]);
         if answer == 0 {
-            pass_time(left);
-        }
-        if answer as i64 != -errno::EINTR || signal_due(slot) {
+            pass_time(asked);
+            // The world's next timer, not the sleep, ended it: the sleep goes on unless its signal
+            // is due.
+            if !cut {
+                return 0;
+            }
+            if alarm_rang(slot) {
+                return (-errno::EINTR) as u64;
+            }
+        } else if answer as i64 != -errno::EINTR || signal_due(slot) {
             return answer;
         }
-        // A deterministic world's sleep cut short spent none of its own time.
+        // A deterministic world's sleep spent only what it asked for; one cut short by a signal
+        // spent none.
         if DETERMINISTIC.load(Ordering::Relaxed) {
-            continue;
+            if answer == 0 {
+                left -= asked;
+            }
+        } else {
+            let spent = (u128::from(ticks().wrapping_sub(start)) * 1_000_000_000 / u128::from(frequency)) as u64;
+            left = ns.saturating_sub(spent);
         }
-        let spent = (u128::from(ticks().wrapping_sub(start)) * 1_000_000_000 / u128::from(frequency)) as u64;
-        left = ns.saturating_sub(spent);
         if left == 0 {
             return 0;
         }
     }
+}
+
+/// A futex wait of the program on the host. A wait a signal ended with none due is a wake the
+/// program may see; one the world's next timer ended goes on, for what is left of its own limit,
+/// unless the timer's signal is due.
+#[inline(never)]
+fn futex_wait(slot: u32, w: belljar_linux::Wait) -> u64 {
+    let start = now_ticks();
+    loop {
+        let left = w.timeout_ns.map(|limit| limit.saturating_sub(ns_of(now_ticks().wrapping_sub(start))));
+        let (limit, cut) = alarm_capped(left);
+        match host_wait(w.addr, w.value, w.bitset, limit) {
+            r if cut && r as i64 == -errno::ETIMEDOUT => {
+                if alarm_rang(slot) {
+                    return (-errno::EINTR) as u64;
+                }
+            }
+            r if r as i64 == -errno::EINTR && !signal_due(slot) => return 0,
+            r => return r,
+        }
+    }
+}
+
+/// The counter now, as the world's clocks read it, without moving a deterministic world's on.
+fn now_ticks() -> u64 {
+    if DETERMINISTIC.load(Ordering::Relaxed) {
+        RUN_TICKS.load(Ordering::Relaxed)
+    } else {
+        ticks()
+    }
+}
+
+/// `ticks` of the counter in nanoseconds, rounded up.
+fn ns_of(ticks: u64) -> u64 {
+    (u128::from(ticks) * 1_000_000_000).div_ceil(u128::from(frequency().max(1))).min(u128::from(u64::MAX - 1)) as u64
+}
+
+/// A wait's time limit, cut to the world's next timer: the limit, and whether the timer cut it.
+/// One load when no process has a timer.
+#[inline]
+fn alarm_capped(limit: Option<u64>) -> (Option<u64>, bool) {
+    let at = ALARM_TICKS.load(Ordering::Acquire);
+    if at == u64::MAX {
+        return (limit, false);
+    }
+    let left = ns_of(at.saturating_sub(now_ticks()));
+    match limit {
+        Some(own) if own <= left => (Some(own), false),
+        _ => (Some(left), true),
+    }
+}
+
+/// The world's next timer ended a wait: fires what is due, cuts short the waits its signals reach,
+/// and gives whether a signal is now due for the thread in `slot`.
+#[inline(never)]
+fn alarm_rang(slot: u32) -> bool {
+    let _guard = lock();
+    // SAFETY: under the lock (see `Cell`).
+    let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
+        return false;
+    };
+    // The thread is in the sentry, not waiting, so its own signal does not cut its next wait
+    // short; it waits again, as a thread a signal reaches, when none is due.
+    sentry.on_thread(slot);
+    sentry.at(clock_ticks());
+    sentry.fire_alarms();
+    wake_waiters(sentry);
+    let due = sentry.signal_due();
+    if !due {
+        sentry.waits_again();
+    }
+    due
 }
 
 /// The registers of the program, from the frame the vectors saved and the system registers.
@@ -2488,6 +2657,26 @@ fn start_thread(t: NewThread, space: u64) -> u64 {
 
 /// A call about this thread the host carries out, without the lock: `hvc #6`, with `kind` (0 a
 /// futex wait, 1 a futex wake, 2 a sleep, 3 the thread's end) and its words.
+/// The host's link call (ADR nz4h): `op` of `belljar_linux::link::op`, with five words. The host
+/// answers at once, never waiting, except for `WAIT`.
+fn host_link_call(op: u64, words: [u64; 5]) -> u64 {
+    let answer: u64;
+    // SAFETY: `hvc #7` is the host's link call; it answers in x0.
+    unsafe {
+        asm!(
+            "hvc #7",
+            inout("x0") op => answer,
+            in("x1") words[0],
+            in("x2") words[1],
+            in("x3") words[2],
+            in("x4") words[3],
+            in("x5") words[4],
+            options(nostack),
+        );
+    }
+    answer
+}
+
 fn host_thread_call(kind: u64, words: [u64; 4]) -> u64 {
     let answer: u64;
     // SAFETY: `hvc #6` is the host's thread call; it answers in x0.
@@ -2675,6 +2864,10 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     counts::add(counts::FAULT_TICKS, counts::now().wrapping_sub(t0));
     counts::max(counts::POOL_PEAK_BLOCKS, pool().count_used() as u64);
     if done.is_none() {
+        let pool = pool();
+        if pool.count_used() >= pool.blocks() {
+            write_u64(CONTROL_MEMORY_OUT, 1);
+        }
         return 1;
     }
     0

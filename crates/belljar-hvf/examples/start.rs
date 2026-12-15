@@ -1,7 +1,11 @@
 //! Times a world's start on one kept platform: runs the smallest program
 //! `--worlds` times and prints one JSON line with the median host time of a whole run.
 //!
-//!     start --worlds N --image IMAGE [--gap-ms MS]
+//!     start --worlds N [--image IMAGE] [--gap-ms MS] [--layer]
+//!
+//! Without `--image`, the image is one small file, written in a scratch folder. With `--layer`,
+//! each world has a new layer, as a world that may write has: its making is in the time, and its
+//! file is removed after the run, outside the timing.
 //!
 //! Each run is the platform's `run`: the file open, the image check, the load, the vCPU's run, and
 //! the clear of the region that follows it. The program exits at once, so
@@ -26,6 +30,7 @@ fn main() {
     let mut worlds = 101usize;
     let mut gap = std::time::Duration::ZERO;
     let mut image = None;
+    let mut layer = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -36,6 +41,7 @@ fn main() {
                     .unwrap_or_else(|| panic!("--worlds needs a number"))
             }
             "--image" => image = args.next().map(std::path::PathBuf::from),
+            "--layer" => layer = true,
             "--gap-ms" => {
                 gap = std::time::Duration::from_millis(
                     args.next()
@@ -46,7 +52,17 @@ fn main() {
             other => panic!("unknown argument {other}"),
         }
     }
-    let image = image.unwrap_or_else(|| panic!("--image IMAGE is required"));
+    let scratch = std::env::temp_dir().join(format!("belljar-start-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap_or_else(|e| panic!("scratch: {e}"));
+    let image = image.unwrap_or_else(|| {
+        let mut tree = carboy_testkit::FakeTree::new();
+        tree.file(b"README.md", b"hello\n");
+        let path = scratch.join("tree.img");
+        std::fs::write(&path, carboy_testkit::image_of(&tree, 1))
+            .unwrap_or_else(|e| panic!("image: {e}"));
+        path
+    });
+    let layer_path = scratch.join("run.layer");
     // The program exits with status 42 (`programs/exit_status.c`); any other status is a failed run.
     let program = belljar_testkit::EXIT_STATUS.to_vec();
     let mut platform = HvfPlatform::new().unwrap_or_else(|e| panic!("platform: {e}"));
@@ -55,9 +71,13 @@ fn main() {
     for _ in 0..worlds {
         let mut world = World::new(program.clone());
         world.image = Some(image.clone());
+        if layer {
+            world = world.layer(&layer_path);
+        }
         let t = Instant::now();
         let out = platform.run(&world).unwrap_or_else(|e| panic!("run: {e}"));
         times.push(t.elapsed().as_nanos() as u64);
+        let _ = std::fs::remove_file(&layer_path);
         status_ok &= out.status == 42;
         if !gap.is_zero() {
             std::thread::sleep(gap);
@@ -67,6 +87,7 @@ fn main() {
     std::thread::sleep(std::time::Duration::from_millis(50));
     let idle_footprint = belljar_hvf::footprint::process_footprint();
     // The first world of a process pays for the VM's first vCPU use; it is reported apart.
+    let _ = std::fs::remove_dir_all(&scratch);
     let first = times[0];
     let mut rest = times[1..].to_vec();
     rest.sort_unstable();

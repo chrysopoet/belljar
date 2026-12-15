@@ -1,0 +1,350 @@
+commit = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
+date = 2026-12-15
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::duplicates_share_the_offset_and_the_status_flags"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_layer_file_and_a_device_are_duplicated_too"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::dup3_follows_linux"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::the_standard_streams_close_and_take_another_file"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_pipe_carries_bytes_and_ends_as_linux_says"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::pipe2_checks_its_flags_and_its_limits"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_read_of_an_empty_pipe_waits_for_a_write"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_blocking_write_waits_for_room_and_answers_every_byte"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_small_write_is_whole_or_waits"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_gathered_write_reaches_a_pipe_in_order"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::poll_reports_a_pipe_as_it_is"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/pipes.rs::bytes_cross_a_pipe_between_two_threads_that_wait_for_each_other"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/pipes.rs::a_pipe_in_one_thread_and_standard_output_pointed_at_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_socket_pair_carries_bytes_both_ways_as_two_pipes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::socketpair_checks_its_arguments_and_gives_its_flags"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_receive_waits_for_the_peer_and_ends_when_the_peer_closes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_send_to_a_closed_peer_is_epipe_and_raises_sigpipe_unless_asked_not_to"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_socket_refuses_what_it_does_not_carry_and_what_is_not_a_socket"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_socket_has_a_socket_stat_no_name_and_is_not_seekable"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::poll_reports_a_socket_as_it_is"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_waits_for_a_socket_and_a_duplicate_keeps_the_pair_open"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::socket_pairs_use_two_pipes_each_and_give_them_back"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/fork.rs::a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/pipes.rs::round_trips_over_a_socket_pair_complete"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/limits.rs::a_world_holds_fds_files_open_and_the_next_open_is_emfile"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/limits.rs::the_close_on_exec_mark_is_kept_for_every_descriptor"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/limits.rs::the_worlds_descriptions_are_shared_by_its_processes_past_256"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/pipes.rs::pipes_in_every_block_of_their_buffers_keep_their_bytes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/limits.rs::a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::waiters_on_the_last_pipes_and_on_the_poll_word_are_woken_in_order"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/layout.rs::the_wait_words_lie_in_free_words_of_the_sentrys_block"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_with_nothing_ready_waits_for_a_change_of_a_pipe"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_is_woken_by_the_close_of_the_writer"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_gives_up_at_its_time_and_keeps_it_across_wakes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_that_finds_something_ready_forgets_its_time"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/threads.rs::ppoll_finds_every_descriptor_ready_and_waits_only_when_asked_for_nothing"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/pipes.rs::a_poll_waits_for_a_write_and_for_a_close_and_gives_up_on_time"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/pipes.rs::round_trips_that_wait_in_poll_complete"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_refuses_what_linux_refuses"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_reports_each_set_as_poll_does_and_writes_it_back"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_waits_keeps_its_sets_and_gives_back_the_time_left"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_gives_back_the_time_left_too"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/signals.rs::a_poll_cut_short_by_a_signal_is_eintr_and_forgets_its_time"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/signals.rs::a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/pipes.rs::a_select_waits_with_its_mask_and_gives_its_sets_and_time_back"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_counter_adds_on_write_and_gives_its_count_on_read"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_counter_checks_its_flags_and_answers_as_a_file_with_no_name"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_blocking_read_of_an_empty_counter_waits_for_a_write"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::epoll_ctl_follows_linux"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_level_triggered_entry_is_reported_while_ready_and_a_wait_blocks_until_a_change"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_wait_with_a_limit_gives_up_at_its_time"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::an_edge_triggered_entry_reports_each_change_once"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_one_shot_entry_reports_once_until_it_is_changed"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_wait_reports_at_most_max_events"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::a_closed_description_leaves_every_set_and_a_closed_set_is_free_again"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::ppoll_reports_a_counter_and_a_set"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::an_entry_of_a_socket_reports_the_peers_close_as_asked"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::capget_reports_no_capability"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::io_uring_is_not_there_so_a_program_falls_back"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::getsockopt_gives_a_pairs_buffers_and_no_error"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::shutdown_ends_a_side_of_a_pair_and_its_close_frees_the_rest"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/events.rs::shutdown_of_what_is_not_a_socket_is_enotsock"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/events.rs::code_written_at_run_time_runs_after_the_cache_instructions_a_jit_uses"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/events.rs::an_epoll_wait_ends_when_another_thread_adds_to_a_counter_and_an_edge_is_reported_once"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/events.rs::round_trips_that_wait_in_epoll_complete"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::an_instance_takes_its_flags_and_has_a_limit"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_memory_with_no_area_refuses_an_instance_and_a_world_with_no_layer_watches_the_image"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::adding_a_watch_checks_its_mask_and_its_path"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_watched_file_sees_its_own_changes_and_its_removal_ends_the_watch"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_rename_ties_its_two_events_and_a_watch_follows_the_entry"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_file_made_written_and_closed_in_a_watched_folder"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_full_queue_ends_with_one_overflow"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::removing_a_watch_says_ignored_and_a_oneshot_ends_after_its_event"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_world_has_8192_watches"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_closed_instance_leaves_no_watch"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::epoll_sees_an_instance_readable_once_it_holds_an_event"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_read_takes_whole_events_and_a_blocking_read_waits"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::a_folder_made_and_removed_says_it_is_a_folder"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/inotify.rs::random_changes_under_random_watches_give_whole_valid_events"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/inotify.rs::a_blocking_read_ends_with_another_threads_changes_in_order"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/procfs.rs::proc_stat_has_a_line_for_each_processor_in_linuxs_format"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_has_a_block_for_each_processor"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/procfs.rs::a_window_keeps_the_asked_range_of_the_text"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/procfs.rs::proc_stat_and_cpuinfo_name_each_processor_of_the_world"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/procfs.rs::the_files_of_proc_are_read_only_and_other_paths_are_not_made"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/src/procfs.rs::proc_meminfo_gives_the_worlds_memory_in_linuxs_format"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/heap.rs::proc_meminfo_gives_the_memory_ceiling"
+verdict = "pass"

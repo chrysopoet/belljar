@@ -66,7 +66,7 @@ fn proc_stat_and_cpuinfo_name_each_processor_of_the_world() {
 fn the_files_of_proc_are_read_only_and_other_paths_are_not_made() {
     let mut rig = Rig::new();
     let stat = rig.cstr(b"/proc/stat");
-    let other = rig.cstr(b"/proc/meminfo");
+    let other = rig.cstr(b"/proc/vmstat");
     let buf = rig.put(&[0; 256]);
     let mut s = rig.sentry();
     assert_eq!(

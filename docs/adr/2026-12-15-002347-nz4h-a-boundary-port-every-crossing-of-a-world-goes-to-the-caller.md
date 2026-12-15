@@ -1,0 +1,33 @@
+# ADR nz4h: A boundary port: every crossing of a world goes to the caller's port, which refuses by default
+
+## Context
+
+A world reached nothing outside itself: the sentry answered a socket of its own pairs (`AF_UNIX`) inside the world and refused every other `socket` call with `EACCES` ([ADR 4bc4](2026-12-09-124338-4bc4-belljar-product.md): "it reaches nothing else"). A caller that must let a world reach a relay, a port on the host or a host socket had no way to say so. A sandbox product with a relay for its network sends such a world to a VM with a kernel instead. Closing that gap needs one way for a caller to decide each crossing, so the rule stays in one place, the default stays closed, and the program sees an ordinary socket.
+
+## Decision
+
+- **Every crossing goes to a `Boundary` port the caller gives,** `World::boundary(port)`. A crossing is a stream connection a program makes: its `connect`, with the address as `Crossing::Connect { address }`, an `Address::Inet { ip, port }` or an `Address::Unix { path }`. Nothing else decides one.
+- **The port answers with a link or a refusal.** `Decision::Link(link)` is a connected stream on the host, made by the port from a `UnixStream` or a `TcpStream`; the program's socket is carried over it, byte for byte. `Decision::Refuse { errno }` makes `connect` return `-errno`, and the world keeps running.
+- **A world with no port makes no socket.** The default port, `Closed`, refuses, and with it `socket` stays `EACCES`, so a run without a port is what it was.
+- **The sentry keeps the socket; the host does its I/O, never waiting.** A program's `socket` of `AF_INET`, `AF_INET6` or `AF_UNIX`, `SOCK_STREAM`, is a link, one of 64 a world may have. Its reads, writes, `shutdown`, `getpeername`, `FIONREAD` and readiness are host calls on the link's stream, which is non-blocking on the host and raises no signal there. A call that must wait waits on the host for the link or for anything a `poll` waits for, and is asked again, so `poll`, `ppoll`, `pselect6`, epoll (edge-triggered as well) and non-blocking sockets behave as on Linux. A link's change counter moves, and a waiting `poll` looks again, when a read or a write finds nothing to do or does less than it asked: a read shorter than asked took what was there, so the next data is an edge, as an async runtime that reads once expects. Blocking stays the sentry's decision, and a signal or the world's end cuts a wait short as it cuts a futex wait.
+- **Only what a program's stream needs.** `MSG_PEEK`, `MSG_DONTWAIT` and `MSG_NOSIGNAL`; `getsockopt` of the socket's type, family, error and buffers; every `setsockopt` taken with no effect, as options are the host stream's. No datagram socket, no `listen` or `accept`, no `sendmsg` or `recvmsg`: none is needed to reach a relay or a host port, and each is refused rather than guessed.
+- **A deterministic world connects nothing:** `connect` is `EACCES`, as a link's timing is the host's.
+- **Domain types only.** `Crossing`, `Address`, `Decision`, `Link` and `Port` are belljar's own; the host stream is a descriptor, never a transport type of a caller.
+- **A terminal and a program outside the world are crossings too.** Each is decided when it is built; until then the sentry refuses it as before.
+
+## Consequences
+
+- A caller lets a world reach a relay, a host port or a host socket by giving a port that maps the address to a stream it opens; belljar decides no access.
+- A world with no port is unchanged.
+- Each connection is one decision of one port, so the caller can log, count or refuse it.
+- A read or a write of a link is a host call, and a wait for a link is a `poll` on the host; a link's round trip is the host's plus a call's exit.
+- A clone keeps its snapshot's port flag but starts with no link: a link is the host's, and a snapshot keeps the world, not the host.
+- Not verified: Linux and Windows, where belljar has no platform.
+
+## Alternatives considered
+
+- **The crossing at `socket`, with no address.** Built first: the port could only say yes or no to a family, and a socket it allowed had nothing to carry. Replaced by the crossing at `connect`.
+- **A host thread that pumps the link into a pipe of the world,** so the socket is a socket pair inside. Every wait and `poll` would come for free, but the host would write the sentry's pipes, which only the sentry's lock guards, from outside it. Rejected for host calls under the sentry's control.
+- **The policy file lists the allowed addresses.** belljar would then decide access, which it does not do. Rejected.
+- **A flag on `belljar run` per address.** Works for a person, not for a caller: a library would need the same rule in two places. Rejected for the port.
+- **A link's change counter moved only by a read or a write that finds nothing to do.** A runtime that stops reading at a short read, as tokio does, waited for an edge that never came: an HTTPS download through the world's relay stalled until the relay dropped the connection. Rejected for a move at a short read or write too.

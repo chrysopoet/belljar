@@ -59,21 +59,25 @@ mod group;
 pub mod heap;
 pub mod inotify;
 pub mod layer;
+pub mod link;
 mod lock;
 mod pipe;
 pub mod pool;
 mod proc;
 mod process;
 mod procfs;
+pub mod read_only;
 mod selfinfo;
 mod shared;
 pub mod signal;
 mod socket;
+pub mod terminal;
 pub mod thread;
+mod timer;
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use device::Device;
 pub use event::{EPOLL_ENTRIES, EPOLL_SETS, EVENTFDS};
-pub use exec::ExecStart;
+pub use exec::{ExecStart, SCRIPT_REWRITES, script};
 pub use heap::Heap;
 pub use inotify::{INOTIFY_AREA, INOTIFY_INSTANCES, INOTIFY_QUEUE, INOTIFY_WATCHES};
 use layer::Flow;
@@ -164,6 +168,8 @@ pub mod nr {
     pub const SPLICE: u64 = 76;
     /// `getrusage(who, usage)`.
     pub const GETRUSAGE: u64 = 165;
+    /// `mknodat`.
+    pub const MKNODAT: u64 = 33;
     /// `mkdirat`.
     pub const MKDIRAT: u64 = 34;
     /// `unlinkat`.
@@ -302,6 +308,8 @@ pub mod nr {
     pub const GETRANDOM: u64 = 278;
     /// `rseq(rseq, len, flags, sig)`.
     pub const RSEQ: u64 = 293;
+    /// `readv(fd, iov, iovcnt)`: answered as a `read` into the first buffer that is not empty.
+    pub const READV: u64 = 65;
     /// `writev(fd, iov, iovcnt)`: to a standard output stream, answered by the host.
     pub const WRITEV: u64 = 66;
     /// `exit(status)`: the one thread's end, which is the process's.
@@ -312,6 +320,10 @@ pub mod nr {
     pub const STATFS: u64 = 43;
     /// `fstatfs(fd, buf)`.
     pub const FSTATFS: u64 = 44;
+    /// `getitimer(which, value)`.
+    pub const GETITIMER: u64 = 102;
+    /// `setitimer(which, new, old)`.
+    pub const SETITIMER: u64 = 103;
     /// `clock_gettime(clock, tp)`.
     pub const CLOCK_GETTIME: u64 = 113;
     /// `clock_getres(clock, res)`.
@@ -346,6 +358,10 @@ pub mod nr {
     pub const SOCKET: u64 = 198;
     /// `socketpair(domain, type, protocol, sv)`.
     pub const SOCKETPAIR: u64 = 199;
+    /// `connect(fd, addr, len)`.
+    pub const CONNECT: u64 = 203;
+    /// `setsockopt(fd, level, name, value, len)`.
+    pub const SETSOCKOPT: u64 = 208;
     /// `getsockname(fd, addr, len)`.
     pub const GETSOCKNAME: u64 = 204;
     /// `getpeername(fd, addr, len)`.
@@ -508,6 +524,17 @@ pub trait Memory {
     fn image_span(&self) -> Option<(u64, u64)> {
         None
     }
+    /// Asks the host a link call ([`link::op`]) with its arguments, and gives its answer: a
+    /// value, or a negative errno. The default has no host, so every call is `ENOSYS`.
+    fn host_link(&self, op: u64, args: [u64; 5]) -> i64 {
+        let _ = (op, args);
+        -38
+    }
+    /// Whether the world has a boundary port of its caller's, so a `socket` makes a link. The
+    /// default has none.
+    fn boundary_open(&self) -> bool {
+        false
+    }
     /// Names the image's pages from `image_addr`, `len` bytes of whole pages, at the program's
     /// `addr`, which the heap has just handed out zeroed: the program reads the image's bytes
     /// there, and its first write to a page copies that page. `None` when the memory
@@ -653,6 +680,16 @@ pub enum Step {
     /// thread's ID, or, when the host cannot start it, calls [`Sentry::thread_failed`] and
     /// answers `-EAGAIN`.
     Start(NewThread),
+    /// Wait on the host, as [`Step::Block`] does, also until a link of `read` is readable or one
+    /// of `write` is writable (each a bit of a link's number); then the same call is asked again.
+    BlockLinks {
+        /// The wait on the poll word.
+        wait: Wait,
+        /// The links to wait to read.
+        read: u64,
+        /// The links to wait to write.
+        write: u64,
+    },
     /// Wait on a futex on the host, after letting go of the sentry. The answer is 0
     /// when woken, `-EAGAIN` when the word had changed, `-ETIMEDOUT` when the time ran out.
     Wait(Wait),
@@ -756,6 +793,17 @@ enum Slot {
     Epoll(u8),
     /// An inotify instance, by its index.
     Inotify(u8),
+    /// A socket whose connection leaves the world, carried by the host (ADR nz4h).
+    Link {
+        /// The link's number, below [`link::LINKS`].
+        id: u8,
+        /// Its address family, as the program made it.
+        domain: u8,
+        /// Whether `connect` succeeded.
+        connected: bool,
+        /// What `shutdown` closed of it: its reading side, its writing side, a bit each.
+        shut: u8,
+    },
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -779,6 +827,8 @@ pub struct Sentry<'a, M: Memory> {
     events: event::Events,
     /// The inotify instances and what they watch.
     inotify: inotify::Inotify,
+    /// The sockets whose connections leave the world.
+    links: link::Links,
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -806,6 +856,16 @@ pub struct Sentry<'a, M: Memory> {
     sig_word: Option<&'a AtomicU64>,
     /// The thread slots whose calls wait on the host, a bit each.
     waiting: u64,
+    /// The world's next timer on its monotonic clock, in nanoseconds, or `u64::MAX`.
+    next_alarm: u64,
+    /// A word the caller reads without the sentry's lock: the guest counter at `next_alarm`.
+    alarm_word: Option<&'a AtomicU64>,
+    /// A word of signals the caller sends from outside the world, a bit each (ADR hku3).
+    outside_word: Option<&'a AtomicU64>,
+    /// The paths that take no write, as [`read_only`] writes them (ADR rncn).
+    read_only: &'a [u8],
+    /// The terminal's foreground process group, which a signal from outside goes to (ADR hku3).
+    foreground: i64,
     /// The signal actions and pending signals of each process, apart from the process table so
     /// the calls that do not use them read what they did before.
     sigs: &'a mut [signal::Signals; proc::MAX_PROCS],
@@ -856,6 +916,7 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::DUP,
     nr::DUP3,
     nr::OPENAT,
+    nr::MKNODAT,
     nr::MKDIRAT,
     nr::UNLINKAT,
     nr::FACCESSAT,
@@ -973,6 +1034,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             locks: lock::Locks::new(locks),
             events: event::Events::new(),
             inotify: inotify::Inotify::new(),
+            links: link::Links::new(),
             root,
             heap: Heap::EMPTY,
             now: 0,
@@ -990,6 +1052,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             sig_check: 0,
             sig_word: None,
             waiting: 0,
+            next_alarm: timer::NONE,
+            alarm_word: None,
+            outside_word: None,
+            read_only: &[],
+            foreground: process::PID,
             active: false,
             cwd: None,
             umask: cwd::DEFAULT_UMASK,
@@ -1025,6 +1092,29 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub fn with_signal_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
         word.store(self.sig_check, Ordering::Release);
         self.sig_word = Some(word);
+        self
+    }
+
+    /// Keeps the guest counter at the world's next timer in `word` as well ([`Sentry::alarm_ticks`]),
+    /// stored with release ordering each time it changes. A caller reads it without the lock to
+    /// wait no longer than the timer, then calls [`Sentry::fire_alarms`].
+    pub fn with_alarm_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
+        word.store(self.alarm_ticks(), Ordering::Release);
+        self.alarm_word = Some(word);
+        self
+    }
+
+    /// Gives the sentry the word of signals the caller sends from outside the world, a bit for
+    /// each signal's number, which it takes at each call and after each wait (ADR hku3).
+    pub fn with_outside_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
+        self.outside_word = Some(word);
+        self
+    }
+
+    /// Gives the sentry the paths of the world that take no write, a list [`read_only::encode`]
+    /// wrote (ADR rncn): a change at or under one is `EROFS`.
+    pub fn with_read_only(mut self, list: &'a [u8]) -> Sentry<'a, M> {
+        self.read_only = list;
         self
     }
 
@@ -1073,6 +1163,25 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // A descriptor is an `int`: Linux reads the low 32 bits, and a C library may leave the
         // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c.
         truncate_int_args(nr, &mut args);
+        // A timer whose time has come, and a signal from outside, signal before the call is
+        // answered.
+        self.fire_alarms();
+        self.take_outside();
+        // `readv` reads into its first buffer that is not empty, a short read Linux allows too, so
+        // every kind of descriptor answers it as it answers `read`.
+        let nr = if nr == nr::READV {
+            match self.first_buffer(args[1], args[2]) {
+                Ok(Some((base, len))) => {
+                    args[1] = base;
+                    args[2] = len;
+                    nr::READ
+                }
+                Ok(None) => return Step::Return(0),
+                Err(e) => return Step::Return(-e),
+            }
+        } else {
+            nr
+        };
         // A shared mapping of a file is written back before a call ends, moves or syncs it.
         if let Some(step) = self.shared_before(nr, args) {
             return step;
@@ -1091,6 +1200,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if let Some(step) = self.signal_call(nr, args) {
                 return step;
             }
+        }
+        if let Some(step) = self.timer_call(nr, args) {
+            return step;
         }
         // A call on a standard stream or a pipe, or one that makes descriptors.
         if let Some(step) = self.descriptor_call(nr, args) {
@@ -1113,6 +1225,27 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.mark_cloexec(fd, args[2] & exec::O_CLOEXEC != 0);
         }
         self.check_forward(step)
+    }
+
+    /// The first buffer of the `iovec` table at `iov`, `count` long, that is not empty; `None` when
+    /// every one is.
+    fn first_buffer(&self, iov: u64, count: u64) -> Result<Option<(u64, u64)>, i64> {
+        if count > 1024 {
+            return Err(errno::EINVAL);
+        }
+        for i in 0..count {
+            let entry = self.mem.bytes(iov + i * 16, 16).ok_or(errno::EFAULT)?;
+            let word =
+                |at: usize| u64::from_le_bytes(entry[at..at + 8].try_into().unwrap_or([0; 8]));
+            let (base, len) = (word(0), word(8));
+            if len as i64 > 0 {
+                return Ok(Some((base, len)));
+            }
+            if (len as i64) < 0 {
+                return Err(errno::EINVAL);
+            }
+        }
+        Ok(None)
     }
 
     /// A call the host answers by reading or writing the program's memory has its buffers checked
@@ -1177,7 +1310,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::STATFS => self.statfs(args[0], args[1]),
             nr::FADVISE64 => self.slot(args[0]).map_or_else(|e| -e, |_| 0),
             nr::FSTATFS => match self.slot(args[0]) {
-                Ok(_) => self.write_statfs(args[1]),
+                Ok(_) => self.write_statfs(args[1], false),
                 Err(e) => -e,
             },
             nr::FACCESSAT => self.faccessat(args[0], args[1], args[2], 0),
@@ -1217,6 +1350,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::WRITE | nr::PWRITE64 | nr::PWRITEV => -errno::EBADF,
             // A world without a layer is sealed: every change is refused.
             nr::MKDIRAT
+            | nr::MKNODAT
             | nr::UNLINKAT
             | nr::SYMLINKAT
             | nr::RENAMEAT
@@ -1272,6 +1406,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 nr::FSTAT => Some(self.fstat(a[0], a[1])),
                 nr::READLINKAT => Some(self.readlinkat(a[0], a[1], a[2], a[3])),
                 nr::GETDENTS64 => Some(self.l_getdents_image(a[0], a[1], a[2])),
+                // A path that takes no write is found by its path, which the image's calls lack.
+                nr::FACCESSAT | nr::FACCESSAT2 | nr::STATFS
+                    if self.read_only.first().is_some_and(|&b| b != 0) =>
+                {
+                    None
+                }
                 nr::FACCESSAT => Some(self.faccessat(a[0], a[1], a[2], 0)),
                 nr::STATFS => Some(self.statfs(a[0], a[1])),
                 nr::FACCESSAT2 => Some(self.faccessat(a[0], a[1], a[2], a[3])),
@@ -1310,6 +1450,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::STATFS => Ok(self.l_statfs(a[0], a[1])),
             nr::FACCESSAT2 => Ok(self.l_faccessat(a[0], a[1], a[2], a[3])),
             nr::MKDIRAT => self.l_mkdirat(a[0], a[1], a[2]),
+            // A FIFO or a socket at a path is a kind the layer does not hold: the call goes on to
+            // the host, which refuses it as unknown, so the program never sees a node that is not
+            // there.
+            nr::MKNODAT if !layer::mknod_answered(a[2]) => {
+                return Some(Step::Forward { nr, args: a });
+            }
+            nr::MKNODAT => self.l_mknodat(a[0], a[1], a[2]),
             nr::UNLINKAT => self.l_unlinkat(a[0], a[1], a[2]),
             nr::RENAMEAT => self.l_renameat2(a[0], a[1], a[2], a[3], 0),
             nr::RENAMEAT2 => self.l_renameat2(a[0], a[1], a[2], a[3], a[4]),
@@ -1507,6 +1654,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Stream(_)
             | Slot::Pipe { .. }
             | Slot::Socket { .. }
+            | Slot::Link { .. }
             | Slot::Event(_)
             | Slot::Epoll(_)
             | Slot::Inotify(_) => Err(errno::ENOTDIR),
@@ -1821,6 +1969,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 | Slot::Stream(_)
                 | Slot::Pipe { .. }
                 | Slot::Socket { .. }
+                | Slot::Link { .. }
                 | Slot::Event(_)
                 | Slot::Epoll(_)
                 | Slot::Inotify(_),
@@ -1891,15 +2040,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(())
         })();
         match found {
-            Ok(()) => self.write_statfs(buf),
+            Ok(()) => self.write_statfs(buf, false),
             Err(e) => -e,
         }
     }
 
     /// Writes `struct statfs` of the world's one file system at `buf`: the image, read
-    /// only, when the world is sealed; an overlay of it when the world has a layer.
-    pub(crate) fn write_statfs(&mut self, buf: u64) -> i64 {
-        let sealed = self.layer.is_none();
+    /// only, when the world is sealed or the path takes no write (`read_only`); an overlay of it
+    /// when the world has a layer.
+    pub(crate) fn write_statfs(&mut self, buf: u64, read_only: bool) -> i64 {
+        let sealed = self.layer.is_none() || read_only;
         let blocks = self.mem.image_span().map_or(0, |(lo, hi)| (hi - lo) / 4096);
         let Some(out) = self.mem.bytes_mut(buf, STATFS_SIZE) else {
             return -errno::EFAULT;
@@ -1952,7 +2102,7 @@ pub(crate) fn access_mode(slot: &Slot) -> u64 {
         Slot::Folder { .. } => flags::DIRECTORY,
         Slot::Stream(n) => u64::from(n != 0),
         Slot::Pipe { write, .. } => u64::from(write),
-        Slot::Socket { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
+        Slot::Socket { .. } | Slot::Link { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
         Slot::Inotify(_) => 0,
         Slot::Node {
             read,

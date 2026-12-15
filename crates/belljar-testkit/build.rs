@@ -14,6 +14,9 @@ use std::process::Command;
 const PROGRAMS: &[&str] = &[
     "read_tree",
     "cat",
+    "link",
+    "stdio",
+    "tty",
     "exit_status",
     "unknown_call",
     "fault",

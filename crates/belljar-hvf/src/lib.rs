@@ -37,9 +37,14 @@ pub const SENTRY_MAP: &str = include_str!(concat!(env!("OUT_DIR"), "/sentry.map"
 pub mod footprint;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod links;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod ring;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod termios;
 /// The processor features a world tells its programs of.
 pub use belljar_linux::caps::Caps;
 /// The names and units of the sentry's counts, which a counts build reports.

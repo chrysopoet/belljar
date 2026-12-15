@@ -391,3 +391,33 @@ id = "c78"
 text = "A world is told of the host's CPUs, at most WORLD_CPUS (4)"
 check = "test crates/belljar-hvf/src/mac.rs::a_world_is_told_of_at_most_world_cpus"
 
+
+[[claim]]
+id = "c79"
+text = "setitimer keeps a process's real-time timer, getitimer reads the time left, a time of zero stops it, a field out of range is EINVAL, and a timer of processor time goes to the host"
+check = "test crates/belljar-linux/tests/timers.rs::a_timer_is_set_read_back_and_stopped"
+
+[[claim]]
+id = "c80"
+text = "A timer's SIGALRM, with SI_KERNEL, comes at the first call after its time, once for the expiries missed, and its interval sets it again"
+check = "test crates/belljar-linux/tests/timers.rs::a_timer_signals_its_process_at_the_first_call_after_its_time_and_runs_again_by_its_interval"
+
+[[claim]]
+id = "c81"
+text = "A timer cuts short a waiting thread of its process, and fork does not copy it"
+check = "test crates/belljar-linux/tests/timers.rs::a_waiting_thread_is_cut_short_by_its_processs_timer"
+
+[[claim]]
+id = "c82"
+text = "On the hypervisor a timer cuts short a read of a pipe, a sleep and a futex wait, each EINTR after its handler, and an interval timer runs its handler again"
+check = "test crates/belljar-hvf/tests/signals.rs::a_timer_cuts_short_a_read_a_sleep_and_a_futex_wait_and_runs_again_by_its_interval"
+
+[[claim]]
+id = "c83"
+text = "A timer whose SIGALRM is not caught ends the world with 128 + 14"
+check = "test crates/belljar-hvf/tests/signals.rs::a_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_sigalrm"
+
+[[claim]]
+id = "c84"
+text = "A world is told no more processors than its ceiling, and the platform's count when the ceiling is above it"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_is_told_of_its_memory_ceiling_and_its_processors"

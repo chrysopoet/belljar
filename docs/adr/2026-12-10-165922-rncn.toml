@@ -95,3 +95,39 @@ check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_co
 id = "c19"
 text = "A vector write that passes the budget spills, or is short, and writes each byte once"
 check = "test crates/belljar-linux/tests/layer.rs::a_vector_write_past_the_budget_spills_or_is_short_and_writes_each_byte_once"
+
+[[claim]]
+id = "c20"
+text = "A read-only path refuses every change at or under it, also through a link, reports a read-only file system, and the rest of the layer takes changes"
+check = "test crates/belljar-linux/tests/layer.rs::a_read_only_path_refuses_every_change_under_it_and_the_rest_of_the_layer_takes_them"
+
+[[claim]]
+id = "c21"
+text = "A world's read-only path refuses its program's writes on the real platform, the next world on the same platform has none, and a relative path or a list too long is refused before the run"
+check = "test crates/belljar-hvf/tests/layer.rs::a_read_only_path_refuses_the_writes_under_it_and_the_next_world_has_none"
+
+[[claim]]
+id = "c22"
+text = "The read-only list is written normal, covers a path and what is under it and nothing beside it, and refuses a relative path or one past the area"
+check = "test crates/belljar-linux/src/read_only.rs::a_path_covers_itself_and_what_is_under_it_and_nothing_beside_it"
+
+[[claim]]
+id = "c23"
+text = "The read-only list lies in the sentry's block, after the ring and before the dirty set"
+check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
+
+[[claim]]
+id = "c24"
+text = "mknodat in a layer makes a regular file with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL, and gives a FIFO to the host"
+check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_refuses_a_device_and_leaves_a_fifo_to_the_host"
+
+[[claim]]
+id = "c25"
+text = "A world's layer holds a tree of 24,000 files made under one folder and moved into place, which a layer of 32,768 rows refuses as full"
+check = "test crates/belljar-hvf/src/mac.rs::a_worlds_layer_holds_a_toolchains_tree_unpacked_and_moved_into_place"
+
+[[claim]]
+id = "c26"
+text = "A world's start with a layer of four times the rows alone is at least 25 % sooner than with every table four times as large"
+check = "measurement belljar-layer-start median_ns layer-128k-rows-only layer-128k"
+bound = { min_gain_percent = 25 }

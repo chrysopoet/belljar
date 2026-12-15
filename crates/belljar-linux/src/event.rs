@@ -90,6 +90,9 @@ struct Entry {
     /// An edge-triggered entry's change counter at its last report, when `reported`.
     seen: u32,
     reported: bool,
+    /// What an edge-triggered entry was ready for when last looked at: readiness it did not have
+    /// then is a new edge.
+    observed: u32,
     /// A one-shot entry that has reported: it reports nothing until `EPOLL_CTL_MOD`.
     spent: bool,
 }
@@ -123,6 +126,7 @@ impl Events {
                 data: 0,
                 seen: 0,
                 reported: false,
+                observed: 0,
                 spent: false,
             }; EPOLL_ENTRIES],
             used: 0,
@@ -239,6 +243,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Slot::Stream(_)
                 | Slot::Pipe { .. }
                 | Slot::Socket { .. }
+                | Slot::Link { .. }
                 | Slot::Event(_)
                 | Slot::Inotify(_),
             ) => {}
@@ -270,6 +275,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     ..Entry::default()
                 };
                 self.events.used += 1;
+                // A thread that waits on the set looks again, as Linux wakes it for an entry
+                // that is ready when added.
+                self.any_changed();
                 0
             }
             (EPOLL_CTL_MOD, Some(i)) => {
@@ -283,6 +291,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 e.data = data;
                 e.reported = false;
                 e.spent = false;
+                self.any_changed();
                 0
             }
             (EPOLL_CTL_DEL, Some(i)) => {
@@ -326,11 +335,21 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 continue;
             };
             let ready = self.poll_events(slot, e.events);
-            if ready == 0 {
-                continue;
-            }
             let seq = self.change_seq(slot);
-            if e.events & EPOLLET != 0 && e.reported && e.seen == seq {
+            if e.events & EPOLLET != 0 {
+                // An edge: the first report, a change the counter shows, or readiness that is new
+                // since the entry was last looked at, as data that arrives on a link.
+                let edge = !e.reported || e.seen != seq || ready & !e.observed != 0;
+                self.events.entries[i].observed = ready;
+                if ready != 0 && !edge {
+                    // A wait watches the link only for what it is not ready for yet.
+                    if let Slot::Link { id, .. } = slot {
+                        self.link_quiet(id, ready);
+                    }
+                    continue;
+                }
+            }
+            if ready == 0 {
                 continue;
             }
             let Some(at) = self
@@ -420,6 +439,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 true => read,
                 false => 0,
             },
+            Slot::Link {
+                id,
+                connected,
+                shut,
+                ..
+            } => self.link_events(id, connected, shut, asked),
             // A file, a folder or a device reads and writes at once.
             _ => read | write,
         }
@@ -434,6 +459,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 .wrapping_add(self.pipe_seq(usize::from(tx))),
             Slot::Event(c) => self.events.counters[usize::from(c)].seq,
             Slot::Inotify(i) => self.inotify_seq(i),
+            Slot::Link { id, .. } => self.link_seq(id),
             _ => 0,
         }
     }

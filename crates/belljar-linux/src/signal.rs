@@ -78,6 +78,8 @@ pub(crate) struct Signals {
     actions: [Action; NSIG],
     pending: u64,
     info: [Info; NSIG],
+    /// The process's real-time timer, which `fork` does not copy and `execve` keeps.
+    pub(crate) alarm: crate::timer::Alarm,
 }
 
 impl Signals {
@@ -89,12 +91,14 @@ impl Signals {
             pid: 0,
             value: 0,
         }; NSIG],
+        alarm: crate::timer::Alarm { at: 0, every: 0 },
     };
 
-    /// A new process's: the parent's actions, and nothing pending.
+    /// A new process's: the parent's actions, nothing pending and no timer.
     pub(crate) fn inherited(&self) -> Signals {
         Signals {
             pending: 0,
+            alarm: crate::timer::Alarm::default(),
             ..*self
         }
     }
@@ -593,6 +597,24 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Some(self.end_for_signal(sig, 0));
         }
         None
+    }
+
+    /// `sig` from the sentry to process `p`, with `code` and no sender: a timer's `SIGALRM`. It
+    /// ends no process here: a waiting thread of the process is cut short, and the thread that
+    /// takes it carries out its action when its call returns, a fatal one too.
+    pub(crate) fn post(&mut self, p: usize, sig: u64, code: i32) {
+        let info = Info {
+            code,
+            pid: 0,
+            value: 0,
+        };
+        if self.generate(p, None, sig, info) {
+            let waiting = self.threads.slots_of(p as u8) & self.waiting;
+            if waiting != 0 {
+                self.interrupts |= waiting;
+                self.active = true;
+            }
+        }
     }
 
     /// `SIGCHLD` to the parent of process `child`, which has ended with `status` (a wait status).

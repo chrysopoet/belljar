@@ -112,7 +112,12 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::ProgramUnreadable { .. } => ("program_unreadable", 2),
         Error::NotAarch64Program { .. } => ("not_aarch64_program", 2),
         Error::InterpreterNotFound { .. } => ("interpreter_not_found", 2),
+        Error::ProgramNotFound { .. } => ("program_not_found", 2),
         Error::SegmentOutside => ("segment_outside", 2),
+        Error::FolderNotFound { .. } => ("folder_not_found", 2),
+        Error::ReadOnlyPathRefused { .. } => ("read_only_path_refused", 2),
+        Error::OutOfMemory { .. } => ("out_of_memory", 1),
+        Error::StreamUnusable { .. } => ("stream_unusable", 2),
         Error::UnknownCall { .. } => ("unknown_call", 1),
         Error::GuestFault { .. } => ("guest_fault", 1),
         Error::Hypervisor { .. } => ("hypervisor", 1),
@@ -129,7 +134,7 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 22] = [
+const CODES: [&str; 27] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -139,7 +144,12 @@ const CODES: [&str; 22] = [
     "program_unreadable",
     "not_aarch64_program",
     "interpreter_not_found",
+    "program_not_found",
     "segment_outside",
+    "folder_not_found",
+    "read_only_path_refused",
+    "out_of_memory",
+    "stream_unusable",
     "unknown_call",
     "guest_fault",
     "hypervisor",
@@ -532,7 +542,18 @@ mod tests {
             Error::InterpreterNotFound {
                 path: String::new(),
             },
+            Error::ProgramNotFound {
+                path: String::new(),
+            },
             Error::SegmentOutside,
+            Error::FolderNotFound {
+                path: String::new(),
+            },
+            Error::ReadOnlyPathRefused {
+                path: String::new(),
+            },
+            Error::OutOfMemory { limit: 0 },
+            Error::StreamUnusable { stream: 0 },
             Error::UnknownCall { nr: 0 },
             Error::GuestFault {
                 syndrome: 0,

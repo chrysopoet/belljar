@@ -11,7 +11,7 @@ use crate::pipe::{Pieces, UIO_MAXIOV};
 use crate::{Memory, Sentry, Slot, Step, errno, nr};
 
 /// `AF_UNIX`, also `AF_LOCAL`.
-const AF_UNIX: u64 = 1;
+pub(crate) const AF_UNIX: u64 = 1;
 /// `SOCK_STREAM` and `SOCK_SEQPACKET`; the type's flags are above its low four bits.
 const SOCK_STREAM: u64 = 1;
 const SOCK_SEQPACKET: u64 = 5;

@@ -42,6 +42,13 @@
 
 #![warn(missing_docs)]
 
+pub mod boundary;
+pub mod streams;
+
+pub mod signaller;
+pub use signaller::{SignalWatch, Signaller, TerminalSignal};
+pub use streams::{Stream, Streams};
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -52,6 +59,10 @@ use std::sync::{Arc, Mutex};
 pub struct World {
     /// The program, an aarch64 Linux executable: static, or with an interpreter in the image.
     pub program: Vec<u8>,
+    /// The program's path in the image, when the world names it so (ADR hf8d): the platform finds
+    /// it as `execve` does, from the working folder, and a `#!` script runs its interpreter with
+    /// the script's path in the arguments. [`World::program`] is then unused.
+    pub program_at: Option<Vec<u8>>,
     /// Its arguments, the first being its name.
     pub args: Vec<Vec<u8>>,
     /// The sealed read zone: a carboy image. The program sees it as its root.
@@ -62,8 +73,32 @@ pub struct World {
     /// What ends the run from outside it: once cancelled, the run ends with
     /// [`Error::Cancelled`] and leaves no layer file.
     pub cancel: Option<Cancel>,
-    /// The program's standard input: a read of descriptor 0 gives these bytes, then the end.
+    /// The program's standard input: a read of descriptor 0 gives these bytes, then the end,
+    /// unless [`World::streams`] gives descriptor 0 a stream.
     pub input: Vec<u8>,
+    /// The first program's environment, each entry `NAME=value` (ADR hf8d). Empty by default.
+    pub env: Vec<Vec<u8>>,
+    /// The first program's working folder, an absolute path of the image (ADR hf8d); the root
+    /// when `None`. A path that is not a folder of the image is refused before the run starts.
+    pub dir: Option<Vec<u8>>,
+    /// The most memory the world may use, in bytes, counted in whole 2 MiB blocks (rounded down):
+    /// the memory `sysinfo` and `/proc/meminfo` report, and past which the run ends with
+    /// [`Error::OutOfMemory`]. The machine's memory when `None` (ADR 2qux).
+    pub memory: Option<u64>,
+    /// The most processors the world is told of, by `sched_getaffinity`, `/proc/cpuinfo` and
+    /// `sysconf`: fewer than the platform tells by default when smaller. Its threads are not held
+    /// to that many at once (ADR 2qux).
+    pub cpus: Option<core::num::NonZeroU32>,
+    /// Absolute paths of the image that take no write, as a folder mounted read-only takes none
+    /// (ADR rncn): a change at or under one is `EROFS`, while the rest of the layer takes changes.
+    /// A path that is not absolute, or a list too long for the sentry's area, is refused before
+    /// the run with [`Error::ReadOnlyPathRefused`].
+    pub read_only: Vec<Vec<u8>>,
+    /// Standard streams of the host for descriptors 0 to 2 (ADR hf8d). Without them, the output of
+    /// 1 and 2 is kept together in [`Outcome::output`] and given when the run ends.
+    pub streams: Option<Streams>,
+    /// What sends signals into the world from outside, as a terminal does (ADR hku3).
+    pub signals: Option<Signaller>,
     /// The snapshot this world goes on from, made by [`Platform::snapshot`]: the world is a
     /// clone, with no program of its own, and its image must be the snapshot's.
     pub clone_of: Option<PathBuf>,
@@ -72,20 +107,41 @@ pub struct World {
     /// the seed, and the processor's features, the CPUs and the memory it is told of are fixed
     /// values, so the same world gives the same output every time (ADR h5d2).
     pub deterministic: Option<u64>,
+    /// The boundary port that decides every crossing of the world (ADR nz4h). The default
+    /// refuses every crossing.
+    pub boundary: boundary::Port,
 }
 
 impl World {
+    /// A world that runs the program at `path` of its image (ADR hf8d), with no zone and no
+    /// arguments: give it an image with [`World::image`].
+    pub fn at(path: impl Into<Vec<u8>>) -> World {
+        World {
+            program_at: Some(path.into()),
+            ..World::new(Vec::new())
+        }
+    }
+
     /// A world that runs `program` with no zone and no arguments.
     pub fn new(program: Vec<u8>) -> World {
         World {
             program,
+            program_at: None,
             args: Vec::new(),
             image: None,
             layer: None,
             cancel: None,
             input: Vec::new(),
+            env: Vec::new(),
+            dir: None,
+            read_only: Vec::new(),
+            memory: None,
+            cpus: None,
+            streams: None,
+            signals: None,
             clone_of: None,
             deterministic: None,
+            boundary: boundary::Port::default(),
         }
     }
 
@@ -98,6 +154,12 @@ impl World {
             clone_of: Some(snapshot.as_ref().to_path_buf()),
             ..World::new(Vec::new())
         }
+    }
+
+    /// Gives the world the boundary port `port`, which decides each of its crossings (ADR nz4h).
+    pub fn boundary(mut self, port: impl boundary::Boundary + 'static) -> World {
+        self.boundary = boundary::Port::new(port);
+        self
     }
 
     /// Makes the run deterministic, with random bytes from `seed`, as the field of that name says.
@@ -135,6 +197,49 @@ impl World {
     /// Gives the program its arguments.
     pub fn args(mut self, args: Vec<Vec<u8>>) -> World {
         self.args = args;
+        self
+    }
+
+    /// Gives the first program its environment, each entry `NAME=value`.
+    pub fn env(mut self, env: Vec<Vec<u8>>) -> World {
+        self.env = env;
+        self
+    }
+
+    /// Starts the first program in the image's folder `path`, an absolute path.
+    pub fn dir(mut self, path: impl Into<Vec<u8>>) -> World {
+        self.dir = Some(path.into());
+        self
+    }
+
+    /// Sets the most memory the world may use, in bytes (ADR 2qux).
+    pub fn memory(mut self, bytes: u64) -> World {
+        self.memory = Some(bytes);
+        self
+    }
+
+    /// Sets the most processors the world is told of (ADR 2qux).
+    pub fn cpus(mut self, cpus: core::num::NonZeroU32) -> World {
+        self.cpus = Some(cpus);
+        self
+    }
+
+    /// Makes the image's paths `paths`, and what is under them, take no write (ADR rncn).
+    pub fn read_only(mut self, paths: Vec<Vec<u8>>) -> World {
+        self.read_only = paths;
+        self
+    }
+
+    /// Gives descriptors 0 to 2 the caller's streams: what the program writes to 1 and 2 reaches
+    /// them as it writes it, and nothing is kept in [`Outcome::output`].
+    pub fn streams(mut self, streams: Streams) -> World {
+        self.streams = Some(streams);
+        self
+    }
+
+    /// Has `signaller` send signals into the world while it runs (ADR hku3).
+    pub fn signalled_by(mut self, signaller: &Signaller) -> World {
+        self.signals = Some(signaller.clone());
         self
     }
 }
@@ -360,8 +465,36 @@ pub enum Error {
         /// The interpreter's path, as the program names it.
         path: String,
     },
+    /// The world's program, named by its path ([`World::at`]), is no program of the image: no
+    /// such file, not a file, not executable, or a chain of `#!` scripts longer than Linux allows.
+    ProgramNotFound {
+        /// The path, as the world or a script names it.
+        path: String,
+    },
     /// A segment of the program falls outside the memory the platform gives it.
     SegmentOutside,
+    /// The world's working folder is not a folder of the image.
+    FolderNotFound {
+        /// The path, as the world gives it.
+        path: String,
+    },
+    /// The world needed more memory than it may use: its [`World::memory`], or the machine's.
+    OutOfMemory {
+        /// The memory it may use, in bytes.
+        limit: u64,
+    },
+    /// A path of [`World::read_only`] is not absolute or holds `.` or `..`, or the paths are
+    /// longer than the sentry's area for them.
+    ReadOnlyPathRefused {
+        /// The path, as the world gives it, or empty when the list is too long.
+        path: String,
+    },
+    /// A standard stream the caller gave could not be used: its descriptor could not be copied,
+    /// or it is a kind belljar cannot read or write.
+    StreamUnusable {
+        /// The descriptor it was for, 0 to 2.
+        stream: u8,
+    },
     /// The program made a system call that no part of belljar answers.
     UnknownCall {
         /// The Linux system call number.
@@ -457,8 +590,31 @@ impl fmt::Display for Error {
                     "the program is not an aarch64 Linux executable: {reason}"
                 )
             }
+            Error::ProgramNotFound { path } => write!(
+                f,
+                "no program to run at {path} in the image: no such file, not a file, not executable, or a chain of scripts too long"
+            ),
             Error::InterpreterNotFound { path } => {
                 write!(f, "the program's interpreter {path} is not in the image")
+            }
+            Error::FolderNotFound { path } => {
+                write!(f, "the working folder {path} is not a folder of the image")
+            }
+            Error::OutOfMemory { limit } => {
+                write!(
+                    f,
+                    "the world needed more than its {} MiB of memory",
+                    limit >> 20
+                )
+            }
+            Error::ReadOnlyPathRefused { path } if path.is_empty() => {
+                write!(f, "the read-only paths are too long for the world")
+            }
+            Error::ReadOnlyPathRefused { path } => {
+                write!(f, "the read-only path {path} is not an absolute path")
+            }
+            Error::StreamUnusable { stream } => {
+                write!(f, "the stream given for descriptor {stream} cannot be used")
             }
             Error::SegmentOutside => {
                 write!(f, "a segment of the program does not fit in its memory")

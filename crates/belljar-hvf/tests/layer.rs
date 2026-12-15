@@ -116,6 +116,70 @@ fn a_sealed_world_refuses_the_writes() {
 }
 
 #[test]
+fn a_read_only_path_refuses_the_writes_under_it_and_the_next_world_has_none() {
+    let _turn = turn();
+    let dir = scratch("read-only");
+    let img = image(&dir);
+    let layer = dir.join("run.layer");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::WRITE_TREE.to_vec())
+                .image(&img)
+                .layer(&layer)
+                .read_only(vec![b"/out/".to_vec()]),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert!(text.contains("mkdir FAIL"), "{text}");
+    assert_ne!(out.status, 0, "{text}");
+    let written = changes(&layer, &img);
+    assert!(
+        written.iter().all(|(path, _)| !path.starts_with("out")),
+        "{written:?}"
+    );
+    assert!(
+        written.iter().any(|(path, _)| path == "README.md"),
+        "the rest of the layer takes changes: {written:?}"
+    );
+    // The same platform's next world has no read-only path left over.
+    let again = dir.join("again.layer");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::WRITE_TREE.to_vec())
+                .image(&img)
+                .layer(&again),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output);
+    assert_eq!(out.status, 0, "{text}");
+    let err = platform
+        .run(
+            &World::new(belljar_testkit::WRITE_TREE.to_vec())
+                .image(&img)
+                .layer(dir.join("refused.layer"))
+                .read_only(vec![b"/ok".to_vec(), b"out".to_vec()]),
+        )
+        .expect_err("a relative path is refused");
+    assert!(
+        matches!(&err, Error::ReadOnlyPathRefused { path } if path == "out"),
+        "{err:?}"
+    );
+    let long = vec![b'a'; belljar_linux::read_only::MAX];
+    let err = platform
+        .run(
+            &World::new(belljar_testkit::WRITE_TREE.to_vec())
+                .image(&img)
+                .read_only(vec![[b"/".as_slice(), &long].concat()]),
+        )
+        .expect_err("a list too long is refused");
+    assert!(
+        matches!(&err, Error::ReadOnlyPathRefused { path } if path.is_empty()),
+        "{err:?}"
+    );
+}
+
+#[test]
 fn a_run_that_fails_leaves_no_layer_file() {
     let _turn = turn();
     let dir = scratch("failed");
