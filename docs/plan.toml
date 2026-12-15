@@ -189,9 +189,10 @@ The host cells print no run JSON, so `equals` needs the host path changed first.
 [[item]]
 id = "tier-needs"
 horizon = "later"
-title = "What a sandbox product's tier needs of a world"
+title = "What a sandbox product's tier needs of a world: a FIFO opened at its path"
+adr = ["rncn"]
 design = '''
-ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap as belljar gives each of these: an image with a base, shared between worlds; the footprint of one world; a terminal's descriptors that `ttyname` names, as `tty` says `not a tty` with no path under `/dev/pts` (a link for each standard stream under `/proc/self/fd`, and a `/dev/pts/N` that `stat` shows as the same device); and a FIFO at a path that `openat` joins to a pipe of the sentry's, which goes to the host as unknown now (ADR rncn, decision 25), once a workload shows one. Several images under one layer are the item `several-images`. Given already: a world that goes on from an earlier run's layer (`World::resume_layer`), a layer of 4 GiB of data, FIFO and socket nodes made with `mknodat` (ADR rncn), a memory ceiling and processors (ADR 2qux), links of the boundary port for the network and host ports (ADR nz4h), a process's real-time timer (ADR srkc), the first program's environment, working folder and standard streams (ADR hf8d), and a terminal the caller gives (ADR hku3).
+ampoule's belljar tier (its ADR nbn5, its item `belljar-tier-needs`) closes a gap when a FIFO at a path is opened: `openat` joins it to a pipe of the sentry's, where it goes to the host as unknown now (ADR rncn, decision 25). Built once a workload shows one. Several images under one layer are the item `several-images`. Given already: an image with a base (ADR kpw8), the most memory a world held at once (ADR z6eg), a terminal named `/dev/pts/0` (ADR peee), a world that goes on from an earlier run's layer (`World::resume_layer`), a layer of 4 GiB of data, FIFO and socket nodes made with `mknodat` (ADR rncn), a memory ceiling and processors (ADR 2qux), links of the boundary port for the network and host ports (ADR nz4h), a process's real-time timer (ADR srkc), the first program's environment, working folder and standard streams (ADR hf8d), and a terminal the caller gives (ADR hku3).
 '''
 
 [[item]]
