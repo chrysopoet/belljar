@@ -48,6 +48,12 @@ fn an_epoll_wait_ends_when_another_thread_adds_to_a_counter_and_an_edge_is_repor
 }
 
 #[test]
+fn an_epoll_wait_ends_when_another_thread_adds_a_ready_entry_or_changes_one_to_ready() {
+    let _turn = turn();
+    assert_eq!(run(&["added"]), (0, "added ok\n".to_string()));
+}
+
+#[test]
 fn code_written_at_run_time_runs_after_the_cache_instructions_a_jit_uses() {
     let _turn = turn();
     assert_eq!(run(&["cache"]), (0, "cache ok\n".to_string()));

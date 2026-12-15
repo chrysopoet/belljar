@@ -60,3 +60,13 @@ check = "test crates/belljar/tests/boundary.rs::a_link_carries_the_hosts_stream_
 id = "c12"
 text = "The host reads a Unix path to its first zero and keeps an abstract name's bytes"
 check = "test crates/belljar-hvf/src/links.rs::a_unix_path_ends_at_its_first_zero_and_an_abstract_name_keeps_its_bytes"
+
+[[claim]]
+id = "c13"
+text = "An edge-triggered entry for a link's input and output, reported writable first, reports the answer that comes after a read that found nothing"
+check = "test crates/belljar-hvf/tests/boundary.rs::an_edge_triggered_entry_reported_writable_reports_the_answer_that_comes_after"
+
+[[claim]]
+id = "c14"
+text = "An edge-triggered entry reports data that comes on a link after a read shorter than asked, with the set looked at before that read and the data there before the next wait"
+check = "test crates/belljar-hvf/tests/boundary.rs::an_edge_triggered_entry_reports_data_that_comes_after_a_short_read"

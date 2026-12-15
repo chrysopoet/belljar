@@ -5,6 +5,13 @@
      unix PATH       the same over the Unix socket PATH
      poll PORT       the same with a non-blocking socket, waiting in ppoll before the read
      epoll PORT      the same, waiting in an edge-triggered epoll set, reading until EAGAIN
+     edges PORT      the same as an async runtime waits: one edge-triggered entry for input and
+                     output, reported writable first; then a read that finds nothing, and waits
+                     until an event with input comes
+     short PORT      the same, twice on one connection, as a runtime's reactor and reader do:
+                     the set is looked at again before the answer is read, the answer is read
+                     once with no read until EAGAIN (it is shorter than asked), and the second
+                     answer has come before the next wait; prints both answers
      refused PORT    connects and prints {"connect":N}
      peer PORT       connects and prints the port getpeername gives
      shut PORT       connects, shuts its writing side, then a write prints {"write":N}          */
@@ -25,6 +32,12 @@
 #define SOCK_NONBLOCK 04000
 #define MSG_NOSIGNAL 0x4000
 #define EAGAIN 11
+#define SYS_nanosleep 101
+
+static void sleep_ms(i64 ms) {
+    struct { i64 s; i64 ns; } t = { 0, ms * 1000000 };
+    sc(SYS_nanosleep, (i64)&t, 0, 0, 0, 0, 0);
+}
 
 static i64 num(const char *p) {
     i64 v = 0;
@@ -85,7 +98,9 @@ void c_main(i64 argc, char **argv) {
     i64 port = num(argv[2]);
     int nonblock = what[0] == 'p' && what[1] == 'o';
     int epoll = what[0] == 'e' && what[1] == 'p';
-    i64 fd = inet_socket(nonblock || epoll ? SOCK_NONBLOCK : 0);
+    int edges = what[0] == 'e' && what[1] == 'd';
+    int shortr = what[0] == 's' && what[1] == 'h' && what[2] == 'o';
+    i64 fd = inet_socket(nonblock || epoll || edges || shortr ? SOCK_NONBLOCK : 0);
     if (fd < 0) { field("socket", fd); return; }
     i64 c = connect_port(fd, port);
     if (what[0] == 'r') { field("connect", c); return; }
@@ -96,6 +111,29 @@ void c_main(i64 argc, char **argv) {
         i64 r = sc(SYS_getpeername, fd, (i64)&peer, (i64)&len, 0, 0, 0);
         if (r < 0) { field("getpeername", r); return; }
         field("peer", ((peer.port & 0xff) << 8) | (peer.port >> 8));
+        return;
+    }
+    if (shortr) {
+        i64 ep = sc(SYS_epoll_create1, 0, 0, 0, 0, 0, 0);
+        struct { unsigned int events; u64 data; } ev = { 1u | 4u | 0x2000u | (1u << 31), 9 }, out[4];
+        if (sc(SYS_epoll_ctl, ep, 1, fd, (i64)&ev, 0, 0) != 0) xexit(4);
+        for (int round = 0; round < 2; round++) {
+            ping(fd);
+            /* The second answer comes before the wait looks. */
+            if (round == 1) sleep_ms(50);
+            int got_input = 0;
+            for (int i = 0; i < 4 && !got_input; i++) {
+                i64 n = sc(SYS_epoll_pwait, ep, (i64)out, 4, 5000, 0, 8);
+                if (n != 1) { field("epoll", n); return; }
+                got_input = out[0].events & 1;
+            }
+            if (!got_input) { field("input", round); return; }
+            /* The reactor looks again before the reader reads: nothing new. */
+            i64 again = sc(SYS_epoll_pwait, ep, (i64)out, 4, 0, 0, 8);
+            if (again != 0) { field("again", again); return; }
+            /* One read: the answer is shorter than the buffer, so it is all there is. */
+            print_answer(xread(fd, buf, sizeof buf));
+        }
         return;
     }
     if (what[0] == 's' && what[1] == 'h') {
@@ -125,6 +163,30 @@ void c_main(i64 argc, char **argv) {
         while ((r = xread(fd, buf + got, sizeof buf - (u64)got)) > 0) got += r;
         if (r != -EAGAIN && r != 0) { field("drain", r); return; }
         print_answer(got);
+        return;
+    }
+    if (edges) {
+        i64 ep = sc(SYS_epoll_create1, 0, 0, 0, 0, 0, 0);
+        /* EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, as tokio registers a socket. */
+        struct { unsigned int events; u64 data; } ev = { 1u | 4u | 0x2000u | (1u << 31), 9 }, out[4];
+        if (sc(SYS_epoll_ctl, ep, 1, fd, (i64)&ev, 0, 0) != 0) xexit(4);
+        i64 n = sc(SYS_epoll_pwait, ep, (i64)out, 4, 5000, 0, 8);
+        if (n != 1 || !(out[0].events & 4)) { field("writable", n); return; }
+        ping(fd);
+        i64 r = xread(fd, buf, sizeof buf);
+        if (r != -EAGAIN) { field("early", r); return; }
+        /* Each wait ends with an event; the answer's input comes in one of the first few. */
+        for (int i = 0; i < 4; i++) {
+            n = sc(SYS_epoll_pwait, ep, (i64)out, 4, 5000, 0, 8);
+            if (n != 1) { field("epoll", n); return; }
+            if (out[0].events & 1) {
+                i64 got = 0;
+                while ((r = xread(fd, buf + got, sizeof buf - (u64)got)) > 0) got += r;
+                print_answer(got);
+                return;
+            }
+        }
+        field("input", 0);
         return;
     }
     ping(fd);

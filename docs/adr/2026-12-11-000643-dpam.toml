@@ -480,3 +480,8 @@ check = "test crates/belljar-linux/src/procfs.rs::proc_meminfo_gives_the_worlds_
 id = "c96"
 text = "/proc/meminfo in a world gives its memory ceiling"
 check = "test crates/belljar-hvf/tests/heap.rs::proc_meminfo_gives_the_memory_ceiling"
+
+[[claim]]
+id = "c97"
+text = "A thread waiting in epoll_pwait wakes when another thread adds a ready entry to its set, or changes an entry with EPOLL_CTL_MOD to ask for what it is ready for"
+check = "test crates/belljar-hvf/tests/events.rs::an_epoll_wait_ends_when_another_thread_adds_a_ready_entry_or_changes_one_to_ready"

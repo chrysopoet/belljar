@@ -54,6 +54,32 @@ fn echo_server(name: &str) -> PathBuf {
     path
 }
 
+/// A server that answers each of the first `answers` lines of a connection, `delay` after it
+/// comes, at a Unix socket in the scratch folder.
+fn answer_server(name: &str, answers: usize, delay: std::time::Duration) -> PathBuf {
+    let path = scratch().join(name);
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).expect("bind the socket");
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&stream);
+                for _ in 0..answers {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(delay);
+                    let _ = (&stream).write_all(format!("pong:{line}").as_bytes());
+                }
+                // Open until the program closes it, so no hang-up stands in for an answer.
+                let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            });
+        }
+    });
+    path
+}
+
 /// A port that carries a connection to port 7000, or to the Unix path `/echo`, to the echo
 /// server, refuses every other with `ECONNREFUSED`, and records each crossing.
 #[derive(Clone)]
@@ -162,6 +188,28 @@ fn an_edge_triggered_epoll_entry_reports_the_answer_once_it_comes() {
     let _turn = turn();
     let port = to_echo(&echo_server("echo-epoll.sock"));
     assert_eq!(run(&["epoll", "7000"], Some(port)), "answer:pong:ping\n");
+}
+
+#[test]
+fn an_edge_triggered_entry_reported_writable_reports_the_answer_that_comes_after() {
+    let _turn = turn();
+    // The answer comes after the read that finds nothing.
+    let port = to_echo(&answer_server(
+        "edges.sock",
+        1,
+        std::time::Duration::from_millis(50),
+    ));
+    assert_eq!(run(&["edges", "7000"], Some(port)), "answer:pong:ping\n");
+}
+
+#[test]
+fn an_edge_triggered_entry_reports_data_that_comes_after_a_short_read() {
+    let _turn = turn();
+    let port = to_echo(&answer_server("short.sock", 2, std::time::Duration::ZERO));
+    assert_eq!(
+        run(&["short", "7000"], Some(port)),
+        "answer:pong:ping\nanswer:pong:ping\n"
+    );
 }
 
 #[test]

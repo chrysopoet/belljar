@@ -272,6 +272,38 @@ impl<'a, M: Memory> Sentry<'a, M> {
         ready
     }
 
+    /// Link `id` found nothing to do, or took all there was: its change counter moves on, so an
+    /// edge-triggered entry reports it again, and a thread that waits in epoll on it looks again,
+    /// and then watches it.
+    fn link_edge(&mut self, id: u8) {
+        self.links.seq[usize::from(id)] = self.links.seq[usize::from(id)].wrapping_add(1);
+        self.any_changed();
+    }
+
+    /// The bytes an `iovec` table of `count` entries at `iov` names, or 0 when it cannot be read.
+    fn iov_total(&self, iov: u64, count: u64) -> u64 {
+        let Some(table) = self.mem.bytes(iov, (count.min(1024) * 16) as usize) else {
+            return 0;
+        };
+        table
+            .chunks_exact(16)
+            .map(|e| u64::from_le_bytes(e[8..16].try_into().unwrap_or_default()))
+            .fold(0u64, u64::saturating_add)
+    }
+
+    /// Stops a wait watching link `id` for what it is `ready` for already, which an edge-triggered
+    /// entry has reported.
+    pub(crate) fn link_quiet(&self, id: u8, ready: u32) {
+        let (mut r, mut w) = self.links.interest.get();
+        if ready & POLLIN != 0 {
+            r &= !bit(id);
+        }
+        if ready & POLLOUT != 0 {
+            w &= !bit(id);
+        }
+        self.links.interest.set((r, w));
+    }
+
     /// The change counter of link `id`, for an edge-triggered entry.
     pub(crate) fn link_seq(&self, id: u8) -> u32 {
         self.links.seq[usize::from(id)]
@@ -331,12 +363,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 let got = host(self, op::RECV, [ident, a[1], a[2], flags & MSG_PEEK, 0]);
                 if got == -errno::EAGAIN {
-                    self.links.seq[usize::from(id)] =
-                        self.links.seq[usize::from(id)].wrapping_add(1);
+                    self.link_edge(id);
                     if nonblock || flags & MSG_DONTWAIT != 0 {
                         return Some(Step::Return(-errno::EAGAIN));
                     }
                     return Some(self.link_block(id, false));
+                }
+                // A read shorter than asked took what was there, so the next data is an edge, as
+                // Linux reports it: a runtime waits for it without reading until `EAGAIN`.
+                if got >= 0 && (got as u64) < a[2] {
+                    self.link_edge(id);
                 }
                 got
             }
@@ -351,8 +387,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     _ => host(self, op::SEND, [ident, a[1], a[2], 0, 0]),
                 };
                 if sent == -errno::EAGAIN {
-                    self.links.seq[usize::from(id)] =
-                        self.links.seq[usize::from(id)].wrapping_add(1);
+                    self.link_edge(id);
                     if nonblock || flags & MSG_DONTWAIT != 0 {
                         return Some(Step::Return(-errno::EAGAIN));
                     }
@@ -360,6 +395,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 if sent == -EPIPE {
                     return Some(self.link_broken(signal));
+                }
+                // A write shorter than asked filled the stream: room made later is an edge.
+                let asked = match nr {
+                    nr::WRITEV => self.iov_total(a[1], a[2]),
+                    _ => a[2],
+                };
+                if sent >= 0 && (sent as u64) < asked {
+                    self.link_edge(id);
                 }
                 sent
             }
