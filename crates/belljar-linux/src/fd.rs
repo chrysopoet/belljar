@@ -224,7 +224,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             self.descs[d] = Desc::FREE;
             match slot {
-                Slot::Pipe { pipe, write } => self.pipe_end_closed(usize::from(pipe), write),
+                Slot::Pipe { pipe, read, write } => {
+                    if read {
+                        self.pipe_end_closed(usize::from(pipe), false);
+                    }
+                    if write {
+                        self.pipe_end_closed(usize::from(pipe), true);
+                    }
+                }
                 Slot::Socket { rx, tx, shut } => self.socket_closed(rx, tx, shut),
                 Slot::Inotify(i) => self.inotify_closed(i),
                 Slot::Link { id, .. } => self.link_closed(id),
@@ -332,9 +339,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 let desc = self.desc_at(d)?;
                 return match desc.slot {
                     Slot::Stream(n) => self.on_stream(n, nr, a),
-                    Slot::Pipe { pipe, write } => {
+                    Slot::Pipe { pipe, read, write } => {
                         let nonblock = desc.nonblock;
-                        self.on_pipe(usize::from(pipe), write, nonblock, nr, a)
+                        self.on_pipe(usize::from(pipe), (read, write), nonblock, nr, a)
                     }
                     Slot::Socket { rx, tx, shut } => {
                         let nonblock = desc.nonblock;

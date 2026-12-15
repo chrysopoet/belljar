@@ -56,9 +56,9 @@ pub(crate) enum Flow {
     Err(i64),
     /// The layer asks for these data pages to be spilled; nothing changed.
     Spill { first: u32, count: u32 },
-    /// The call goes on to the host, which refuses it as unknown: an answer the sentry would only
-    /// guess, such as opening a FIFO.
-    Forward,
+    /// The path an `openat` names is the FIFO of this entry number, which joins the opener to
+    /// the FIFO's pipe ([`Sentry::open_fifo`]).
+    Fifo(carboy::Number),
 }
 
 impl From<i64> for Flow {
@@ -207,13 +207,12 @@ pub(crate) fn d_type(kind: Kind) -> u8 {
     }
 }
 
-/// How `openat` of a node answers, as Linux does with no other end: a socket is `ENXIO`; a FIFO
-/// waits for its other end, a pipe the sentry does not join to a path, so its call goes to the
-/// host and is refused as unknown, never answered as a file.
-pub(crate) fn open_node(kind: Kind) -> Option<Result<(), Flow>> {
+/// How `openat` of a node answers, as Linux does: a socket is `ENXIO`; a FIFO, entry `number`,
+/// joins its pipe ([`Flow::Fifo`]).
+pub(crate) fn open_node(kind: Kind, number: carboy::Number) -> Option<Result<(), Flow>> {
     match kind {
         Kind::Socket => Some(Err(Flow::Err(errno::ENXIO))),
-        Kind::Fifo => Some(Err(Flow::Forward)),
+        Kind::Fifo => Some(Err(Flow::Fifo(number))),
         _ => None,
     }
 }
@@ -431,7 +430,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Kind::Symlink => return Err(Flow::Err(errno::ELOOP)),
                 _ if oflags & flags::DIRECTORY != 0 => return Err(Flow::Err(errno::ENOTDIR)),
                 kind => {
-                    if let Some(Err(flow)) = open_node(kind) {
+                    if let Some(Err(flow)) = open_node(kind, entry.number()) {
                         return Err(flow);
                     }
                     false
@@ -511,7 +510,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         return Err(Flow::Err(errno::ENOTDIR));
                     }
                     kind => {
-                        if let Some(Err(flow)) = open_node(kind) {
+                        if let Some(Err(flow)) = open_node(kind, st.number) {
                             return Err(flow);
                         }
                     }

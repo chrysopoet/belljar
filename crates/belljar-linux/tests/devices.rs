@@ -5,6 +5,11 @@ mod rig;
 use belljar_linux::{Memory, errno, nr};
 use rig::*;
 
+const O_NONBLOCK: u64 = 0o4000;
+const O_RDWR: u64 = 2;
+/// `clone` as glibc's `fork` makes it: `SIGCHLD` alone.
+const FORK: u64 = 17;
+
 #[test]
 fn a_device_on_descriptor_0_does_not_take_the_calls_that_start_with_an_address() {
     // `ld.so` maps a library with `mmap(NULL, ...)`: its first argument, 0, is not descriptor 0.
@@ -170,16 +175,12 @@ fn mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device() {
             (b"sock".to_vec(), 12),
         ]
     );
-    // Opening a socket node is ENXIO, as on Linux; a FIFO waits for its other end, which the
-    // sentry does not join, so the call goes to the host.
+    // Opening a socket node is ENXIO, as on Linux; a FIFO joins its pipe.
     assert_eq!(
         ret(&mut s, nr::OPENAT, [AT_FDCWD, sock, O_RDONLY, 0, 0, 0]),
         -errno::ENXIO
     );
-    match s.syscall(nr::OPENAT, [AT_FDCWD, fifo, O_RDONLY, 0, 0, 0]) {
-        belljar_linux::Step::Forward { nr: call, .. } => assert_eq!(call, nr::OPENAT),
-        other => panic!("a FIFO was opened as a file: {other:?}"),
-    }
+    fifo_joins_its_pipe(&mut s, fifo, fifo, buf);
     assert_eq!(
         ret(&mut s, nr::OPENAT, [AT_FDCWD, fifo, 0o200000, 0, 0, 0]),
         -errno::ENOTDIR
@@ -240,10 +241,13 @@ fn a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it() {
         ret(&mut s, nr::OPENAT, [AT_FDCWD, sock, O_RDONLY, 0, 0, 0]),
         -errno::ENXIO
     );
-    match s.syscall(nr::OPENAT, [AT_FDCWD, pipe, O_RDONLY, 0, 0, 0]) {
-        belljar_linux::Step::Forward { nr: call, .. } => assert_eq!(call, nr::OPENAT),
-        other => panic!("a FIFO was opened as a file: {other:?}"),
-    }
+    // A reader opened while the layer has no change is the reader a writer finds after one.
+    let reader = ret(
+        &mut s,
+        nr::OPENAT,
+        [AT_FDCWD, pipe, O_RDONLY | O_NONBLOCK, 0, 0, 0],
+    );
+    assert!(reader >= 0, "{reader}");
     // After a change, the layer's paths answer the same.
     assert_eq!(
         ret(&mut s, nr::MKDIRAT, [AT_FDCWD, made, 0o755, 0, 0, 0]),
@@ -257,8 +261,150 @@ fn a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it() {
         ret(&mut s, nr::OPENAT, [AT_FDCWD, sock, O_RDONLY, 0, 0, 0]),
         -errno::ENXIO
     );
+    let writer = ret(
+        &mut s,
+        nr::OPENAT,
+        [AT_FDCWD, pipe, O_WRONLY | O_NONBLOCK, 0, 0, 0],
+    );
+    assert!(
+        writer >= 0,
+        "the reader opened before the change is there: {writer}"
+    );
+    assert_eq!(ret(&mut s, nr::CLOSE, [writer as u64, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::CLOSE, [reader as u64, 0, 0, 0, 0, 0]), 0);
+    fifo_joins_its_pipe(&mut s, pipe, made, buf);
+}
+
+#[test]
+fn a_fifo_of_a_sealed_world_is_opened_to_write_as_well_as_to_read() {
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.fifo(b"run/pipe");
+    let mut rig = Rig::of(&mut tree);
+    let (pipe, readme) = (rig.cstr(b"/run/pipe"), rig.cstr(b"/README.md"));
+    let buf = rig.put(&[0; 4096]);
+    // A handler of SIGUSR1, so the signal below cuts a wait short and ends nothing.
+    let mut act = Vec::new();
+    for w in [PROGRAM_BASE + 0x100, 0, PROGRAM_BASE + 0x200, 0] {
+        act.extend(u64::to_le_bytes(w));
+    }
+    let act = rig.put(&act);
+    let mut s = rig.sealed();
+    assert_eq!(ret(&mut s, nr::RT_SIGACTION, [10, act, 0, 8, 0, 0]), 0);
+    // Every other open to write is refused as the image is read-only.
+    assert_eq!(
+        ret(&mut s, nr::OPENAT, [AT_FDCWD, readme, O_WRONLY, 0, 0, 0]),
+        -errno::EROFS
+    );
+    fifo_joins_its_pipe(&mut s, pipe, readme, buf);
+    // A child's open to write finds the parent waiting to read as a reader, and the parent's open
+    // asked again goes on; a signal that cuts a wait short takes its reader out.
+    s.on_thread(0);
+    let (child, child_pid) = match s.syscall(nr::CLONE, [FORK, 0, 0, 0, 0, 0]) {
+        belljar_linux::Step::Start(t) => (t.slot, t.tid),
+        other => panic!("fork gave {other:?}"),
+    };
+    s.on_thread(child);
+    let writer = ret(
+        &mut s,
+        nr::OPENAT,
+        [AT_FDCWD, pipe, O_WRONLY | O_NONBLOCK, 0, 0, 0],
+    );
+    assert!(writer >= 0, "the waiting reader is there: {writer}");
+    s.on_thread(0);
+    let reader = ret(&mut s, nr::OPENAT, [AT_FDCWD, pipe, O_RDONLY, 0, 0, 0]);
+    assert!(
+        reader >= 0,
+        "the reader goes on once a writer opened: {reader}"
+    );
+    assert_eq!(ret(&mut s, nr::CLOSE, [reader as u64, 0, 0, 0, 0, 0]), 0);
+    s.on_thread(child);
+    assert_eq!(ret(&mut s, nr::CLOSE, [writer as u64, 0, 0, 0, 0, 0]), 0);
+    s.on_thread(0);
     match s.syscall(nr::OPENAT, [AT_FDCWD, pipe, O_RDONLY, 0, 0, 0]) {
-        belljar_linux::Step::Forward { nr: call, .. } => assert_eq!(call, nr::OPENAT),
-        other => panic!("a FIFO was opened as a file: {other:?}"),
+        belljar_linux::Step::Block(_) => {}
+        other => panic!("an open to read with no writer did not wait: {other:?}"),
+    }
+    assert_eq!(ret(&mut s, nr::TGKILL, [1, 1, 10, 0, 0, 0]), 0);
+    assert_eq!(
+        ret(&mut s, nr::OPENAT, [AT_FDCWD, pipe, O_RDONLY, 0, 0, 0]),
+        -errno::EINTR
+    );
+    s.on_thread(child);
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::OPENAT,
+            [AT_FDCWD, pipe, O_WRONLY | O_NONBLOCK, 0, 0, 0]
+        ),
+        -errno::ENXIO,
+        "the reader went with the signal"
+    );
+    // A process killed while it waits to open takes its reader out too.
+    match s.syscall(nr::OPENAT, [AT_FDCWD, pipe, O_RDONLY, 0, 0, 0]) {
+        belljar_linux::Step::Block(_) => {}
+        other => panic!("an open to read with no writer did not wait: {other:?}"),
+    }
+    s.on_thread(0);
+    let _ = s.syscall(nr::KILL, [child_pid as u64, 9, 0, 0, 0, 0]);
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::OPENAT,
+            [AT_FDCWD, pipe, O_WRONLY | O_NONBLOCK, 0, 0, 0]
+        ),
+        -errno::ENXIO,
+        "the reader went with its process"
+    );
+}
+
+/// The FIFO at `fifo` joins its pipe as `fifo(7)` says: with no reader an open to write without
+/// waiting is `ENXIO`, one to read without waiting goes on and reads the end, a writer then
+/// opens and what it writes is read, `O_RDWR` reads what it wrote, and an open to read waits for
+/// a writer. `other` is a path that is not a FIFO.
+fn fifo_joins_its_pipe(
+    s: &mut belljar_linux::Sentry<'_, belljar_linux::SliceMemory<'_>>,
+    fifo: u64,
+    other: u64,
+    buf: u64,
+) {
+    let open = |s: &mut belljar_linux::Sentry<'_, belljar_linux::SliceMemory<'_>>, flags: u64| {
+        ret(s, nr::OPENAT, [AT_FDCWD, fifo, flags, 0, 0, 0])
+    };
+    assert_eq!(open(s, O_WRONLY | O_NONBLOCK), -errno::ENXIO);
+    let reader = open(s, O_RDONLY | O_NONBLOCK);
+    assert!(reader >= 0, "{reader}");
+    let r = reader as u64;
+    assert_eq!(
+        ret(s, nr::READ, [r, buf, 16, 0, 0, 0]),
+        0,
+        "no writer: the end"
+    );
+    let writer = open(s, O_WRONLY | O_NONBLOCK);
+    assert!(writer >= 0, "{writer}");
+    let w = writer as u64;
+    assert_eq!(ret(s, nr::READ, [r, buf, 16, 0, 0, 0]), -errno::EAGAIN);
+    assert_eq!(ret(s, nr::WRITE, [w, other, 4, 0, 0, 0]), 4);
+    assert_eq!(ret(s, nr::READ, [r, buf, 16, 0, 0, 0]), 4);
+    assert_eq!(ret(s, nr::CLOSE, [w, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(
+        ret(s, nr::READ, [r, buf, 16, 0, 0, 0]),
+        0,
+        "the writer closed"
+    );
+    assert_eq!(ret(s, nr::CLOSE, [r, 0, 0, 0, 0, 0]), 0);
+    let both = open(s, O_RDWR);
+    assert!(both >= 0, "{both}");
+    let b = both as u64;
+    assert_eq!(ret(s, nr::WRITE, [b, other, 3, 0, 0, 0]), 3);
+    assert_eq!(ret(s, nr::READ, [b, buf, 16, 0, 0, 0]), 3);
+    assert_eq!(
+        ret(s, nr::FCNTL, [b, 3, 0, 0, 0, 0]) & 3,
+        2,
+        "F_GETFL is O_RDWR"
+    );
+    assert_eq!(ret(s, nr::CLOSE, [b, 0, 0, 0, 0, 0]), 0);
+    match s.syscall(nr::OPENAT, [AT_FDCWD, fifo, O_RDONLY, 0, 0, 0]) {
+        belljar_linux::Step::Block(_) => {}
+        other => panic!("an open to read with no writer did not wait: {other:?}"),
     }
 }

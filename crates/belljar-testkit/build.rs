@@ -24,6 +24,7 @@ const PROGRAMS: &[&str] = &[
     "write_ring",
     "ring_forge",
     "write_tree",
+    "fifo",
     "spill_big",
     "map_files",
     "map_shift",

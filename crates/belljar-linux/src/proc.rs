@@ -591,6 +591,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// another process was given.
     fn end_process(&mut self, p: usize, me: usize, wait_status: i32) -> u64 {
         let stop = self.threads.remove_process(p as u8, me);
+        // A thread that waited to open a FIFO leaves its pipe before the descriptors go.
+        self.fifo_threads_stopped(stop);
         self.close_all(p);
         let space = usize::from(self.procs.procs[p].space);
         self.procs.spaces[space].users -= 1;

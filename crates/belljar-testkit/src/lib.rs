@@ -77,6 +77,11 @@ pub const RING_FORGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ring_for
 /// file changed; prints each check, and ends with the number that failed.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const WRITE_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/write_tree.elf"));
+/// Makes a FIFO in the world's layer and opens it at its path from two processes, each way, with
+/// and without waiting, and both ends at once; prints each check, and ends with the number that
+/// failed.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const FIFO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fifo.elf"));
 /// Writes `MIB` MiB to `big.bin`, then reads it back and checks it: `spill_big MIB`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const SPILL_BIG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/spill_big.elf"));
@@ -262,6 +267,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("forever", FOREVER),
     ("locks", LOCKS),
     ("write_tree", WRITE_TREE),
+    ("fifo", FIFO),
     ("spill_big", SPILL_BIG),
     ("map_files", MAP_FILES),
     ("map_shift", MAP_SHIFT),
