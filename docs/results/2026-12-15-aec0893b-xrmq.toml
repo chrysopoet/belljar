@@ -1,0 +1,30 @@
+commit = "aec0893be4c0b6a5e8ed36454098f486eac74af7"
+date = 2026-12-15
+
+[[result]]
+check = "test crates/belljar-hvf/tests/terminal.rs::a_programs_terminal_calls_are_answered_on_the_hosts_terminal"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/terminal.rs::signals_the_caller_sends_cut_short_a_wait_on_the_terminal"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/termios.rs::linuxs_settings_read_back_through_darwins"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/termios.rs::darwins_bits_linux_lacks_and_its_speeds_are_kept"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/terminal.rs::a_terminal_link_sends_its_calls_to_the_host_and_keeps_the_foreground_group"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/terminal.rs::a_signal_from_outside_goes_to_the_foreground_group_at_the_next_call"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar/src/signaller.rs::a_watcher_gets_each_signal_until_it_is_dropped"
+verdict = "pass"
