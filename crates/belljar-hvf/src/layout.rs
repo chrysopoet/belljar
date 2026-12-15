@@ -23,6 +23,10 @@ pub const SENTRY_START: u64 = REGION_BASE + 0x800;
 pub const CONTROL: u64 = 0x4010_0000;
 /// The result block the sentry writes at the end of the run.
 pub const RESULT: u64 = 0x4010_0100;
+/// Where each shared image of the world's image lies in the image's range, and its length: two
+/// words each, for as many as the control block counts, at most carboy's `MAX_SHARED` (ADR
+/// kpw8). After the ring, in the sentry's block.
+pub const SHARED_TABLE: u64 = 0x4010_0600;
 /// The paths of the world that take no write (ADR rncn), as `belljar_linux::read_only` writes
 /// them: after the ring, in the sentry's block, so the program cannot change them.
 pub const READ_ONLY: u64 = 0x4010_0800;

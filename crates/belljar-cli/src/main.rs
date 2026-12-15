@@ -15,7 +15,7 @@ belljar runs an aarch64 Linux program in a world: its files are a carboy image, 
 unless the run writes a layer.
 
 Usage:
-  belljar run --image PATH [--base PATH] [--layer PATH | --resume-layer PATH] [--json] -- PROGRAM [ARGS...]
+  belljar run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --resume-layer PATH] [--json] -- PROGRAM [ARGS...]
   belljar schema
   belljar --help | --version
 
@@ -24,6 +24,8 @@ Usage:
           and belljar exits 0 when the run completed.
           --base PATH: the carboy image the image keeps its unchanged files' data in, when carboy
           refreshed it from an earlier one; an image that needs a base is refused without it.
+          --shared PATH: a whole carboy image the image keeps files' data in, such as a root or a
+          toolchain it places at a path; repeated, in the order the image names them (at most 16).
           --layer PATH: the program's writes go to a new carboy layer file at PATH, over the image,
           written when the program ends; a failed run leaves no file. Without it every write is
           refused (EROFS).
@@ -33,7 +35,7 @@ Usage:
 
 Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
 or the platform failed); 2 the request was wrong or refused (a damaged or missing image, a
-program that is missing or is not an aarch64 Linux executable, an image given no base or another, an interpreter the image lacks, a
+program that is missing or is not an aarch64 Linux executable, an image given no base or another, or not its shared images, an interpreter the image lacks, a
 layer file that already exists, or one to resume that is not a layer over the image); 130 interrupted by Ctrl-C, which leaves no layer file (a second
 Ctrl-C ends belljar at once); 141 the output was closed. `belljar schema` lists every error code.
 ";
@@ -113,6 +115,7 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::ImageUnreadable { .. } => ("image_unreadable", 2),
         Error::ImageTooLarge { .. } => ("image_too_large", 2),
         Error::ImageBaseMismatch { .. } => ("image_base_mismatch", 2),
+        Error::ImageSharedMismatch { .. } => ("image_shared_mismatch", 2),
         Error::LayerUnwritable { .. } => ("layer_unwritable", 1),
         Error::LayerExists { .. } => ("layer_exists", 2),
         Error::LayerRefused { .. } => ("layer_refused", 2),
@@ -141,12 +144,13 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 29] = [
+const CODES: [&str; 30] = [
     "usage",
     "image_damaged",
     "image_unreadable",
     "image_too_large",
     "image_base_mismatch",
+    "image_shared_mismatch",
     "layer_unwritable",
     "layer_exists",
     "layer_refused",
@@ -270,6 +274,8 @@ enum Request {
     Run {
         image: String,
         base: Option<String>,
+        /// The shared images, in the image's order.
+        shared: Vec<String>,
         layer: Option<String>,
         /// Whether `layer` is an earlier run's, to go on from.
         resume: bool,
@@ -315,6 +321,7 @@ fn parse(args: &[String]) -> Result<Request, Usage> {
 fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut image = None;
     let mut base = None;
+    let mut shared = Vec::new();
     let mut layer = None;
     let mut resume = false;
     let mut json = false;
@@ -334,6 +341,14 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                 base = Some(
                     args.get(i)
                         .ok_or(Usage("--base needs a path".into()))?
+                        .clone(),
+                );
+            }
+            "--shared" => {
+                i += 1;
+                shared.push(
+                    args.get(i)
+                        .ok_or(Usage("--shared needs a path".into()))?
                         .clone(),
                 );
             }
@@ -375,6 +390,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
     Ok(Request::Run {
         image,
         base,
+        shared,
         layer,
         resume,
         json,
@@ -396,13 +412,14 @@ fn main() -> ExitCode {
         Ok(Request::Run {
             image,
             base,
+            shared,
             layer,
             resume,
             json,
             program,
             args,
         }) => run(
-            (&image, base.as_deref()),
+            (&image, base.as_deref(), &shared),
             layer.as_deref().map(|l| (l, resume)),
             json,
             &program,
@@ -425,7 +442,7 @@ fn main() -> ExitCode {
 /// Runs the program over the image and its base, if given; `layer` is the layer's path and
 /// whether it is an earlier run's to go on from.
 fn run(
-    (image, base): (&str, Option<&str>),
+    (image, base, shared): (&str, Option<&str>, &[String]),
     layer: Option<(&str, bool)>,
     json: bool,
     program_path: &str,
@@ -466,6 +483,9 @@ fn run(
         .cancelled_by(&cancel);
     if let Some(base) = base {
         world = world.base(base);
+    }
+    for path in shared {
+        world = world.shared(path);
     }
     world = match layer {
         Some((path, true)) => world.resume_layer(path),
@@ -582,6 +602,7 @@ mod tests {
             Error::ImageUnreadable { path: path() },
             Error::ImageTooLarge { len: 0 },
             Error::ImageBaseMismatch { path: path() },
+            Error::ImageSharedMismatch { path: path() },
             Error::LayerUnwritable { path: path() },
             Error::LayerExists { path: path() },
             Error::LayerRefused { path: path() },

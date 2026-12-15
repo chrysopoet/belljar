@@ -228,3 +228,41 @@ fn coreutils_and_bash_from_a_userland_pack_run() {
     let got = String::from_utf8_lossy(&out.output).into_owned();
     assert_eq!((out.status, got.as_str()), (0, "out\nerr\nshown\nback\n"));
 }
+
+/// git and gcc from a userland pack, in a world rooted in it with a layer: git makes a repository
+/// and a commit, and gcc builds a C program that then runs.
+/// Opt-in: needs potion's pinned userland image.
+#[test]
+#[ignore = "local 30 min: needs potion's pinned userland image 2026.12.14"]
+fn git_and_gcc_from_a_userland_pack_run() {
+    let _turn = turn();
+    let Ok(bytes) = std::fs::read(USERLAND) else {
+        panic!("no {USERLAND}: install potion's userland pack 2026.12.14 first");
+    };
+    let image = carboy::Image::open(&bytes).expect("the image opens");
+    let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(digest, USERLAND_DIGEST, "the pinned userland");
+    let bash = image
+        .find(b"usr/bin/bash")
+        .expect("a lookup")
+        .expect("bash in the pack");
+    let program = image.content(&bash).expect("its bytes").to_vec();
+    let dir = std::env::temp_dir().join(format!("bj-userland-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let script = "export PATH=/usr/bin:/bin HOME=/tmp; cd /tmp && mkdir p && cd p \
+        && git init -q && git config user.email a@b && git config user.name a \
+        && echo hi > f && git add f && git commit -qm one && git log --format=%s \
+        && printf '#include <stdio.h>\\nint main(void){puts(\"built\");return 0;}\\n' > h.c \
+        && gcc -o h h.c && ./h";
+    let argv = ["/usr/bin/bash", "-c", script];
+    let world = World::new(program)
+        .image(USERLAND)
+        .layer(dir.join("run.layer"))
+        .args(argv.iter().map(|a| a.as_bytes().to_vec()).collect());
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let out = platform.run(&world).expect("the world runs");
+    let got = String::from_utf8_lossy(&out.output).into_owned();
+    assert_eq!((out.status, got.as_str()), (0, "one\nbuilt\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

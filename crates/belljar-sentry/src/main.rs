@@ -23,7 +23,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, INOTIFY_AREA, MAX_PROCS, MAX_THREADS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
 use belljar_linux::counts;
 use belljar_ring::{self as ring, Words};
-use carboy::{Image, ReadSet, DEFAULT_MISSES};
+use carboy::{Image, ReadSet, DEFAULT_MISSES, MAX_SHARED};
 
 global_asm!(include_str!("vectors.S"));
 // The sentry's own memcpy, 64 bytes a step.
@@ -123,6 +123,10 @@ const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
 /// The image's own length, where its base starts in the image's range, and the base's length:
 /// zeroes but the first for an image with no base (ADR kpw8).
 const CONTROL_BASE: u64 = CONTROL + 216;
+/// The number of the image's shared images; their places are at `SHARED_TABLE` (ADR kpw8).
+const CONTROL_SHARED: u64 = CONTROL + 240;
+/// Where each shared image lies in the image's range and its length, two words each.
+const SHARED_TABLE: u64 = 0x4010_0600;
 
 /// The word of signals from outside, in the control block.
 fn outside_word() -> &'static AtomicU64 {
@@ -1834,6 +1838,9 @@ struct State {
     /// Made once, at the start; `ready` says it is. Not an `Option`, so the state is zeroes and
     /// lies in `.bss`, not in the binary the host copies into each world.
     sentry: MaybeUninit<Sentry<'static, GuestMemory>>,
+    /// The image's shared images, opened by `start` to open the image with them (ADR kpw8); kept
+    /// here, not on the start's stack, which holds the sentry while it is made.
+    shared: [MaybeUninit<Image<'static>>; MAX_SHARED],
     ready: bool,
     start: u64,
     frequency: u64,
@@ -1857,6 +1864,7 @@ unsafe impl Sync for Cell {}
 
 static STATE: Cell = Cell(UnsafeCell::new(State {
     sentry: MaybeUninit::uninit(),
+    shared: [const { MaybeUninit::uninit() }; MAX_SHARED],
     ready: false,
     start: 0,
     frequency: 0,
@@ -1947,16 +1955,44 @@ extern "C" fn sentry_start() {
     }
     // SAFETY: the host maps `len` bytes of the image at IMAGE_BASE, read-only, for the whole run.
     let bytes = unsafe { core::slice::from_raw_parts(IMAGE_BASE as *const u8, len as usize) };
-    // The image, and after it its base when it has one, in the same range (ADR kpw8).
+    // The image, and after it its base and its shared images when it has them, in the same range
+    // (ADR kpw8).
     let (own, base_at, base_len) = (read_u64(CONTROL_BASE), read_u64(CONTROL_BASE + 8), read_u64(CONTROL_BASE + 16));
-    let opened = match (bytes.get(..own as usize), base_len) {
-        (Some(own), 0) => Image::open(own),
-        (Some(own), _) => match bytes.get(base_at as usize..base_at.saturating_add(base_len) as usize) {
-            Some(base) => Image::open(base).and_then(|base| Image::open_on(own, &base)),
-            None => fault(),
-        },
-        (None, _) => fault(),
+    let part = |at: u64, len: u64| match bytes.get(at as usize..at.saturating_add(len) as usize) {
+        Some(b) => Image::open_tables(b),
+        None => fault(),
     };
+    let count = read_u64(CONTROL_SHARED);
+    if count > MAX_SHARED as u64 {
+        fault();
+    }
+    // SAFETY: `start` runs before any other thread, and alone touches `shared`.
+    let shared = unsafe { &mut (*STATE.0.get()).shared };
+    let mut opened = Ok(());
+    for (k, slot) in shared.iter_mut().enumerate().take(count as usize) {
+        let row = SHARED_TABLE + 16 * k as u64;
+        match part(read_u64(row), read_u64(row + 8)) {
+            Ok(image) => {
+                slot.write(image);
+            }
+            Err(e) => {
+                opened = Err(e);
+                break;
+            }
+        }
+    }
+    let opened = opened.and_then(|()| {
+        // SAFETY: the first `count` slots were written above, or `opened` is an error.
+        let shared = unsafe { core::slice::from_raw_parts(shared.as_ptr().cast::<Image<'static>>(), count as usize) };
+        let base = match base_len {
+            0 => None,
+            _ => Some(part(base_at, base_len)?),
+        };
+        match bytes.get(..own as usize) {
+            Some(own) => Image::open_with(own, base.as_ref(), shared),
+            None => fault(),
+        }
+    });
     let Ok(image) = opened else {
         fault();
     };
@@ -2068,11 +2104,12 @@ extern "C" fn sentry_start() {
     unsafe {
         let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *(PROCESSES_VA as *mut Processes);
-        let made = || Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS).with_outside_word(outside_word()).with_read_only(read_only_list());
-        (*state).sentry.write(match layer {
-            Some(zone) => made().with_layer(zone),
-            None => made(),
-        });
+        // Written into its place, and the layer given there, so the start's stack holds one
+        // sentry while it is made.
+        let sentry = (*state).sentry.write(Sentry::new(image, mem, reads, table).with_heap(heap).with_cpus(cpus).with_caps(caps).with_clock(clock).with_signal_word(&SIGNAL_SLOTS).with_alarm_word(&ALARM_TICKS).with_outside_word(outside_word()).with_read_only(read_only_list()));
+        if let Some(zone) = layer {
+            sentry.attach_layer(zone);
+        }
         (*state).ready = true;
         (*state).frequency = frequency();
         (*state).start = ticks();
