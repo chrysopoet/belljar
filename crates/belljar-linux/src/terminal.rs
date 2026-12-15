@@ -21,6 +21,15 @@ const TIOCGWINSZ: u64 = 0x5413;
 const TIOCSWINSZ: u64 = 0x5414;
 const TIOCNOTTY: u64 = 0x5422;
 const TIOCGSID: u64 = 0x5429;
+/// The `termios2` requests, which carry the speeds after Linux's `struct termios`: a C library may
+/// use them in place of the four above (glibc does since 2.42).
+const TCGETS2: u64 = 0x802c_542a;
+const TCSETS2: u64 = 0x402c_542b;
+const TCSETSW2: u64 = 0x402c_542c;
+const TCSETSF2: u64 = 0x402c_542d;
+/// Where `termios2`'s speeds lie, and the speed a terminal reads as.
+const SPEEDS_AT: u64 = 36;
+const SPEED: u32 = 38_400;
 /// `SI_KERNEL`, the code of a signal a terminal sends.
 const SI_KERNEL: i32 = 0x80;
 /// The terminal calls of [`op::TERMIOS`]: read, set now, set once the output is written, set once
@@ -53,9 +62,21 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let host = |s: &Self, call, args: [u64; 5]| s.mem.host_link(call, args);
         Some(match request {
             TCGETS => host(self, op::TERMIOS, [id, arg, termios_op::GET, 0, 0]),
-            TCSETS => host(self, op::TERMIOS, [id, arg, termios_op::SET, 0, 0]),
-            TCSETSW => host(self, op::TERMIOS, [id, arg, termios_op::SET_DRAINED, 0, 0]),
-            TCSETSF => host(self, op::TERMIOS, [id, arg, termios_op::SET_FLUSHED, 0, 0]),
+            TCSETS | TCSETS2 => host(self, op::TERMIOS, [id, arg, termios_op::SET, 0, 0]),
+            TCSETSW | TCSETSW2 => host(self, op::TERMIOS, [id, arg, termios_op::SET_DRAINED, 0, 0]),
+            TCSETSF | TCSETSF2 => host(self, op::TERMIOS, [id, arg, termios_op::SET_FLUSHED, 0, 0]),
+            // `struct termios`, then the input and output speeds.
+            TCGETS2 => match host(self, op::TERMIOS, [id, arg, termios_op::GET, 0, 0]) {
+                0 => match self.mem.bytes_mut(arg + SPEEDS_AT, 8) {
+                    Some(out) => {
+                        out[..4].copy_from_slice(&SPEED.to_le_bytes());
+                        out[4..].copy_from_slice(&SPEED.to_le_bytes());
+                        0
+                    }
+                    None => -errno::EFAULT,
+                },
+                err => err,
+            },
             TCFLSH if arg <= 2 => host(self, op::TERMIOS, [id, arg, termios_op::FLUSH, 0, 0]),
             TCFLSH => -errno::EINVAL,
             TIOCGWINSZ => host(self, op::WINSIZE, [id, arg, winsize_op::GET, 0, 0]),

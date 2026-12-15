@@ -3,7 +3,8 @@
      attrs    prints "tty" when `TCGETS` answers on descriptor 0, "chr" when `fstat` says it is a
               character device, its rows and columns, "isig icanon echo" for those of its flags
               that are set, then sets it raw (no `ICANON`, no `ECHO`), reads it back and prints
-              the flags again, then "pgrp N" for its foreground group
+              the flags again, reads it with `TCGETS2` and prints "speed N", sets `ECHO` again
+              with `TCSETS2` and prints the flags, then "pgrp N" for its foreground group
      signal   with handlers for `SIGINT` and `SIGWINCH` without `SA_RESTART`, prints "ready", then
               reads descriptor 0: a signal makes the read `EINTR`, and it prints "int" or "winch"
               with the window's size then, and reads again until a byte comes, which it prints
@@ -16,6 +17,8 @@
 #define SYS_rt_sigaction 134
 #define TCGETS 0x5401
 #define TCSETS 0x5402
+#define TCGETS2 0x802c542aUL
+#define TCSETS2 0x402c542bUL
 #define TIOCGPGRP 0x540f
 #define TIOCGWINSZ 0x5413
 #define S_IFMT 0170000
@@ -30,6 +33,11 @@
 struct termios {
     unsigned int iflag, oflag, cflag, lflag;
     unsigned char line, cc[19];
+};
+
+struct termios2 {
+    struct termios t;
+    unsigned int ispeed, ospeed;
 };
 
 struct winsize {
@@ -76,6 +84,17 @@ static void attrs(void) {
     struct termios back;
     if (sc(SYS_ioctl, 0, TCGETS, (i64)&back, 0, 0, 0) != 0) xexit(14);
     put("raw");
+    flags(&back);
+    struct termios2 t2;
+    if (sc(SYS_ioctl, 0, TCGETS2, (i64)&t2, 0, 0, 0) != 0) xexit(16);
+    if (t2.t.lflag != back.lflag) xexit(17);
+    put("speed ");
+    put_u64(t2.ospeed);
+    put("\n");
+    t2.t.lflag |= ECHO;
+    if (sc(SYS_ioctl, 0, TCSETS2, (i64)&t2, 0, 0, 0) != 0) xexit(18);
+    if (sc(SYS_ioctl, 0, TCGETS, (i64)&back, 0, 0, 0) != 0) xexit(19);
+    put("set2");
     flags(&back);
     if (sc(SYS_ioctl, 0, TIOCGPGRP, (i64)&pgrp, 0, 0, 0) != 0) xexit(15);
     put("pgrp ");

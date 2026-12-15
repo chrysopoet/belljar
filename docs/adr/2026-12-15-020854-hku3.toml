@@ -9,7 +9,7 @@ needs = ["hf8d", "nz4h", "srkc"]
 
 [[claim]]
 id = "c1"
-text = "On a pseudo-terminal of the host, a program finds a terminal and a character device, reads its window size and its settings in Linux's form, sets it raw, which the host's terminal then is, and reads its foreground group"
+text = "On a pseudo-terminal of the host, a program finds a terminal and a character device, reads its window size and its settings in Linux's form, sets it raw, reads it with TCGETS2 at 38400 and sets echo again with TCSETS2, which the host's terminal then has, and reads its foreground group"
 check = "test crates/belljar-hvf/tests/terminal.rs::a_programs_terminal_calls_are_answered_on_the_hosts_terminal"
 
 [[claim]]

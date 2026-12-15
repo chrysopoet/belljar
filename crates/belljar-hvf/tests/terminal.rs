@@ -133,9 +133,10 @@ fn a_programs_terminal_calls_are_answered_on_the_hosts_terminal() {
     assert!(text.contains("tty\nchr\n30 100\n"), "{text}");
     assert!(text.contains("flags isig icanon echo\n"), "{text}");
     assert!(text.contains("raw isig\n"), "{text}");
+    assert!(text.contains("speed 38400\nset2 isig echo\n"), "{text}");
     assert!(text.contains("pgrp 1\n"), "{text}");
-    // The host's terminal itself was set raw.
-    assert_eq!(host[3] & (DARWIN_ICANON | DARWIN_ECHO), 0);
+    // The host's terminal itself was set raw, then echoing again.
+    assert_eq!(host[3] & (DARWIN_ICANON | DARWIN_ECHO), DARWIN_ECHO);
 }
 
 #[test]
