@@ -78,3 +78,8 @@ digest = "4b68a5399798b7649b4ab3da09b50855655d2b0c24695d07c5d436ae99fe3878"
 id = "2qux"
 date = 2026-12-15
 digest = "90949ba3dba10566593034407c0fce134a492f57b13c5e70ecaddeac2534a8d2"
+
+[[approval]]
+id = "srkc"
+date = 2026-12-15
+digest = "eaca61ca868eab22d21cbf855d7398083cd6d1d35ef882cdf3142fe6b17002a8"
