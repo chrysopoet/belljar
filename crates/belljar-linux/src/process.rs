@@ -118,6 +118,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // A program that copies a file falls back to `read` and `write` on `ENOSYS`, as the
             // standard library of Rust and `cp` do.
             nr::COPY_FILE_RANGE | nr::SENDFILE | nr::SPLICE => -errno::ENOSYS,
+            // `openat2` and `fchmodat2` are newer than a program's fallback: on `ENOSYS`, as a
+            // kernel before 5.6 and 6.6 gives, it opens with `openat` (GNU tar's extraction), and
+            // the C library changes a mode without following a link by a descriptor of its own.
+            nr::OPENAT2 | nr::FCHMODAT2 => -errno::ENOSYS,
             // No file system of a world reserves space ahead: Go's linker goes on without it, as
             // on a file system that has no `fallocate`.
             nr::FALLOCATE => match self.slot(a[0]) {

@@ -421,3 +421,8 @@ check = "test crates/belljar-hvf/tests/signals.rs::a_timer_whose_signal_is_not_c
 id = "c84"
 text = "A world is told no more processors than its ceiling, and the platform's count when the ceiling is above it"
 check = "test crates/belljar-hvf/tests/heap.rs::a_world_is_told_of_its_memory_ceiling_and_its_processors"
+
+[[claim]]
+id = "c85"
+text = "openat2 and fchmodat2 are ENOSYS, so a program falls back to openat and fchmodat"
+check = "test crates/belljar-linux/tests/devices.rs::openat2_and_fchmodat2_are_not_there_so_a_program_falls_back"
