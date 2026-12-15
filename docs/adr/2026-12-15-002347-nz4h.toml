@@ -1,8 +1,32 @@
 area = "interfaces"
 needs = ["4bc4", "x397"]
 
-# Each claim is what must be true for the decision to be built, with the check that shows it:
-# [[claim]]
-# id = "c1"
-# text = "..."
-# check = "test <path>::<name>"   # or "command <command>", "measurement <name>"
+[[claim]]
+id = "c1"
+text = "The default boundary port refuses every crossing with EACCES"
+check = "test crates/belljar/tests/boundary.rs::closed_refuses_every_crossing_with_eacces"
+
+[[claim]]
+id = "c2"
+text = "A world with no port refuses a network socket with EACCES on the hypervisor, as before"
+check = "test crates/belljar-hvf/tests/boundary.rs::a_network_socket_is_refused_with_eacces_when_the_world_has_no_port"
+
+[[claim]]
+id = "c3"
+text = "The world's port sees each socket crossing with its arguments, and its refusal reaches the program as -errno"
+check = "test crates/belljar-hvf/tests/boundary.rs::the_port_sees_the_socket_and_its_refusal_reaches_the_program"
+
+[[claim]]
+id = "c4"
+text = "An allowed socket crossing is answered -ENOSYS until its connection is carried, so the program is told it does not work"
+check = "test crates/belljar-hvf/tests/boundary.rs::an_allowed_socket_fails_with_enosys_until_the_connection_is_carried"
+
+[[claim]]
+id = "c5"
+text = "A socket of the world's own pairs is answered inside the sentry and never reaches the port"
+check = "test crates/belljar-hvf/tests/boundary.rs::a_unix_socket_is_the_sentry_s_and_never_reaches_the_port"
+
+[[claim]]
+id = "c6"
+text = "A world keeps its port when it is cloned, and two worlds share a port only when it is the same one"
+check = "test crates/belljar/tests/boundary.rs::a_world_keeps_its_port_when_it_is_cloned_and_equal_ports_are_the_same_one"
