@@ -85,3 +85,8 @@ digest = "33e62456cd0da5d3c579478c6c3dc1769541a78406e069a9cb33ecaa153f5e5e"
 id = "hf8d"
 date = 2026-12-15
 digest = "e3a798df74a8edc8c7ad1bd8aa41d91de5c48d99420ed7caf07254ce926015ec"
+
+[[approval]]
+id = "hku3"
+date = 2026-12-15
+digest = "a9458bc35c18cff6b2a0d18755cb21734d1a502c84bb86d895aa5326b97b2adb"
