@@ -522,7 +522,8 @@ fn the_schema_refuses_what_the_command_never_prints() {
     let outcome = serde_json::json!({
         "status": 0, "output": "", "output_len": 0, "exits": 1,
         "reads": {"entries": 0, "misses": 0, "incomplete": false},
-        "elapsed_ticks": 1, "frequency_hz": 24000000, "spills": 0, "spilled_bytes": 0
+        "elapsed_ticks": 1, "frequency_hz": 24000000, "spills": 0, "spilled_bytes": 0,
+        "peak_memory_bytes": 4194304
     });
     assert!(
         run.is_valid(&outcome),
@@ -599,4 +600,61 @@ fn ctrl_c_is_exit_130_and_leaves_no_layer() {
         }
         assert!(!layer.exists(), "a cancelled run leaves no layer file");
     }
+}
+
+/// An image refreshed from `base.img` keeps its unchanged files in it (ADR kpw8): `run --base`
+/// reads the image over its base, and without `--base` the image is refused with its own code.
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn a_run_over_an_image_and_its_base_with_base_and_refused_without() {
+    use carboy::build::{Previous, Refresh};
+    let dir = scratch("base");
+    let mut first = carboy_testkit::FakeTree::new();
+    first
+        .file(b"README.md", b"hello\n")
+        .file(b"big.bin", &[7u8; 64 << 10]);
+    let base_bytes = carboy_testkit::image_of(&first, 1);
+    let base = dir.join("base.img");
+    std::fs::write(&base, &base_bytes).unwrap();
+    let mut next = first.clone();
+    next.file(b"README.md", b"changed\n");
+    let sink = carboy_testkit::MemSink::new();
+    let previous = carboy::Image::open(&base_bytes).unwrap();
+    let done = carboy::build::refresh_with(
+        Previous {
+            image: &previous,
+            written: (i64::MAX / 2, 0),
+        },
+        &next,
+        &sink,
+        1,
+    )
+    .unwrap();
+    assert!(matches!(done, Refresh::Made(ref m) if m.base.is_some()));
+    let image = dir.join("over.img");
+    std::fs::write(&image, sink.into_bytes()).unwrap();
+    let cat = program(belljar_testkit::CAT, "cat.elf");
+    let out = belljar(&[
+        "run",
+        "--image",
+        image.to_str().unwrap(),
+        "--base",
+        base.to_str().unwrap(),
+        "--",
+        cat.to_str().unwrap(),
+        "/README.md",
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"changed\n");
+    let out = belljar(&[
+        "run",
+        "--json",
+        "--image",
+        image.to_str().unwrap(),
+        "--",
+        cat.to_str().unwrap(),
+        "/README.md",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_json(&out)["code"], "image_base_mismatch");
 }

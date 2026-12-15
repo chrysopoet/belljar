@@ -59,6 +59,10 @@ pub struct Pool {
     waiting: bool,
     /// The lowest index that may be free: every block below it is in use.
     low: usize,
+    /// The blocks that hold the host's memory now: dirty and not given back, in use or warm.
+    held: usize,
+    /// The most blocks held at once in this world.
+    peak: usize,
 }
 
 fn get(map: &[u64], i: usize) -> bool {
@@ -87,6 +91,8 @@ impl Pool {
         hold: 0,
         waiting: false,
         low: 0,
+        held: 0,
+        peak: 0,
     };
 
     /// Makes this a pool of `blocks` blocks, whose first `loaded` blocks the host has filled with
@@ -111,6 +117,8 @@ impl Pool {
         self.hold = hold;
         self.waiting = false;
         self.low = loaded;
+        self.held = loaded;
+        self.peak = loaded;
         for i in 0..loaded {
             put(&mut self.used, i, true);
             put(&mut self.dirty, i, true);
@@ -128,6 +136,13 @@ impl Pool {
         self.used.iter().map(|w| w.count_ones() as usize).sum()
     }
 
+    /// The most blocks that held the host's memory at once in this world: in use, or free and
+    /// kept warm, from the blocks the host loaded on. A world's peak memory, in blocks, which the
+    /// whole blocks bound: a block's pages the world never touched may hold no memory.
+    pub fn peak_held(&self) -> usize {
+        self.peak
+    }
+
     /// Hands out the lowest free block, or `None` when every block is in use.
     pub fn take(&mut self) -> Option<Taken> {
         let mut i = self.low;
@@ -142,6 +157,11 @@ impl Pool {
                 break;
             }
             let zero = get(&self.dirty, i);
+            // A block clean or given back takes the host's memory again once it is touched.
+            if !zero || get(&self.released, i) {
+                self.held += 1;
+                self.peak = self.peak.max(self.held);
+            }
             put(&mut self.used, i, true);
             put(&mut self.dirty, i, true);
             put(&mut self.released, i, false);
@@ -233,6 +253,7 @@ impl Pool {
                     return None;
                 }
                 put(&mut self.released, i, true);
+                self.held -= 1;
                 return Some(Release { block: i as u32 });
             }
         }
@@ -395,5 +416,31 @@ mod tests {
             None,
             "freeing a block not in use is ignored"
         );
+    }
+
+    #[test]
+    fn the_peak_counts_the_blocks_held_at_once_and_a_block_given_back_leaves_it() {
+        let mut p = pool(16, 2, 0, 10);
+        assert_eq!(p.peak_held(), 2, "the loaded blocks");
+        let a = p.take().unwrap();
+        let b = p.take().unwrap();
+        assert_eq!(p.peak_held(), 4);
+        // A block freed and taken again was held all along.
+        p.free(b.block, 0);
+        let again = p.take().unwrap();
+        assert_eq!(again.block, b.block);
+        assert_eq!(p.peak_held(), 4);
+        // Freed blocks given back hold nothing: taking one again is held once more, under the
+        // peak.
+        p.free(a.block, 0);
+        p.free(again.block, 0);
+        while p.release_due(100).is_some() {}
+        p.take().unwrap();
+        p.take().unwrap();
+        assert_eq!(p.peak_held(), 4);
+        p.take().unwrap();
+        assert_eq!(p.peak_held(), 5);
+        p.reset(16, 1, 0, 10).unwrap();
+        assert_eq!(p.peak_held(), 1, "a reset starts again");
     }
 }

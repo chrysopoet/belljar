@@ -48,6 +48,7 @@ dependencies = [
  "belljar",
  "belljar-hvf",
  "belljar-testkit",
+ "carboy",
  "carboy-testkit",
  "jsonschema",
  "libc",

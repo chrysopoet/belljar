@@ -1,0 +1,18 @@
+area = "interfaces"
+needs = ["hku3"]
+
+# Each claim is what must be true for the decision to be built, with the check that shows it:
+# [[claim]]
+# id = "c1"
+# text = "..."
+# check = "test <path>::<name>"   # or "command <command>", "measurement <name>"
+
+[[claim]]
+id = "c1"
+text = "A terminal's descriptor links to /dev/pts/0 under /proc/self/fd, its stat through the descriptor, an empty path and the name agree on device, inode and device number 136:0, statx gives that number, /dev/tty opens the terminal again, and with no terminal open neither name is there"
+check = "test crates/belljar-linux/tests/terminal.rs::a_terminal_is_named_dev_pts_0_and_its_name_is_its_descriptors"
+
+[[claim]]
+id = "c2"
+text = "On a pseudo-terminal of the host, a program finds its terminal's name as ttyname does, /dev/pts/0, and opens /dev/tty, on which TCGETS answers"
+check = "test crates/belljar-hvf/tests/terminal.rs::a_program_finds_its_terminals_name_and_opens_dev_tty"

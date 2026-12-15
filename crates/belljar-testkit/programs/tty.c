@@ -9,11 +9,19 @@
               reads descriptor 0: a signal makes the read `EINTR`, and it prints "int" or "winch"
               with the window's size then, and reads again until a byte comes, which it prints
 
+     name     finds the terminal's name as glibc's `ttyname` does: reads the link
+              `/proc/self/fd/0`, and prints it when `stat` of it gives the device, inode and
+              device number `fstat` of descriptor 0 gives; then opens `/dev/tty`, prints "dev tty"
+              when `TCGETS` answers on it, and closes it
+
    The exit status is 0, or the number of the check that failed. */
 #include "sys.h"
 
 #define SYS_ioctl 29
 #define SYS_fstat 80
+#define SYS_newfstatat 79
+#define SYS_readlinkat 78
+#define O_RDWR 2
 #define SYS_rt_sigaction 134
 #define TCGETS 0x5401
 #define TCSETS 0x5402
@@ -127,6 +135,26 @@ static void signal_case(void) {
     }
 }
 
+static void name(void) {
+    char path[64];
+    u64 by_fd[16], by_name[16];
+    struct termios t;
+    i64 n = sc(SYS_readlinkat, AT_FDCWD, (i64) "/proc/self/fd/0", (i64)path, sizeof path - 1, 0, 0);
+    if (n <= 0) xexit(30);
+    path[n] = 0;
+    if (sc(SYS_fstat, 0, (i64)by_fd, 0, 0, 0, 0) != 0) xexit(31);
+    if (sc(SYS_newfstatat, AT_FDCWD, (i64)path, (i64)by_name, 0, 0, 0) != 0) xexit(32);
+    /* st_dev, st_ino, then st_rdev. */
+    if (by_fd[0] != by_name[0] || by_fd[1] != by_name[1] || by_fd[4] != by_name[4]) xexit(33);
+    put(path);
+    put("\n");
+    i64 fd = xopen(AT_FDCWD, "/dev/tty", O_RDWR);
+    if (fd < 0) xexit(34);
+    if (sc(SYS_ioctl, fd, TCGETS, (i64)&t, 0, 0, 0) != 0) xexit(35);
+    put("dev tty\n");
+    xclose(fd);
+}
+
 static int same(const char *a, const char *b) {
     while (*a && *a == *b) a++, b++;
     return *a == *b;
@@ -136,6 +164,7 @@ void c_main(i64 argc, char **argv) {
     if (argc < 2) xexit(2);
     if (same(argv[1], "attrs")) attrs();
     else if (same(argv[1], "signal")) signal_case();
+    else if (same(argv[1], "name")) name();
     else xexit(3);
     xexit(0);
 }

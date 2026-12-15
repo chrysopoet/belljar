@@ -262,6 +262,9 @@ pub const ENABLED: bool = cfg!(feature = "counts");
 pub const FLAG_WORD: usize = 7;
 /// The result block's word the first count is written to; the count `i` is at `FIRST_WORD + i`.
 pub const FIRST_WORD: usize = 8;
+/// The result block's word the world's peak memory is written to, in pool blocks
+/// ([`crate::Pool::peak_held`]): the block's last word, after every count.
+pub const PEAK_WORD: usize = 95;
 
 #[cfg(feature = "counts")]
 mod keep {
@@ -347,8 +350,8 @@ mod tests {
         let names: std::collections::BTreeSet<_> = COUNTERS.iter().map(|c| c.name).collect();
         assert_eq!(names.len(), COUNTERS.len());
         assert!(
-            FIRST_WORD + COUNTERS.len() <= 96,
-            "the result block has 96 words"
+            FIRST_WORD + COUNTERS.len() <= PEAK_WORD && PEAK_WORD < 96,
+            "the result block has 96 words, the last the peak's"
         );
         assert!(
             COUNTERS

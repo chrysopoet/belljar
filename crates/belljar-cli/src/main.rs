@@ -15,13 +15,15 @@ belljar runs an aarch64 Linux program in a world: its files are a carboy image, 
 unless the run writes a layer.
 
 Usage:
-  belljar run --image PATH [--layer PATH | --resume-layer PATH] [--json] -- PROGRAM [ARGS...]
+  belljar run --image PATH [--base PATH] [--layer PATH | --resume-layer PATH] [--json] -- PROGRAM [ARGS...]
   belljar schema
   belljar --help | --version
 
   run     runs PROGRAM with the image as its root. Output is the program's standard output;
           with --json, one object (see `belljar schema`). The program's status is in the output,
           and belljar exits 0 when the run completed.
+          --base PATH: the carboy image the image keeps its unchanged files' data in, when carboy
+          refreshed it from an earlier one; an image that needs a base is refused without it.
           --layer PATH: the program's writes go to a new carboy layer file at PATH, over the image,
           written when the program ends; a failed run leaves no file. Without it every write is
           refused (EROFS).
@@ -31,7 +33,7 @@ Usage:
 
 Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
 or the platform failed); 2 the request was wrong or refused (a damaged or missing image, a
-program that is missing or is not an aarch64 Linux executable, an interpreter the image lacks, a
+program that is missing or is not an aarch64 Linux executable, an image given no base or another, an interpreter the image lacks, a
 layer file that already exists, or one to resume that is not a layer over the image); 130 interrupted by Ctrl-C, which leaves no layer file (a second
 Ctrl-C ends belljar at once); 141 the output was closed. `belljar schema` lists every error code.
 ";
@@ -58,7 +60,7 @@ const SCHEMA: &str = r#"{
     "run": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes"],
+      "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes", "peak_memory_bytes"],
       "properties": {
         "status": {"type": "integer", "description": "The status the program ended with"},
         "output": {"type": "string", "description": "The program's standard output, as UTF-8 with invalid bytes replaced"},
@@ -78,6 +80,7 @@ const SCHEMA: &str = r#"{
         "frequency_hz": {"type": "integer", "minimum": 1, "description": "The counter's frequency"},
         "spills": {"type": "integer", "minimum": 0, "description": "Spills of the layer to its file during the run; 0 without --layer"},
         "spilled_bytes": {"type": "integer", "minimum": 0, "description": "The bytes those spills wrote"},
+        "peak_memory_bytes": {"type": "integer", "minimum": 0, "description": "The most memory the world held at once: its pool's 2 MiB blocks in use or kept warm"},
         "counts": {
           "type": "object",
           "additionalProperties": false,
@@ -109,6 +112,7 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::ImageDamaged { .. } => ("image_damaged", 2),
         Error::ImageUnreadable { .. } => ("image_unreadable", 2),
         Error::ImageTooLarge { .. } => ("image_too_large", 2),
+        Error::ImageBaseMismatch { .. } => ("image_base_mismatch", 2),
         Error::LayerUnwritable { .. } => ("layer_unwritable", 1),
         Error::LayerExists { .. } => ("layer_exists", 2),
         Error::LayerRefused { .. } => ("layer_refused", 2),
@@ -137,11 +141,12 @@ fn row(e: &Error) -> (&'static str, u8) {
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 28] = [
+const CODES: [&str; 29] = [
     "usage",
     "image_damaged",
     "image_unreadable",
     "image_too_large",
+    "image_base_mismatch",
     "layer_unwritable",
     "layer_exists",
     "layer_refused",
@@ -234,7 +239,7 @@ fn json_string(s: &str) -> String {
 
 fn run_json(outcome: &Outcome) -> String {
     let mut out = format!(
-        "{{\"status\":{},\"output\":{},\"output_len\":{},\"exits\":{},\"reads\":{{\"entries\":{},\"misses\":{},\"incomplete\":{}}},\"elapsed_ticks\":{},\"frequency_hz\":{},\"spills\":{},\"spilled_bytes\":{}",
+        "{{\"status\":{},\"output\":{},\"output_len\":{},\"exits\":{},\"reads\":{{\"entries\":{},\"misses\":{},\"incomplete\":{}}},\"elapsed_ticks\":{},\"frequency_hz\":{},\"spills\":{},\"spilled_bytes\":{},\"peak_memory_bytes\":{}",
         outcome.status,
         json_string(&String::from_utf8_lossy(&outcome.output)),
         outcome.output.len(),
@@ -246,6 +251,7 @@ fn run_json(outcome: &Outcome) -> String {
         outcome.frequency_hz,
         outcome.spills,
         outcome.spilled_bytes,
+        outcome.peak_memory,
     );
     if let Some(counts) = &outcome.counts {
         let values: Vec<String> = counts
@@ -263,6 +269,7 @@ fn run_json(outcome: &Outcome) -> String {
 enum Request {
     Run {
         image: String,
+        base: Option<String>,
         layer: Option<String>,
         /// Whether `layer` is an earlier run's, to go on from.
         resume: bool,
@@ -307,6 +314,7 @@ fn parse(args: &[String]) -> Result<Request, Usage> {
 
 fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut image = None;
+    let mut base = None;
     let mut layer = None;
     let mut resume = false;
     let mut json = false;
@@ -318,6 +326,14 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                 image = Some(
                     args.get(i)
                         .ok_or(Usage("--image needs a path".into()))?
+                        .clone(),
+                );
+            }
+            "--base" => {
+                i += 1;
+                base = Some(
+                    args.get(i)
+                        .ok_or(Usage("--base needs a path".into()))?
                         .clone(),
                 );
             }
@@ -358,6 +374,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
         .clone();
     Ok(Request::Run {
         image,
+        base,
         layer,
         resume,
         json,
@@ -378,13 +395,14 @@ fn main() -> ExitCode {
         Ok(Request::Schema) => emit(schema().trim_end()),
         Ok(Request::Run {
             image,
+            base,
             layer,
             resume,
             json,
             program,
             args,
         }) => run(
-            &image,
+            (&image, base.as_deref()),
             layer.as_deref().map(|l| (l, resume)),
             json,
             &program,
@@ -404,9 +422,10 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs the program; `layer` is the layer's path and whether it is an earlier run's to go on from.
+/// Runs the program over the image and its base, if given; `layer` is the layer's path and
+/// whether it is an earlier run's to go on from.
 fn run(
-    image: &str,
+    (image, base): (&str, Option<&str>),
     layer: Option<(&str, bool)>,
     json: bool,
     program_path: &str,
@@ -445,6 +464,9 @@ fn run(
         .image(image)
         .args(argv)
         .cancelled_by(&cancel);
+    if let Some(base) = base {
+        world = world.base(base);
+    }
     world = match layer {
         Some((path, true)) => world.resume_layer(path),
         Some((path, false)) => world.layer(path),
@@ -559,6 +581,7 @@ mod tests {
             },
             Error::ImageUnreadable { path: path() },
             Error::ImageTooLarge { len: 0 },
+            Error::ImageBaseMismatch { path: path() },
             Error::LayerUnwritable { path: path() },
             Error::LayerExists { path: path() },
             Error::LayerRefused { path: path() },

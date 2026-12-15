@@ -61,7 +61,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// Answers a call about the process, or `None` when `nr` is not one.
     pub(crate) fn process_call(&mut self, nr: u64, a: [u64; 6]) -> Option<i64> {
         Some(match nr {
-            nr::READLINKAT => return self.readlink_exe(a[1], a[2], a[3]),
+            nr::READLINKAT => {
+                return self
+                    .readlink_exe(a[1], a[2], a[3])
+                    .or_else(|| self.readlink_terminal_fd(a[1], a[2], a[3]));
+            }
             nr::GETRUSAGE => self.getrusage(a[0], a[1]),
             nr::STATX => self.statx(a[0], a[1], a[2], a[4]),
             nr::GETXATTR | nr::LGETXATTR | nr::FGETXATTR => self.xattr(nr, a[0], -errno::ENODATA),
@@ -226,7 +230,20 @@ impl<'a, M: Memory> Sentry<'a, M> {
             put_u64(out, to, u64_at(from));
             put_u32(out, to + 8, u64_at(from + 8) as u32);
         }
-        put_u32(out, 140, u64_at(0) as u32); // stx_dev_minor
+        // A device number is Linux's: the major in bits 8 to 19, the minor in bits 0 to 7 and 20
+        // up.
+        let split = |dev: u64| {
+            (
+                ((dev >> 8) & 0xfff) as u32,
+                ((dev & 0xff) | ((dev >> 12) & 0xf_ff00)) as u32,
+            )
+        };
+        let (rdev_major, rdev_minor) = split(u64_at(32));
+        let (dev_major, dev_minor) = split(u64_at(0));
+        put_u32(out, 128, rdev_major); // stx_rdev_major
+        put_u32(out, 132, rdev_minor); // stx_rdev_minor
+        put_u32(out, 136, dev_major); // stx_dev_major
+        put_u32(out, 140, dev_minor); // stx_dev_minor
         0
     }
 

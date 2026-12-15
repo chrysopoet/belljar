@@ -65,6 +65,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             s.path(at).ok().and_then(ProcFile::named)
         };
+        // The terminal's names, `/dev/pts/0` and `/dev/tty`, while the process has it (ADR peee).
+        if matches!(
+            nr,
+            nr::OPENAT | nr::NEWFSTATAT | nr::FACCESSAT | nr::FACCESSAT2
+        ) && self.mem.bytes(a[1], 5) == Some(&b"/dev/"[..])
+            && let Some(answer) = self.terminal_by_name(nr, a)
+        {
+            return Some(Step::Return(answer));
+        }
         match nr {
             nr::OPENAT => {
                 if let Some(file) = by_proc_path(self, a[1]) {
