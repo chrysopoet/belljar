@@ -986,6 +986,8 @@ mod tests {
             assert!(WINDOW.1 < STACK_START && STACK_END <= 1 << 39);
             assert!(POOL_BASE + POOL_MAX <= 1 << 36);
             assert!(DIRTY + (POOL_MAX / BLOCK / 8) <= TABLES);
+            // The ring is a dependency on macOS on Apple silicon alone.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             assert!(belljar_ring::RING + belljar_ring::RING_LEN <= READ_ONLY);
             assert!(READ_ONLY + belljar_linux::read_only::MAX as u64 <= DIRTY);
             // The sparse set ends before the clone frames at 0x4010_2000.

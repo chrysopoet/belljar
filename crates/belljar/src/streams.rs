@@ -21,6 +21,13 @@ impl Stream {
         use std::os::fd::AsFd;
         self.fd.as_fd()
     }
+
+    /// The host's handle of the stream.
+    #[cfg(windows)]
+    pub fn as_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
+        use std::os::windows::io::AsHandle;
+        self.handle.as_handle()
+    }
 }
 
 #[cfg(unix)]

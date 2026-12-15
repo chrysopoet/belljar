@@ -54,9 +54,9 @@ fn echo_server(name: &str) -> PathBuf {
     path
 }
 
-/// A server that answers each of the first `answers` lines of a connection, `delay` after it
-/// comes, at a Unix socket in the scratch folder.
-fn answer_server(name: &str, answers: usize, delay: std::time::Duration) -> PathBuf {
+/// A server that answers each of the first `answers` lines of a connection, at a Unix socket in
+/// the scratch folder; with `after_go`, a line is answered only once the next line, `go`, came.
+fn answer_server(name: &str, answers: usize, after_go: bool) -> PathBuf {
     let path = scratch().join(name);
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).expect("bind the socket");
@@ -69,7 +69,12 @@ fn answer_server(name: &str, answers: usize, delay: std::time::Duration) -> Path
                     if reader.read_line(&mut line).is_err() {
                         return;
                     }
-                    std::thread::sleep(delay);
+                    if after_go {
+                        let mut go = String::new();
+                        if reader.read_line(&mut go).is_err() || go != "go\n" {
+                            return;
+                        }
+                    }
                     let _ = (&stream).write_all(format!("pong:{line}").as_bytes());
                 }
                 // Open until the program closes it, so no hang-up stands in for an answer.
@@ -194,18 +199,14 @@ fn an_edge_triggered_epoll_entry_reports_the_answer_once_it_comes() {
 fn an_edge_triggered_entry_reported_writable_reports_the_answer_that_comes_after() {
     let _turn = turn();
     // The answer comes after the read that finds nothing.
-    let port = to_echo(&answer_server(
-        "edges.sock",
-        1,
-        std::time::Duration::from_millis(50),
-    ));
+    let port = to_echo(&answer_server("edges.sock", 1, true));
     assert_eq!(run(&["edges", "7000"], Some(port)), "answer:pong:ping\n");
 }
 
 #[test]
 fn an_edge_triggered_entry_reports_data_that_comes_after_a_short_read() {
     let _turn = turn();
-    let port = to_echo(&answer_server("short.sock", 2, std::time::Duration::ZERO));
+    let port = to_echo(&answer_server("short.sock", 2, false));
     assert_eq!(
         run(&["short", "7000"], Some(port)),
         "answer:pong:ping\nanswer:pong:ping\n"

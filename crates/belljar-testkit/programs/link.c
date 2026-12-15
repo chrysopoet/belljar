@@ -6,12 +6,12 @@
      poll PORT       the same with a non-blocking socket, waiting in ppoll before the read
      epoll PORT      the same, waiting in an edge-triggered epoll set, reading until EAGAIN
      edges PORT      the same as an async runtime waits: one edge-triggered entry for input and
-                     output, reported writable first; then a read that finds nothing, and waits
-                     until an event with input comes
+                     output, reported writable first; then a read that finds nothing, then "go\n",
+                     after which the server answers, and waits until an event with input comes
      short PORT      the same, twice on one connection, as a runtime's reactor and reader do:
                      the set is looked at again before the answer is read, the answer is read
                      once with no read until EAGAIN (it is shorter than asked), and the second
-                     answer has come before the next wait; prints both answers
+                     answer is there (FIONREAD) before the next wait; prints both answers
      refused PORT    connects and prints {"connect":N}
      peer PORT       connects and prints the port getpeername gives
      shut PORT       connects, shuts its writing side, then a write prints {"write":N}          */
@@ -33,6 +33,8 @@
 #define MSG_NOSIGNAL 0x4000
 #define EAGAIN 11
 #define SYS_nanosleep 101
+#define SYS_ioctl 29
+#define FIONREAD 0x541B
 
 static void sleep_ms(i64 ms) {
     struct { i64 s; i64 ns; } t = { 0, ms * 1000000 };
@@ -119,8 +121,15 @@ void c_main(i64 argc, char **argv) {
         if (sc(SYS_epoll_ctl, ep, 1, fd, (i64)&ev, 0, 0) != 0) xexit(4);
         for (int round = 0; round < 2; round++) {
             ping(fd);
-            /* The second answer comes before the wait looks. */
-            if (round == 1) sleep_ms(50);
+            /* The second answer is there before the wait looks: FIONREAD asks without reading. */
+            if (round == 1) {
+                int waiting = 0;
+                for (int i = 0; i < 5000 && waiting == 0; i++) {
+                    if (sc(SYS_ioctl, fd, FIONREAD, (i64)&waiting, 0, 0, 0) != 0) xexit(6);
+                    if (waiting == 0) sleep_ms(1);
+                }
+                if (waiting == 0) { field("waiting", 0); return; }
+            }
             int got_input = 0;
             for (int i = 0; i < 4 && !got_input; i++) {
                 i64 n = sc(SYS_epoll_pwait, ep, (i64)out, 4, 5000, 0, 8);
@@ -173,8 +182,10 @@ void c_main(i64 argc, char **argv) {
         i64 n = sc(SYS_epoll_pwait, ep, (i64)out, 4, 5000, 0, 8);
         if (n != 1 || !(out[0].events & 4)) { field("writable", n); return; }
         ping(fd);
+        /* The server answers only after "go", so this read finds nothing. */
         i64 r = xread(fd, buf, sizeof buf);
         if (r != -EAGAIN) { field("early", r); return; }
+        if (xwrite(fd, "go\n", 3) != 3) xexit(5);
         /* Each wait ends with an event; the answer's input comes in one of the first few. */
         for (int i = 0; i < 4; i++) {
             n = sc(SYS_epoll_pwait, ep, (i64)out, 4, 5000, 0, 8);
