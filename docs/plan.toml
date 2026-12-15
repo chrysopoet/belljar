@@ -92,11 +92,11 @@ Everything a program can observe comes from a versioned document named by its di
 
 [[item]]
 id = "boundary-port"
-horizon = "later"
-title = "A boundary port for every crossing of a world"
-adr = ["4bc4"]
+horizon = "next"
+title = "The boundary port carries an allowed socket's connection"
+adr = ["nz4h"]
 design = '''
-Every crossing of a world's boundary (network, a host port or socket, a terminal, a program outside the world) goes to a `Boundary` port the caller implements; the default port refuses every crossing, so belljar still decides no access. The core's port to the caller then starts a program with its zones and its boundary port, and waits on and signals the running world.
+ADR nz4h decides a socket call outside the world's pairs and answers an allowed one with ENOSYS. Carry the connection: an allowed socket is made, connected to the address the port allowed, and its bytes pumped both ways through the host, with the port's answer on each connect. Needs an ADR for the connection's shape before the work.
 '''
 
 [[item]]
@@ -273,4 +273,22 @@ horizon = "later"
 title = "The fork stress test with spinning threads hangs now and then under load"
 design = '''
 `fork.rs::a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get` (`stress 8 200 spin`) hangs in about 1 to 3 runs of 60 when three copies run at once, on main as well: two threads wait on a futex in the crew and nothing ends the process. Once in about 18 runs of the whole suite, one test of `fork.rs` failed alone. Find the lost wake or end, with a test that makes it happen without load.
+'''
+
+[[item]]
+id = "boundary-terminal"
+horizon = "later"
+title = "A boundary crossing for a terminal"
+adr = ["nz4h"]
+design = '''
+A terminal is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today a terminal call is ENOTTY. Needs its own decision for what a caller's terminal is, and gap (6) of ampoule's tier needs (ampoule's item belljar-tier-needs).
+'''
+
+[[item]]
+id = "boundary-program"
+horizon = "later"
+title = "A boundary crossing for a program outside the world"
+adr = ["nz4h"]
+design = '''
+Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.
 '''
