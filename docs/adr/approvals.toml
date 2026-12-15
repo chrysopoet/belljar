@@ -88,3 +88,18 @@ digest = "db9a903af47f585a621bf46ac96e3ffc9e16d18a2efe646cc9cb5ab405569acb"
 id = "2qux"
 date = 2026-12-15
 digest = "11ca2d55df4e8bb94f65a60b7fea400a7d2ade210fe18e32f839e2948e74e2b6"
+
+[[approval]]
+id = "peee"
+date = 2026-12-15
+digest = "b3ecb0676915ffe9de805ea6aed004f185496365c4b6d5658c9505595b376aa0"
+
+[[approval]]
+id = "z6eg"
+date = 2026-12-15
+digest = "26e8d88d96994bd050d738b11ba901a455ca1b0fc5477aa908b01f4b0fdb5b51"
+
+[[approval]]
+id = "kpw8"
+date = 2026-12-15
+digest = "104bcf8a2372cce17032c4cdf95f1ec945a6ff0f98b48d6561c3d4a25fb193a3"
