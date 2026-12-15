@@ -284,3 +284,38 @@ fn changes_sizes(layer: &Path, image: &Path) -> Vec<(String, u64)> {
     .unwrap();
     out
 }
+
+/// A world's layer holds more than 512 MiB of data, as a toolchain's install writes: 1 GiB written
+/// through the spills, read back whole, and in the layer's file once the run ends (ADR rncn).
+#[test]
+fn a_world_writes_a_gib_through_its_layer_and_reads_it_back() {
+    let _turn = turn();
+    let dir = scratch("gib");
+    let img = image(&dir);
+    let layer = dir.join("run.layer");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(
+            &World::new(belljar_testkit::SPILL_BIG.to_vec())
+                .args(vec![b"spill_big".to_vec(), b"1024".to_vec()])
+                .image(&img)
+                .layer(&layer),
+        )
+        .expect("the world runs");
+    let text = String::from_utf8_lossy(&out.output).into_owned();
+    assert_eq!(out.status, 0, "{text}");
+    assert!(
+        text.contains("wrote=1073741824 checked=1073741824"),
+        "{text}"
+    );
+    // The pages still in memory at the end are written by the flush, not spilled.
+    assert!(
+        out.spilled_bytes > (1 << 30) - (64 << 20),
+        "{}",
+        out.spilled_bytes
+    );
+    drop(platform);
+    let sizes: Vec<_> = changes_sizes(&layer, &img);
+    assert_eq!(sizes, vec![("big.bin".to_string(), 1u64 << 30)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

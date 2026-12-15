@@ -183,12 +183,13 @@ const MAP_FIXED: i32 = 0x10;
 /// What a world's layer can hold: rows, path bytes, extents and data pages. A constant
 /// of the adapter: what is not used costs nothing but the tables carboy clears when it makes the
 /// layer. A folder moved in the layer takes a new row for each entry under it, so the rows hold a
-/// toolchain's tree twice, as its installer unpacks it and moves it into place.
+/// toolchain's tree twice, as its installer unpacks it and moves it into place. The data pages
+/// (4 GiB) are no table: a page costs nothing until the world writes it.
 pub const LAYER_CAPACITY: Capacity = Capacity {
     entries: 1 << 17,
     path_bytes: 4 << 20,
     extents: 1 << 16,
-    data_pages: 1 << 15,
+    data_pages: 1 << 18,
 };
 /// The data pages of 16 KiB a layer keeps in memory before a write asks for a spill: 64 MiB.
 pub const LAYER_BUDGET: u32 = 4096;
@@ -1801,9 +1802,11 @@ impl<'i, 'a> LayerHost<'i, 'a> {
         Ok(len)
     }
 
+    /// Writes the layer's file whole for a reader on this system: the host's page cache holds it,
+    /// so no sync waits for the disk.
     fn flush(&mut self) -> Result<(), Error> {
         self.file
-            .flush()
+            .flush_unsynced()
             .map(|_| ())
             .map_err(|_| Error::LayerUnwritable {
                 path: self.file.path().to_path_buf(),

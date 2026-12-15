@@ -82,19 +82,21 @@ pub const SENTRY_AREA: u64 = 0x72_0000_0000;
 pub const STACK_END: u64 = 0x70_0000_0000;
 /// The bottom of the stack: Linux's 8 MiB, which `prlimit64` reports.
 pub const STACK_START: u64 = STACK_END - (8 << 20);
-/// The window of the program's mappings, from the end of the image's range to below the stack and
+/// The window of the program's mappings, from the end of the layer's range to below the stack and
 /// a free block under it.
-pub const WINDOW: (u64, u64) = (IMAGE_BASE + IMAGE_MAX, STACK_START - BLOCK);
+pub const WINDOW: (u64, u64) = (LAYER_BASE + LAYER_MAX, STACK_START - BLOCK);
 /// Where the image is mapped, read-only, in the guest's physical and virtual addresses alike: from
 /// 4 GiB, below the pool.
 pub const IMAGE_BASE: u64 = 0x1_0000_0000;
 /// The largest image a world maps: 16 level 1 entries, each a level 2 table of 2 MiB blocks, which
 /// every address space shares.
 pub const IMAGE_MAX: u64 = 16 << 30;
-/// Where a world's layer and its descriptors' paths are mapped, for EL1 only.
-pub const LAYER_BASE: u64 = 0xC000_0000;
-/// The most a layer and its paths take: one level 1 entry of 2 MiB blocks.
-pub const LAYER_MAX: u64 = 1 << 30;
+/// Where a world's layer and its descriptors' paths are mapped, for EL1 only, in the guest's
+/// physical and virtual addresses alike: from the image's end, below the pool.
+pub const LAYER_BASE: u64 = IMAGE_BASE + IMAGE_MAX;
+/// The most a layer and its paths take: 8 level 1 entries, each a level 2 table of 2 MiB blocks,
+/// which every address space shares.
+pub const LAYER_MAX: u64 = 8 << 30;
 /// Where the pool is mapped for EL1 in every address space, with level 1 blocks of 1 GiB, so the
 /// sentry reaches any pool block from any space.
 pub const PHYSMAP: u64 = 0x78_0000_0000;
@@ -911,7 +913,10 @@ mod tests {
         let mut region = region();
         let l1 = in_block(TABLES);
         Tables::write(&mut region, 1 << 20, 0, 1).unwrap();
-        assert_eq!(read(&region, l1 + 3 * 8), Some(0), "no layer, no table");
+        for i in 0..LAYER_MAX >> 30 {
+            let at = l1 + (((LAYER_BASE >> 30) + i) as usize) * 8;
+            assert_eq!(read(&region, at), Some(0), "no layer, no table");
+        }
         Tables::write(&mut region, 1 << 20, 3 << 20, 1).unwrap();
         for i in 0..2 {
             let e = entry(&region, LAYER_BASE + i * BLOCK);
@@ -921,6 +926,11 @@ mod tests {
             assert_eq!(e & ADDRESS, LAYER_BASE + i * BLOCK);
         }
         assert_eq!(entry(&region, LAYER_BASE + 2 * BLOCK), 0);
+        // A layer of every GiB of its range is mapped whole, its last block too.
+        let mut whole = self::region();
+        Tables::write(&mut whole, 1 << 20, LAYER_MAX, 1).unwrap();
+        let last = LAYER_BASE + LAYER_MAX - BLOCK;
+        assert_eq!(entry(&whole, last) & ADDRESS, last);
         assert!(Tables::write(&mut region, 1 << 20, LAYER_MAX + 1, 1).is_err());
     }
 
@@ -956,7 +966,7 @@ mod tests {
             &whole,
             in_block(TABLES) + (((IMAGE_BASE + IMAGE_MAX) >> 30) as usize) * 8,
         );
-        assert_eq!(l1, Some(0), "nothing past the image");
+        assert_eq!(l1, Some(0), "nothing past the image without a layer");
         let mut over = region();
         let used = Tables::write(&mut over, (1 << 30) + 1, 0, 1)
             .expect("tables")
@@ -972,9 +982,10 @@ mod tests {
     #[test]
     fn the_windows_do_not_overlap() {
         const {
-            assert!(PROGRAM.1 <= LAYER_BASE && LAYER_BASE + LAYER_MAX <= IMAGE_BASE);
-            assert!(IMAGE_BASE % (1 << 30) == 0 && IMAGE_BASE + IMAGE_MAX == WINDOW.0);
-            assert!(IMAGE_BASE + IMAGE_MAX <= POOL_BASE);
+            assert!(PROGRAM.1 <= IMAGE_BASE);
+            assert!(IMAGE_BASE % (1 << 30) == 0 && IMAGE_BASE + IMAGE_MAX == LAYER_BASE);
+            assert!(LAYER_BASE % (1 << 30) == 0 && LAYER_BASE + LAYER_MAX == WINDOW.0);
+            assert!(LAYER_BASE + LAYER_MAX <= POOL_BASE);
             assert!(PROGRAM_LOW.0 < PROGRAM_LOW.1 && PROGRAM_LOW.1 <= REGION_BASE);
             // 64 threads' stacks after the first block, then the pipes' blocks.
             let pipe_blocks = belljar_linux::PIPES.div_ceil(belljar_linux::PIPES_PER_BLOCK) as u64;

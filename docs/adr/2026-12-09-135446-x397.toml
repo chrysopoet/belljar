@@ -168,7 +168,7 @@ check = "test crates/belljar-hvf/src/layout.rs::an_image_over_sixteen_gib_is_ref
 
 [[claim]]
 id = "c34"
-text = "The program, layer and image windows do not overlap, and the image window ends where the next window starts, below the pool"
+text = "The program, image, layer and mapping windows do not overlap: the image ends where the layer's range starts, and the layer's range ends where the program's mappings start, below the pool"
 check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
 
 [[claim]]
