@@ -120,6 +120,9 @@ const CONTROL_OUTSIDE: u64 = CONTROL + 200;
 /// 1 once the world needed a block of memory and its pool had none left (ADR 2qux): the host
 /// ends the run as out of memory.
 const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
+/// The image's own length, where its base starts in the image's range, and the base's length:
+/// zeroes but the first for an image with no base (ADR kpw8).
+const CONTROL_BASE: u64 = CONTROL + 216;
 
 /// The word of signals from outside, in the control block.
 fn outside_word() -> &'static AtomicU64 {
@@ -1944,7 +1947,17 @@ extern "C" fn sentry_start() {
     }
     // SAFETY: the host maps `len` bytes of the image at IMAGE_BASE, read-only, for the whole run.
     let bytes = unsafe { core::slice::from_raw_parts(IMAGE_BASE as *const u8, len as usize) };
-    let Ok(image) = Image::open(bytes) else {
+    // The image, and after it its base when it has one, in the same range (ADR kpw8).
+    let (own, base_at, base_len) = (read_u64(CONTROL_BASE), read_u64(CONTROL_BASE + 8), read_u64(CONTROL_BASE + 16));
+    let opened = match (bytes.get(..own as usize), base_len) {
+        (Some(own), 0) => Image::open(own),
+        (Some(own), _) => match bytes.get(base_at as usize..base_at.saturating_add(base_len) as usize) {
+            Some(base) => Image::open(base).and_then(|base| Image::open_on(own, &base)),
+            None => fault(),
+        },
+        (None, _) => fault(),
+    };
+    let Ok(image) = opened else {
         fault();
     };
     if image.number_space() as usize > BITS_WORDS * 64 {

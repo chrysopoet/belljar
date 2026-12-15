@@ -67,6 +67,10 @@ pub struct World {
     pub args: Vec<Vec<u8>>,
     /// The sealed read zone: a carboy image. The program sees it as its root.
     pub image: Option<PathBuf>,
+    /// The base image the image keeps its unchanged files' data in, when it has one: an image
+    /// carboy refreshed from an earlier one (ADR kpw8). The world maps both and sees one tree; the
+    /// base is shared, unchanged, by every image over it.
+    pub base: Option<PathBuf>,
     /// The layer the run writes, over the image: a carboy layer file made new at this path, or an
     /// earlier run's that this run goes on writing ([`World::resume_layer`]). Without one, the
     /// world is read-only and every write is `EROFS`.
@@ -134,6 +138,7 @@ impl World {
             program_at: None,
             args: Vec::new(),
             image: None,
+            base: None,
             layer: None,
             resume_layer: false,
             cancel: None,
@@ -208,6 +213,14 @@ impl World {
     /// Gives the world the carboy image at `path` as its root.
     pub fn image(mut self, path: impl AsRef<Path>) -> World {
         self.image = Some(path.as_ref().to_path_buf());
+        self
+    }
+
+    /// Gives the image its base at `path`, the image it keeps its unchanged files' data in (ADR
+    /// kpw8). An image that names no base reads as it is. An image that names one and is given
+    /// none, or another, is refused before the run with [`Error::ImageBaseMismatch`].
+    pub fn base(mut self, path: impl AsRef<Path>) -> World {
+        self.base = Some(path.as_ref().to_path_buf());
         self
     }
 
@@ -450,7 +463,13 @@ pub enum Error {
         /// What failed, as carboy names it.
         reason: String,
     },
-    /// The image is larger than the guest's address space for an image, 16 GiB.
+    /// The image keeps its unchanged files' data in a base, and none was given, or the one given
+    /// is not the base it names (ADR kpw8). Refused before anything is mapped.
+    ImageBaseMismatch {
+        /// The image that was refused.
+        path: PathBuf,
+    },
+    /// The image, with its base, is larger than the guest's address space for an image, 16 GiB.
     ImageTooLarge {
         /// Its length in bytes.
         len: u64,
@@ -596,6 +615,11 @@ impl fmt::Display for Error {
             Error::ImageDamaged { path, reason } => {
                 write!(f, "the image {} is damaged: {reason}", path.display())
             }
+            Error::ImageBaseMismatch { path } => write!(
+                f,
+                "the image {} keeps its data in a base that was not given, or is another",
+                path.display()
+            ),
             Error::ImageTooLarge { len } => write!(
                 f,
                 "the image is {len} bytes, more than the 16 GiB a world maps"
