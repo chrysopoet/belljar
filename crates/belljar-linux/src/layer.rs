@@ -42,6 +42,20 @@ impl<'a> LayerZone<'a> {
     pub const PATHS_LEN: usize = FDS * PATH_MAX;
 }
 
+/// The type bits of a mode, and the types `mknodat` names.
+const S_IFMT: u32 = 0o170_000;
+const S_IFREG: u32 = 0o100_000;
+const S_IFCHR: u32 = 0o020_000;
+const S_IFBLK: u32 = 0o060_000;
+const S_IFIFO: u32 = 0o010_000;
+const S_IFSOCK: u32 = 0o140_000;
+
+/// Whether the layer answers `mknodat` of `mode`: every type but a FIFO and a socket, which a
+/// layer cannot hold.
+pub(crate) fn mknod_answered(mode: u64) -> bool {
+    !matches!((mode as u32) & S_IFMT, S_IFIFO | S_IFSOCK)
+}
+
 /// What a layer call ends with, before it becomes a [`Step`](crate::Step).
 pub(crate) enum Flow {
     /// An error number, positive.
@@ -951,6 +965,31 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let perm = (mode as u32) & 0o7777 & !self.umask;
         self.change(p, |l| l.mkdir(p, perm, now))?;
         self.notify_path(p, IN_CREATE, 0);
+        Ok(0)
+    }
+
+    /// `mknodat` as Linux answers a process without `CAP_MKNOD`, such as root in a user
+    /// namespace: a regular file is made empty, and a device is `EPERM`, after the path is found
+    /// free. A FIFO and a socket are not answered here ([`mknod_answered`]).
+    pub(crate) fn l_mknodat(&mut self, dirfd: u64, addr: u64, mode: u64) -> Result<i64, Flow> {
+        let kind = (mode as u32) & S_IFMT;
+        if !matches!(kind, 0 | S_IFREG | S_IFCHR | S_IFBLK) {
+            return Err(Flow::Err(errno::EINVAL));
+        }
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(dirfd, addr, false, &mut path)?;
+        if found.stat.is_some() {
+            return Err(Flow::Err(errno::EEXIST));
+        }
+        if matches!(kind, S_IFCHR | S_IFBLK) {
+            return Err(Flow::Err(errno::EPERM));
+        }
+        let now = self.clock_ns();
+        let p = path.as_bytes();
+        let perm = (mode as u32) & 0o7777 & !self.umask;
+        self.change(p, |l| l.create_file(p, perm, now))?;
+        let st = self.view()?.stat(p).map_err(layer_errno)?;
+        self.notify(p, st.number, false, IN_CREATE, 0, 0);
         Ok(0)
     }
 

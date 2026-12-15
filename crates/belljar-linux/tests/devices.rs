@@ -61,3 +61,56 @@ fn the_kernel_side_copies_are_not_carried_so_a_copy_falls_back_to_read_and_write
         assert_eq!(ret(&mut s, call, [3, 0, 4, 0, 1 << 30, 0]), -errno::ENOSYS);
     }
 }
+
+#[test]
+fn mknodat_makes_a_regular_file_refuses_a_device_and_leaves_a_fifo_to_the_host() {
+    // As Linux answers a process without CAP_MKNOD: `apk --initdb` makes `dev/null` and goes on
+    // when it is refused.
+    let mut rig = Rig::new();
+    let (dir, file, null, fifo) = (
+        rig.cstr(b"/made"),
+        rig.cstr(b"/made/empty"),
+        rig.cstr(b"/made/null"),
+        rig.cstr(b"/made/fifo"),
+    );
+    let buf = rig.put(&[0; 256]);
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::MKDIRAT, [AT_FDCWD, dir, 0o755, 0, 0, 0]), 0);
+    assert_eq!(
+        ret(&mut s, nr::MKNODAT, [AT_FDCWD, file, 0o100_640, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(&mut s, nr::NEWFSTATAT, [AT_FDCWD, file, buf, 0, 0, 0]),
+        0
+    );
+    let mode = u32::from_le_bytes(s.memory().bytes(buf + 16, 4).unwrap().try_into().unwrap());
+    assert_eq!(
+        mode & 0o170_777,
+        0o100_640 & !0o022,
+        "a regular file, the umask taken off"
+    );
+    assert_eq!(
+        ret(&mut s, nr::MKNODAT, [AT_FDCWD, file, 0o100_644, 0, 0, 0]),
+        -errno::EEXIST
+    );
+    let char_dev = 0o020_666;
+    let dev = (1 << 8) | 3;
+    assert_eq!(
+        ret(&mut s, nr::MKNODAT, [AT_FDCWD, null, char_dev, dev, 0, 0]),
+        -errno::EPERM
+    );
+    assert_eq!(
+        ret(&mut s, nr::NEWFSTATAT, [AT_FDCWD, null, buf, 0, 0, 0]),
+        -errno::ENOENT,
+        "a refused device leaves nothing"
+    );
+    assert_eq!(
+        ret(&mut s, nr::MKNODAT, [AT_FDCWD, null, 0o170_000, 0, 0, 0]),
+        -errno::EINVAL
+    );
+    match s.syscall(nr::MKNODAT, [AT_FDCWD, fifo, 0o010_644, 0, 0, 0]) {
+        belljar_linux::Step::Forward { nr: call, .. } => assert_eq!(call, nr::MKNODAT),
+        other => panic!("a FIFO was answered: {other:?}"),
+    }
+}

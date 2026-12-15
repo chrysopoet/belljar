@@ -168,6 +168,8 @@ pub mod nr {
     pub const SPLICE: u64 = 76;
     /// `getrusage(who, usage)`.
     pub const GETRUSAGE: u64 = 165;
+    /// `mknodat`.
+    pub const MKNODAT: u64 = 33;
     /// `mkdirat`.
     pub const MKDIRAT: u64 = 34;
     /// `unlinkat`.
@@ -914,6 +916,7 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::DUP,
     nr::DUP3,
     nr::OPENAT,
+    nr::MKNODAT,
     nr::MKDIRAT,
     nr::UNLINKAT,
     nr::FACCESSAT,
@@ -1347,6 +1350,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::WRITE | nr::PWRITE64 | nr::PWRITEV => -errno::EBADF,
             // A world without a layer is sealed: every change is refused.
             nr::MKDIRAT
+            | nr::MKNODAT
             | nr::UNLINKAT
             | nr::SYMLINKAT
             | nr::RENAMEAT
@@ -1446,6 +1450,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::STATFS => Ok(self.l_statfs(a[0], a[1])),
             nr::FACCESSAT2 => Ok(self.l_faccessat(a[0], a[1], a[2], a[3])),
             nr::MKDIRAT => self.l_mkdirat(a[0], a[1], a[2]),
+            // A FIFO or a socket at a path is a kind the layer does not hold: the call goes on to
+            // the host, which refuses it as unknown, so the program never sees a node that is not
+            // there.
+            nr::MKNODAT if !layer::mknod_answered(a[2]) => {
+                return Some(Step::Forward { nr, args: a });
+            }
+            nr::MKNODAT => self.l_mknodat(a[0], a[1], a[2]),
             nr::UNLINKAT => self.l_unlinkat(a[0], a[1], a[2]),
             nr::RENAMEAT => self.l_renameat2(a[0], a[1], a[2], a[3], 0),
             nr::RENAMEAT2 => self.l_renameat2(a[0], a[1], a[2], a[3], a[4]),

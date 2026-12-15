@@ -115,3 +115,8 @@ check = "test crates/belljar-linux/src/read_only.rs::a_path_covers_itself_and_wh
 id = "c23"
 text = "The read-only list lies in the sentry's block, after the ring and before the dirty set"
 check = "test crates/belljar-hvf/src/layout.rs::the_windows_do_not_overlap"
+
+[[claim]]
+id = "c24"
+text = "mknodat in a layer makes a regular file with the umask taken off, refuses a device with EPERM and leaves nothing, refuses a taken path with EEXIST and an unknown type with EINVAL, and gives a FIFO to the host"
+check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_refuses_a_device_and_leaves_a_fifo_to_the_host"
