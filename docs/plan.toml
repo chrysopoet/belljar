@@ -303,3 +303,11 @@ adr = ["a9w2"]
 design = '''
 carboy's `ExtentFile::open` checks a file's digest by reading it whole through a 1 MiB buffer on the heap, which the allocator keeps dirty after it is freed: 1.05 MiB of every process that checks a snapshot (measured 2026-12-16, `belljar-fork-memory`). A clone told its snapshot's identity skips the check (ADR a9w2), but a file checked whole still pays it. The fix is carboy's: a check whose buffer is not kept, such as a smaller one or a mapping of the file, asked of carboy's plan. Also: carboy's branch now in progress gives `carboy-fs` a `libc` dependency; belljar's `Cargo.lock` takes it when that branch is merged, and not before.
 '''
+
+[[item]]
+id = "fork-memory-of-a-pack"
+horizon = "later"
+title = "The memory a fork adds for the userland it reads"
+design = '''
+potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.
+'''
