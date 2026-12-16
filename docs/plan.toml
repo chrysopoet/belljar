@@ -283,3 +283,28 @@ adr = ["srkc"]
 design = '''
 `tests/node.rs` (ignored) needs Node 26 on the root `make-root.sh` builds at `/tmp/belljar-6h/node.img`, pinned by digest. That root is not on the development machine, so the tests were not run after the epoll and link changes of 2026-12-15 (ADR dpam, nz4h). Build the root, run the ignored tests in the 1 h group, and record the result. Until then the Node path is unverified against the epoll edges.
 '''
+
+[[item]]
+id = "fork-memory-sharing"
+horizon = "later"
+title = "Worlds forked from one snapshot share their memory until written, and hand back what they no longer use"
+design = '''
+A fork's footprint is the pages it wrote, not the pages of the snapshot. Measure first, with ledgerbook, for 1, 8, 32 and 64 forks. Then share clean pages across forks, release the pages of a discarded or idle world at once, and keep an idle world cheap by dropping its clean pages (they come back from the layer). Gate: the footprint of a fork and the time to discard it, with bounds set from that measurement before the work.
+'''
+
+[[item]]
+id = "fork-latency"
+horizon = "later"
+title = "A fork of a running world in microseconds, with the work of the fork done lazily"
+after = ["process-pool"]
+design = '''
+Time from "fork this world" to its first instruction. Move work out of the fork: map instead of copy, build the file and process tables on first use. Many forks start at once, so the pool and the lock work (`lock-waits`, `cheaper-lock-vdso`) decide how it scales; the limit of 64 processes (`more-processes`) bounds a swarm and is raised as the baseline requires.
+'''
+
+[[item]]
+id = "background-priority"
+horizon = "later"
+title = "A world can be run at the lowest priority, and capped in CPU and memory, so speculation never slows the real work"
+design = '''
+A world takes a priority class and a cap from its caller (QoS class on macOS; the same meaning on the other systems, behind one adapter). Delivers: with a speculative world running flat out, the real world's time stays within a tolerance set before the work. Matters most on a weak machine, where a core and RAM are shared with the model.
+'''
