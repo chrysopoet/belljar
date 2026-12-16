@@ -26,3 +26,18 @@ check = "test crates/belljar-hvf/tests/priority.rs::a_worlds_threads_run_at_its_
 id = "c4"
 text = "Another product runs a clone at Background, and it gives the same answer as a clone at Normal"
 check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
+
+[[claim]]
+id = "c5"
+text = "With eight Background worlds spinning on two threads each, a real world at Normal takes at most 1.10 times its time alone, at the median"
+check = "command ledgerbook summary --measurement belljar-priority-gate --batch 20261216T012534-417f --group background-8 --observation slowdown --require-passed --require-median-at-most slowdown=1.10"
+
+[[claim]]
+id = "c6"
+text = "Utility worlds also keep the real world within 1.10 times its time alone, at the median"
+check = "command ledgerbook summary --measurement belljar-priority-gate --batch 20261216T012534-417f --group utility-8 --observation slowdown --require-passed --require-median-at-most slowdown=1.10"
+
+[[claim]]
+id = "c7"
+text = "Background worlds slow the real world less than the same worlds at Normal do"
+check = "command ledgerbook compare --measurement belljar-priority-gate --batch 20261216T012534-417f --observation slowdown --a normal-8 --b background-8 --require-better background-8"

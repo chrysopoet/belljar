@@ -1,0 +1,30 @@
+commit = "a3e18acbc7058abb7822e9bf21c76d0d9d6a96b0"
+date = 2026-12-16
+
+[[result]]
+check = "test crates/belljar-hvf/src/qos.rs::a_world_never_runs_above_the_thread_that_runs_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/qos.rs::the_callers_thread_takes_the_worlds_class_for_the_run_and_its_own_after"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/priority.rs::a_worlds_threads_run_at_its_priority_and_a_kept_thread_takes_the_next_worlds"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook summary --measurement belljar-priority-gate --batch 20261216T012534-417f --group background-8 --observation slowdown --require-passed --require-median-at-most slowdown=1.10"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook summary --measurement belljar-priority-gate --batch 20261216T012534-417f --group utility-8 --observation slowdown --require-passed --require-median-at-most slowdown=1.10"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook compare --measurement belljar-priority-gate --batch 20261216T012534-417f --observation slowdown --a normal-8 --b background-8 --require-better background-8"
+verdict = "pass"
