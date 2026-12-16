@@ -157,6 +157,7 @@ name = "carboy-fs"
 version = "0.1.0"
 dependencies = [
  "carboy",
+ "libc",
  "memmap2",
 ]
 
