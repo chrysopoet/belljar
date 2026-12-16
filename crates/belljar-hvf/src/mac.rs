@@ -1026,6 +1026,8 @@ impl Drop for HvfPlatform {
 
 impl Platform for HvfPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
+        // The world's threads take its class from this one, which has its own back at the end.
+        let _held = crate::qos::hold(world.priority)?;
         if let Some(path) = &world.clone_of {
             return self.run_clone(world, path);
         }
@@ -1063,6 +1065,7 @@ impl Platform for HvfPlatform {
                 reason: "a deterministic world",
             });
         }
+        let _held = crate::qos::hold(world.priority)?;
         match self.run_fresh(world, Some(path))? {
             Done::Kept(snapshot) => {
                 // This platform wrote the file: its own clones need not read it again.
@@ -1325,7 +1328,7 @@ impl HvfPlatform {
         let mut region = self.take_region()?;
         let ran = self.run_clone_in(&mut region, world, snap.file(), &ranges, &state);
         // The clear replaces what came from the file, and zeroes what the clone used besides.
-        self.clearing = Some(std::thread::spawn(move || clear(region)));
+        self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
         ran
     }
 
@@ -1527,7 +1530,7 @@ impl HvfPlatform {
                 Ok(l) => Some(l),
                 Err(e) => {
                     // The region goes back to be cleared, as after any world.
-                    self.clearing = Some(std::thread::spawn(move || clear(region)));
+                    self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
                     return Err(e);
                 }
             },
@@ -1561,7 +1564,7 @@ impl HvfPlatform {
         }
         // The region is cleared after the world, whether it ended or failed: the next world waits
         // for the clear, so it reads only zeros.
-        self.clearing = Some(std::thread::spawn(move || clear(region)));
+        self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
         outcome
     }
 }
@@ -2924,6 +2927,8 @@ fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
     jobs.begin();
     let ended = JobEnd(jobs);
     let shared_at = shared as *const Shared<'_, '_, '_, '_> as usize;
+    // A kept vCPU's thread ran other worlds before: it takes this world's class (ADR 77cj).
+    let class = crate::qos::current();
     let job = move |v: &mut Vcpu| {
         let _ended = ended;
         // SAFETY: `step` waits for every job of its world to end (`Jobs::wait_none`) before the
@@ -2931,7 +2936,8 @@ fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
         let shared = unsafe { &*(shared_at as *const Shared<'_, '_, '_, '_>) };
         // SAFETY: the kept vCPU belongs to this host thread, which runs it alone.
         unsafe {
-            if thread_registers(v.id, &t, shared.sctlr, shared.counter_el0).is_err()
+            if crate::qos::set(class).is_err()
+                || thread_registers(v.id, &t, shared.sctlr, shared.counter_el0).is_err()
                 || !shared.crew.join(t.slot, v.id)
             {
                 let _ = tx.send(false);

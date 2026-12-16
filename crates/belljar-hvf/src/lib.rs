@@ -42,6 +42,8 @@ mod links;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod qos;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod ring;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod termios;

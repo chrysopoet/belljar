@@ -129,6 +129,24 @@ pub struct World {
     /// The boundary port that decides every crossing of the world (ADR nz4h). The default
     /// refuses every crossing.
     pub boundary: boundary::Port,
+    /// How the world's threads stand against other work on the machine (ADR 77cj): a clone that
+    /// speculates runs at [`Priority::Background`], so the caller's real work keeps its speed.
+    pub priority: Priority,
+}
+
+/// How a world's threads stand against other work on the machine when both want a processor
+/// (ADR 77cj). Every thread the world runs on takes it for the run, and the caller's thread has
+/// its own back after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Priority {
+    /// As the caller's own work: the world's threads take the class of the thread that runs it.
+    #[default]
+    Normal,
+    /// Work the caller waits for, but not at once: below the caller's own work, never above it.
+    Utility,
+    /// Work no one waits for, such as a speculative clone: it runs on what the machine has spare.
+    /// On macOS on Apple silicon its threads run on the efficiency cores alone.
+    Background,
 }
 
 impl World {
@@ -165,6 +183,7 @@ impl World {
             checked: None,
             deterministic: None,
             boundary: boundary::Port::default(),
+            priority: Priority::Normal,
         }
     }
 
@@ -190,6 +209,13 @@ impl World {
     /// unchanged.
     pub fn checked(mut self, checked: Checked) -> World {
         self.checked = Some(checked);
+        self
+    }
+
+    /// Runs the world's threads at `priority`, as the field of that name says. A clone takes it
+    /// too.
+    pub fn priority(mut self, priority: Priority) -> World {
+        self.priority = priority;
         self
     }
 
