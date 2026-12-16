@@ -170,7 +170,8 @@ pub const SIGNALS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/signals.elf
 pub const REGS_AT_START: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/regs_at_start.elf"));
 
 /// A program that never ends on its own, for the cancel of a run: `spin` loops with no call, `sleep` sleeps in
-/// `nanosleep`, `threads` spins on two threads while the first sleeps. Prints `started`.
+/// `nanosleep`, `threads` spins on two threads while the first sleeps. Prints `started`. `work N`
+/// alone ends: N million rounds of arithmetic with no call, a fixed load to time.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const FOREVER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/forever.elf"));
 /// Locks between processes: its first argument is the case, `flock`, `record`,

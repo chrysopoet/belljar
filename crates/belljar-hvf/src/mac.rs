@@ -13,7 +13,9 @@ use std::thread::JoinHandle;
 use std::path::{Path, PathBuf};
 
 use belljar::boundary;
-use belljar::{Cancel, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World};
+use belljar::{
+    Cancel, Checked, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World,
+};
 use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
 use carboy::layer::Capacity;
@@ -756,9 +758,9 @@ pub struct HvfPlatform {
     checked: Vec<ImagesKey>,
     /// The image the VM maps now, kept while the next world uses the same one.
     image: Option<KeptImage>,
-    /// The snapshots this platform has checked by their digest, by identity: a clone of one
-    /// listed here opens it by its layout alone.
-    snapshots: Vec<ImageKey>,
+    /// The snapshots this platform has checked by their digest or written, by identity: a clone
+    /// of one listed here opens it by its layout alone.
+    snapshots: Vec<Checked>,
     /// The region the VM maps at `REGION_BASE` and `POOL_BASE`, zeroed and kept between worlds
     /// `None` while a world runs or after a clear failed, and
     /// the next world maps a new one.
@@ -930,6 +932,20 @@ impl ImageKey {
             ctime: (meta.ctime(), meta.ctime_nsec()),
         }
     }
+
+    /// The key as a [`Checked`], whose words are, in order: the device, the inode, the length, the
+    /// modification time's seconds and nanoseconds, and the change time's seconds and nanoseconds.
+    fn checked(&self) -> Checked {
+        Checked::from_words([
+            self.dev,
+            self.ino,
+            self.len,
+            self.mtime.0 as u64,
+            self.mtime.1 as u64,
+            self.ctime.0 as u64,
+            self.ctime.1 as u64,
+        ])
+    }
 }
 
 /// The most images a platform keeps checked. A platform given more starts again from none, so
@@ -1010,6 +1026,8 @@ impl Drop for HvfPlatform {
 
 impl Platform for HvfPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
+        // The world's threads take its class from this one, which has its own back at the end.
+        let _held = crate::qos::hold(world.priority)?;
         if let Some(path) = &world.clone_of {
             return self.run_clone(world, path);
         }
@@ -1047,8 +1065,13 @@ impl Platform for HvfPlatform {
                 reason: "a deterministic world",
             });
         }
+        let _held = crate::qos::hold(world.priority)?;
         match self.run_fresh(world, Some(path))? {
-            Done::Kept(snapshot) => Ok(snapshot),
+            Done::Kept(snapshot) => {
+                // This platform wrote the file: its own clones need not read it again.
+                self.mark_checked(snapshot.checked);
+                Ok(snapshot)
+            }
             Done::Ended(outcome) => Err(Error::NotPaused {
                 status: outcome.status,
             }),
@@ -1163,9 +1186,26 @@ impl HvfPlatform {
         Ok(checked)
     }
 
+    /// Records that the snapshot file `checked` names was checked or written, so a clone of it
+    /// unchanged is not checked again.
+    fn mark_checked(&mut self, checked: Checked) {
+        if self.snapshots.contains(&checked) {
+            return;
+        }
+        if self.snapshots.len() == CHECKED_LIMIT {
+            self.snapshots.clear();
+        }
+        self.snapshots.push(checked);
+    }
+
     /// Opens the snapshot at `path`, checked by its digest unless this platform checked it
-    /// unchanged before, and reads its state.
-    fn open_snapshot(&mut self, path: &Path) -> Result<(ExtentFile, State), Error> {
+    /// unchanged before, or the world's caller says it was checked or written as the file is now
+    /// (ADR a9w2), and reads its state.
+    fn open_snapshot(
+        &mut self,
+        path: &Path,
+        told: Option<Checked>,
+    ) -> Result<(ExtentFile, State), Error> {
         let unreadable = || Error::SnapshotUnreadable {
             path: path.to_path_buf(),
         };
@@ -1175,7 +1215,7 @@ impl HvfPlatform {
         };
         let meta = std::fs::metadata(path).map_err(|_| unreadable())?;
         let key = ImageKey::of(&meta);
-        let checked = self.snapshots.contains(&key);
+        let checked = told == Some(key.checked()) || self.snapshots.contains(&key.checked());
         let opened = if checked {
             ExtentFile::open_unchecked(path)
         } else {
@@ -1192,12 +1232,7 @@ impl HvfPlatform {
                 "the snapshot was replaced while it was being checked".into(),
             ));
         }
-        if !checked {
-            if self.snapshots.len() == CHECKED_LIMIT {
-                self.snapshots.clear();
-            }
-            self.snapshots.push(key);
-        }
+        self.mark_checked(key.checked());
         let extent = file
             .extents()
             .find(snapshot::STATE)
@@ -1240,7 +1275,7 @@ impl HvfPlatform {
             .ok_or(Error::Host { call: "no image" })?;
         let checked = self.check_image(image_path, world.base.as_deref(), &world.shared)?;
         let len = checked.span();
-        let (snap, state) = self.open_snapshot(path)?;
+        let (snap, state) = self.open_snapshot(path, world.checked)?;
         self.keep_image(&checked)?;
         let digest = {
             let kept = self.image.as_ref().ok_or(Error::Host {
@@ -1293,7 +1328,7 @@ impl HvfPlatform {
         let mut region = self.take_region()?;
         let ran = self.run_clone_in(&mut region, world, snap.file(), &ranges, &state);
         // The clear replaces what came from the file, and zeroes what the clone used besides.
-        self.clearing = Some(std::thread::spawn(move || clear(region)));
+        self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
         ran
     }
 
@@ -1495,7 +1530,7 @@ impl HvfPlatform {
                 Ok(l) => Some(l),
                 Err(e) => {
                     // The region goes back to be cleared, as after any world.
-                    self.clearing = Some(std::thread::spawn(move || clear(region)));
+                    self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
                     return Err(e);
                 }
             },
@@ -1529,7 +1564,7 @@ impl HvfPlatform {
         }
         // The region is cleared after the world, whether it ended or failed: the next world waits
         // for the clear, so it reads only zeros.
-        self.clearing = Some(std::thread::spawn(move || clear(region)));
+        self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
         outcome
     }
 }
@@ -1831,12 +1866,16 @@ fn write_snapshot(
         extents.push((POOL_BASE + first * BLOCK, &region.pool.bytes()[at..at + n]));
     }
     let memory = extents[1..].iter().map(|(_, b)| b.len() as u64).sum();
-    let file = ExtentFile::write(path, &extents).map_err(|_| Error::SnapshotUnwritable {
+    let unwritable = || Error::SnapshotUnwritable {
         path: path.to_path_buf(),
-    })?;
+    };
+    let file = ExtentFile::write(path, &extents).map_err(|_| unwritable())?;
+    // The file as it is now at `path`: open and read again after its rename into place.
+    let key = ImageKey::of(&file.file().metadata().map_err(|_| unwritable())?);
     Ok(Snapshot {
         path: path.to_path_buf(),
         digest: file.digest(),
+        checked: key.checked(),
         memory,
         output,
     })
@@ -2888,6 +2927,8 @@ fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
     jobs.begin();
     let ended = JobEnd(jobs);
     let shared_at = shared as *const Shared<'_, '_, '_, '_> as usize;
+    // A kept vCPU's thread ran other worlds before: it takes this world's class (ADR 77cj).
+    let class = crate::qos::current();
     let job = move |v: &mut Vcpu| {
         let _ended = ended;
         // SAFETY: `step` waits for every job of its world to end (`Jobs::wait_none`) before the
@@ -2895,7 +2936,8 @@ fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
         let shared = unsafe { &*(shared_at as *const Shared<'_, '_, '_, '_>) };
         // SAFETY: the kept vCPU belongs to this host thread, which runs it alone.
         unsafe {
-            if thread_registers(v.id, &t, shared.sctlr, shared.counter_el0).is_err()
+            if crate::qos::set(class).is_err()
+                || thread_registers(v.id, &t, shared.sctlr, shared.counter_el0).is_err()
                 || !shared.crew.join(t.slot, v.id)
             {
                 let _ = tx.send(false);

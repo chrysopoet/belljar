@@ -1,0 +1,69 @@
+# What speculative worlds cost the real one (ADR 77cj): 8 processes, each with a world whose two
+# threads spin without end, at Background, Utility or Normal, while a real world at Normal does a
+# fixed load, timed alone (the others stopped) and with them, in turn. Run from the repository's
+# root:
+#   ledgerbook spec run crates/belljar-hvf/examples/priority-gate.toml
+spec = 1
+measurement = "belljar-priority-gate"
+setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example priority && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/priority"]
+group = "{cell}-8"
+repeat = 5
+order = "interleaved"
+timeout = "2m"
+
+[[cell]]
+name = "background"
+command = ["target/release/examples/priority", "gate", "--priority", "background", "--worlds", "8"]
+
+[[cell]]
+name = "utility"
+command = ["target/release/examples/priority", "gate", "--priority", "utility", "--worlds", "8"]
+
+# The control: the same worlds at the real world's own priority.
+[[cell]]
+name = "normal"
+command = ["target/release/examples/priority", "gate", "--priority", "normal", "--worlds", "8"]
+
+[conditions_from]
+commit = ["git", "rev-parse", "--short", "HEAD"]
+
+[[observe]]
+name = "slowdown"
+pointer = "/slowdown"
+unit = "ratio"
+better = "lower"
+
+[[observe]]
+name = "alone_ms"
+pointer = "/alone_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "with_ms"
+pointer = "/with_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "alone_max_ms"
+pointer = "/alone_max_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "with_max_ms"
+pointer = "/with_max_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "load_1m"
+pointer = "/load_1m"
+unit = "load"
+
+[[observe]]
+name = "checked"
+pointer = "/passed"
+kind = "flag"
+equals = true

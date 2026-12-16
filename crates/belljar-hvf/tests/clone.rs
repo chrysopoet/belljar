@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use belljar::{Error, Platform, World};
+use belljar::{Checked, Error, Platform, World};
 use belljar_hvf::HvfPlatform;
 
 static TURN: Mutex<()> = Mutex::new(());
@@ -190,6 +190,78 @@ fn a_damaged_snapshot_or_another_image_is_refused_before_anything_maps() {
     std::fs::write(dir.join("not.snapshot"), b"not a snapshot").unwrap();
     assert!(matches!(
         platform.run(&World::clone_of(dir.join("not.snapshot")).image(&img)),
+        Err(Error::SnapshotDamaged { .. })
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The identity of the file at `path` now, in the words the platform documents (ADR a9w2).
+fn identity(path: &std::path::Path) -> Checked {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).unwrap();
+    Checked::from_words([
+        m.dev() as u64,
+        m.ino(),
+        m.len(),
+        m.mtime() as u64,
+        m.mtime_nsec() as u64,
+        m.ctime() as u64,
+        m.ctime_nsec() as u64,
+    ])
+}
+
+#[test]
+fn a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_unchanged() {
+    let _turn = turn();
+    let dir = scratch("checked");
+    let img = image(&dir, b"hello\n");
+    let path = dir.join("warm.snapshot");
+    let snap = {
+        let mut platform = HvfPlatform::new().expect("the hypervisor");
+        platform
+            .snapshot(&pause(&img, &["pause", "2"]), &path)
+            .expect("kept")
+    };
+    assert_eq!(snap.checked, identity(&path), "the file as it was written");
+    let text_form = snap.checked.to_string();
+    assert_eq!(text_form.parse::<Checked>(), Ok(snap.checked));
+
+    // A new platform, as in another process, told the identity: the clone runs.
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let clone = |c: Option<Checked>| {
+        let world = World::clone_of(&path).image(&img).input(b"r".to_vec());
+        match c {
+            Some(c) => world.checked(c),
+            None => world,
+        }
+    };
+    let out = platform.run(&clone(Some(snap.checked))).expect("the clone");
+    assert_eq!(
+        (out.status, text(&out.output)),
+        (0, format!("sum={}\nread 1\n", sum(2, 0)))
+    );
+    drop(platform);
+
+    // The file changed in place: its identity changes, so the old one is not trusted, and the
+    // digest refuses it.
+    let file = carboy_fs::ExtentFile::open(&path).expect("whole");
+    let run = file.extents().iter().last().expect("a run of the pool");
+    drop(file);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[run.offset as usize + 100] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    assert!(matches!(
+        platform.run(&clone(Some(snap.checked))),
+        Err(Error::SnapshotDamaged { .. })
+    ));
+    // Told the changed file's own identity, a platform trusts it and reads no digest: the digest
+    // guards against damage, and whoever gives the identity vouches for the file.
+    assert!(platform.run(&clone(Some(identity(&path)))).is_ok());
+    drop(platform);
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    assert!(matches!(
+        platform.run(&clone(None)),
         Err(Error::SnapshotDamaged { .. })
     ));
     std::fs::remove_dir_all(&dir).unwrap();

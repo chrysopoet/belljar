@@ -1,0 +1,94 @@
+# What a fork costs over the pages it wrote (ADR a9w2): 1, 8, 32 and 64 clones of a running world
+# of 64 MiB, each in its own process with its own platform, each writing 1 MiB, with and without
+# the snapshot's identity. The footprints are summed while every clone sleeps, each child's
+# footprint is split into its process, its platform, what its first clone leaves, and its world,
+# and each child's first clone is timed. Run from the repository's root:
+#   ledgerbook spec run crates/belljar-hvf/examples/fork-memory.toml
+spec = 1
+measurement = "belljar-fork-memory"
+setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone"]
+group = "{cell}-{count}"
+repeat = 5
+order = "interleaved"
+timeout = "2m"
+
+[grid]
+count = [1, 8, 32, 64]
+
+# Each child is given the snapshot's identity, so its first clone does not read the file whole.
+[[cell]]
+name = "checked"
+command = ["target/release/examples/clone", "swarm", "--mib", "64", "--write", "1", "--count", "{count}"]
+
+# Each child reads the whole snapshot for its digest before its first clone, as with no identity.
+[[cell]]
+name = "unchecked"
+command = ["target/release/examples/clone", "swarm", "--mib", "64", "--write", "1", "--count", "{count}", "--unchecked"]
+
+[conditions_from]
+commit = ["git", "rev-parse", "--short", "HEAD"]
+
+[[observe]]
+name = "per_clone_mib"
+pointer = "/per_clone_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "over_written_mib"
+pointer = "/over_written_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "process_mib"
+pointer = "/process_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "platform_mib"
+pointer = "/platform_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "first_clone_mib"
+pointer = "/first_clone_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "first_ms"
+pointer = "/first_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "first_max_ms"
+pointer = "/first_max_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "after_mib"
+pointer = "/after_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "total_mib"
+pointer = "/total_mib"
+unit = "MiB"
+better = "lower"
+
+[[observe]]
+name = "load_1m"
+pointer = "/load_1m"
+unit = "load"
+
+[[observe]]
+name = "checked"
+pointer = "/passed"
+kind = "flag"
+equals = true

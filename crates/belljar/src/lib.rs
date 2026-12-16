@@ -43,9 +43,11 @@
 #![warn(missing_docs)]
 
 pub mod boundary;
+mod checked;
 pub mod streams;
 
 pub mod signaller;
+pub use checked::{Checked, CheckedParseError};
 pub use signaller::{SignalWatch, Signaller, TerminalSignal};
 pub use streams::{Stream, Streams};
 
@@ -115,6 +117,10 @@ pub struct World {
     /// The snapshot this world goes on from, made by [`Platform::snapshot`]: the world is a
     /// clone, with no program of its own, and its image must be the snapshot's.
     pub clone_of: Option<PathBuf>,
+    /// The snapshot file of a clone as a platform saw it when it checked or wrote it
+    /// ([`Snapshot::checked`]): a platform that finds the file unchanged starts the clone without
+    /// reading the file for its digest (ADR a9w2). A world that is not a clone has no use for it.
+    pub checked: Option<Checked>,
     /// The seed of a deterministic run, when the world is one: its threads take turns in a fixed
     /// order, its clocks count the run's own time from a fixed date, its random bytes come from
     /// the seed, and the processor's features, the CPUs and the memory it is told of are fixed
@@ -123,6 +129,24 @@ pub struct World {
     /// The boundary port that decides every crossing of the world (ADR nz4h). The default
     /// refuses every crossing.
     pub boundary: boundary::Port,
+    /// How the world's threads stand against other work on the machine (ADR 77cj): a clone that
+    /// speculates runs at [`Priority::Background`], so the caller's real work keeps its speed.
+    pub priority: Priority,
+}
+
+/// How a world's threads stand against other work on the machine when both want a processor
+/// (ADR 77cj). Every thread the world runs on takes it for the run, and the caller's thread has
+/// its own back after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Priority {
+    /// As the caller's own work: the world's threads take the class of the thread that runs it.
+    #[default]
+    Normal,
+    /// Work the caller waits for, but not at once: below the caller's own work, never above it.
+    Utility,
+    /// Work no one waits for, such as a speculative clone: it runs on what the machine has spare.
+    /// On macOS on Apple silicon its threads run on the efficiency cores alone.
+    Background,
 }
 
 impl World {
@@ -156,8 +180,10 @@ impl World {
             streams: None,
             signals: None,
             clone_of: None,
+            checked: None,
             deterministic: None,
             boundary: boundary::Port::default(),
+            priority: Priority::Normal,
         }
     }
 
@@ -175,6 +201,21 @@ impl World {
     /// Gives the world the boundary port `port`, which decides each of its crossings (ADR nz4h).
     pub fn boundary(mut self, port: impl boundary::Boundary + 'static) -> World {
         self.boundary = boundary::Port::new(port);
+        self
+    }
+
+    /// Says the clone's snapshot was checked or written as `checked`, as the field of that name
+    /// says: a new platform starts the clone without reading the whole file, while the file is
+    /// unchanged.
+    pub fn checked(mut self, checked: Checked) -> World {
+        self.checked = Some(checked);
+        self
+    }
+
+    /// Runs the world's threads at `priority`, as the field of that name says. A clone takes it
+    /// too.
+    pub fn priority(mut self, priority: Priority) -> World {
+        self.priority = priority;
         self
     }
 
@@ -446,6 +487,9 @@ pub struct Snapshot {
     pub path: PathBuf,
     /// The SHA-256 of the file's contents, which a platform checks before a first clone.
     pub digest: [u8; 32],
+    /// The file as it was written, for [`World::checked`]: clones given it in other platforms
+    /// skip the digest check while the file is unchanged.
+    pub checked: Checked,
     /// The bytes of the world's memory it keeps.
     pub memory: u64,
     /// What the program wrote to descriptors 1 and 2 before it waited.

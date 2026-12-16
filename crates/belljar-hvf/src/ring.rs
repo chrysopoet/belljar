@@ -125,9 +125,14 @@ impl Responder {
         };
         let s = shared.clone();
         let region_for_thread = region;
+        // The ring answers for the world, so it runs at the world's class (ADR 77cj).
+        let class = crate::qos::current();
         let handle = thread::Builder::new()
             .name("belljar-ring".into())
-            .spawn(move || serve(words, region_for_thread, &out, remap, &s))
+            .spawn(move || {
+                let _ = crate::qos::set(class);
+                serve(words, region_for_thread, &out, remap, &s)
+            })
             .expect("the ring's thread starts");
         let thread = handle.thread().clone();
         Responder {

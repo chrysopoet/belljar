@@ -106,5 +106,41 @@ fn a_caller_keeps_a_running_world_and_starts_clones_of_it() {
         platform.run(&World::clone_of(dir.join("missing")).image(&image)),
         Err(Error::SnapshotUnreadable { .. })
     ));
+    drop(platform);
+    // A fork in another process gets the snapshot's identity as text, and its platform starts the
+    // clone without reading the whole file again.
+    let told: belljar::Checked = snapshot.checked.to_string().parse().expect("its text form");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(
+            &World::clone_of(&snapshot.path)
+                .image(&image)
+                .checked(told)
+                .input(b"w 1 t".to_vec()),
+        )
+        .expect("a clone runs");
+    assert_eq!(out.status, 0);
+
+    // A clone that speculates runs on what the machine has spare, and gives the same answer (its
+    // first line is the guest's clock, which differs).
+    let speculative = platform
+        .run(
+            &World::clone_of(&snapshot.path)
+                .image(&image)
+                .checked(told)
+                .priority(belljar::Priority::Background)
+                .input(b"w 1 t".to_vec()),
+        )
+        .expect("a background clone runs");
+    assert_eq!(speculative.status, 0);
+    let answer = |output: &[u8]| {
+        String::from_utf8_lossy(output)
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(answer(&speculative.output), answer(&out.output));
+    assert!(answer(&out.output).ends_with("read 5"));
     std::fs::remove_dir_all(&dir).expect("clean up");
 }
