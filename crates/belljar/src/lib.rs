@@ -43,9 +43,11 @@
 #![warn(missing_docs)]
 
 pub mod boundary;
+mod checked;
 pub mod streams;
 
 pub mod signaller;
+pub use checked::{Checked, CheckedParseError};
 pub use signaller::{SignalWatch, Signaller, TerminalSignal};
 pub use streams::{Stream, Streams};
 
@@ -115,6 +117,10 @@ pub struct World {
     /// The snapshot this world goes on from, made by [`Platform::snapshot`]: the world is a
     /// clone, with no program of its own, and its image must be the snapshot's.
     pub clone_of: Option<PathBuf>,
+    /// The snapshot file of a clone as a platform saw it when it checked or wrote it
+    /// ([`Snapshot::checked`]): a platform that finds the file unchanged starts the clone without
+    /// reading the file for its digest (ADR a9w2). A world that is not a clone has no use for it.
+    pub checked: Option<Checked>,
     /// The seed of a deterministic run, when the world is one: its threads take turns in a fixed
     /// order, its clocks count the run's own time from a fixed date, its random bytes come from
     /// the seed, and the processor's features, the CPUs and the memory it is told of are fixed
@@ -156,6 +162,7 @@ impl World {
             streams: None,
             signals: None,
             clone_of: None,
+            checked: None,
             deterministic: None,
             boundary: boundary::Port::default(),
         }
@@ -175,6 +182,14 @@ impl World {
     /// Gives the world the boundary port `port`, which decides each of its crossings (ADR nz4h).
     pub fn boundary(mut self, port: impl boundary::Boundary + 'static) -> World {
         self.boundary = boundary::Port::new(port);
+        self
+    }
+
+    /// Says the clone's snapshot was checked or written as `checked`, as the field of that name
+    /// says: a new platform starts the clone without reading the whole file, while the file is
+    /// unchanged.
+    pub fn checked(mut self, checked: Checked) -> World {
+        self.checked = Some(checked);
         self
     }
 
@@ -446,6 +461,9 @@ pub struct Snapshot {
     pub path: PathBuf,
     /// The SHA-256 of the file's contents, which a platform checks before a first clone.
     pub digest: [u8; 32],
+    /// The file as it was written, for [`World::checked`]: clones given it in other platforms
+    /// skip the digest check while the file is unchanged.
+    pub checked: Checked,
     /// The bytes of the world's memory it keeps.
     pub memory: u64,
     /// What the program wrote to descriptors 1 and 2 before it waited.

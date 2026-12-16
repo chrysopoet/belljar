@@ -106,5 +106,19 @@ fn a_caller_keeps_a_running_world_and_starts_clones_of_it() {
         platform.run(&World::clone_of(dir.join("missing")).image(&image)),
         Err(Error::SnapshotUnreadable { .. })
     ));
+    drop(platform);
+    // A fork in another process gets the snapshot's identity as text, and its platform starts the
+    // clone without reading the whole file again.
+    let told: belljar::Checked = snapshot.checked.to_string().parse().expect("its text form");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(
+            &World::clone_of(&snapshot.path)
+                .image(&image)
+                .checked(told)
+                .input(b"w 1 t".to_vec()),
+        )
+        .expect("a clone runs");
+    assert_eq!(out.status, 0);
     std::fs::remove_dir_all(&dir).expect("clean up");
 }

@@ -1,8 +1,9 @@
 //! Measures clones of a running world (ADR pn7j). Each mode prints one JSON line.
 //!
 //!     clone gate  [--image IMAGE] --mib M --write W [--clones N] [--gap MS]
-//!     clone swarm [--image IMAGE] --mib M --write W --count N [--fresh]
-//!     clone child --image IMAGE --snapshot FILE --input TEXT [--fresh M]
+//!     clone swarm [--image IMAGE] --mib M --write W --count N [--fresh | --unchecked]
+//!     clone discard [--image IMAGE] --mib M --write W --count N
+//!     clone child --image IMAGE --snapshot FILE [--checked ID] --input TEXT [--fresh M]
 //!     clone tool  --image IMAGE --snapshot FILE --input TEXT [--fresh] -- PROGRAM ARGS...
 //!
 //! `gate` keeps a world of `pause M` (M MiB filled) on one kept platform, then makes `N` clones,
@@ -14,7 +15,15 @@
 //! `swarm` keeps the same world, then starts `N` processes of this program (`child`), each with
 //! its own platform, running one clone that writes `W` MiB and sleeps 2 s. While all sleep it sums
 //! their footprints. With `--fresh`, each child runs `pause M` from its start instead, the world a
-//! clone saves. `tool` times a clone of a world of any program kept at its read of standard input,
+//! clone saves. Each child is given the snapshot's identity (`--checked`, ADR a9w2), so its first
+//! clone does not read the file for its digest; with `--unchecked` it is not, and reads it. Each
+//! child times its first clone (`first_ms`) and reports its footprint at four points (at its start,
+//! with its platform made, after its first clone, and after its measured clone ended), so the cost
+//! over the pages a clone wrote is split into the process, the platform, what a first clone
+//! leaves, and the world.
+//! `discard` keeps one platform and, `N` times, starts a clone that writes `W` MiB and sleeps,
+//! cancels it, and times the cancel until `run` returns (`discard_ms`) and until the footprint is
+//! back to the idle platform's (`released_ms`). `tool` times a clone of a world of any program kept at its read of standard input,
 //! such as an interpreter with its modules loaded (the snapshot is made with `--keep` the first
 //! time), or with `--fresh` the same program run whole with the input.
 
@@ -42,7 +51,7 @@ fn main() {
     };
     // `gate` and `swarm` run `pause`, which reads no file: without `--image` they make a small
     // image of their own, and remove it at the end.
-    let made = flag("--image").is_none() && matches!(mode, "gate" | "swarm");
+    let made = flag("--image").is_none() && matches!(mode, "gate" | "swarm" | "discard");
     let image = match flag("--image") {
         Some(path) => std::path::PathBuf::from(path),
         None if made => mac::small_image(),
@@ -62,10 +71,18 @@ fn main() {
             number("--write", 1),
             number("--count", 1),
             args.iter().any(|a| a == "--fresh"),
+            args.iter().any(|a| a == "--unchecked"),
+        ),
+        "discard" => mac::discard(
+            &image,
+            number("--mib", 64),
+            number("--write", 32),
+            number("--count", 21),
         ),
         "child" => mac::child(
             &image,
             flag("--snapshot").map(std::path::PathBuf::from),
+            flag("--checked").map(|c| c.parse().expect("--checked needs a snapshot's identity")),
             flag("--input").unwrap_or_default(),
             flag("--fresh").map(|m| m.parse().expect("--fresh needs a number")),
         ),
@@ -189,6 +206,67 @@ mod mac {
         );
     }
 
+    pub fn discard(image: &Path, mib: u64, write: u64, count: u64) {
+        let mut platform = HvfPlatform::new().expect("the hypervisor");
+        let path = snapshot_path("discard");
+        platform
+            .snapshot(&pause(image, mib), &path)
+            .expect("the world is kept");
+        // The first clone checks the snapshot's digest, once for the platform.
+        platform
+            .run(&World::clone_of(&path).image(image))
+            .expect("the first clone");
+        let input = format!("w {write} s 60000");
+        let (mut discard, mut released, mut held) = (Vec::new(), Vec::new(), Vec::new());
+        let mut ok = true;
+        for _ in 0..count {
+            std::thread::sleep(Duration::from_millis(100));
+            let idle = process_footprint();
+            let cancel = belljar::Cancel::new();
+            let world = World::clone_of(&path)
+                .image(image)
+                .input(input.clone().into_bytes())
+                .cancelled_by(&cancel);
+            // The clone writes its MiB in milliseconds, then sleeps: the discard comes meanwhile.
+            let canceller = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                let held = process_footprint();
+                let at = Instant::now();
+                cancel.cancel();
+                (held, at)
+            });
+            let ran = platform.run(&world);
+            let returned = Instant::now();
+            let (before, at) = canceller.join().expect("the canceller");
+            ok &= ran == Err(belljar::Error::Cancelled);
+            // The world's memory is back once the footprint is within 1 MiB of the idle one.
+            let deadline = returned + Duration::from_secs(2);
+            while process_footprint() > idle + (1 << 20) && Instant::now() < deadline {
+                std::hint::spin_loop();
+            }
+            let back = Instant::now();
+            ok &= back < deadline;
+            discard.push(returned.duration_since(at).as_secs_f64() * 1e3);
+            released.push(back.duration_since(at).as_secs_f64() * 1e3);
+            held.push((before as f64 - idle as f64) / MIB);
+        }
+        let _ = std::fs::remove_file(&path);
+        let median = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        let max = |v: &[f64]| v.iter().copied().fold(f64::MIN, f64::max);
+        println!(
+            "{{\"discard_ms\":{:.3},\"discard_max_ms\":{:.3},\"released_ms\":{:.3},\"released_max_ms\":{:.3},\"held_mib\":{:.2},\"written_mib\":{write},\"load_1m\":{},\"passed\":{ok}}}",
+            median(&mut discard),
+            max(&discard),
+            median(&mut released),
+            max(&released),
+            median(&mut held),
+            load()
+        );
+    }
+
     /// The physical footprint of the process `pid`, as the kernel counts it.
     fn footprint_of(pid: u32) -> u64 {
         #[repr(C)]
@@ -212,14 +290,14 @@ mod mac {
         info.words[PHYS_FOOTPRINT]
     }
 
-    pub fn swarm(image: &Path, mib: u64, write: u64, count: u64, fresh: bool) {
+    pub fn swarm(image: &Path, mib: u64, write: u64, count: u64, fresh: bool, unchecked: bool) {
         let path = snapshot_path("swarm");
-        let memory = {
+        let (memory, checked) = {
             let mut platform = HvfPlatform::new().expect("the hypervisor");
             let snap = platform
                 .snapshot(&pause(image, mib), &path)
                 .expect("the world is kept");
-            snap.memory
+            (snap.memory, snap.checked)
         };
         let me = std::env::current_exe().expect("this program");
         let input = format!("w {write} s 2000");
@@ -233,6 +311,9 @@ mod mac {
                 cmd.args(["--fresh", &mib.to_string()]);
             } else {
                 cmd.arg("--snapshot").arg(&path);
+                if !unchecked {
+                    cmd.args(["--checked", &checked.to_string()]);
+                }
             }
             let child = cmd
                 .stdout(Stdio::piped())
@@ -254,40 +335,92 @@ mod mac {
         std::thread::sleep(Duration::from_millis(700));
         let total: u64 = children.iter().map(|c| footprint_of(c.id())).sum();
         let mut ok = true;
+        // Each child's footprints: before its platform, after it, after its first clone, and
+        // after its measured world's clear; then its first clone's time, in microseconds.
+        let mut steps: Vec<[f64; 5]> = Vec::new();
         for (mut child, mut reader) in children.into_iter().zip(lines) {
             let mut line = String::new();
             reader.read_line(&mut line).expect("its result");
-            ok &= line.trim() == "ok";
+            let mut words = line.split_whitespace();
+            ok &= words.next() == Some("ok");
+            let numbers: Vec<f64> = words.filter_map(|w| w.parse().ok()).collect();
+            if let [a, b, c, d, e] = numbers[..] {
+                steps.push([a, b, c, d, e]);
+            } else {
+                ok = false;
+            }
             ok &= child.wait().map(|s| s.success()).unwrap_or(false);
         }
         let _ = std::fs::remove_file(&path);
+        let sorted = |f: &dyn Fn(&[f64; 5]) -> f64| {
+            let mut v: Vec<f64> = steps.iter().map(f).collect();
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let median = |f: &dyn Fn(&[f64; 5]) -> f64| {
+            let v = sorted(f);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        let first = sorted(&|s| s[4] / 1000.0);
+        let per_clone = total as f64 / MIB / count as f64;
         println!(
-            "{{\"clones\":{count},\"fresh\":{fresh},\"total_mib\":{:.2},\"per_clone_mib\":{:.2},\"snapshot_mib\":{:.2},\"written_mib\":{write},\"load_1m\":{},\"passed\":{ok}}}",
+            "{{\"clones\":{count},\"fresh\":{fresh},\"checked\":{},\"total_mib\":{:.2},\"per_clone_mib\":{per_clone:.2},\"over_written_mib\":{:.2},\"process_mib\":{:.2},\"platform_mib\":{:.2},\"first_clone_mib\":{:.2},\"after_mib\":{:.2},\"first_ms\":{:.3},\"first_max_ms\":{:.3},\"snapshot_mib\":{:.2},\"written_mib\":{write},\"load_1m\":{},\"passed\":{ok}}}",
+            !fresh && !unchecked,
             total as f64 / MIB,
-            total as f64 / MIB / count as f64,
+            per_clone - write as f64,
+            median(&|s| s[0] / MIB),
+            median(&|s| (s[1] - s[0]) / MIB),
+            median(&|s| (s[2] - s[1]) / MIB),
+            median(&|s| s[3] / MIB),
+            first.get(first.len() / 2).copied().unwrap_or(0.0),
+            first.last().copied().unwrap_or(0.0),
             memory as f64 / MIB,
             load()
         );
     }
 
-    pub fn child(image: &Path, snapshot: Option<PathBuf>, input: String, fresh: Option<u64>) {
+    pub fn child(
+        image: &Path,
+        snapshot: Option<PathBuf>,
+        checked: Option<belljar::Checked>,
+        input: String,
+        fresh: Option<u64>,
+    ) {
+        let before = process_footprint();
         let mut platform = HvfPlatform::new().expect("the hypervisor");
+        let made = process_footprint();
+        let mut first = Duration::ZERO;
         let world = match (&snapshot, fresh) {
             (Some(path), None) => {
-                // A first clone with no input checks the snapshot's digest before the measured one.
-                let warm = World::clone_of(path).image(image);
+                // A first clone with no input: it reads the snapshot whole for its digest unless
+                // it is told the file was checked; the measured clone never does.
+                let mut warm = World::clone_of(path).image(image);
+                if let Some(c) = checked {
+                    warm = warm.checked(c);
+                }
+                let started = Instant::now();
                 platform.run(&warm).expect("the first clone");
+                first = started.elapsed();
                 std::thread::sleep(Duration::from_millis(100));
                 World::clone_of(path).image(image)
             }
             (None, Some(mib)) => pause(image, mib),
             _ => panic!("--snapshot FILE or --fresh MIB"),
         };
+        let warm = process_footprint();
         println!("started");
         let out = platform
             .run(&world.input(input.into_bytes()))
             .expect("the world runs");
-        println!("{}", if out.status == 0 { "ok" } else { "failed" });
+        // The clear of the world's memory runs after the run returns: give it time to end.
+        std::thread::sleep(Duration::from_millis(100));
+        let after = process_footprint();
+        // The footprints at each step, for the parent's split of a clone's footprint.
+        println!(
+            "{} {before} {made} {warm} {after} {}",
+            if out.status == 0 { "ok" } else { "failed" },
+            first.as_micros()
+        );
     }
 
     pub fn tool(image: &Path, snapshot: &Path, input: String, fresh: bool, program: &[String]) {

@@ -1,0 +1,33 @@
+area = "design"
+needs = ["pn7j"]
+
+# Each claim is what must be true for the decision to be built, with the check that shows it:
+# [[claim]]
+# id = "c1"
+# text = "..."
+# check = "test <path>::<name>"   # or "command <command>", "measurement <name>"
+
+[[claim]]
+id = "c1"
+text = "A snapshot's identity reads back from its text form as the same identity, and a text of another form is refused"
+check = "test crates/belljar/src/checked.rs::the_text_form_reads_back_as_the_same_identity_for_many_values"
+
+[[claim]]
+id = "c2"
+text = "A text that is empty, has a word of more than 16 digits, a digit that is not hexadecimal, or not seven words is refused"
+check = "test crates/belljar/src/checked.rs::a_text_of_another_form_is_refused"
+
+[[claim]]
+id = "c3"
+text = "A new platform told the identity of an unchanged snapshot runs a clone of it; told an old identity of a damaged file, or told nothing, it refuses the file as damaged"
+check = "test crates/belljar-hvf/tests/clone.rs::a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_unchanged"
+
+[[claim]]
+id = "c4"
+text = "A damaged snapshot or one of another image is still refused before anything maps"
+check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
+
+[[claim]]
+id = "c5"
+text = "Another product passes a snapshot's identity as text to a new platform, and its clone runs"
+check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"

@@ -1,0 +1,55 @@
+# How fast a discarded fork gives its memory back (ADR a9w2): one platform, 21 clones of a
+# world of 64 MiB, each writing 32 MiB and then cancelled while it sleeps. Times the cancel until
+# `run` returns, and until the footprint is back to the idle platform's. Run from the repository's
+# root:
+#   ledgerbook spec run crates/belljar-hvf/examples/fork-discard.toml
+spec = 1
+measurement = "belljar-fork-discard"
+setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone"]
+group = "discard-32"
+repeat = 5
+timeout = "2m"
+command = ["target/release/examples/clone", "discard", "--mib", "64", "--write", "32", "--count", "21"]
+
+[conditions_from]
+commit = ["git", "rev-parse", "--short", "HEAD"]
+
+[[observe]]
+name = "discard_ms"
+pointer = "/discard_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "discard_max_ms"
+pointer = "/discard_max_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "released_ms"
+pointer = "/released_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "released_max_ms"
+pointer = "/released_max_ms"
+unit = "ms"
+better = "lower"
+
+[[observe]]
+name = "held_mib"
+pointer = "/held_mib"
+unit = "MiB"
+
+[[observe]]
+name = "load_1m"
+pointer = "/load_1m"
+unit = "load"
+
+[[observe]]
+name = "checked"
+pointer = "/passed"
+kind = "flag"
+equals = true
