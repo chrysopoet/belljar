@@ -82,9 +82,11 @@ design = '''
 id = "process-pool"
 horizon = "later"
 title = "A pool of kept processes, with the read set read ahead"
-adr = ["jup3", "zyq4", "pn7j"]
+adr = ["jup3", "zyq4", "pn7j", "a9w2"]
 design = '''
 A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.
+
+Measured on 2026-12-16 (`belljar-fork-memory`, batch 20261216T010607-0dc1, 64 processes): a process with its platform made and waiting costs 1.97 MiB (the process 1.72, the platform 0.25), so the footprint gate holds already; its first clone, told its snapshot's identity (ADR a9w2), takes 0.59 ms median from the request to its first output, so the 10 us gate does not. What remains: find where the 0.59 ms goes (mapping the extents, making the vCPU, loading the registers), then split a clone's start into a prepare, done while the process waits, and a go that answers the waiting read, and measure the go. The caller that keeps the pool, such as ampoule's runner, starts the processes and hands each its world; belljar gives the prepared platform.
 
 Before a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.
 '''
@@ -285,14 +287,6 @@ design = '''
 '''
 
 [[item]]
-id = "fork-memory-sharing"
-horizon = "later"
-title = "Worlds forked from one snapshot share their memory until written, and hand back what they no longer use"
-design = '''
-A fork's footprint is the pages it wrote, not the pages of the snapshot. Measure first, with ledgerbook, for 1, 8, 32 and 64 forks. Then share clean pages across forks, release the pages of a discarded or idle world at once, and keep an idle world cheap by dropping its clean pages (they come back from the layer). Gate: the footprint of a fork and the time to discard it, with bounds set from that measurement before the work.
-'''
-
-[[item]]
 id = "fork-latency"
 horizon = "later"
 title = "A fork of a running world in microseconds, with the work of the fork done lazily"
@@ -302,9 +296,10 @@ Time from "fork this world" to its first instruction. Move work out of the fork:
 '''
 
 [[item]]
-id = "background-priority"
+id = "carboy-check-buffer"
 horizon = "later"
-title = "A world can be run at the lowest priority, and capped in CPU and memory, so speculation never slows the real work"
+title = "A snapshot checked whole leaves no heap behind"
+adr = ["a9w2"]
 design = '''
-A world takes a priority class and a cap from its caller (QoS class on macOS; the same meaning on the other systems, behind one adapter). Delivers: with a speculative world running flat out, the real world's time stays within a tolerance set before the work. Matters most on a weak machine, where a core and RAM are shared with the model.
+carboy's `ExtentFile::open` checks a file's digest by reading it whole through a 1 MiB buffer on the heap, which the allocator keeps dirty after it is freed: 1.05 MiB of every process that checks a snapshot (measured 2026-12-16, `belljar-fork-memory`). A clone told its snapshot's identity skips the check (ADR a9w2), but a file checked whole still pays it. The fix is carboy's: a check whose buffer is not kept, such as a smaller one or a mapping of the file, asked of carboy's plan. Also: carboy's branch now in progress gives `carboy-fs` a `libc` dependency; belljar's `Cargo.lock` takes it when that branch is merged, and not before.
 '''
