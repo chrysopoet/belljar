@@ -111,6 +111,33 @@ mod tests {
     }
 
     #[test]
+    fn a_mutated_text_is_refused_or_reads_back_as_itself() {
+        // The text comes from another process: every string of the form's characters, valid or
+        // not, is refused or gives an identity whose text form reads back the same.
+        let alphabet = b"0123456789abcdefABg- +";
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..20_000 {
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let len = (next() % 48) as usize;
+            let text: String = (0..len)
+                .map(|_| alphabet[(next() % alphabet.len() as u64) as usize] as char)
+                .collect();
+            if let Ok(checked) = text.parse::<Checked>() {
+                assert_eq!(
+                    checked.to_string().parse::<Checked>(),
+                    Ok(checked),
+                    "{text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_text_of_another_form_is_refused() {
         for text in [
             "",
