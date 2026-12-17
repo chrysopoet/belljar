@@ -1,0 +1,6 @@
+commit = "015bdd47af1499e1c009986e5f35294e5df8aa56"
+date = 2026-12-17
+
+[[result]]
+check = "test crates/belljar-testkit/src/lib.rs::the_scripted_platform_passes_the_refusals_of_the_contract"
+verdict = "pass"

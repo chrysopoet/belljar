@@ -321,3 +321,21 @@ title = "A world's project folder as a delta over a shared base, not a whole ima
 design = '''
 Packing the whole project folder into each world's image costs time and space in proportion to the folder, and the image's 16 GiB bound is what refuses a large project (ampoule's `workspace_too_large`). A read-only base shared between worlds, with only what changed since it in the world's own layer, would make the cost follow the change. Risk: a base that is read-only and checked against its digest on every start adds none (the toolchain packs work this way); a delta merged back into the shared base would let one run leave something for the next, the same risk as ampoule's item `warm-cache-grant`, so it must never be merged back, and a test must show a world cannot write the base. Needs a field check of what exists for copy-on-write layers before its ADR. ampoule's item `hide-regenerable-by-marker` is the cheaper step and comes first.
 '''
+
+[[item]]
+id = "refusals-in-the-core"
+horizon = "later"
+title = "What a platform refuses before a world runs, decided once in the core"
+adr = ["4bc4", "zyq4"]
+design = '''
+The refusals that run no program (a cancel before the run, a missing image, a layer file that exists, a clone of a missing snapshot or with a layer, a world with a layer kept) are decided in `HvfPlatform` and again in the scripted platform, and every new adapter would decide them a third time. One function of the core that checks a world and gives its refusal, called by every platform before it starts, keeps the rule in one place; `check_refusals` stays as the contract that every platform calls it. Measure nothing: it moves no hot path.
+'''
+
+[[item]]
+id = "platform-reference-implementation"
+horizon = "later"
+title = "A reference implementation of the Platform port, for the part of the contract that runs programs"
+adr = ["4bc4", "zyq4"]
+design = '''
+The part of the contract that runs programs is run against one adapter alone, `HvfPlatform` (with the ring off and on), so its cases are checked against no second implementation. The adapters for KVM and WHP (item `kvm-windows-platforms`) would be second ones, on machines that are not here. A reference implementation, slow and obviously right, that runs the test programs without a hypervisor is the one that fits the testing principle; whether one can be small enough to be obviously right is the question its ADR answers first.
+'''
