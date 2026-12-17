@@ -20,6 +20,8 @@
 #
 # Each item below is its own ADR when it starts, and is measured against the host before it is built.
 
+# ---- goals
+
 # --------------------------------------------------------------- next
 
 [[item]]
@@ -45,15 +47,6 @@ after = ["build-speed-footprint"]
 adr = ["zyq4", "srkc"]
 design = '''
 Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Build it only for a program that calls the clocks or `gettid` far more often than a build does (a measurement of such a program first); a vDSO for the clocks likewise.
-'''
-
-[[item]]
-id = "enforced-protections"
-horizon = "later"
-title = "Protections enforced, a thread's guard page among them"
-adr = ["2qux"]
-design = '''
-Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.
 '''
 
 [[item]]
@@ -310,4 +303,21 @@ horizon = "later"
 title = "The memory a fork adds for the userland it reads"
 design = '''
 potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.
+'''
+
+[[item]]
+id = "enforced-protections"
+horizon = "later"
+title = "Protections enforced, a thread's guard page among them"
+adr = ["2qux"]
+design = '''
+Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.
+'''
+
+[[item]]
+id = "base-image-and-delta"
+horizon = "later"
+title = "A world's project folder as a delta over a shared base, not a whole image"
+design = '''
+Packing the whole project folder into each world's image costs time and space in proportion to the folder, and the image's 16 GiB bound is what refuses a large project (ampoule's `workspace_too_large`). A read-only base shared between worlds, with only what changed since it in the world's own layer, would make the cost follow the change. Risk: a base that is read-only and checked against its digest on every start adds none (the toolchain packs work this way); a delta merged back into the shared base would let one run leave something for the next, the same risk as ampoule's item `warm-cache-grant`, so it must never be merged back, and a test must show a world cannot write the base. Needs a field check of what exists for copy-on-write layers before its ADR. ampoule's item `hide-regenerable-by-marker` is the cheaper step and comes first.
 '''
