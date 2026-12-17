@@ -330,9 +330,43 @@ impl ScriptedPlatform {
     }
 }
 
+/// What every platform refuses before a world runs ([`check_refusals`]), so a scripted answer
+/// never stands in for one: a cancel before the run, a clone with a layer or of a missing
+/// snapshot, a missing image, and a layer file that exists.
+fn refusal(world: &World) -> Option<Error> {
+    if world.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        return Some(Error::Cancelled);
+    }
+    if let Some(snapshot) = &world.clone_of {
+        if world.layer.is_some() {
+            return Some(Error::SnapshotRefused {
+                reason: "a clone keeps no layer",
+            });
+        }
+        if !snapshot.is_file() {
+            return Some(Error::SnapshotUnreadable {
+                path: snapshot.clone(),
+            });
+        }
+    }
+    if let Some(image) = world.image.as_ref().filter(|i| !i.is_file()) {
+        return Some(Error::ImageUnreadable {
+            path: image.clone(),
+        });
+    }
+    world
+        .layer
+        .as_ref()
+        .filter(|l| l.exists())
+        .map(|l| Error::LayerExists { path: l.clone() })
+}
+
 impl Platform for ScriptedPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
         self.runs.push(world.clone());
+        if let Some(refused) = refusal(world) {
+            return Err(refused);
+        }
         self.answers.pop_front().unwrap_or(Err(Error::Host {
             call: "no scripted answer",
         }))
@@ -340,6 +374,14 @@ impl Platform for ScriptedPlatform {
 
     fn snapshot(&mut self, world: &World, path: &std::path::Path) -> Result<Snapshot, Error> {
         self.snapshots.push((world.clone(), path.to_path_buf()));
+        if world.layer.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a world with a layer",
+            });
+        }
+        if let Some(refused) = refusal(world) {
+            return Err(refused);
+        }
         self.snapshot_answers
             .pop_front()
             .unwrap_or(Err(Error::Host {
@@ -348,9 +390,87 @@ impl Platform for ScriptedPlatform {
     }
 }
 
-/// The contract every platform passes: the same world gives the same answers on each. Runs the
-/// programs of this crate with the image at `image`, and checks what each must give. A platform
-/// that fails any of these is not a platform of belljar.
+/// The part of the contract every platform passes, on every system, the scripted one included:
+/// what a platform refuses before a world runs, each by its own error, leaving no file behind.
+/// `program` is a program that ends at once, which a platform that refuses never starts; `image`
+/// is an image the platform can open.
+///
+/// The rest of the contract runs programs, so it is [`check_platform_contract`], on a platform
+/// that runs them.
+pub fn check_refusals(platform: &mut dyn Platform, program: &[u8], image: &std::path::Path) {
+    let world = || World::new(program.to_vec()).image(image);
+    let temp = |name: &str| {
+        std::env::temp_dir().join(format!(
+            "belljar-contract-refusal-{}-{name}",
+            std::process::id()
+        ))
+    };
+
+    let cancel = belljar::Cancel::new();
+    cancel.cancel();
+    let layer = temp("cancelled");
+    assert_eq!(
+        platform.run(&world().layer(&layer).cancelled_by(&cancel)),
+        Err(Error::Cancelled),
+        "a cancel before the run ends it"
+    );
+    assert!(!layer.exists(), "a cancelled run leaves no layer file");
+
+    assert!(
+        matches!(
+            platform.run(&World::new(program.to_vec()).image(image.with_extension("missing"))),
+            Err(Error::ImageUnreadable { .. })
+        ),
+        "an image that does not exist is refused, not run with nothing"
+    );
+
+    // A run makes its layer and never replaces a file.
+    let taken = temp("taken");
+    std::fs::write(&taken, b"keep me").expect("a file to be taken");
+    let refused = platform.run(&world().layer(&taken));
+    let kept = std::fs::read(&taken).expect("the file is still there");
+    let _ = std::fs::remove_file(&taken);
+    assert!(
+        matches!(refused, Err(Error::LayerExists { .. })),
+        "a layer file that exists is refused"
+    );
+    assert_eq!(kept, b"keep me", "and left as it was");
+
+    let missing = temp("missing.snapshot");
+    assert!(
+        matches!(
+            platform.run(&World::clone_of(&missing).image(image)),
+            Err(Error::SnapshotUnreadable { .. })
+        ),
+        "a snapshot that is not there is refused"
+    );
+    let layer = temp("clone-layer");
+    assert!(
+        matches!(
+            platform.run(&World::clone_of(&missing).image(image).layer(&layer)),
+            Err(Error::SnapshotRefused { .. })
+        ),
+        "a clone with a layer is refused"
+    );
+    assert!(!layer.exists(), "and makes no layer file");
+
+    let kept = temp("layer.snapshot");
+    assert!(
+        matches!(
+            platform.snapshot(&world().layer(&layer), &kept),
+            Err(Error::SnapshotRefused { .. })
+        ),
+        "a world with a layer is not kept"
+    );
+    assert!(
+        !kept.exists() && !layer.exists(),
+        "a refused snapshot writes nothing"
+    );
+}
+
+/// The contract every platform that runs programs passes: the same world gives the same answers
+/// on each. Runs the programs of this crate with the image at `image`, and checks what each must
+/// give, and [`check_refusals`]. A platform that fails any of these is not a platform of belljar.
 ///
 /// `image` is a carboy image of a tree holding `README.md` with the bytes `hello\n`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -393,25 +513,7 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
         "a write to the sentry's memory is a fault"
     );
 
-    let missing = World::new(EXIT_STATUS.to_vec()).image(image.with_extension("missing"));
-    assert!(
-        matches!(platform.run(&missing), Err(Error::ImageUnreadable { .. })),
-        "an image that does not exist is refused, not run with nothing"
-    );
-
-    // A run makes its layer and never replaces a file.
-    let taken = std::env::temp_dir().join(format!("belljar-contract-layer-{}", std::process::id()));
-    std::fs::write(&taken, b"keep me").expect("a file to be taken");
-    let world = World::new(EXIT_STATUS.to_vec()).image(image).layer(&taken);
-    let refused = platform.run(&world);
-    let kept = std::fs::read(&taken).expect("the file is still there");
-    let _ = std::fs::remove_file(&taken);
-    assert!(
-        matches!(refused, Err(Error::LayerExists { .. })),
-        "a layer file that exists is refused"
-    );
-    assert_eq!(kept, b"keep me", "and left as it was");
-
+    check_refusals(platform, EXIT_STATUS, image);
     check_cancels(platform, image);
     check_clones(platform, image);
 
@@ -473,17 +575,10 @@ fn check_clones(platform: &mut dyn Platform, image: &std::path::Path) {
         fresh.output,
         "a clone starts from the snapshot, not from another clone's writes"
     );
-    assert!(
-        matches!(
-            platform.run(&World::clone_of(&path).image(image)),
-            Err(Error::SnapshotUnreadable { .. })
-        ),
-        "a snapshot that is not there is refused"
-    );
 }
 
-/// The cancel of a run: a cancel before or during a run ends it with
-/// `Cancelled`, leaves no layer file, and the platform runs the next world as before.
+/// The cancel during a run: it ends the run with `Cancelled`, leaves no layer file, and the
+/// platform runs the next world as before. A cancel before the run is in [`check_refusals`].
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn check_cancels(platform: &mut dyn Platform, image: &std::path::Path) {
     let layer = |name: &str| {
@@ -492,20 +587,6 @@ fn check_cancels(platform: &mut dyn Platform, image: &std::path::Path) {
             std::process::id()
         ))
     };
-    let before = Cancel::new();
-    before.cancel();
-    let path = layer("before");
-    let world = World::new(EXIT_STATUS.to_vec())
-        .image(image)
-        .layer(&path)
-        .cancelled_by(&before);
-    assert_eq!(
-        platform.run(&world),
-        Err(Error::Cancelled),
-        "a cancel before the run ends it"
-    );
-    assert!(!path.exists(), "a cancelled run leaves no layer file");
-
     for mode in ["spin", "sleep", "threads"] {
         let cancel = Cancel::new();
         let path = layer(mode);
@@ -546,4 +627,42 @@ fn check_cancels(platform: &mut dyn Platform, image: &std::path::Path) {
         out.status, 42,
         "the platform runs the next world after an cancel"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file the scripted platform takes for an image: it opens nothing.
+    fn image(name: &str) -> std::path::PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("belljar-testkit-{}-{name}.img", std::process::id()));
+        std::fs::write(&path, b"an image").expect("an image file");
+        path
+    }
+
+    #[test]
+    fn the_scripted_platform_passes_the_refusals_of_the_contract() {
+        let image = image("refusals");
+        let mut platform = ScriptedPlatform::new();
+        check_refusals(&mut platform, b"a program", &image);
+        let _ = std::fs::remove_file(&image);
+    }
+
+    #[test]
+    fn a_refused_world_takes_no_scripted_answer() {
+        let image = image("answers");
+        let mut platform = ScriptedPlatform::new().then(ScriptedPlatform::ok(7, b"out"));
+        let missing = World::new(b"p".to_vec()).image(image.with_extension("missing"));
+        assert!(matches!(
+            platform.run(&missing),
+            Err(Error::ImageUnreadable { .. })
+        ));
+        let out = platform
+            .run(&World::new(b"p".to_vec()).image(&image))
+            .expect("the scripted answer");
+        assert_eq!((out.status, out.output.as_slice()), (7, &b"out"[..]));
+        assert_eq!(platform.runs.len(), 2, "both worlds are recorded");
+        let _ = std::fs::remove_file(&image);
+    }
 }
