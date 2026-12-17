@@ -28,3 +28,5 @@ belljar-hvf = { path = "crates/belljar-hvf" }
 carboy = { path = "../../carboy/src/crates/carboy", default-features = false }
 carboy-fs = { path = "../../carboy/src/crates/carboy-fs" }
 carboy-testkit = { path = "../../carboy/src/crates/carboy-testkit" }
+# Already built for carboy-fs; the platform takes the sentry's digest with it.
+sha2 = { version = "0.10.9", default-features = false }

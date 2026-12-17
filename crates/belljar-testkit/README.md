@@ -39,5 +39,12 @@ Test programs, a scripted platform, and the contract every platform passes.
 
 - **`LOW_PROGRAMS`** are `exit_status`, `heap`, `threads`, `fork`, `exec`, `args` and `fault` linked again at 0x10000 with `programs/low.ld`, as Go links its programs; `fault` with a decimal address reads it (`low(name)`, [ADR x397](../../docs/adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md)).
 - **`examples/programs.rs`** writes every program to a folder, `<name>.elf`, so a measurement names a program by a path that does not change: `cargo run -p belljar-testkit --example programs -- DIR`.
-- **`ScriptedPlatform`** answers runs and snapshots (`then_snapshot`) from a script and fails on demand, on every system.
-- **`check_platform_contract`** checks any `Platform` against the same cases, on macOS on Apple silicon: the cancel of a run among them ([ADR qsu9](../../docs/adr/2026-12-11-104134-qsu9-command-line.md)), and clones of a running world ([ADR pn7j](../../docs/adr/2026-12-14-213252-pn7j-clones-of-a-running-world-a-world-kept-at-its-read-of-standa.md)), which a platform may refuse with `SnapshotRefused`, and a deterministic world that gives the same output twice ([ADR h5d2](../../docs/adr/2026-12-14-215112-h5d2-a-deterministic-mode-one-thread-at-a-time-in-a-fixed-order-a.md)).
+- **`ScriptedPlatform`** answers runs and snapshots (`then_snapshot`) from a script and fails on demand, on every system. It refuses first what every platform refuses, so a scripted answer never stands in for a refusal.
+- **The contract is split by what a platform can do.** Every platform passes the first part; a platform that runs programs passes both.
+
+  | Part | Checks | Runs on | Run against |
+  |---|---|---|---|
+  | `check_refusals` | What is refused before a world runs, each by its error, with no file left: a cancel before the run, a missing image, a layer file that exists, a clone of a missing snapshot or with a layer, a world with a layer kept | every system | `ScriptedPlatform` (this crate's tests), `HvfPlatform` |
+  | `check_platform_contract` | `check_refusals`, and the programs' answers | macOS on Apple silicon | `HvfPlatform`, with the ring off and on |
+
+  `check_platform_contract` runs the programs: the cancel of a run among them ([ADR qsu9](../../docs/adr/2026-12-11-104134-qsu9-command-line.md)), and clones of a running world ([ADR pn7j](../../docs/adr/2026-12-14-213252-pn7j-clones-of-a-running-world-a-world-kept-at-its-read-of-standa.md)), which a platform may refuse with `SnapshotRefused`, and a deterministic world that gives the same output twice ([ADR h5d2](../../docs/adr/2026-12-14-215112-h5d2-a-deterministic-mode-one-thread-at-a-time-in-a-fixed-order-a.md)).

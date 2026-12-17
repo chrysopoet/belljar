@@ -9,17 +9,32 @@ use crate::layout::{BLOCK, POOL_BASE, REGION_BASE, REGION_SIZE};
 
 /// The name of the extent that holds the [`State`].
 pub const STATE: u64 = 0;
-/// The bytes a state starts with: its kind and its version.
-const MAGIC: [u8; 8] = *b"BJSNAP\0\x01";
+/// The bytes a state starts with: its kind, then its version in the last byte.
+const KIND: [u8; 7] = *b"BJSNAP\0";
+/// The version of the state's layout. A host that reads the state or the sentry's block in
+/// another way raises it.
+const VERSION: u8 = 2;
 /// The system registers a state keeps, in this order.
 pub const SYS: usize = 7;
-const LEN: usize = 8 + 32 + 8 * 7 + 4 + 4 + 31 * 8 + 4 * 8 + SYS * 8 + 32 * 16;
+const LEN: usize = 8 + 32 + 32 + 8 * 7 + 4 + 4 + 31 * 8 + 4 * 8 + SYS * 8 + 32 * 16;
+
+/// Why the bytes of extent 0 are not a state this platform reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// A state of another version: made by another build of the platform.
+    OtherVersion,
+    /// Not a state, or a damaged one.
+    Damaged,
+}
 
 /// The registers of the thread that waited, and what a clone must match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
     /// The root digest of the world's image.
     pub image_digest: [u8; 32],
+    /// The SHA-256 of the sentry that ran the world, whose code and data are in the snapshot's
+    /// sentry block: a clone runs only under the same sentry (ADR pn7j).
+    pub sentry_digest: [u8; 32],
     /// The image file's length.
     pub image_len: u64,
     /// The pool the sentry was given, in bytes.
@@ -57,8 +72,10 @@ impl State {
     /// The state as the bytes of extent 0.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(LEN);
-        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&KIND);
+        out.push(VERSION);
         out.extend_from_slice(&self.image_digest);
+        out.extend_from_slice(&self.sentry_digest);
         for w in [
             self.image_len,
             self.pool_len,
@@ -86,9 +103,21 @@ impl State {
         out
     }
 
-    /// Reads a state from the bytes of extent 0; `None` when they are not one.
-    pub fn decode(bytes: &[u8]) -> Option<State> {
-        if bytes.len() != LEN || bytes[..8] != MAGIC {
+    /// Reads a state from the bytes of extent 0, or says why they are not one: a state of another
+    /// version is told apart from damage, so the caller knows to make the snapshot again.
+    pub fn decode(bytes: &[u8]) -> Result<State, Unread> {
+        if bytes.len() < 8 || bytes[..7] != KIND {
+            return Err(Unread::Damaged);
+        }
+        if bytes[7] != VERSION {
+            return Err(Unread::OtherVersion);
+        }
+        Self::fields(bytes).ok_or(Unread::Damaged)
+    }
+
+    /// The fields of a state of this version; `None` when the bytes are damaged.
+    fn fields(bytes: &[u8]) -> Option<State> {
+        if bytes.len() != LEN {
             return None;
         }
         let mut at = 8;
@@ -98,6 +127,7 @@ impl State {
             b
         };
         let image_digest: [u8; 32] = take(32).try_into().ok()?;
+        let sentry_digest: [u8; 32] = take(32).try_into().ok()?;
         let mut word = || u64::from_le_bytes(take(8).try_into().expect("8 bytes"));
         let (image_len, pool_len, hwcap, hwcap2, sctlr, warm_reserve, counter) =
             (word(), word(), word(), word(), word(), word(), word());
@@ -112,6 +142,7 @@ impl State {
         let simd: [[u8; 16]; 32] = std::array::from_fn(|_| take(16).try_into().expect("16 bytes"));
         Some(State {
             image_digest,
+            sentry_digest,
             image_len,
             pool_len,
             hwcap,
@@ -201,6 +232,7 @@ mod tests {
     fn state() -> State {
         State {
             image_digest: [3; 32],
+            sentry_digest: [4; 32],
             image_len: 1 << 20,
             pool_len: 8 << 30,
             hwcap: 0xff,
@@ -224,14 +256,23 @@ mod tests {
         let s = state();
         let bytes = s.encode();
         assert_eq!(bytes.len(), LEN);
-        assert_eq!(State::decode(&bytes), Some(s));
-        assert_eq!(State::decode(&bytes[1..]), None);
+        assert_eq!(State::decode(&bytes), Ok(s));
+        assert_eq!(State::decode(&bytes[1..]), Err(Unread::Damaged));
+        assert_eq!(State::decode(&bytes[..100]), Err(Unread::Damaged));
         let mut other = bytes.clone();
-        other[7] = 2;
-        assert_eq!(State::decode(&other), None, "another version");
+        other[7] = 1;
+        assert_eq!(
+            State::decode(&other),
+            Err(Unread::OtherVersion),
+            "a state of the version before, which kept no sentry"
+        );
         let mut pad = bytes;
-        pad[8 + 32 + 56 + 4] = 1;
-        assert_eq!(State::decode(&pad), None, "the padding is zero");
+        pad[8 + 32 + 32 + 56 + 4] = 1;
+        assert_eq!(
+            State::decode(&pad),
+            Err(Unread::Damaged),
+            "the padding is zero"
+        );
     }
 
     #[test]
