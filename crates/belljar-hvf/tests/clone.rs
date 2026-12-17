@@ -195,6 +195,63 @@ fn a_damaged_snapshot_or_another_image_is_refused_before_anything_maps() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The snapshot at `from` written again at `to`, whole and with a valid digest, its state's bytes
+/// changed by `change`: what another build of the platform would have written.
+fn rewritten(from: &std::path::Path, to: &std::path::Path, change: impl Fn(&mut Vec<u8>)) {
+    let file = carboy_fs::ExtentFile::open(from).expect("whole");
+    let mut extents: Vec<(u64, Vec<u8>)> = file
+        .extents()
+        .iter()
+        .map(|e| (e.name, file.read(e).expect("an extent")))
+        .collect();
+    let state = extents
+        .iter_mut()
+        .find(|(name, _)| *name == belljar_hvf::snapshot::STATE)
+        .expect("a state");
+    change(&mut state.1);
+    let rows: Vec<(u64, &[u8])> = extents.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+    carboy_fs::ExtentFile::write(to, &rows).expect("written");
+}
+
+#[test]
+fn a_snapshot_another_build_made_is_refused_as_outdated() {
+    use belljar_hvf::snapshot::State;
+    let _turn = turn();
+    let dir = scratch("outdated");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let path = dir.join("warm.snapshot");
+    platform
+        .snapshot(&pause(&img, &["pause", "2"]), &path)
+        .expect("kept");
+    // Rewritten unchanged, it still clones: the rewrite alone refuses nothing.
+    let same = dir.join("same.snapshot");
+    rewritten(&path, &same, |_| {});
+    let out = platform
+        .run(&World::clone_of(&same).image(&img).input(b"r".to_vec()))
+        .expect("the same snapshot clones");
+    assert_eq!(out.status, 0);
+    // Another sentry made it.
+    let sentry = dir.join("sentry.snapshot");
+    rewritten(&path, &sentry, |bytes| {
+        let mut state = State::decode(bytes).expect("a state");
+        state.sentry_digest = [0; 32];
+        *bytes = state.encode();
+    });
+    assert!(matches!(
+        platform.run(&World::clone_of(&sentry).image(&img)),
+        Err(Error::SnapshotOutdated { .. })
+    ));
+    // Its state is of another version.
+    let version = dir.join("version.snapshot");
+    rewritten(&path, &version, |bytes| bytes[7] = 1);
+    assert!(matches!(
+        platform.run(&World::clone_of(&version).image(&img)),
+        Err(Error::SnapshotOutdated { .. })
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The identity of the file at `path` now, in the words the platform documents (ADR a9w2).
 fn identity(path: &std::path::Path) -> Checked {
     use std::os::unix::fs::MetadataExt;

@@ -666,6 +666,12 @@ pub enum Error {
         /// What differs.
         what: &'static str,
     },
+    /// The snapshot was made by another build of the platform: another sentry, or a state of
+    /// another version. Refused before anything is mapped; the caller makes the snapshot again.
+    SnapshotOutdated {
+        /// What differs.
+        what: &'static str,
+    },
     /// The host failed in a way the caller did not cause (memory, a file).
     Host {
         /// What the host was doing.
@@ -778,6 +784,9 @@ impl fmt::Display for Error {
             }
             Error::SnapshotMismatch { what } => {
                 write!(f, "the clone does not match its snapshot: {what}")
+            }
+            Error::SnapshotOutdated { what } => {
+                write!(f, "the snapshot was made by another build: {what}")
             }
             Error::Host { call } => write!(f, "the host failed in {call}"),
         }

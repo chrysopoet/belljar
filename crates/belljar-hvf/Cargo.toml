@@ -17,6 +17,8 @@ belljar-linux = { workspace = true }
 carboy-fs = { workspace = true }
 carboy = { workspace = true }
 belljar-ring = { path = "../belljar-ring" }
+# The sentry's digest, which a snapshot records.
+sha2 = { workspace = true }
 
 [dev-dependencies]
 carboy-fs = { workspace = true }

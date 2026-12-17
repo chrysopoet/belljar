@@ -34,6 +34,14 @@ use crate::spares::Spares;
 
 /// The sentry, a flat binary built by `build.rs`.
 const SENTRY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sentry.bin"));
+
+/// The SHA-256 of the sentry: what a snapshot records of the build that made it, so a clone
+/// refuses one another sentry made, whose code and data it would run.
+fn sentry_digest() -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    *DIGEST.get_or_init(|| Sha256::digest(SENTRY).into())
+}
 /// The magic the sentry checks in the control block, and the layout the sentry reads.
 const MAGIC_CONTROL: u64 = 0x424a_4354_524c_0001;
 const MAGIC_RESULT: u64 = 0x424a_5245_5355_4c54;
@@ -1238,7 +1246,12 @@ impl HvfPlatform {
             .find(snapshot::STATE)
             .ok_or_else(|| damaged("no state".into()))?;
         let bytes = file.read(extent).map_err(|_| unreadable())?;
-        let state = State::decode(&bytes).ok_or_else(|| damaged("the state is not one".into()))?;
+        let state = State::decode(&bytes).map_err(|unread| match unread {
+            snapshot::Unread::OtherVersion => Error::SnapshotOutdated {
+                what: "its state is of another version",
+            },
+            snapshot::Unread::Damaged => damaged("the state is not one".into()),
+        })?;
         Ok((file, state))
     }
 
@@ -1276,6 +1289,11 @@ impl HvfPlatform {
         let checked = self.check_image(image_path, world.base.as_deref(), &world.shared)?;
         let len = checked.span();
         let (snap, state) = self.open_snapshot(path, world.checked)?;
+        if state.sentry_digest != sentry_digest() {
+            return Err(Error::SnapshotOutdated {
+                what: "another sentry made it",
+            });
+        }
         self.keep_image(&checked)?;
         let digest = {
             let kept = self.image.as_ref().ok_or(Error::Host {
@@ -1807,6 +1825,7 @@ impl HvfPlatform {
             };
             let state = State {
                 image_digest: keep.image_digest,
+                sentry_digest: sentry_digest(),
                 image_len: keep.image_len,
                 pool_len: region.pool.len as u64,
                 hwcap: self.caps.hwcap,
@@ -3566,6 +3585,7 @@ unsafe fn capture(vcpu: u64, slot: u32) -> Result<State, Error> {
         }
         Ok(State {
             image_digest: [0; 32],
+            sentry_digest: [0; 32],
             image_len: 0,
             pool_len: 0,
             hwcap: 0,

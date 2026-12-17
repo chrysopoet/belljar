@@ -140,11 +140,12 @@ fn row(e: &Error) -> (&'static str, u8) {
         Error::SnapshotUnreadable { .. } => ("snapshot_unreadable", 2),
         Error::SnapshotDamaged { .. } => ("snapshot_damaged", 2),
         Error::SnapshotMismatch { .. } => ("snapshot_mismatch", 2),
+        Error::SnapshotOutdated { .. } => ("snapshot_outdated", 2),
     }
 }
 
 /// Every code an error can carry, the usage error's first: the list `schema` prints.
-const CODES: [&str; 30] = [
+const CODES: [&str; 31] = [
     "usage",
     "image_damaged",
     "image_unreadable",
@@ -175,6 +176,7 @@ const CODES: [&str; 30] = [
     "snapshot_unreadable",
     "snapshot_damaged",
     "snapshot_mismatch",
+    "snapshot_outdated",
 ];
 
 /// The JSON Schema document `belljar schema` prints.
@@ -641,6 +643,7 @@ mod tests {
                 reason: String::new(),
             },
             Error::SnapshotMismatch { what: "" },
+            Error::SnapshotOutdated { what: "" },
         ];
         let mut seen: Vec<&str> = examples.iter().map(code).collect();
         seen.insert(0, "usage");
