@@ -16,12 +16,12 @@ Facts that limit the decision:
 
 1. **A world reads its standard input from the caller.** `World::input` holds its bytes, and the end of file follows them. A read of descriptor 0 is forwarded to the host, at most `INPUT_READ` (64 KiB) at a time, and the host answers it from those bytes.
 2. **`Platform::snapshot(world, path)` keeps a world where it waits.** It runs the world until the program asks to read standard input with none left, then writes the world to `path` and gives a `Snapshot`: the path, the file's digest, the memory kept, and the output so far. A world that ends first is `NotPaused` with its status, and leaves no file.
-3. **The snapshot is a carboy file of extents.** Extent 0 is the state: the waiting thread's general, vector and system registers, its thread slot, the image's root digest and length, the pool's size, the processor features, the system control value, and the machine's counter. The extent named `0x4000_0000` is the sentry's block. Every other extent is a run of the pool's dirty blocks, named by its guest address. carboy knows none of this.
-4. **`World::clone_of(path)` is a clone.** Its image must be the snapshot's (`SnapshotMismatch` otherwise), and so must the processor. The platform checks the file's digest once per file identity, as it does an image. It then maps each extent privately from the file over its guest range: the range leaves the VM, the file is mapped over its host memory with `MAP_PRIVATE | MAP_FIXED`, and the range comes back. It sets the registers, answers the waiting read with the clone's own input, and runs the threads until the program ends. The clear after it puts anonymous memory back over those ranges.
+3. **The snapshot is a carboy file of extents.** Extent 0 is the state: its kind and version, the SHA-256 of the sentry that made it, the waiting thread's general, vector and system registers, its thread slot, the image's root digest and length, the pool's size, the processor features, the system control value, and the machine's counter. The extent named `0x4000_0000` is the sentry's block. Every other extent is a run of the pool's dirty blocks, named by its guest address. carboy knows none of this.
+4. **`World::clone_of(path)` is a clone.** Its image must be the snapshot's (`SnapshotMismatch` otherwise), and so must the processor. A snapshot whose state is of another version, or that another sentry made, is `SnapshotOutdated`: the clone would run code and data this build does not have. The platform does not rebuild it, because only the caller can run the world to its wait again. The platform checks the file's digest once per file identity, as it does an image. It then maps each extent privately from the file over its guest range: the range leaves the VM, the file is mapped over its host memory with `MAP_PRIVATE | MAP_FIXED`, and the range comes back. It sets the registers, answers the waiting read with the clone's own input, and runs the threads until the program ends. The clear after it puts anonymous memory back over those ranges.
 5. **A clone is charged the pages it writes.** Its other pages are the file's, in the system's cache once for every clone on the machine.
 6. **The guest's counter is the machine's.** A clone's clocks go on from its world's, never back. A clone is refused when the machine's counter is behind the snapshot's, as after a restart. A clone's `elapsed_ticks` count from its world's first instruction.
 7. **What is refused, before anything is written or mapped:** a world with more than one running thread, a world with a layer, a platform with the ring on, and a clone with a layer (`SnapshotRefused`). A damaged file is `SnapshotDamaged`, and a missing one `SnapshotUnreadable`.
-8. **The interface is the core's port.** `Platform` gains `snapshot`, `World` gains `input` and `clone_of`, `Error` gains six variants, and the contract of every platform checks clones. The command has no snapshot yet.
+8. **The interface is the core's port.** `Platform` gains `snapshot`, `World` gains `input` and `clone_of`, `Error` gains seven variants, and the contract of every platform checks clones. The command has no snapshot yet.
 
 ## Consequences
 
@@ -31,7 +31,7 @@ Facts that limit the decision:
 - The first clone of a snapshot on a platform reads the whole file for its digest, so it takes longer than the clones after it.
 - Clones share everything the world had at its wait: its random state, any secret it read, its process ids. A caller that needs them to differ gives each clone its own input.
 - A clone's writes to files are not kept, and a world with threads cannot be kept. Each is a later step.
-- A snapshot is bound to the machine's processor and the sentry that made it.
+- A snapshot is bound to the machine's processor and the sentry that made it. A new build of belljar refuses the snapshots of the last one, and the caller makes them again.
 
 ## Alternatives considered
 
@@ -39,6 +39,8 @@ Facts that limit the decision:
 - **Share host memory between clones with `mach_vm_remap` or shared anonymous memory.** That works only inside one process, and one process holds one VM. A file is what the system shares between processes. Rejected.
 - **Keep a world at any point, stopped from outside.** Its threads could be inside the sentry, holding its lock, or in a call forwarded to the host. Rejected for the wait for input, which the program reaches by itself.
 - **Keep the snapshot in a format of belljar's own.** It would be a second store of bytes, with its own atomic write and check. Rejected for carboy's file of extents.
+- **Name the producer by belljar's version.** The version does not change when the sentry's code does between releases, so a clone could run a sentry block that this build's host does not match. Rejected for the digest of the sentry's bytes.
+- **Refuse an outdated snapshot as `SnapshotMismatch` or `SnapshotDamaged`.** The caller's answer differs: a mismatch asks for another image or machine, a damaged file for a fresh copy, an outdated one for the world run again. Rejected for its own identity.
 - **A clone that writes its own copy of the snapshot's layer.** Not needed by the first callers, and it needs carboy to start a layer from a kept one. Left to the plan.
 
 ## Claims

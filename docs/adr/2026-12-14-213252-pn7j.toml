@@ -37,6 +37,11 @@ text = "The state reads back as written, and another version or damaged padding 
 check = "test crates/belljar-hvf/src/snapshot.rs::a_state_reads_back_as_written_and_damage_is_refused"
 
 [[claim]]
+id = "c15"
+text = "A snapshot that another sentry made, or whose state is of another version, is refused as SnapshotOutdated, and the same snapshot written again unchanged still clones"
+check = "test crates/belljar-hvf/tests/clone.rs::a_snapshot_another_build_made_is_refused_as_outdated"
+
+[[claim]]
 id = "c8"
 text = "The platform passes the contract, clones included"
 check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
