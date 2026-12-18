@@ -216,6 +216,8 @@ pub mod nr {
     pub const RENAMEAT2: u64 = 276;
     /// `close`.
     pub const CLOSE: u64 = 57;
+    /// `close_range(first, last, flags)`.
+    pub const CLOSE_RANGE: u64 = 436;
     /// `getdents64`.
     pub const GETDENTS64: u64 = 61;
     /// `lseek`.
@@ -320,6 +322,8 @@ pub mod nr {
     pub const RSEQ: u64 = 293;
     /// `readv(fd, iov, iovcnt)`: answered as a `read` into the first buffer that is not empty.
     pub const READV: u64 = 65;
+    /// `preadv2(fd, iov, iovcnt, offset, offset_high, flags)`: answered as `readv` at an offset.
+    pub const PREADV2: u64 = 286;
     /// `writev(fd, iov, iovcnt)`: to a standard output stream, answered by the host.
     pub const WRITEV: u64 = 66;
     /// `exit(status)`: the one thread's end, which is the process's.
@@ -904,6 +908,7 @@ pub struct Sentry<'a, M: Memory> {
 const INT_FIRST: [u64; 7] = bits(&[
     nr::PSELECT6,
     nr::CLOSE,
+    nr::PREADV2,
     nr::READ,
     nr::WRITE,
     nr::WRITEV,
@@ -973,6 +978,10 @@ const INT_OTHER: [u64; 7] = bits(&[
     nr::RENAMEAT2,
     nr::SYMLINKAT,
 ]);
+
+/// The flags of `preadv2` that only hint at how a read is done: `RWF_HIPRI`, `DSYNC`, `SYNC`,
+/// `NOWAIT` and `APPEND`.
+const RWF_READ_HINTS: u64 = 0x1f;
 
 /// A set of call numbers, one bit each.
 const fn bits(list: &[u64]) -> [u64; 7] {
@@ -1187,12 +1196,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.take_outside();
         // `readv` reads into its first buffer that is not empty, a short read Linux allows too, so
         // every kind of descriptor answers it as it answers `read`.
-        let nr = if nr == nr::READV {
+        // `preadv2` is the same at an offset, or at the file's position when the offset is -1; the
+        // flags are hints for a read, so a known one changes nothing and an unknown one is refused.
+        let nr = if nr == nr::READV || nr == nr::PREADV2 {
+            if nr == nr::PREADV2 && args[5] & !RWF_READ_HINTS != 0 {
+                return Step::Return(-errno::ENOTSUP);
+            }
+            let at = args[3];
             match self.first_buffer(args[1], args[2]) {
                 Ok(Some((base, len))) => {
                     args[1] = base;
                     args[2] = len;
-                    nr::READ
+                    if nr == nr::PREADV2 && at as i64 != -1 {
+                        nr::PREAD64
+                    } else {
+                        nr::READ
+                    }
                 }
                 Ok(None) => return Step::Return(0),
                 Err(e) => return Step::Return(-e),
@@ -1338,6 +1357,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Err(number) => return self.open_fifo(number, args[2]),
             },
             nr::CLOSE => self.close(args[0]),
+            nr::CLOSE_RANGE => self.close_range(args[0], args[1], args[2]),
             nr::READ => self.read(args[0], args[1], args[2]),
             nr::LSEEK => self.lseek(args[0], args[1] as i64, args[2]),
             nr::GETDENTS64 => self.getdents(args[0], args[1], args[2]),
