@@ -147,6 +147,37 @@ fn openat_and_read_give_the_file_bytes() {
 }
 
 #[test]
+fn preadv2_reads_at_an_offset_or_at_the_position_and_refuses_an_unknown_flag() {
+    let mut r = Rig::new();
+    let p = r.path("src/deep/leaf.txt");
+    let buf = r.area(64);
+    // One empty buffer, then one of 4 bytes: the first that is not empty takes the read.
+    let mut table = Vec::new();
+    for (base, len) in [(buf, 0u64), (buf + 16, 4)] {
+        table.extend(base.to_le_bytes());
+        table.extend(len.to_le_bytes());
+    }
+    let iov = r.put(&table);
+    let mut s = r.sentry();
+    let fd = open(&mut s, AT_FDCWD, p, O_RDONLY) as u64;
+    // At an offset: the bytes from there, and the position stays where it was.
+    assert_eq!(ret(&mut s, nr::PREADV2, [fd, iov, 2, 3, 0, 0]), 4);
+    assert_eq!(at(&s, buf + 16, 4), b"3456");
+    // At -1: from the file's position, which moves.
+    let at_position = u64::MAX;
+    assert_eq!(ret(&mut s, nr::PREADV2, [fd, iov, 2, at_position, 0, 0]), 4);
+    assert_eq!(at(&s, buf + 16, 4), b"0123");
+    assert_eq!(ret(&mut s, nr::PREADV2, [fd, iov, 2, at_position, 0, 0]), 4);
+    assert_eq!(at(&s, buf + 16, 4), b"4567");
+    // A hint flag changes nothing; an unknown flag is refused.
+    assert_eq!(ret(&mut s, nr::PREADV2, [fd, iov, 2, 0, 0, 8]), 4);
+    assert_eq!(
+        ret(&mut s, nr::PREADV2, [fd, iov, 2, 0, 0, 0x20]),
+        -errno::ENOTSUP
+    );
+}
+
+#[test]
 fn read_advances_and_stops_at_the_end() {
     let mut r = Rig::new();
     let p = r.path("src/deep/leaf.txt");

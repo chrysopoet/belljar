@@ -339,3 +339,26 @@ adr = ["4bc4", "zyq4"]
 design = '''
 The part of the contract that runs programs is run against one adapter alone, `HvfPlatform` (with the ring off and on), so its cases are checked against no second implementation. The adapters for KVM and WHP (item `kvm-windows-platforms`) would be second ones, on machines that are not here. A reference implementation, slow and obviously right, that runs the test programs without a hypervisor is the one that fits the testing principle; whether one can be small enough to be obviously right is the question its ADR answers first.
 '''
+
+[[item]]
+id = "named-unix-sockets"
+horizon = "later"
+title = "Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path"
+adr = ["dpam"]
+design = '''
+A program that listens on a Unix socket stops the world: the sentry answers `socket`, `socketpair`, `connect` and `setsockopt` but not `bind`, `listen` or `accept4`, and a socket is an unnamed pair (`socket.rs`). The run ends with `the belljar tier does not answer system call 200` (200 is `bind` on aarch64).
+
+Seen 2026-12-18: the native Claude Code binary (npm package `@anthropic-ai/claude-code-linux-arm64`, 2.1.353) in an ampoule VM. After `close_range` (436) and `preadv2` (286) were answered, its first call after start-up is `bind(9, addr, 110)`; 110 is `sizeof(struct sockaddr_un)`, so a named Unix socket. The path was not read. Claude Code 2.1.9, which is plain JavaScript on Node, runs in the same VM, so a harness can use that version until this is built.
+
+How to reproduce, with no Claude Code (the Go toolchain pack is the only need; ampoule is built in `repos/ampoule/src`):
+
+1. A folder with `go.mod` (`module repro`, `go 1.27`) and `main.go` that calls `net.Listen("unix", "/tmp/repro.sock")`, prints the address and closes the listener.
+2. A policy file with `memory_mib = 2048`, `cpus = 2`, `toolchains = ["go@1.27.4"]`.
+3. In that folder: `ampoule vm run --init --workspace . --policy POLICY --timeout 4m -- sh -c 'go run .'` (the first run installs the pack; `--init` is needed once). Run through `sh -c`: `go run .` as the command itself fails earlier, with `cannot find GOROOT`, because the world has no `/proc/self/exe`.
+4. Result today: exit 1 with `ampoule: the belljar tier does not answer system call 200, which the program made`. To see the arguments, log them where `belljar-hvf` raises `Error::UnknownCall` (`mac.rs`, the `other =>` arm of the call match); the `bind` seen there had `x0 = 9` and `x2 = 110`.
+5. For Claude Code: `sh -c 'PACKAGE/claude -p "Say hi in one word." ...'` in a workspace holding the npm package installed with `--ignore-scripts`, with `ANTHROPIC_BASE_URL` set to a model server whose port the policy lists in `ports`, and the proxy variables unset. It fails at the same call once 436 and 286 are answered.
+
+What it needs, as one ADR (a new part of the sentry's surface, so not a detail): `bind` of an `AF_UNIX` path into a name table of the world; `listen` and `accept4` with a backlog and the usual flags; `connect` to a path in that table, so two processes of one world talk; `getsockname` and `getpeername` for a named socket; the name leaving the table at its last close, and the file it makes in the world's tree (an `S_IFSOCK` entry) so `stat` and `unlink` see it; `EADDRINUSE`, `ECONNREFUSED`, `ENOENT` and `EINVAL` as Linux gives them; the same wait, poll and epoll behaviour as the pairs. Abstract names (a path that starts with a NUL) and `SOCK_DGRAM` are out until a program needs them. Unknown: whether the binary then makes more calls that are unanswered; the first run past `bind` shows it. A test as the testing principle asks: contract tests with fake memory, and a world test with the Go program above.
+
+Why it matters: a program that serves on a socket for its own parts (an agent harness, a language server, a test runner's workers) cannot run in a world, and the owner of such a harness cannot then compare it with the same program on the host.
+'''

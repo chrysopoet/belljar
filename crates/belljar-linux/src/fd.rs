@@ -186,6 +186,34 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.close_as(fd, self.procs.cur)
     }
 
+    /// `close_range(first, last, flags)`: every open descriptor from `first` to `last` is closed,
+    /// or with `CLOSE_RANGE_CLOEXEC` marked close-on-exec. `first` after `last` or an unknown
+    /// flag is `EINVAL`. `CLOSE_RANGE_UNSHARE` is accepted and changes nothing: each process
+    /// here has a table of its own.
+    pub(crate) fn close_range(&mut self, first: u64, last: u64, range_flags: u64) -> i64 {
+        const UNSHARE: u64 = 1 << 1;
+        const CLOEXEC: u64 = 1 << 2;
+        // The two bounds are C `unsigned int`s, which the kernel truncates to 32 bits.
+        let (first, last) = (first & 0xFFFF_FFFF, last & 0xFFFF_FFFF);
+        if range_flags & !(UNSHARE | CLOEXEC) != 0 || first > last {
+            return -errno::EINVAL;
+        }
+        if first >= FDS as u64 {
+            return 0;
+        }
+        for fd in first..=last.min(FDS as u64 - 1) {
+            if self.desc_index_of(self.procs.cur, fd).is_none() {
+                continue;
+            }
+            if range_flags & CLOEXEC != 0 {
+                self.mark_cloexec(fd as i64, true);
+            } else {
+                self.close(fd);
+            }
+        }
+        0
+    }
+
     /// `close` of a descriptor of process `p`: `p`'s record locks on the file go with it.
     pub(crate) fn close_as(&mut self, fd: u64, p: usize) -> i64 {
         let Some(d) = self.desc_index_of(p, fd) else {
