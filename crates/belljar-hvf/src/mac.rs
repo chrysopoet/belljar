@@ -644,7 +644,11 @@ fn dirty_blocks(block: &[u8], pool_blocks: u64) -> Vec<u64> {
     let mut out = Vec::new();
     for w in 0..pool_blocks.div_ceil(64) {
         let i = at + w as usize * 8;
-        let mut bits = u64::from_le_bytes(block[i..i + 8].try_into().unwrap());
+        let mut bits = u64::from_le_bytes(
+            block[i..i + 8]
+                .try_into()
+                .expect("an 8-byte slice is a [u8; 8]"),
+        );
         while bits != 0 {
             let b = w * 64 + u64::from(bits.trailing_zeros());
             if b < pool_blocks {
@@ -710,9 +714,9 @@ fn clear(mut region: Region) -> Result<Region, Error> {
 /// Whether the sparse set in the sentry's block `block` names pool block `b`.
 fn is_sparse(block: &[u8], b: u64) -> bool {
     let i = (SPARSE - REGION_BASE) as usize + (b / 64) as usize * 8;
-    block
-        .get(i..i + 8)
-        .is_some_and(|w| u64::from_le_bytes(w.try_into().unwrap()) & 1 << (b % 64) != 0)
+    block.get(i..i + 8).is_some_and(|w| {
+        u64::from_le_bytes(w.try_into().expect("an 8-byte slice is a [u8; 8]")) & 1 << (b % 64) != 0
+    })
 }
 
 /// `mincore`'s marks of a page that may hold bytes: in memory, or paged out to the compressor.
@@ -2214,8 +2218,13 @@ fn give_back(region: &Region, addr: u64, len: u64) -> Result<(), Error> {
 
 fn read_result(region: &[u8]) -> Result<Record, Error> {
     let at = (RESULT - REGION_BASE) as usize;
-    let word =
-        |i: usize| u64::from_le_bytes(region[at + i * 8..at + i * 8 + 8].try_into().unwrap());
+    let word = |i: usize| {
+        u64::from_le_bytes(
+            region[at + i * 8..at + i * 8 + 8]
+                .try_into()
+                .expect("an 8-byte slice is a [u8; 8]"),
+        )
+    };
     if word(0) != MAGIC_RESULT {
         return Err(Error::Host {
             call: "the sentry's result block",
@@ -3167,7 +3176,11 @@ unsafe fn serve(
                 let frame = &region.block.bytes()[at..at + 31 * 8];
                 let mut regs = [0u64; 31];
                 for (i, r) in regs.iter_mut().enumerate() {
-                    *r = u64::from_le_bytes(frame[i * 8..i * 8 + 8].try_into().unwrap());
+                    *r = u64::from_le_bytes(
+                        frame[i * 8..i * 8 + 8]
+                            .try_into()
+                            .expect("an 8-byte slice is a [u8; 8]"),
+                    );
                 }
                 // SAFETY: the caller's vCPU, stopped on this thread.
                 let (elr, spsr, ttbr0, tls) = unsafe {
@@ -3436,7 +3449,11 @@ unsafe fn serve(
                 for i in 0..count as usize {
                     let word = |n: usize| {
                         let at = i * 16 + n;
-                        u64::from_le_bytes(table[at..at + 8].try_into().unwrap())
+                        u64::from_le_bytes(
+                            table[at..at + 8]
+                                .try_into()
+                                .expect("an 8-byte slice is a [u8; 8]"),
+                        )
                     };
                     let (base, len) = (word(0), word(8));
                     pieces.extend(program_pieces(region, image, ttbr0, base, len, false)?);
