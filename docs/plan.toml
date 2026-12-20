@@ -118,7 +118,7 @@ horizon = "later"
 title = "The KVM and Windows platforms"
 adr = ["4bc4"]
 design = '''
-The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Root item `other-systems` runs it on real machines.
+The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Done when the contract passes on those real machines, after the macOS work, as the compatibility principle orders; it waits for the owner and the machines.
 '''
 
 [[item]]
@@ -197,7 +197,7 @@ horizon = "later"
 title = "Clones that keep their writes to files, in a layer of their own"
 adr = ["pn7j"]
 design = '''
-A snapshot and a clone refuse a layer. A clone needs the layer of its world at the snapshot, copied or shared, and a layer of its own over it. Waits for carboy's item `carboy-layer-resume`, a layer that goes on from a kept one.
+A snapshot and a clone refuse a layer. A clone needs the layer of its world at the snapshot, copied or shared, and a layer of its own over it. Waits for carboy's item `carboy-kept-layers`, a layer kept between sessions that another can go on from.
 '''
 
 [[item]]
