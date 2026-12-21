@@ -33,6 +33,8 @@ const MINSIGSTKSZ: u64 = 5120;
 const SIGSET_SIZE: u64 = 8;
 const SI_USER: i32 = 0;
 const SI_TKILL: i32 = -6;
+/// The code of a POSIX timer's signal.
+const SI_TIMER: i32 = -2;
 /// `CLD_EXITED` and `CLD_KILLED`.
 const CLD_EXITED: i32 = 1;
 const CLD_KILLED: i32 = 2;
@@ -64,12 +66,28 @@ impl Action {
     };
 }
 
-/// Who sent a pending signal and how: the last send's, as a standard signal does not queue.
+/// Who sent a pending signal and how: the last send's, as a standard signal does not queue. The
+/// words of `siginfo` after the code: `pid` at 16 (a timer's ID for `SI_TIMER`), `extra` at 20 (a
+/// timer's overrun) and `value` at 24 (a child's status, or a timer's `sigval`).
 #[derive(Clone, Copy)]
 struct Info {
     code: i32,
     pid: i32,
-    value: i32,
+    extra: i32,
+    value: u64,
+}
+
+impl Info {
+    const NONE: Info = Info::new(0, 0);
+
+    const fn new(code: i32, pid: i32) -> Info {
+        Info {
+            code,
+            pid,
+            extra: 0,
+            value: 0,
+        }
+    }
 }
 
 /// The signals of a process: its actions, and what is pending for it as a whole.
@@ -80,18 +98,17 @@ pub(crate) struct Signals {
     info: [Info; NSIG],
     /// The process's real-time timer, which `fork` does not copy and `execve` keeps.
     pub(crate) alarm: crate::timer::Alarm,
+    /// The process's POSIX timers, by ID, which neither `fork` nor `execve` keeps.
+    pub(crate) timers: [crate::timer::PosixTimer; crate::timer::TIMERS],
 }
 
 impl Signals {
     pub(crate) const NEW: Signals = Signals {
         actions: [Action::DEFAULT; NSIG],
         pending: 0,
-        info: [Info {
-            code: 0,
-            pid: 0,
-            value: 0,
-        }; NSIG],
+        info: [Info::NONE; NSIG],
         alarm: crate::timer::Alarm { at: 0, every: 0 },
+        timers: [crate::timer::PosixTimer::FREE; crate::timer::TIMERS],
     };
 
     /// A new process's: the parent's actions, nothing pending and no timer.
@@ -99,17 +116,20 @@ impl Signals {
         Signals {
             pending: 0,
             alarm: crate::timer::Alarm::default(),
+            timers: [crate::timer::PosixTimer::FREE; crate::timer::TIMERS],
             ..*self
         }
     }
 
-    /// After `execve`: a caught signal is the default again, an ignored one stays ignored.
+    /// After `execve`: a caught signal is the default again, an ignored one stays ignored. The
+    /// POSIX timers are deleted, as on Linux.
     fn exec(&mut self) {
         for a in self.actions.iter_mut() {
             if a.handler != SIG_IGN {
                 *a = Action::DEFAULT;
             }
         }
+        self.timers = [crate::timer::PosixTimer::FREE; crate::timer::TIMERS];
     }
 }
 
@@ -443,11 +463,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if targets == 0 {
             return Step::Return(-errno::ESRCH);
         }
-        let info = Info {
-            code: SI_USER,
-            pid: self.procs.procs[me].pid as i32,
-            value: 0,
-        };
+        let info = Info::new(SI_USER, self.procs.procs[me].pid as i32);
         self.send_to(targets, None, sig, info)
     }
 
@@ -465,11 +481,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if tgid != 0 && self.procs.procs[usize::from(p)].pid != tgid {
             return Step::Return(-errno::ESRCH);
         }
-        let info = Info {
-            code: SI_TKILL,
-            pid: self.procs.procs[self.procs.cur].pid as i32,
-            value: 0,
-        };
+        let info = Info::new(SI_TKILL, self.procs.procs[self.procs.cur].pid as i32);
         self.send_to(1 << p, Some(slot), sig, info)
     }
 
@@ -587,11 +599,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// A signal from the sentry itself to the calling thread or process: `SIGPIPE` to a writer,
     /// which the write's answer then delivers.
     pub(crate) fn raise(&mut self, sig: u64) -> Option<Step> {
-        let info = Info {
-            code: SI_USER,
-            pid: self.procs.procs[self.procs.cur].pid as i32,
-            value: 0,
-        };
+        let info = Info::new(SI_USER, self.procs.procs[self.procs.cur].pid as i32);
         let me = self.threads.slot();
         if self.generate(self.procs.cur, Some(me), sig, info) {
             return Some(self.end_for_signal(sig, 0));
@@ -603,12 +611,62 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// ends no process here: a waiting thread of the process is cut short, and the thread that
     /// takes it carries out its action when its call returns, a fatal one too.
     pub(crate) fn post(&mut self, p: usize, sig: u64, code: i32) {
+        self.post_info(p, None, sig, Info::new(code, 0));
+    }
+
+    /// The signal of POSIX timer `id` of process `p`, posted as [`Sentry::post`] posts, to the
+    /// process or to its thread in `thread`, with `SI_TIMER`, the timer's ID, its overrun and its
+    /// `sigval`.
+    pub(crate) fn post_timer(
+        &mut self,
+        p: usize,
+        thread: Option<usize>,
+        sig: u64,
+        id: i32,
+        overrun: i32,
+        value: u64,
+    ) {
         let info = Info {
-            code,
-            pid: 0,
-            value: 0,
+            code: SI_TIMER,
+            pid: id,
+            extra: overrun,
+            value,
         };
-        if self.generate(p, None, sig, info) {
+        self.post_info(p, thread, sig, info);
+    }
+
+    /// When `sig` from POSIX timer `id` is still pending for process `p` or one of its threads,
+    /// adds `expiries` to the overrun it carries, at most `i32::MAX` (`DELAYTIMER_MAX`), and gives
+    /// the new overrun: the signal is not sent again, as a timer's signal is queued once.
+    pub(crate) fn add_overrun(
+        &mut self,
+        p: usize,
+        sig: u64,
+        id: i32,
+        expiries: u64,
+    ) -> Option<i32> {
+        let info = self.sigs[p].info[sig as usize - 1];
+        if info.code != SI_TIMER || info.pid != id {
+            return None;
+        }
+        let mut pending = self.sigs[p].pending;
+        let slots = self.threads.slots_of(p as u8);
+        for slot in 0..crate::thread::MAX_THREADS {
+            if slots & (1 << slot) != 0 {
+                pending |= self.threads.sig(slot).map_or(0, |t| t.pending);
+            }
+        }
+        if pending & bit(sig) == 0 {
+            return None;
+        }
+        let overrun = (i64::from(info.extra) + expiries.min(i32::MAX as u64) as i64)
+            .min(i64::from(i32::MAX)) as i32;
+        self.sigs[p].info[sig as usize - 1].extra = overrun;
+        Some(overrun)
+    }
+
+    fn post_info(&mut self, p: usize, thread: Option<usize>, sig: u64, info: Info) {
+        if self.generate(p, thread, sig, info) {
             let waiting = self.threads.slots_of(p as u8) & self.waiting;
             if waiting != 0 {
                 self.interrupts |= waiting;
@@ -626,9 +684,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             (CLD_KILLED, status & 0x7f)
         };
         let info = Info {
-            code,
-            pid: self.procs.procs[child].pid as i32,
-            value,
+            value: value as u64,
+            ..Info::new(code, self.procs.procs[child].pid as i32)
         };
         // `SIGCHLD`'s default ends nothing, so no process ends here.
         let _ = self.generate(parent, None, SIGCHLD, info);
@@ -801,7 +858,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         put_u32(out, 0, sig as u32);
         put_u32(out, 8, info.code as u32);
         put_u32(out, 16, info.pid as u32);
-        put_u32(out, 24, info.value as u32);
+        put_u32(out, 20, info.extra as u32);
+        put_u64(out, 24, info.value);
         // ucontext: the alternate stack, the mask, and the registers.
         put_u64(out, UC + 16, alt_sp);
         put_u32(

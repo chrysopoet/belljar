@@ -12,7 +12,8 @@
 //! `renameat`, `renameat2`, `symlinkat`, `fchmod`, `fchmodat`, `utimensat`, `fsync` and
 //! `fdatasync`; a world without one answers them with `EROFS`. The calls a C library makes at start
 //! are answered too: the process calls (`process` module: ids, limits, `uname`, the
-//! signal set-up, `prctl`, the clocks, `getcwd`), the devices under `/dev` (`device` module),
+//! signal set-up, `prctl`, the clocks, `getcwd`), the timers (`timer` module: `setitimer`,
+//! `getitimer` and the POSIX timers `timer_create` to `timer_delete`), the devices under `/dev` (`device` module),
 //! `faccessat`, `statx`, `statfs`, `fcntl`, `fadvise64` and the xattr calls; `flock` and
 //! `fcntl`'s locks keep processes apart (the `lock` module); `/proc/stat` and
 //! `/proc/cpuinfo` are made from the world's machine (the `procfs` module); inotify watches
@@ -338,6 +339,16 @@ pub mod nr {
     pub const GETITIMER: u64 = 102;
     /// `setitimer(which, new, old)`.
     pub const SETITIMER: u64 = 103;
+    /// `timer_create(clock, sevp, timerid)`.
+    pub const TIMER_CREATE: u64 = 107;
+    /// `timer_gettime(timerid, value)`.
+    pub const TIMER_GETTIME: u64 = 108;
+    /// `timer_getoverrun(timerid)`.
+    pub const TIMER_GETOVERRUN: u64 = 109;
+    /// `timer_settime(timerid, flags, new, old)`.
+    pub const TIMER_SETTIME: u64 = 110;
+    /// `timer_delete(timerid)`.
+    pub const TIMER_DELETE: u64 = 111;
     /// `clock_gettime(clock, tp)`.
     pub const CLOCK_GETTIME: u64 = 113;
     /// `clock_getres(clock, res)`.

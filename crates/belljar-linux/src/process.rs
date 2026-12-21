@@ -33,15 +33,15 @@ const PR_SET_VMA: u64 = 0x5356_4d41;
 const PR_SET_VMA_ANON_NAME: u64 = 0;
 /// The highest capability Linux 6.12 knows, `CAP_CHECKPOINT_RESTORE`.
 const CAP_LAST: u64 = 40;
-const CLOCK_REALTIME: u64 = 0;
-const CLOCK_MONOTONIC: u64 = 1;
-const CLOCK_PROCESS_CPUTIME_ID: u64 = 2;
-const CLOCK_THREAD_CPUTIME_ID: u64 = 3;
-const CLOCK_MONOTONIC_RAW: u64 = 4;
-const CLOCK_REALTIME_COARSE: u64 = 5;
-const CLOCK_MONOTONIC_COARSE: u64 = 6;
-const CLOCK_BOOTTIME: u64 = 7;
-const CLOCK_TAI: u64 = 11;
+pub(crate) const CLOCK_REALTIME: u64 = 0;
+pub(crate) const CLOCK_MONOTONIC: u64 = 1;
+pub(crate) const CLOCK_PROCESS_CPUTIME_ID: u64 = 2;
+pub(crate) const CLOCK_THREAD_CPUTIME_ID: u64 = 3;
+pub(crate) const CLOCK_MONOTONIC_RAW: u64 = 4;
+pub(crate) const CLOCK_REALTIME_COARSE: u64 = 5;
+pub(crate) const CLOCK_MONOTONIC_COARSE: u64 = 6;
+pub(crate) const CLOCK_BOOTTIME: u64 = 7;
+pub(crate) const CLOCK_TAI: u64 = 11;
 /// `struct statx`.
 const STATX_SIZE: usize = 256;
 /// `STATX_BASIC_STATS`: what `struct stat` holds.
