@@ -85,11 +85,6 @@ date = 2026-12-15
 digest = "997d0bce40f77c9fb938ff11f0154b29722c896aac2336e72c500684bfddc18b"
 
 [[approval]]
-id = "srkc"
-date = 2026-12-15
-digest = "b4841d05c67ff62c8ffb30422148b3d970d1c540e7a175f5d6556330a462d7df"
-
-[[approval]]
 id = "a9w2"
 date = 2026-12-16
 digest = "454a819cbf100f40ff65e966e7359ff86d8f858f93705851c8fed20ccf177b12"
@@ -113,3 +108,8 @@ digest = "3f50b968eb5e94b13753f69b233964964fa172d7e4083a4af86d54f914117241"
 id = "dpam"
 date = 2026-12-18
 digest = "33fbb7fdbea9f91b808636a8f1b80054a600cebdb5f24422af90239181bce5c5"
+
+[[approval]]
+id = "srkc"
+date = 2026-12-21
+digest = "76df7b256c1e2f8bf2591ecf2f6f6e66e7102b8691479d9c58e6180451c6a5b8"
