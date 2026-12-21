@@ -28,6 +28,11 @@
                 `getitimer` reads it back; an interval timer runs its handler again and again;
                 prints "alarm ok"
      alarmkill  a timer whose `SIGALRM` is not caught ends a sleeping world with 128 + 14
+     timeout    as coreutils' `timeout`: a POSIX timer (`timer_create`, `timer_settime`) signals
+                a parent that waits for its sleeping child with `wait4` and `rt_sigsuspend`, with
+                `SI_TIMER` and the timer's ID; its handler ends the child with `SIGTERM`; prints
+                "timeout ok"
+     timerkill  a POSIX timer whose `SIGALRM` is not caught ends a sleeping world with 128 + 14
      bench M    M signals to oneself, each with its handler; prints {"signal","rounds","frequency"}
 
    The exit status is 0, or the number of the check that failed. */
@@ -51,6 +56,9 @@
 #define SIGALRM 14
 #define SYS_getitimer 102
 #define SYS_setitimer 103
+#define SYS_timer_create 107
+#define SYS_timer_settime 110
+#define SYS_timer_delete 111
 #define SA_ONSTACK 0x08000000UL
 #define SA_RESTART 0x10000000UL
 #define SIG_IGN 1UL
@@ -246,6 +254,63 @@ static void alarmkill_case(void) {
     xexit(161);
 }
 
+/* A POSIX timer on CLOCK_REALTIME that signals SIGALRM, made as glibc's `timer_create` makes it
+   for a NULL `sigevent`, and set to `ms` from now: its ID. */
+static int timer_in(u64 ms) {
+    u64 sev[8] = {0, (u64)SIGALRM, 0, 0, 0, 0, 0, 0}; /* value 0, signo, SIGEV_SIGNAL */
+    int id = -1;
+    if (sc(SYS_timer_create, 0, (i64)sev, (i64)&id, 0, 0, 0) != 0) xexit(170);
+    u64 t[4] = {0, 0, ms / 1000, (ms % 1000) * 1000000};
+    if (sc(SYS_timer_settime, id, 0, (i64)t, 0, 0, 0) != 0) xexit(171);
+    return id;
+}
+
+static volatile i64 monitored;
+
+static void timeout_handler(int sig, int *info, char *uc) {
+    (void)uc;
+    runs++;
+    got_sig = sig;
+    got_code = info[2];
+    got_pid = info[4]; /* the timer's ID */
+    sc(SYS_kill, monitored, SIGTERM, 0, 0, 0, 0);
+}
+
+/* As coreutils' `timeout 1 sleep 5`: the child sleeps, the parent sets a timer and waits with
+   `wait4` and `rt_sigsuspend`, and its handler ends the child. */
+static void timeout_case(void) {
+    if (sigaction(SIGALRM, (u64)timeout_handler, 0) != 0) xexit(172);
+    if (block(SIGALRM, 0) != 0) xexit(173);
+    i64 pid = fork();
+    if (pid < 0) xexit(174);
+    if (pid == 0) {
+        nap(30000);
+        xexit(3);
+    }
+    monitored = pid;
+    int id = timer_in(50);
+    u64 none = 0;
+    int status = -1;
+    u64 t0 = guest_ticks();
+    for (;;) {
+        i64 r = sc(SYS_wait4, pid, (i64)&status, 1 /* WNOHANG */, 0, 0, 0);
+        if (r == pid) break;
+        if (r != 0) xexit(175);
+        if (sc(SYS_rt_sigsuspend, (i64)&none, 8, 0, 0, 0, 0) != -EINTR) xexit(176);
+    }
+    if ((guest_ticks() - t0) / guest_ticks_per_second() >= 5) xexit(177);
+    if (status != SIGTERM) xexit(178);
+    if (runs != 1 || got_sig != SIGALRM || got_code != -2 || got_pid != id) xexit(179);
+    if (sc(SYS_timer_delete, id, 0, 0, 0, 0, 0) != 0) xexit(180);
+    put("timeout ok\n");
+}
+
+static void timerkill_case(void) {
+    timer_in(20);
+    nap(30000);
+    xexit(181);
+}
+
 static void mask_case(void) {
     if (sigaction(SIGUSR1, (u64)handler, 0) != 0) xexit(40);
     if (block(SIGUSR1, 0) != 0) xexit(41);
@@ -413,6 +478,8 @@ void c_main(i64 argc, char **argv) {
     else if (same(c, "suspend")) suspend_case();
     else if (same(c, "alarm")) alarm_case();
     else if (same(c, "alarmkill")) alarmkill_case();
+    else if (same(c, "timeout")) timeout_case();
+    else if (same(c, "timerkill")) timerkill_case();
     else if (same(c, "bench") && argc > 2) bench_case(number(argv[2]));
     else xexit(2);
 }

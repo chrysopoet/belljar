@@ -362,3 +362,21 @@ What it needs, as one ADR (a new part of the sentry's surface, so not a detail):
 
 Why it matters: a program that serves on a socket for its own parts (an agent harness, a language server, a test runner's workers) cannot run in a world, and the owner of such a harness cannot then compare it with the same program on the host.
 '''
+
+[[item]]
+id = "sigtimedwait"
+horizon = "later"
+title = "rt_sigtimedwait, for glibc's SIGEV_THREAD timers"
+adr = ["srkc"]
+design = '''
+glibc's timer_create with SIGEV_THREAD makes a SIGEV_THREAD_ID timer, which the sentry answers, and a helper thread that waits for its signal in rt_sigtimedwait (137), which goes to the host and ends the world (ADR srkc, decision 31). Answer rt_sigtimedwait as Linux does: take a pending signal of the set, or wait as rt_sigsuspend waits with the set unblocked and a time limit, and give its siginfo. Then a SIGEV_THREAD timer runs its function, checked by a test program that sets one.
+'''
+
+[[item]]
+id = "coreutils-timeout-world"
+horizon = "later"
+title = "coreutils' timeout in a world of potion's userland"
+adr = ["srkc"]
+design = '''
+The POSIX timers are checked by sentry tests and by a test program on the hypervisor that does what GNU coreutils' timeout does (ADR srkc, claims c88 and c95). Run the real `timeout 1 sleep 5` of potion's coreutils in a world and check that it exits 124 in about a second, and `timeout 5 true` exits 0, once a test has a root of potion's packs to run it in.
+'''

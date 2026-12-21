@@ -42,7 +42,7 @@ const FUTEX_WAKE_BITSET: u64 = 10;
 const FUTEX_PRIVATE_FLAG: u64 = 128;
 const FUTEX_CLOCK_REALTIME: u64 = 256;
 const CLOCK_REALTIME: u64 = 0;
-const TIMER_ABSTIME: u64 = 1;
+pub(crate) const TIMER_ABSTIME: u64 = 1;
 const NS: i64 = 1_000_000_000;
 
 /// A thread the caller starts on a vCPU of its own: the thread's slot and ID, and the stack and the

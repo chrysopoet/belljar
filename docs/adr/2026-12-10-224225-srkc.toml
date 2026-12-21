@@ -431,3 +431,53 @@ check = "test crates/belljar-linux/tests/devices.rs::openat2_and_fchmodat2_are_n
 id = "c86"
 text = "tee is EINVAL, as on a descriptor that is not a pipe, so dash's read takes its line a byte at a time"
 check = "test crates/belljar-linux/tests/devices.rs::tee_is_refused_as_on_a_descriptor_that_is_not_a_pipe_so_a_shell_reads_bytes"
+
+[[claim]]
+id = "c87"
+text = "getitimer cuts the time left to a microsecond as Linux does, and a running timer reads at least 1 µs"
+check = "test crates/belljar-linux/tests/timers.rs::the_time_left_is_cut_to_a_microsecond_as_linux_cuts_it"
+
+[[claim]]
+id = "c88"
+text = "A POSIX timer made as glibc makes it for coreutils' timeout signals SIGALRM with SI_TIMER and its ID at the first call after its time"
+check = "test crates/belljar-linux/tests/timers.rs::a_posix_timer_signals_sigalrm_with_si_timer_and_its_id_as_coreutils_timeout_sets_it"
+
+[[claim]]
+id = "c89"
+text = "A POSIX timer on each supported clock is set by a relative or absolute time, read back with its interval, stopped by zero and deleted, and the old value is given back"
+check = "test crates/belljar-linux/tests/timers.rs::a_posix_timer_is_read_back_set_on_each_clock_by_an_absolute_time_stopped_and_deleted"
+
+[[claim]]
+id = "c90"
+text = "A sigevent names the signal and its value, a thread of the process, or no signal, and with none the signal is SIGALRM with the timer's ID"
+check = "test crates/belljar-linux/tests/timers.rs::a_sigevent_names_the_signal_its_value_a_thread_or_no_signal"
+
+[[claim]]
+id = "c91"
+text = "A sigevent, timer ID, time or clock that Linux refuses is refused with Linux's errno in Linux's order, 16 timers per process then EAGAIN, and a CPU clock goes to the host"
+check = "test crates/belljar-linux/tests/timers.rs::a_sigevent_timer_or_clock_that_linux_refuses_is_refused_as_linux_refuses_it"
+
+[[claim]]
+id = "c92"
+text = "Expiries while a POSIX timer's signal is pending are its overrun, which timer_getoverrun and the siginfo give"
+check = "test crates/belljar-linux/tests/timers.rs::expiries_while_a_timers_signal_is_pending_are_its_overrun"
+
+[[claim]]
+id = "c93"
+text = "fork does not copy POSIX timers and execve deletes them"
+check = "test crates/belljar-linux/tests/timers.rs::fork_does_not_copy_posix_timers_and_execve_deletes_them"
+
+[[claim]]
+id = "c94"
+text = "A POSIX timer whose signal is not caught ends the world with 128 plus its signal"
+check = "test crates/belljar-linux/tests/timers.rs::a_posix_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_its_signal"
+
+[[claim]]
+id = "c95"
+text = "On the hypervisor a POSIX timer ends a sleeping child as coreutils' timeout does, through a parent waiting in wait4 and rt_sigsuspend"
+check = "test crates/belljar-hvf/tests/signals.rs::a_posix_timer_ends_a_sleeping_child_as_coreutils_timeout_does"
+
+[[claim]]
+id = "c96"
+text = "On the hypervisor a POSIX timer whose SIGALRM is not caught ends the world with 128 + 14"
+check = "test crates/belljar-hvf/tests/signals.rs::a_posix_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_sigalrm"

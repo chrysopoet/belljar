@@ -123,3 +123,16 @@ fn a_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_sigalrm() {
     let _turn = turn();
     assert_eq!(run(&["alarmkill"]).0, 128 + 14);
 }
+
+/// Before POSIX timers were answered, `timer_create` (107) ended the world as an unknown call.
+#[test]
+fn a_posix_timer_ends_a_sleeping_child_as_coreutils_timeout_does() {
+    let _turn = turn();
+    assert_eq!(run(&["timeout"]), (0, "timeout ok\n".to_string()));
+}
+
+#[test]
+fn a_posix_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_sigalrm() {
+    let _turn = turn();
+    assert_eq!(run(&["timerkill"]).0, 128 + 14);
+}
