@@ -12,7 +12,7 @@ const EACCES: i64 = 13;
 impl<'a, M: Memory> Sentry<'a, M> {
     /// The index of the process `pid` names, the calling one for 0; an ended process not yet
     /// reaped is still found, as on Linux.
-    fn named_process(&self, pid: i64) -> Option<usize> {
+    pub(crate) fn named_process(&self, pid: i64) -> Option<usize> {
         if pid == 0 {
             return Some(self.procs.cur);
         }

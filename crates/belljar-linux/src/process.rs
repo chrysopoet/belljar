@@ -113,6 +113,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // A descriptor for a process needs a kernel's; Go waits with `wait4` and signals with
             // `kill` without one.
             nr::PIDFD_OPEN | nr::PIDFD_SEND_SIGNAL => -errno::ENOSYS,
+            // LANDLOCK_CREATE_RULESET_VERSION asks whether Landlock exists.
+            // Belljar has no Landlock ABI. Never report a ruleset as installed.
+            nr::LANDLOCK_CREATE_RULESET if a[..3] == [0, 0, 1] => -errno::ENOSYS,
             // io_uring needs a kernel's queues; libuv falls back to epoll and its thread pool.
             nr::IO_URING_SETUP | nr::IO_URING_ENTER | nr::IO_URING_REGISTER => -errno::ENOSYS,
             // A program that copies a file falls back to `read` and `write` on `ENOSYS`, as the

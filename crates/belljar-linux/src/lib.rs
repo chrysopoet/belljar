@@ -149,6 +149,8 @@ pub mod nr {
     pub const CLONE3: u64 = 435;
     /// `pidfd_open(pid, flags)`, answered `ENOSYS`.
     pub const PIDFD_OPEN: u64 = 434;
+    /// `landlock_create_ruleset`. Only the ABI version probe is answered.
+    pub const LANDLOCK_CREATE_RULESET: u64 = 444;
     /// `pidfd_send_signal(pidfd, sig, info, flags)`, answered `ENOSYS`.
     pub const PIDFD_SEND_SIGNAL: u64 = 424;
     /// `getcwd`.

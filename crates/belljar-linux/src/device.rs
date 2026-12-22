@@ -2,7 +2,6 @@
 //! `/dev/urandom`, the ones a program opens by name whatever the image holds. Each is answered by
 //! the sentry, except a read of random bytes, which the host gives.
 
-use crate::procfs::ProcFile;
 use crate::{Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64};
 
 /// A device a descriptor names.
@@ -58,13 +57,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             s.path(at).ok().and_then(Device::named)
         };
-        // The files of `/proc` the sentry makes start with `/proc/`: the same look.
-        let by_proc_path = |s: &Self, at: u64| {
-            if s.mem.bytes(at, 6) != Some(&b"/proc/"[..]) {
-                return None;
-            }
-            s.path(at).ok().and_then(ProcFile::named)
-        };
         // The terminal's names, `/dev/pts/0` and `/dev/tty`, while the process has it (ADR peee).
         if matches!(
             nr,
@@ -76,22 +68,27 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         match nr {
             nr::OPENAT => {
-                if let Some(file) = by_proc_path(self, a[1]) {
+                if let Some(file) = self.proc_path(a[0], a[1]) {
                     return Some(Step::Return(self.open_proc(file, a[2])));
                 }
                 let device = by_path(self, a[1])?;
                 Some(Step::Return(self.open_device(device, a[2])))
             }
-            nr::NEWFSTATAT if a[3] & flags::AT_EMPTY_PATH == 0 => {
-                if let Some(file) = by_proc_path(self, a[1]) {
+            nr::NEWFSTATAT if a[3] & flags::AT_EMPTY_PATH == 0 || !self.is_empty_path(a[1]) => {
+                if let Some(file) = self.proc_path(a[0], a[1]) {
                     return Some(Step::Return(self.write_proc_stat(file, a[2])));
                 }
                 let device = by_path(self, a[1])?;
                 Some(Step::Return(self.write_device_stat(device, a[2])))
             }
             nr::FACCESSAT | nr::FACCESSAT2 => {
-                if by_proc_path(self, a[1]).is_some() {
-                    return Some(Step::Return(if a[2] & 3 != 0 { -errno::EACCES } else { 0 }));
+                if let Some(file) = self.proc_path(a[0], a[1]) {
+                    let denied = if file.is_dir() { 2 } else { 3 };
+                    return Some(Step::Return(if a[2] & denied != 0 {
+                        -errno::EACCES
+                    } else {
+                        0
+                    }));
                 }
                 by_path(self, a[1])?;
                 Some(Step::Return(if a[2] & 1 != 0 { -errno::EACCES } else { 0 }))

@@ -737,6 +737,18 @@ fn faccessat_says_whether_a_path_exists_and_refuses_a_write_to_a_sealed_world() 
 }
 
 #[test]
+fn only_the_landlock_version_query_is_answered() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let nr = nr::LANDLOCK_CREATE_RULESET;
+    assert_eq!(nr, 444);
+    assert_eq!(ret(&mut s, nr, [0, 0, 1, 7, 8, 9]), -errno::ENOSYS);
+    for args in [[0x1000, 8, 0, 0, 0, 0], [0, 0, 2, 0, 0, 0]] {
+        assert_eq!(s.syscall(nr, args), Step::Forward { nr, args });
+    }
+}
+
+#[test]
 fn the_process_is_one_process_of_uid_0_with_fixed_limits_and_name() {
     let mut rig = Rig::new();
     let (limit, uts, name) = (rig.area(16), rig.area(6 * 65), rig.area(16));

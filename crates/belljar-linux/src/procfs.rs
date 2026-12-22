@@ -1,4 +1,4 @@
-//! The files of `/proc` about the machine: `/proc/stat`, `/proc/cpuinfo` and `/proc/meminfo`,
+//! The files of `/proc` about the machine and its processes,
 //! made by the sentry from the world's own machine (its processors, its memory, its counter and its
 //! clock) each time they are read. A read writes the bytes of the asked range only, with no buffer for the whole file.
 
@@ -6,9 +6,16 @@ use core::fmt::{self, Write};
 
 use crate::{Memory, STAT_SIZE, Sentry, Slot, Step, errno, flags, nr, put_u32, put_u64};
 
+mod tasks;
+use tasks::Entry;
+pub(crate) use tasks::comm;
+
 /// A file of `/proc` the sentry makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProcFile {
+    Root,
+    Uptime,
+    Task(u32, Entry),
     /// `/proc/stat`: each processor's time, the world's start, its processes.
     Stat,
     /// `/proc/cpuinfo`: each processor, as the world defines it.
@@ -18,19 +25,16 @@ pub(crate) enum ProcFile {
 }
 
 impl ProcFile {
-    /// The file an absolute path names, if it names one.
-    pub(crate) fn named(path: &[u8]) -> Option<ProcFile> {
-        match path {
-            b"/proc/stat" => Some(ProcFile::Stat),
-            b"/proc/cpuinfo" => Some(ProcFile::Cpuinfo),
-            b"/proc/meminfo" => Some(ProcFile::Meminfo),
-            _ => None,
-        }
+    pub(crate) fn is_dir(self) -> bool {
+        matches!(self, Self::Root | Self::Task(_, Entry::Directory))
     }
 
     /// Its inode number in `/proc`, as `fstat` gives it.
     fn ino(self) -> u64 {
         match self {
+            ProcFile::Root => 1,
+            ProcFile::Uptime => 4026531903,
+            ProcFile::Task(pid, entry) => (u64::from(pid) << 32) | entry as u64,
             ProcFile::Stat => 4026531900,
             ProcFile::Cpuinfo => 4026531901,
             ProcFile::Meminfo => 4026531902,
@@ -63,6 +67,19 @@ pub(crate) struct Machine {
 /// Writes `file`'s text for `machine` to `out`.
 pub(crate) fn write_text(file: ProcFile, m: &Machine, out: &mut impl Write) -> fmt::Result {
     match file {
+        ProcFile::Uptime => {
+            let ticks = m.uptime_ticks;
+            let idle = ticks.saturating_mul(u64::from(m.cpus));
+            writeln!(
+                out,
+                "{}.{:02} {}.{:02}",
+                ticks / 100,
+                ticks % 100,
+                idle / 100,
+                idle % 100
+            )
+        }
+        ProcFile::Root | ProcFile::Task(..) => Err(fmt::Error),
         ProcFile::Stat => {
             // No processor time is counted: every tick since the start is idle, so a program
             // that works out a use from two reads finds 0%, not a division by zero.
@@ -191,7 +208,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// `openat` of a file of `/proc` the sentry makes: read-only.
     pub(crate) fn open_proc(&mut self, file: ProcFile, oflags: u64) -> i64 {
-        if oflags & flags::DIRECTORY != 0 {
+        if !file.is_dir() && oflags & flags::DIRECTORY != 0 {
             return -errno::ENOTDIR;
         }
         if oflags & flags::ACCMODE != 0 || oflags & (flags::CREAT | flags::TRUNC) != 0 {
@@ -237,6 +254,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             nr::FSTAT => self.write_proc_stat(file, a[1]),
             nr::NEWFSTATAT if self.is_empty_path(a[1]) => self.write_proc_stat(file, a[2]),
+            nr::GETDENTS64 if file.is_dir() => self.proc_entries(file, offset, a),
             nr::GETDENTS64 => -errno::ENOTDIR,
             nr::IOCTL => -25,
             _ => return self.syscall_on_slot(nr, a),
@@ -245,6 +263,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Writes up to `count` bytes of `file` from `offset` at `buf`; gives the bytes written.
     fn read_proc(&mut self, file: ProcFile, offset: u64, buf: u64, count: u64) -> i64 {
+        if file.is_dir() {
+            return -errno::EISDIR;
+        }
+        if let ProcFile::Task(pid, entry) = file {
+            return self.read_task(pid, entry, offset, buf, count.min(READ_MAX) as usize);
+        }
         let machine = self.machine();
         let count = count.min(READ_MAX) as usize;
         let Some(out) = self.mem.bytes_mut(buf, count) else {
@@ -264,8 +288,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         out.fill(0);
         put_u64(out, 0, PROC_DEV); // st_dev
         put_u64(out, 8, file.ino()); // st_ino
-        put_u32(out, 16, 0o100000 | 0o444); // st_mode: a regular file anyone may read
-        put_u32(out, 20, 1); // st_nlink
+        put_u32(out, 16, if file.is_dir() { 0o40555 } else { 0o100444 });
+        put_u32(out, 20, if file.is_dir() { 2 } else { 1 });
         put_u32(out, 56, 1024); // st_blksize
         0
     }

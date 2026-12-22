@@ -2116,6 +2116,10 @@ extern "C" fn sentry_start() {
         (*state).ring_on = read_u64(ring::CONTROL_RING_ON) != 0;
         // The first program's standard streams and working folder, as the caller gave them.
         if let Some(sentry) = (*state).sentry() {
+            // The host set SP_EL0 to the Linux entry stack, before any guest instruction.
+            let sp: u64;
+            asm!("mrs {}, sp_el0", out(reg) sp, options(nomem, nostack));
+            sentry.initial_program_name(sp);
             let streams = read_u64(CONTROL_STREAMS);
             sentry.with_standard_links(
                 streams as u8 & 7,
