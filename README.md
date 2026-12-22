@@ -42,6 +42,7 @@ git clone https://github.com/chrysopoet/belljar repos/belljar/src
 git clone https://github.com/chrysopoet/carboy repos/carboy/src
 cd repos/belljar/src
 cargo build -p belljar-cli
+cargo run -q -p belljar-cli -- preflight
 ```
 
 Run the command with `cargo run -p belljar-cli -- ...`. It signs the binary with the hypervisor entitlement before it runs.
@@ -67,7 +68,19 @@ belljar: the program exited with status 0
 
 ## Explore further
 
-- **Commands and formats:** `belljar --help` shows the usage and the exit codes; `belljar schema` prints the JSON Schema of the `--json` output and of the error codes.
+Belljar exits zero when it delivers a completed run, even when the guest exits with an error. On the Mac setup above, run this example with Python 3 to check the guest separately. The test guest exits with status 42.
+
+```sh
+"${BELLJAR:-target/debug/belljar}" run --json-details --image "$demo/project.img" -- "$demo/programs/exit_status.elf" > "$demo/result.json" &&
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["run"]["status"] == 42 and not d["guest_success"]' "$demo/result.json"
+```
+
+`--json-details` wraps the usual `--json` result under `run`. Its `output_lossy` flag identifies invalid UTF-8 replaced for display. `run.output_len` counts original bytes from both guest output descriptors. Omit both JSON switches to capture exact bytes on stdout.
+
+Cancellation exits 130. A platform failure exits 1. A closed output pipe exits 141 and other delivery failures exit 1. If stderr reports completion, inspect any saved layer before deciding to repeat the run.
+
+- [Create and resume a layer](crates/belljar-cli/README.md#layer-lifecycle) and reopen a project with base or shared images.
+- **Commands and formats:** `belljar --help` shows usage and exits. `belljar schema` prints the JSON formats and error codes.
 - **Decisions:** the design is in [`docs/adr/`](docs/adr), starting with [ADR 4bc4](docs/adr/2026-12-09-124338-4bc4-belljar-product.md).
 - **Parts:** each crate in [`crates/`](crates) has its own README.
 
