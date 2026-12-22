@@ -113,7 +113,7 @@ fn schema_part(part: &str) -> serde_json::Value {
     let mut schema: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("schema is JSON");
     let mut one = match part {
-        "run" => schema["outputs"]["run"].take(),
+        "run" | "run_details" | "preflight" => schema["outputs"][part].take(),
         other => schema[other].take(),
     };
     assert!(one.is_object(), "the schema has a part `{part}`");
@@ -233,6 +233,20 @@ fn json_output_matches_the_schema_it_names() {
     assert_eq!(v["status"], 42);
     assert_eq!(v["output"], "exiting\n");
     assert_eq!(v["output_len"], 8);
+    let detailed = belljar(&[
+        "run",
+        "--json-details",
+        "--image",
+        image.to_str().unwrap(),
+        "--",
+        program.to_str().unwrap(),
+    ]);
+    assert_eq!(detailed.status.code(), Some(0));
+    let details: serde_json::Value = serde_json::from_slice(&detailed.stdout).unwrap();
+    check_against("run_details", &details);
+    assert_eq!(details["run"]["status"], 42);
+    assert_eq!(details["guest_success"], false);
+    assert_eq!(details["output_lossy"], false);
     for key in ["entries", "misses", "incomplete"] {
         assert!(v["reads"].get(key).is_some(), "reads.{key}");
     }
@@ -375,6 +389,19 @@ fn a_run_goes_on_from_an_earlier_layer_with_resume_layer() {
     );
     let v = stdout_json(&out);
     assert_eq!(v["output"], "hello, layer\nagain\n");
+    let prior = std::fs::read(&layer).unwrap();
+    let fault = program(belljar_testkit::FAULT, "resume_fault.elf");
+    let failed = belljar(&[
+        "run",
+        "--image",
+        image,
+        "--resume-layer",
+        layer_s,
+        "--",
+        fault.to_str().unwrap(),
+    ]);
+    assert_eq!(failed.status.code(), Some(1));
+    assert_eq!(std::fs::read(&layer).unwrap(), prior);
     let missing = dir.join("missing.layer");
     let out = belljar(&[
         "run",
@@ -722,4 +749,70 @@ fn a_run_with_shared_images_with_shared_and_refused_without() {
     ]);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(stderr_json(&out)["code"], "image_shared_mismatch");
+}
+
+#[test]
+fn preflight_needs_no_image_and_does_not_run_the_guest() {
+    let out = belljar(&["preflight", "--json"]);
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        check_against("preflight", &report);
+        assert_eq!(report["program_checked"], false);
+        let fault = program(belljar_testkit::FAULT, "probe.elf");
+        let valid = belljar(&["preflight", "--json", "--", fault.to_str().unwrap()]);
+        let report: serde_json::Value = serde_json::from_slice(&valid.stdout).unwrap();
+        check_against("preflight", &report);
+        assert_eq!(report["program_checked"], true);
+        let invalid = belljar(&["preflight", "--json", "--", signed()]);
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(
+            stderr_json(&invalid)["message"]
+                .as_str()
+                .unwrap()
+                .contains("ELF")
+        );
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    assert_eq!(stderr_json(&out)["code"], "no_platform");
+}
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn documented_status_and_layer_scripts_run() {
+    let demo = scratch("documented-scripts");
+    let programs = demo.join("programs");
+    std::fs::create_dir_all(&programs).unwrap();
+    std::fs::copy(image_with_readme(), demo.join("project.img")).unwrap();
+    for (name, bytes) in [
+        ("cat.elf", belljar_testkit::CAT),
+        ("write_tree.elf", belljar_testkit::WRITE_TREE),
+        ("exit_status.elf", belljar_testkit::EXIT_STATUS),
+    ] {
+        std::fs::write(programs.join(name), bytes).unwrap();
+    }
+    let _ = std::fs::remove_file(demo.join("run.layer"));
+    for doc in [
+        include_str!("../../../README.md"),
+        include_str!("../README.md"),
+    ] {
+        let script = doc
+            .split("```sh\n")
+            .skip(1)
+            .filter_map(|s| s.split_once("```"))
+            .map(|(s, _)| s)
+            .find(|s| s.contains("BELLJAR:-"))
+            .unwrap();
+        let result = Command::new("sh")
+            .args(["-ec", script])
+            .env("demo", &demo)
+            .env("BELLJAR", signed())
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        if script.contains("--resume-layer") {
+            assert!(String::from_utf8_lossy(&result.stdout).contains("hello, layer"));
+        }
+    }
 }

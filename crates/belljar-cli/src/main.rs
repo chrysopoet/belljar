@@ -15,13 +15,19 @@ belljar runs an aarch64 Linux program in a world: its files are a carboy image, 
 unless the run writes a layer.
 
 Usage:
-  belljar run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --resume-layer PATH] [--json] -- PROGRAM [ARGS...]
+  belljar preflight [--json] [-- PROGRAM]
+  belljar run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --resume-layer PATH] [--json | --json-details] -- PROGRAM [ARGS...]
   belljar schema
   belljar --help | --version
 
-  run     runs PROGRAM with the image as its root. Output is the program's standard output;
+  preflight  checks for macOS on Apple silicon and hypervisor access, optionally
+             checking an aarch64 Linux ELF without running it or opening an image.
+  run     runs PROGRAM with the image as its root. Output is the program's combined output;
           with --json, one object (see `belljar schema`). The program's status is in the output,
-          and belljar exits 0 when the run completed.
+          and belljar exits 0 even for a nonzero guest status when delivery succeeds.
+          --json-details wraps the run with guest_success and output_lossy.
+          For exact guest bytes use raw mode, without either JSON option.
+          A delivery failure after completion reports the guest status on stderr.
           --base PATH: the carboy image the image keeps its unchanged files' data in, when carboy
           refreshed it from an earlier one; an image that needs a base is refused without it.
           --shared PATH: a whole carboy image the image keeps files' data in, such as a root or a
@@ -33,7 +39,7 @@ Usage:
           over the same image, and adds its writes to it; a failed run leaves it as it was.
   schema  prints the JSON Schema of the --json output and of the errors.
 
-Exit codes: 0 done; 1 the run failed (the program faulted or made a call belljar does not answer,
+Exit codes: 0 done; 1 output delivery failed or the run failed (the program faulted or made a call belljar does not answer,
 or the platform failed); 2 the request was wrong or refused (a damaged or missing image, a
 program that is missing or is not an aarch64 Linux executable, an image given no base or another, or not its shared images, an interpreter the image lacks, a
 layer file that already exists, or one to resume that is not a layer over the image); 130 interrupted by Ctrl-C, which leaves no layer file (a second
@@ -59,7 +65,41 @@ const SCHEMA: &str = r#"{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "belljar",
   "outputs": {
-    "run": {
+    "preflight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "guest_format", "program_checked"],
+      "properties": {
+        "host": {"const": "available"},
+        "guest_format": {"const": "aarch64 Linux ELF"},
+        "program_checked": {"type": "boolean"}
+      }
+    },
+    "run_details": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["guest_success", "output_lossy", "run"],
+      "properties": {
+        "guest_success": {"type": "boolean", "description": "True when the guest status is zero"},
+        "output_lossy": {"type": "boolean", "description": "True when invalid guest bytes were replaced for display"},
+        "run": __RUN__
+      }
+    },
+    "run": __RUN__
+  },
+  "errors": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["code", "message"],
+    "properties": {
+      "code": {"enum": [__CODES__]},
+      "message": {"type": "string"}
+    }
+  }
+}
+"#;
+
+const RUN_SCHEMA: &str = r#"{
       "type": "object",
       "additionalProperties": false,
       "required": ["status", "output", "output_len", "exits", "reads", "elapsed_ticks", "frequency_hz", "spills", "spilled_bytes", "peak_memory_bytes"],
@@ -91,19 +131,7 @@ const SCHEMA: &str = r#"{
           "properties": {__COUNT_PROPERTIES__}
         }
       }
-    }
-  },
-  "errors": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": ["code", "message"],
-    "properties": {
-      "code": {"enum": [__CODES__]},
-      "message": {"type": "string"}
-    }
-  }
-}
-"#;
+    }"#;
 
 /// One row for each error the command reports: its stable code and its exit code (2 when the
 /// request was wrong or refused, 1 when the run failed for a reason outside it, 130 when Ctrl-C
@@ -196,6 +224,7 @@ fn schema() -> String {
         })
         .collect();
     SCHEMA
+        .replace("__RUN__", RUN_SCHEMA)
         .replace("__CODES__", &codes.join(", "))
         .replace("__COUNT_NAMES__", &names.join(", "))
         .replace("__COUNT_PROPERTIES__", &props.join(", "))
@@ -211,17 +240,100 @@ fn exit_of(e: &Error) -> u8 {
     row(e).1
 }
 
-/// Prints `text` and a newline on standard output; a closed output is exit 141 (not a panic).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Raw,
+    Json,
+    Details,
+}
+
 fn emit(text: &str) -> ExitCode {
-    let mut out = io::stdout().lock();
-    match out
-        .write_all(text.as_bytes())
-        .and_then(|()| out.write_all(b"\n"))
-        .and_then(|()| out.flush())
-    {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::from(141),
+    deliver(
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+        text.as_bytes(),
+        true,
+        false,
+        None,
+    )
+}
+
+fn deliver(
+    out: &mut impl Write,
+    err: &mut impl Write,
+    bytes: &[u8],
+    newline: bool,
+    json: bool,
+    status: Option<i32>,
+) -> ExitCode {
+    let result = out
+        .write_all(bytes)
+        .and_then(|()| {
+            if newline {
+                out.write_all(b"\n")
+            } else {
+                Ok(())
+            }
+        })
+        .and_then(|()| out.flush());
+    if let Err(error) = result {
+        let detail = match status {
+            Some(code) => format!(
+                "guest completed with status {code}. Output delivery failed. Check saved results before retrying. {error}"
+            ),
+            None => format!("output delivery failed. {error}"),
+        };
+        if json {
+            let _ = writeln!(
+                err,
+                "{{\"code\":\"host\",\"message\":{}}}",
+                json_string(&detail)
+            );
+        } else {
+            let _ = writeln!(err, "belljar: {detail}");
+        }
+        return ExitCode::from(if error.kind() == io::ErrorKind::BrokenPipe {
+            141
+        } else {
+            1
+        });
     }
+    ExitCode::SUCCESS
+}
+
+fn report(
+    out: &mut impl Write,
+    err: &mut impl Write,
+    outcome: &Outcome,
+    format: Format,
+) -> ExitCode {
+    let text;
+    let bytes = match format {
+        Format::Raw => outcome.output.as_slice(),
+        Format::Json | Format::Details => {
+            text = if format == Format::Details {
+                format!(
+                    "{{\"guest_success\":{},\"output_lossy\":{},\"run\":{}}}",
+                    outcome.status == 0,
+                    std::str::from_utf8(&outcome.output).is_err(),
+                    run_json(outcome),
+                )
+            } else {
+                run_json(outcome)
+            };
+            text.as_bytes()
+        }
+    };
+    let json = format != Format::Raw;
+    let exit = deliver(out, err, bytes, json, json, Some(outcome.status));
+    if !json && exit == ExitCode::SUCCESS {
+        let _ = writeln!(
+            err,
+            "belljar: the program exited with status {}",
+            outcome.status
+        );
+    }
+    exit
 }
 
 /// A JSON string literal with the escapes JSON needs.
@@ -273,6 +385,10 @@ fn run_json(outcome: &Outcome) -> String {
 
 /// What the command was asked to do.
 enum Request {
+    Preflight {
+        program: Option<String>,
+        json: bool,
+    },
     Run {
         image: String,
         base: Option<String>,
@@ -281,7 +397,7 @@ enum Request {
         layer: Option<String>,
         /// Whether `layer` is an earlier run's, to go on from.
         resume: bool,
-        json: bool,
+        format: Format,
         program: String,
         args: Vec<String>,
     },
@@ -313,6 +429,15 @@ fn parse(args: &[String]) -> Result<Request, Usage> {
                 "schema takes no argument, not `{other}`; try `belljar --help`"
             ))),
         },
+        Some("preflight") => {
+            let json = args.get(1).is_some_and(|s| s == "--json");
+            let program = match &args[1 + usize::from(json)..] {
+                [] => None,
+                [separator, path] if separator == "--" => Some(path.clone()),
+                _ => return Err(Usage("use belljar preflight [--json] [-- PROGRAM]".into())),
+            };
+            Ok(Request::Preflight { program, json })
+        }
         Some("run") => parse_run(&args[1..]),
         Some(other) => Err(Usage(format!(
             "unknown command `{other}`; try `belljar --help`"
@@ -326,7 +451,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut shared = Vec::new();
     let mut layer = None;
     let mut resume = false;
-    let mut json = false;
+    let mut format = Format::Raw;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -368,7 +493,9 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                 );
                 resume = flag == "--resume-layer";
             }
-            "--json" => json = true,
+            "--json" if format != Format::Details => format = Format::Json,
+            "--json-details" if format != Format::Json => format = Format::Details,
+            "--json" | "--json-details" => return Err(Usage("choose one JSON format".into())),
             "--" => {
                 i += 1;
                 break;
@@ -395,7 +522,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
         shared,
         layer,
         resume,
-        json,
+        format,
         program,
         args: args[i + 1..].to_vec(),
     })
@@ -406,24 +533,27 @@ fn main() -> ExitCode {
     let json_requested = args
         .iter()
         .take_while(|a| *a != "--")
-        .any(|a| a == "--json");
+        .any(|a| a == "--json" || a == "--json-details");
     match parse(&args) {
         Ok(Request::Help) => emit(&format!("{USAGE}\n{START_HERE}")),
         Ok(Request::Version) => emit(&format!("belljar {VERSION}")),
         Ok(Request::Schema) => emit(schema().trim_end()),
+        Ok(Request::Preflight { program, json }) => {
+            preflight(program.as_deref(), json, HvfPlatform::new().map(drop))
+        }
         Ok(Request::Run {
             image,
             base,
             shared,
             layer,
             resume,
-            json,
+            format,
             program,
             args,
         }) => run(
             (&image, base.as_deref(), &shared),
             layer.as_deref().map(|l| (l, resume)),
-            json,
+            format,
             &program,
             args,
         ),
@@ -441,17 +571,57 @@ fn main() -> ExitCode {
     }
 }
 
+fn preflight(program: Option<&str>, json: bool, host: Result<(), Error>) -> ExitCode {
+    let result = host.and_then(|()| {
+        if let Some(path) = program {
+            let bytes =
+                fs::read(path).map_err(|_| Error::ProgramUnreadable { path: path.into() })?;
+            belljar_hvf::elf::check(&bytes)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        let advice = match error {
+            Error::NoPlatform => "Use macOS on Apple silicon.",
+            Error::Hypervisor { .. } => "Check the hypervisor entitlement and host availability.",
+            Error::ProgramUnreadable { .. } => "Check the program path and read permissions.",
+            _ => "Supply an aarch64 Linux ELF executable.",
+        };
+        let message = format!("{error}. {advice}");
+        if json {
+            eprintln!(
+                "{{\"code\":\"{}\",\"message\":{}}}",
+                code(&error),
+                json_string(&message)
+            );
+        } else {
+            eprintln!("belljar: {message}");
+        }
+        return ExitCode::from(exit_of(&error));
+    }
+    let checked = program.is_some();
+    if json {
+        emit(&format!(
+            "{{\"host\":\"available\",\"guest_format\":\"aarch64 Linux ELF\",\"program_checked\":{checked}}}"
+        ))
+    } else {
+        emit(&format!(
+            "Hypervisor available. Guest format: aarch64 Linux ELF. Program checked: {checked}."
+        ))
+    }
+}
+
 /// Runs the program over the image and its base, if given; `layer` is the layer's path and
 /// whether it is an earlier run's to go on from.
 fn run(
     (image, base, shared): (&str, Option<&str>, &[String]),
     layer: Option<(&str, bool)>,
-    json: bool,
+    format: Format,
     program_path: &str,
     args: Vec<String>,
 ) -> ExitCode {
     let fail = |e: Error| {
-        if json {
+        if format != Format::Raw {
             eprintln!(
                 "{{\"code\":\"{}\",\"message\":{}}}",
                 code(&e),
@@ -502,23 +672,12 @@ fn run(
         Ok(o) => o,
         Err(e) => return fail(e),
     };
-    if json {
-        let printed = emit(&run_json(&outcome));
-        if printed != ExitCode::SUCCESS {
-            return printed;
-        }
-    } else {
-        let mut stdout = io::stdout().lock();
-        if stdout
-            .write_all(&outcome.output)
-            .and_then(|()| stdout.flush())
-            .is_err()
-        {
-            return ExitCode::from(141);
-        }
-        eprintln!("belljar: the program exited with status {}", outcome.status);
-    }
-    ExitCode::SUCCESS
+    report(
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+        &outcome,
+        format,
+    )
 }
 
 /// Ctrl-C, as a cancel of the run. The signal handler writes a byte to a
@@ -588,6 +747,111 @@ mod ctrl_c {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preflight_reports_host_failures_before_reading_any_guest() {
+        for error in [
+            Error::NoPlatform,
+            Error::Hypervisor {
+                call: "hv_vm_create",
+                code: 1,
+            },
+        ] {
+            assert_eq!(
+                preflight(Some("absent"), true, Err(error)),
+                ExitCode::from(1)
+            );
+        }
+        assert_eq!(preflight(Some("absent"), false, Ok(())), ExitCode::from(2));
+    }
+
+    fn completed(output: &[u8]) -> Outcome {
+        Outcome {
+            status: 42,
+            output: output.to_vec(),
+            exits: 1,
+            reads: Default::default(),
+            elapsed_ticks: 0,
+            frequency_hz: 1,
+            spills: 0,
+            spilled_bytes: 0,
+            peak_memory: 0,
+            counts: None,
+        }
+    }
+
+    #[test]
+    fn display_loss_is_independent_of_character_count_and_guest_success() {
+        let document: serde_json::Value = serde_json::from_str(&schema()).unwrap();
+        let validator = jsonschema::validator_for(&document["outputs"]["run_details"]).unwrap();
+        for bytes in ["é".as_bytes(), b"\xff", b"\0", b"", "�".as_bytes()] {
+            let mut outcome = completed(bytes);
+            if bytes.is_empty() {
+                outcome.status = 0;
+            }
+            let mut raw = Vec::new();
+            let mut text = Vec::new();
+            assert_eq!(
+                report(&mut raw, &mut io::sink(), &outcome, Format::Raw),
+                ExitCode::SUCCESS
+            );
+            assert_eq!(raw, bytes);
+            assert_eq!(
+                report(&mut text, &mut io::sink(), &outcome, Format::Details),
+                ExitCode::SUCCESS
+            );
+            let details: serde_json::Value = serde_json::from_slice(&text).unwrap();
+            assert!(validator.is_valid(&details));
+            assert_eq!(details["guest_success"], bytes.is_empty());
+            assert_eq!(details["output_lossy"], bytes == b"\xff");
+            assert_eq!(details["run"]["output_len"], bytes.len());
+            assert_eq!(
+                details["run"]["output"],
+                String::from_utf8_lossy(bytes).as_ref()
+            );
+        }
+    }
+
+    struct Broken {
+        flush_only: bool,
+        kind: io::ErrorKind,
+    }
+
+    impl Write for Broken {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.flush_only {
+                Ok(data.len())
+            } else {
+                Err(self.kind.into())
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(self.kind.into())
+        }
+    }
+
+    #[test]
+    fn delivery_errors_keep_the_completed_guest_status() {
+        for format in [Format::Raw, Format::Json, Format::Details] {
+            for flush_only in [true, false] {
+                for (kind, exit) in [
+                    (io::ErrorKind::BrokenPipe, 141),
+                    (io::ErrorKind::PermissionDenied, 1),
+                ] {
+                    let mut writer = Broken { flush_only, kind };
+                    let mut err = Vec::new();
+                    let result = report(&mut writer, &mut err, &completed(b"ok"), format);
+                    assert_eq!(result, ExitCode::from(exit));
+                    assert!(String::from_utf8_lossy(&err).contains("completed with status 42"));
+                    if format != Format::Raw {
+                        let error: serde_json::Value = serde_json::from_slice(&err).unwrap();
+                        assert_eq!(error["code"], "host");
+                    }
+                }
+            }
+        }
+    }
 
     /// Every command in the start-here text parses as written, so a renamed command or flag
     /// fails here and not for a reader.

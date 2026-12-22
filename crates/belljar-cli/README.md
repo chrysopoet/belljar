@@ -6,7 +6,30 @@ The `belljar` command: an adapter over the core and `belljar-hvf`. It parses arg
 - `belljar schema`: JSON Schema of the `run` output and of the errors with every code. `belljar` reads no structured input (an image and a program file), so the schema has no `input` part. Its snapshot is `tests/snapshots/schema.json`; a change to the interface changes that file in the same change. Every `--json` outcome and every JSON error a test produces is checked against it with the `jsonschema` crate, a dev-dependency only; the outcome, its read set and an error allow no key the schema does not name ([ADR qsu9](../../docs/adr/2026-12-11-104134-qsu9-command-line.md)).
 - Every command takes `--help`/`-h` and `--version`/`-V` before its own `--`; the help is the root help. Exit codes: 0 done, 1 failed for a reason outside the request, 2 the request was wrong or refused, 130 interrupted by Ctrl-C, 141 output closed. The codes of the errors and their exits are one table in `main.rs` (`row`), from which `schema` lists them.
 - Ctrl-C during a run cancels it ([ADR qsu9](../../docs/adr/2026-12-11-104134-qsu9-command-line.md)): the code `cancelled`, exit 130, and no layer file. The `SIGINT` handler writes a byte to a pipe; a thread reads it and cancels the run's `belljar::Cancel`. A second Ctrl-C ends the command at once, as by default, and may leave the layer file. Unix only (`libc`); on Windows no run is made.
-- Errors are one line on stderr, or `{code, message}` with `--json`.
+- Errors are one line on stderr, or `{code, message}` with either JSON switch.
+- `preflight --json [-- PROGRAM]` opens and releases a temporary VM and processor. It reads no image, runs no guest and writes no files. The optional program check covers ELF structure. A dynamic interpreter still has to exist inside the eventual image. Check `no_platform` for unsupported hardware or OS, `hypervisor` for host access and the program error code for an unreadable or incompatible guest.
+
+## Layer lifecycle
+
+On macOS with Apple silicon, use the signed executable and the `demo` directory from the [quick start](../../README.md#use). Run these commands from the repository root.
+
+```sh
+bin="${BELLJAR:-target/debug/belljar}"
+"$bin" preflight -- "$demo/programs/write_tree.elf"
+"$bin" run --image "$demo/project.img" --layer "$demo/run.layer" -- "$demo/programs/write_tree.elf"
+"$bin" run --image "$demo/project.img" --resume-layer "$demo/run.layer" -- "$demo/programs/cat.elf" out/greeting.txt
+```
+
+Keep the original image with the layer. The first run needs a fresh destination. The second reads the earlier writes and can add more. A guest that exits with a nonzero status can still complete and save its writes. A failed run or a handled cancellation leaves a fresh destination absent and an existing layer unchanged. A second interrupt forces immediate termination. Check the files before retrying.
+
+A refreshed image needs its exact earlier base. A composed image needs every whole shared image in the original order. Repeat the same image arguments on resume. These runnable fixtures build each kind of image, read it and verify the refusal when an input is omitted.
+
+```sh
+cargo test -p belljar-cli --test cli a_run_over_an_image_and_its_base_with_base_and_refused_without
+cargo test -p belljar-cli --test cli a_run_with_shared_images_with_shared_and_refused_without
+```
+
+For an image that names both, pass `--base base.img --shared root.img --shared pack.img` before the guest separator, using the paths and shared order from that build.
 
 Tests: `tests/cli.rs`. Those that need no hypervisor (help, version, usage, the schema and its snapshot, a closed output) run on every system; a run is macOS on Apple silicon, and the binary is signed first.
 - The `counts` feature ([ADR zyq4](../../docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md)) prints the sentry's counts as `counts` in `run --json`, an object from each name to its value. The schema describes the object as optional; a normal build prints none.
