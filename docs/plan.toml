@@ -69,6 +69,15 @@ design = '''
 `tests/remap.rs` (`the_remap_removes_the_hosts_second_charge_and_the_control_keeps_it`) failed once in `cargo test --workspace` on 2026-12-15 and passed three times alone. It reads the process's footprint, which other test binaries running at the same time can disturb. Find what moves it, and bound the test so it holds under the whole group's load, or move it to a group that runs it alone.
 '''
 
+[[item]]
+id = "output-fidelity"
+horizon = "next"
+title = "Distinguish guest bytes from the JSON display string"
+adr = ["qsu9"]
+design = '''
+run_json uses replacement decoding while output_len counts the original bytes. Expose whether conversion lost information and document how to obtain exact output. Test valid multibyte text, invalid bytes, NUL, empty output and a real replacement character against raw output and schema.
+'''
+
 # --------------------------------------------------------------- later
 
 [[item]]
@@ -370,4 +379,41 @@ title = "rt_sigtimedwait, for glibc's SIGEV_THREAD timers"
 adr = ["srkc"]
 design = '''
 glibc's timer_create with SIGEV_THREAD makes a SIGEV_THREAD_ID timer, which the sentry answers, and a helper thread that waits for its signal in rt_sigtimedwait (137), which goes to the host and ends the world (ADR srkc, decision 31). Answer rt_sigtimedwait as Linux does: take a pending signal of the set, or wait as rt_sigsuspend waits with the set unblocked and a time limit, and give its siginfo. Then a SIGEV_THREAD timer runs its function, checked by a test program that sets one.
+'''
+
+[[item]]
+id = "run-outcome"
+horizon = "later"
+title = "Show guest status and command success separately"
+adr = ["qsu9"]
+design = '''
+A completed invocation exits zero even with nonzero guest status. Explain both outcomes in help and supply a checked script example. Distinguish cancellation, platform failure and guest exit. Test that a valid report remains available when the guest exits unsuccessfully.
+'''
+
+[[item]]
+id = "stream-exit"
+horizon = "later"
+title = "Classify output errors consistently in both modes"
+after = ["run-outcome"]
+adr = ["qsu9"]
+design = '''
+The raw output path maps every write failure to 141. Reserve it for closed pipes, distinguish other delivery failures and report whether the run already completed. Inject write and flush failures for both modes and verify callers need not repeat a completed run.
+'''
+
+[[item]]
+id = "layer-guide"
+horizon = "later"
+title = "Make new and resumed layer lifecycles explicit"
+adr = ["qsu9", "rncn", "kpw8"]
+design = '''
+Provide runnable examples for a fresh layer, resume, and a base plus shared images. Explain the inputs required to reopen each and what survives cancellation or failure. Test existing destinations and failed resume with unchanged prior state. Keep platform requirements visible before the example.
+'''
+
+[[item]]
+id = "host-preflight"
+horizon = "later"
+title = "Explain platform readiness before an expensive image build"
+adr = ["4bc4", "qsu9"]
+design = '''
+Expose a read-only capability report for the current host and the required guest program format. Separate unavailable hardware, missing host prerequisites and incompatible inputs. Check messages with controlled adapters and confirm actual availability on a supported host.
 '''
