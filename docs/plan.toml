@@ -50,17 +50,6 @@ Measured 2026-12-15 (a counts build of carboy's cold build in a world over potio
 '''
 
 [[item]]
-id = "conformance"
-horizon = "next"
-title = "Conformance against Linux"
-adr = ["4bc4"]
-after = ["cheaper-lock-vdso"]
-blocked_by = ["Q8"]
-design = '''
-gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
-'''
-
-[[item]]
 id = "remap-test-under-load"
 horizon = "next"
 title = "The remap test fails now and then when the workspace's tests run at once"
@@ -69,65 +58,33 @@ design = '''
 `tests/remap.rs` (`the_remap_removes_the_hosts_second_charge_and_the_control_keeps_it`) failed once in `cargo test --workspace` on 2026-12-15 and passed three times alone. It reads the process's footprint, which other test binaries running at the same time can disturb. Find what moves it, and bound the test so it holds under the whole group's load, or move it to a group that runs it alone.
 '''
 
+[[item]]
+id = "conformance"
+horizon = "next"
+title = "Conformance against Linux"
+after = ["cheaper-lock-vdso"]
+blocked_by = ["Q8"]
+adr = ["4bc4"]
+design = '''
+gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
+'''
+
 # --------------------------------------------------------------- later
 
 [[item]]
-id = "process-pool"
+id = "incremental-builds"
 horizon = "later"
-title = "A pool of kept processes, with the read set read ahead"
-adr = ["jup3", "zyq4", "pn7j", "a9w2"]
+title = "An incremental cargo build in a world fails"
 design = '''
-A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.
-
-Measured on 2026-12-16 (`belljar-fork-memory`, batch 20261216T010607-0dc1, 64 processes): a process with its platform made and waiting costs 1.97 MiB (the process 1.72, the platform 0.25), so the footprint gate holds already; its first clone, told its snapshot's identity (ADR a9w2), takes 0.59 ms median from the request to its first output, so the 10 us gate does not. What remains: find where the 0.59 ms goes (mapping the extents, making the vCPU, loading the registers), then split a clone's start into a prepare, done while the process waits, and a go that answers the waiting read, and measure the go. The caller that keeps the pool, such as ampoule's runner, starts the processes and hands each its world; belljar gives the prepared platform.
-
-Before a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.
+Defects found while counting misses. With incremental compilation, rustc fails in a world to find `dep-graph.part.bin` (ENOENT) in its session folder; a rebuild after an edit ends with status 101 and no message. Find the call that differs from Linux (a rename over a folder, a lock, a `stat` after a rename), with a regression test for each.
 '''
 
 [[item]]
-id = "machine-definition-document"
+id = "fork-stress-hang"
 horizon = "later"
-title = "The machine definition as a document, and belljar's fingerprint"
-adr = ["4bc4"]
-blocked_by = ["Q2"]
+title = "The fork stress test with spinning threads hangs now and then under load"
 design = '''
-Everything a program can observe comes from a versioned document named by its digest, `world/1`, with a fixed clock, time zone, locale, host name, user and entropy, or ones the caller gives. belljar reports its fingerprint (its version, the definition's digest and the CPU features it presented) with a run's result, so a caller can put them in a receipt.
-'''
-
-[[item]]
-id = "host-sandbox"
-horizon = "later"
-title = "The host process confined by the system's own sandbox"
-adr = ["4bc4"]
-design = '''
-belljar's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.
-'''
-
-[[item]]
-id = "fuzz-and-fault-tests"
-horizon = "later"
-title = "Fuzz tests of the sentry's input, and fault injection of the platform"
-adr = ["4bc4"]
-design = '''
-Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.
-'''
-
-[[item]]
-id = "kvm-windows-platforms"
-horizon = "later"
-title = "The KVM and Windows platforms"
-adr = ["4bc4"]
-design = '''
-The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Done when the contract passes on those real machines, after the macOS work, as the compatibility principle orders; it waits for the owner and the machines.
-'''
-
-[[item]]
-id = "alternative-comparison"
-horizon = "later"
-title = "A measured comparison with the closest alternative"
-adr = ["zyq4"]
-design = '''
-For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.
+`fork.rs::a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get` (`stress 8 200 spin`) hangs in about 1 to 3 runs of 60 when three copies run at once, on main as well: two threads wait on a futex in the crew and nothing ends the process. Once in about 18 runs of the whole suite, one test of `fork.rs` failed alone. Find the lost wake or end, with a test that makes it happen without load.
 '''
 
 [[item]]
@@ -157,11 +114,12 @@ Both missed after the last speed work. The whole read of a carboy image in a wor
 '''
 
 [[item]]
-id = "more-processes"
+id = "signal-without-calls"
 horizon = "later"
-title = "More than 64 processes in a world"
+title = "A signal that reaches a thread making no system call"
+adr = ["hku3", "srkc"]
 design = '''
-64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.
+A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a thread at its next call or as its wait ends, so an interrupt key does not stop a program that computes without calls. Needs an interrupt the host raises in the vCPU and a vector of the sentry's that takes it, delivering the signal as a call's return does. A caller's cancel ends such a world meanwhile.
 '''
 
 [[item]]
@@ -170,6 +128,115 @@ horizon = "later"
 title = "Move gate-all's status check from `build.sh` to ledgerbook"
 design = '''
 The host cells print no run JSON, so `equals` needs the host path changed first.
+'''
+
+[[item]]
+id = "enforced-protections"
+horizon = "later"
+title = "Protections enforced, a thread's guard page among them"
+adr = ["2qux"]
+design = '''
+Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.
+'''
+
+[[item]]
+id = "host-sandbox"
+horizon = "later"
+title = "The host process confined by the system's own sandbox"
+adr = ["4bc4"]
+design = '''
+belljar's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.
+'''
+
+[[item]]
+id = "fuzz-and-fault-tests"
+horizon = "later"
+title = "Fuzz tests of the sentry's input, and fault injection of the platform"
+adr = ["4bc4"]
+design = '''
+Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.
+'''
+
+[[item]]
+id = "boundary-program"
+horizon = "later"
+title = "A boundary crossing for a program outside the world"
+adr = ["nz4h"]
+design = '''
+Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.
+'''
+
+[[item]]
+id = "refusals-in-the-core"
+horizon = "later"
+title = "What a platform refuses before a world runs, decided once in the core"
+adr = ["4bc4", "zyq4"]
+design = '''
+The refusals that run no program (a cancel before the run, a missing image, a layer file that exists, a clone of a missing snapshot or with a layer, a world with a layer kept) are decided in `HvfPlatform` and again in the scripted platform, and every new adapter would decide them a third time. One function of the core that checks a world and gives its refusal, called by every platform before it starts, keeps the rule in one place; `check_refusals` stays as the contract that every platform calls it. Measure nothing: it moves no hot path.
+'''
+
+[[item]]
+id = "process-pool"
+horizon = "later"
+title = "A pool of kept processes, with the read set read ahead"
+adr = ["jup3", "zyq4", "pn7j", "a9w2"]
+design = '''
+A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.
+
+Measured on 2026-12-16 (`belljar-fork-memory`, batch 20261216T010607-0dc1, 64 processes): a process with its platform made and waiting costs 1.97 MiB (the process 1.72, the platform 0.25), so the footprint gate holds already; its first clone, told its snapshot's identity (ADR a9w2), takes 0.59 ms median from the request to its first output, so the 10 us gate does not. What remains: find where the 0.59 ms goes (mapping the extents, making the vCPU, loading the registers), then split a clone's start into a prepare, done while the process waits, and a go that answers the waiting read, and measure the go. The caller that keeps the pool, such as ampoule's runner, starts the processes and hands each its world; belljar gives the prepared platform.
+
+Before a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.
+'''
+
+[[item]]
+id = "fork-latency"
+horizon = "later"
+title = "A fork of a running world in microseconds, with the work of the fork done lazily"
+after = ["process-pool"]
+design = '''
+Time from "fork this world" to its first instruction. Move work out of the fork: map instead of copy, build the file and process tables on first use. Many forks start at once, so the pool and the lock work (`lock-waits`, `cheaper-lock-vdso`) decide how it scales; the limit of 64 processes (`more-processes`) bounds a swarm and is raised as the baseline requires.
+'''
+
+[[item]]
+id = "fork-memory-of-a-pack"
+horizon = "later"
+title = "The memory a fork adds for the userland it reads"
+design = '''
+potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.
+'''
+
+[[item]]
+id = "carboy-check-buffer"
+horizon = "later"
+title = "A snapshot checked whole leaves no heap behind"
+adr = ["a9w2"]
+design = '''
+carboy's `ExtentFile::open` checks a file's digest by reading it whole through a 1 MiB buffer on the heap, which the allocator keeps dirty after it is freed: 1.05 MiB of every process that checks a snapshot (measured 2026-12-16, `belljar-fork-memory`). A clone told its snapshot's identity skips the check (ADR a9w2), but a file checked whole still pays it. The fix is carboy's: a check whose buffer is not kept, such as a smaller one or a mapping of the file, asked of carboy's plan. Also: carboy's branch now in progress gives `carboy-fs` a `libc` dependency; belljar's `Cargo.lock` takes it when that branch is merged, and not before.
+'''
+
+[[item]]
+id = "misses-buffer"
+horizon = "later"
+title = "The read set's buffer runs out for an image that holds its toolchain"
+adr = ["x397"]
+design = '''
+The buffer is carboy's 8,192 slots, one for each miss, repeated misses included. A cold test build of a Rust workspace in an image that holds its toolchain comes close to it (`belljar-misses`, x397 claim c47), and a build then a rebuild runs out of it, so the margin of 3.5 times over the Linux counts does not hold there. carboy owns the type and chooses in its item `read-set-repeated-misses` (record a repeated miss once, or let the caller size the buffer); belljar adapts once it has.
+'''
+
+[[item]]
+id = "more-processes"
+horizon = "later"
+title = "More than 64 processes in a world"
+design = '''
+64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.
+'''
+
+[[item]]
+id = "base-image-and-delta"
+horizon = "later"
+title = "A world's project folder as a delta over a shared base, not a whole image"
+design = '''
+Packing the whole project folder into each world's image costs time and space in proportion to the folder, and the image's 16 GiB bound is what refuses a large project (ampoule's `workspace_too_large`). A read-only base shared between worlds, with only what changed since it in the world's own layer, would make the cost follow the change. Risk: a base that is read-only and checked against its digest on every start adds none (the toolchain packs and ampoule's seeds work this way, ampoule ADR zkbg); a delta merged back into the shared base would let one run leave something for the next, the risk for which zkbg rejected a writable cache shared by runs, so it must never be merged back, and a test must show a world cannot write the base. Needs a field check of what exists for copy-on-write layers before its ADR. ampoule's item `hide-regenerable-by-marker` is the cheaper step and comes first.
 '''
 
 [[item]]
@@ -228,107 +295,12 @@ A deterministic world refuses a snapshot, since its turns, its clock and its gen
 '''
 
 [[item]]
-id = "misses-buffer"
+id = "kvm-windows-platforms"
 horizon = "later"
-title = "The read set's buffer runs out for an image that holds its toolchain"
-adr = ["x397"]
+title = "The KVM and Windows platforms"
+adr = ["4bc4"]
 design = '''
-The buffer is carboy's 8,192 slots, one for each miss, repeated misses included. A cold test build of a Rust workspace in an image that holds its toolchain comes close to it (`belljar-misses`, x397 claim c47), and a build then a rebuild runs out of it, so the margin of 3.5 times over the Linux counts does not hold there. carboy owns the type and chooses in its item `read-set-repeated-misses` (record a repeated miss once, or let the caller size the buffer); belljar adapts once it has.
-'''
-
-[[item]]
-id = "incremental-builds"
-horizon = "later"
-title = "An incremental cargo build in a world fails"
-design = '''
-Defects found while counting misses. With incremental compilation, rustc fails in a world to find `dep-graph.part.bin` (ENOENT) in its session folder; a rebuild after an edit ends with status 101 and no message. Find the call that differs from Linux (a rename over a folder, a lock, a `stat` after a rename), with a regression test for each.
-'''
-
-[[item]]
-id = "fork-stress-hang"
-horizon = "later"
-title = "The fork stress test with spinning threads hangs now and then under load"
-design = '''
-`fork.rs::a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get` (`stress 8 200 spin`) hangs in about 1 to 3 runs of 60 when three copies run at once, on main as well: two threads wait on a futex in the crew and nothing ends the process. Once in about 18 runs of the whole suite, one test of `fork.rs` failed alone. Find the lost wake or end, with a test that makes it happen without load.
-'''
-
-[[item]]
-id = "signal-without-calls"
-horizon = "later"
-title = "A signal that reaches a thread making no system call"
-adr = ["hku3", "srkc"]
-design = '''
-A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a thread at its next call or as its wait ends, so an interrupt key does not stop a program that computes without calls. Needs an interrupt the host raises in the vCPU and a vector of the sentry's that takes it, delivering the signal as a call's return does. A caller's cancel ends such a world meanwhile.
-'''
-
-[[item]]
-id = "boundary-program"
-horizon = "later"
-title = "A boundary crossing for a program outside the world"
-adr = ["nz4h"]
-design = '''
-Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.
-'''
-
-[[item]]
-id = "node-tests-pinned-root"
-horizon = "later"
-title = "Run belljar's Node tests on the pinned root"
-adr = ["srkc"]
-design = '''
-`tests/node.rs` (ignored) needs Node 26 on the root `make-root.sh` builds at `/tmp/belljar-6h/node.img`, pinned by digest. That root is not on the development machine, so the tests were not run after the epoll and link changes of 2026-12-15 (ADR dpam, nz4h). Build the root, run the ignored tests in the 1 h group, and record the result. Until then the Node path is unverified against the epoll edges.
-'''
-
-[[item]]
-id = "fork-latency"
-horizon = "later"
-title = "A fork of a running world in microseconds, with the work of the fork done lazily"
-after = ["process-pool"]
-design = '''
-Time from "fork this world" to its first instruction. Move work out of the fork: map instead of copy, build the file and process tables on first use. Many forks start at once, so the pool and the lock work (`lock-waits`, `cheaper-lock-vdso`) decide how it scales; the limit of 64 processes (`more-processes`) bounds a swarm and is raised as the baseline requires.
-'''
-
-[[item]]
-id = "carboy-check-buffer"
-horizon = "later"
-title = "A snapshot checked whole leaves no heap behind"
-adr = ["a9w2"]
-design = '''
-carboy's `ExtentFile::open` checks a file's digest by reading it whole through a 1 MiB buffer on the heap, which the allocator keeps dirty after it is freed: 1.05 MiB of every process that checks a snapshot (measured 2026-12-16, `belljar-fork-memory`). A clone told its snapshot's identity skips the check (ADR a9w2), but a file checked whole still pays it. The fix is carboy's: a check whose buffer is not kept, such as a smaller one or a mapping of the file, asked of carboy's plan. Also: carboy's branch now in progress gives `carboy-fs` a `libc` dependency; belljar's `Cargo.lock` takes it when that branch is merged, and not before.
-'''
-
-[[item]]
-id = "fork-memory-of-a-pack"
-horizon = "later"
-title = "The memory a fork adds for the userland it reads"
-design = '''
-potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.
-'''
-
-[[item]]
-id = "enforced-protections"
-horizon = "later"
-title = "Protections enforced, a thread's guard page among them"
-adr = ["2qux"]
-design = '''
-Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.
-'''
-
-[[item]]
-id = "base-image-and-delta"
-horizon = "later"
-title = "A world's project folder as a delta over a shared base, not a whole image"
-design = '''
-Packing the whole project folder into each world's image costs time and space in proportion to the folder, and the image's 16 GiB bound is what refuses a large project (ampoule's `workspace_too_large`). A read-only base shared between worlds, with only what changed since it in the world's own layer, would make the cost follow the change. Risk: a base that is read-only and checked against its digest on every start adds none (the toolchain packs and ampoule's seeds work this way, ampoule ADR zkbg); a delta merged back into the shared base would let one run leave something for the next, the risk for which zkbg rejected a writable cache shared by runs, so it must never be merged back, and a test must show a world cannot write the base. Needs a field check of what exists for copy-on-write layers before its ADR. ampoule's item `hide-regenerable-by-marker` is the cheaper step and comes first.
-'''
-
-[[item]]
-id = "refusals-in-the-core"
-horizon = "later"
-title = "What a platform refuses before a world runs, decided once in the core"
-adr = ["4bc4", "zyq4"]
-design = '''
-The refusals that run no program (a cancel before the run, a missing image, a layer file that exists, a clone of a missing snapshot or with a layer, a world with a layer kept) are decided in `HvfPlatform` and again in the scripted platform, and every new adapter would decide them a third time. One function of the core that checks a world and gives its refusal, called by every platform before it starts, keeps the rule in one place; `check_refusals` stays as the contract that every platform calls it. Measure nothing: it moves no hot path.
+The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Done when the contract passes on those real machines, after the macOS work, as the compatibility principle orders; it waits for the owner and the machines.
 '''
 
 [[item]]
@@ -338,6 +310,34 @@ title = "A reference implementation of the Platform port, for the part of the co
 adr = ["4bc4", "zyq4"]
 design = '''
 The part of the contract that runs programs is run against one adapter alone, `HvfPlatform` (with the ring off and on), so its cases are checked against no second implementation. The adapters for KVM and WHP (item `kvm-windows-platforms`) would be second ones, on machines that are not here. A reference implementation, slow and obviously right, that runs the test programs without a hypervisor is the one that fits the testing principle; whether one can be small enough to be obviously right is the question its ADR answers first.
+'''
+
+[[item]]
+id = "machine-definition-document"
+horizon = "later"
+title = "The machine definition as a document, and belljar's fingerprint"
+blocked_by = ["Q2"]
+adr = ["4bc4"]
+design = '''
+Everything a program can observe comes from a versioned document named by its digest, `world/1`, with a fixed clock, time zone, locale, host name, user and entropy, or ones the caller gives. belljar reports its fingerprint (its version, the definition's digest and the CPU features it presented) with a run's result, so a caller can put them in a receipt.
+'''
+
+[[item]]
+id = "alternative-comparison"
+horizon = "later"
+title = "A measured comparison with the closest alternative"
+adr = ["zyq4"]
+design = '''
+For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.
+'''
+
+[[item]]
+id = "node-tests-pinned-root"
+horizon = "later"
+title = "Run belljar's Node tests on the pinned root"
+adr = ["srkc"]
+design = '''
+`tests/node.rs` (ignored) needs Node 26 on the root `make-root.sh` builds at `/tmp/belljar-6h/node.img`, pinned by digest. That root is not on the development machine, so the tests were not run after the epoll and link changes of 2026-12-15 (ADR dpam, nz4h). Build the root, run the ignored tests in the 1 h group, and record the result. Until then the Node path is unverified against the epoll edges.
 '''
 
 [[item]]
