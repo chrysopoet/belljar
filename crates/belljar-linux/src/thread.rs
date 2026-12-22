@@ -158,7 +158,7 @@ impl Threads {
     }
 
     /// The threads of process `p`.
-    fn of_process(&self, p: u8) -> usize {
+    pub(crate) fn of_process(&self, p: u8) -> usize {
         self.slots.iter().flatten().filter(|t| t.proc == p).count()
     }
 

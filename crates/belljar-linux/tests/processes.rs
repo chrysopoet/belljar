@@ -81,6 +81,50 @@ fn a_vfork_child_runs_in_its_parents_space_until_execve_gives_it_its_own() {
 }
 
 #[test]
+fn proc_tracks_exec_exit_and_reaping_without_following_a_reused_slot() {
+    let mut rig = Rig::new();
+    let (buf, path, argv, len) = with_program(&mut rig);
+    let stat = rig.cstr(b"/proc/2/stat");
+    let out = rig.put(&[0; 256]);
+    let mut s = rig.sentry();
+    write_file(&mut s, path, buf, len, 0o755);
+    let (slot, pid) = vfork(&mut s);
+    s.on_thread(slot);
+    exec(&mut s, path, argv, 0).expect("execve");
+    assert_eq!(parent_again(&mut s), Step::Return(pid));
+    let open = [AT_FDCWD, stat, O_RDONLY, 0, 0, 0];
+    let fd = ret(&mut s, nr::OPENAT, open) as u64;
+    let read = [fd, out, 256, 0, 0, 0];
+    assert!(ret(&mut s, nr::PREAD64, read) > 0);
+    assert!(
+        s.memory()
+            .bytes(out, 256)
+            .unwrap()
+            .starts_with(b"2 (prog) R 1 ")
+    );
+    s.on_thread(slot);
+    assert!(matches!(
+        s.syscall(nr::EXIT_GROUP, [0; 6]),
+        Step::ExitProcess(_)
+    ));
+    s.on_thread(0);
+    assert!(ret(&mut s, nr::PREAD64, read) > 0);
+    assert!(
+        s.memory()
+            .bytes(out, 256)
+            .unwrap()
+            .starts_with(b"2 (prog) Z 1 ")
+    );
+    assert_eq!(wait4(&mut s, pid, 0, 0), Step::Return(pid));
+    assert_eq!(ret(&mut s, nr::OPENAT, open), -errno::ENOENT);
+    let (next, new_pid) = vfork(&mut s);
+    assert_eq!(next, slot);
+    assert_ne!(new_pid, pid);
+    s.on_thread(next);
+    assert_eq!(ret(&mut s, nr::PREAD64, read), -errno::ESRCH);
+}
+
+#[test]
 fn a_child_that_ends_is_reaped_with_its_status_and_its_space_goes() {
     let mut rig = Rig::new();
     let (buf, path, argv, len) = with_program(&mut rig);

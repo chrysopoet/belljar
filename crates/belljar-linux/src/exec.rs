@@ -200,6 +200,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let mut cur = STRINGS;
         let mut main_path = PathBuf::root();
         let mut interp_path = PathBuf::root();
+        let mut name = [0; 16];
         let checked = (|| {
             let execfn = self.stage_string(path, stage, &mut cur)?;
             if execfn.1 == 0 {
@@ -321,6 +322,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 left: env.1,
             };
             let execfn = &strings[execfn.0..execfn.0 + execfn.1];
+            // Keep the requested basename even for a symlink to a multicall binary.
+            name = crate::procfs::comm(execfn);
             let need = elf::stack_len(all_args.clone(), all_env.clone(), execfn);
             if need > image.len() {
                 return Err(errno::E2BIG);
@@ -376,6 +379,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.exe = crate::selfinfo::ExePath::of(main_path.as_bytes());
         // Its parent may no longer move it to another group.
         let cur = self.procs.cur;
+        self.procs.procs[cur].comm = name;
         self.procs.procs[cur].execed = true;
         // A parent waiting since `vfork` goes on.
         self.release_vfork(self.procs.cur);

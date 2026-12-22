@@ -71,6 +71,8 @@ pub(crate) enum State {
 pub(crate) struct Proc {
     pub(crate) state: State,
     pub(crate) pid: i64,
+    /// The program name visible in the guest's process table, limited to 15 bytes.
+    pub(crate) comm: [u8; 16],
     pub(crate) parent: u8,
     /// Its process group and its session; a child starts in its parent's.
     pub(crate) pgid: i64,
@@ -107,6 +109,7 @@ impl Proc {
     pub(crate) const FREE: Proc = Proc {
         state: State::Free,
         pid: 0,
+        comm: [0; 16],
         parent: 0,
         pgid: 0,
         sid: 0,
@@ -316,6 +319,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.procs.procs[child] = Proc {
             state: State::Running,
             pid: tid,
+            comm: self.procs.procs[parent].comm,
             parent: parent as u8,
             pgid: self.procs.procs[parent].pgid,
             sid: self.procs.procs[parent].sid,
@@ -388,6 +392,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.procs.procs[child] = Proc {
             state: State::Running,
             pid: tid,
+            comm: self.procs.procs[parent].comm,
             parent: parent as u8,
             pgid: self.procs.procs[parent].pgid,
             sid: self.procs.procs[parent].sid,
