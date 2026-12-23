@@ -80,6 +80,15 @@ Distinguish blocked input, deadlock, quota, exit and timeout. Report reads, miss
 '''
 
 [[item]]
+id = "fork-frontier"
+horizon = "later"
+title = "Measure useful fork capacity while a coding model is resident"
+after = ["call-outcome"]
+design = '''
+For matched warm parents on macOS, vary clone count and dirty pages. Record first useful response, p95, charged memory, wake failure and model slowdown. Compare serial execution and available alternatives. Bound the largest count meeting the same deadline and pressure limits.
+'''
+
+[[item]]
 id = "incremental-builds"
 horizon = "later"
 title = "An incremental cargo build in a world fails"
