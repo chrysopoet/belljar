@@ -371,3 +371,25 @@ adr = ["srkc"]
 design = '''
 glibc's timer_create with SIGEV_THREAD makes a SIGEV_THREAD_ID timer, which the sentry answers, and a helper thread that waits for its signal in rt_sigtimedwait (137), which goes to the host and ends the world (ADR srkc, decision 31). Answer rt_sigtimedwait as Linux does: take a pending signal of the set, or wait as rt_sigsuspend waits with the set unblocked and a time limit, and give its siginfo. Then a SIGEV_THREAD timer runs its function, checked by a test program that sets one.
 '''
+
+[[item]]
+id = "compounder-execution"
+horizon = "later"
+title = "Verify isolation when independent reads share a base image"
+design = '''
+Through the sandbox host compare separate worlds and isolated clones using one immutable base. Verify equivalent permitted reads, no visible sibling writes and cleanup after cancellation. Leave grouping decisions with the host. Exercise this optional adapter with a fixture for the Chrysopoet compounder-execution comparison.
+'''
+
+# ---- inbox
+
+[[item]]
+id = "cli-test-image-isolation"
+horizon = "inbox"
+title = "Isolate images written by concurrent CLI tests"
+evidence = "On macOS a parallel check failed five CLI tests including a_run_goes_on_from_an_earlier_layer_with_resume_layer reporting a damaged image. RUST_TEST_THREADS=1 check passed. crates/belljar-cli/tests/cli.rs writes tree.img under the same process-wide image directory in image_with_readme."
+acceptance = "Concurrent fixture creation and reads produce valid images. The CLI suite passes in parallel and serially on macOS."
+occurrences = 1
+observed = 2026-12-23
+design = '''
+Give each fixture a distinct image path or share one immutable image initialized once. Verify concurrent readers cannot observe a truncated header.
+'''
