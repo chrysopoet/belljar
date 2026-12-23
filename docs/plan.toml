@@ -72,6 +72,14 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 # --------------------------------------------------------------- later
 
 [[item]]
+id = "call-outcome"
+horizon = "later"
+title = "Explain why a tool stopped and what it observed"
+design = '''
+Distinguish blocked input, deadlock, quota, exit and timeout. Report reads, misses and writes per call. Check file events after host refresh and never treat a truncated read set as complete.
+'''
+
+[[item]]
 id = "incremental-builds"
 horizon = "later"
 title = "An incremental cargo build in a world fails"
@@ -378,6 +386,24 @@ horizon = "later"
 title = "Verify isolation when independent reads share a base image"
 design = '''
 Through the sandbox host compare separate worlds and isolated clones using one immutable base. Verify equivalent permitted reads, no visible sibling writes and cleanup after cancellation. Leave grouping decisions with the host. Exercise this optional adapter with a fixture for the Chrysopoet compounder-execution comparison.
+'''
+
+[[item]]
+id = "warm-worker"
+horizon = "later"
+title = "Compare warm process forks and virtual time with fresh calls"
+after = ["clone-threads"]
+design = '''
+Exercise a sleeping process, ready descriptor and pending signal. Advance only when all threads wait. Check process isolation, branch limits and unchanged output with and without a warm worker.
+'''
+
+[[item]]
+id = "gate-costs"
+horizon = "later"
+title = "Attribute gate time to exits, contention and image reads"
+after = ["walk-gate"]
+design = '''
+Profile representative calls before changing locks or mappings. Compare concurrent readers, host exits and remapped image pages. Include HVF zero-fill and pool reuse regressions.
 '''
 
 # ---- inbox
