@@ -72,11 +72,28 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 # --------------------------------------------------------------- later
 
 [[item]]
+id = "compounder-execution"
+horizon = "later"
+title = "Verify isolation when independent reads share a base image"
+design = '''
+Through the sandbox host compare separate worlds and isolated clones using one immutable base. Verify equivalent permitted reads, no visible sibling writes and cleanup after cancellation. Leave grouping decisions with the host. Exercise this optional adapter with a fixture for the Chrysopoet compounder-execution comparison.
+'''
+
+[[item]]
 id = "call-outcome"
 horizon = "later"
 title = "Explain why a tool stopped and what it observed"
 design = '''
 Distinguish blocked input, deadlock, quota, exit and timeout. Report reads, misses and writes per call. Check file events after host refresh and never treat a truncated read set as complete.
+'''
+
+[[item]]
+id = "wait-attribution"
+horizon = "later"
+title = "Identify where a bounded operation waited inside the world"
+after = ["call-outcome"]
+design = '''
+Exercise an input wait, lock wait, slow successful read and timeout on a pinned fixture. Attribute intervals to the originating operation, preserving unknown causes. Reconcile elapsed time with parent limits and expose no file data. Avoid counting nested waits twice.
 '''
 
 [[item]]
@@ -387,14 +404,6 @@ title = "rt_sigtimedwait, for glibc's SIGEV_THREAD timers"
 adr = ["srkc"]
 design = '''
 glibc's timer_create with SIGEV_THREAD makes a SIGEV_THREAD_ID timer, which the sentry answers, and a helper thread that waits for its signal in rt_sigtimedwait (137), which goes to the host and ends the world (ADR srkc, decision 31). Answer rt_sigtimedwait as Linux does: take a pending signal of the set, or wait as rt_sigsuspend waits with the set unblocked and a time limit, and give its siginfo. Then a SIGEV_THREAD timer runs its function, checked by a test program that sets one.
-'''
-
-[[item]]
-id = "compounder-execution"
-horizon = "later"
-title = "Verify isolation when independent reads share a base image"
-design = '''
-Through the sandbox host compare separate worlds and isolated clones using one immutable base. Verify equivalent permitted reads, no visible sibling writes and cleanup after cancellation. Leave grouping decisions with the host. Exercise this optional adapter with a fixture for the Chrysopoet compounder-execution comparison.
 '''
 
 [[item]]
