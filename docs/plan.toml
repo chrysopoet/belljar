@@ -1,3 +1,5 @@
+namespace = "chrysopoet/belljar"
+
 # What is left to do. Work, not decisions and not current state: the decisions are in docs/adr/,
 # what is built is in the README.
 #
@@ -30,7 +32,7 @@ adr = "zpgg"
 # --------------------------------------------------------------- next
 
 [[item]]
-id = "build-speed-footprint"
+id = "chrysopoet/belljar/build-speed-footprint"
 horizon = "next"
 title = "The speed and the footprint of the build"
 adr = ["tu5k", "rncn"]
@@ -46,17 +48,17 @@ The aim is a build faster than the host's with less memory. The build is already
 '''
 
 [[item]]
-id = "cheaper-lock-vdso"
+id = "chrysopoet/belljar/cheaper-lock-vdso"
 horizon = "next"
 title = "A cheaper lock for calls that touch no shared state, then a vDSO for the clocks"
-after = ["build-speed-footprint"]
+after = ["chrysopoet/belljar/build-speed-footprint"]
 adr = ["zyq4", "srkc"]
 design = '''
 Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Build it only for a program that calls the clocks or `gettid` far more often than a build does (a measurement of such a program first); a vDSO for the clocks likewise.
 '''
 
 [[item]]
-id = "remap-test-under-load"
+id = "chrysopoet/belljar/remap-test-under-load"
 horizon = "next"
 title = "The remap test fails now and then when the workspace's tests run at once"
 adr = ["zyq4"]
@@ -65,10 +67,10 @@ design = '''
 '''
 
 [[item]]
-id = "conformance"
+id = "chrysopoet/belljar/conformance"
 horizon = "next"
 title = "Conformance against Linux"
-after = ["cheaper-lock-vdso"]
+after = ["chrysopoet/belljar/cheaper-lock-vdso"]
 blocked_by = ["Q8"]
 adr = ["4bc4"]
 design = '''
@@ -78,7 +80,7 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 # --------------------------------------------------------------- later
 
 [[item]]
-id = "compounder-execution"
+id = "chrysopoet/belljar/compounder-execution"
 horizon = "later"
 title = "Verify isolation when independent reads share a base image"
 design = '''
@@ -86,7 +88,7 @@ Through the sandbox host compare separate worlds and isolated clones using one i
 '''
 
 [[item]]
-id = "call-outcome"
+id = "chrysopoet/belljar/call-outcome"
 horizon = "later"
 title = "Explain why a tool stopped and what it observed"
 design = '''
@@ -94,25 +96,25 @@ Distinguish blocked input, deadlock, quota, exit and timeout. Report reads, miss
 '''
 
 [[item]]
-id = "wait-attribution"
+id = "chrysopoet/belljar/wait-attribution"
 horizon = "later"
 title = "Identify where a bounded operation waited inside the world"
-after = ["call-outcome"]
+after = ["chrysopoet/belljar/call-outcome"]
 design = '''
 Exercise an input wait, lock wait, slow successful read and timeout on a pinned fixture. Attribute intervals to the originating operation, preserving unknown causes. Reconcile elapsed time with parent limits and expose no file data. Avoid counting nested waits twice.
 '''
 
 [[item]]
-id = "fork-frontier"
+id = "chrysopoet/belljar/fork-frontier"
 horizon = "later"
 title = "Measure useful fork capacity while a coding model is resident"
-after = ["call-outcome"]
+after = ["chrysopoet/belljar/call-outcome"]
 design = '''
 For matched warm parents on macOS, vary clone count and dirty pages. Record first useful response, p95, charged memory, wake failure and model slowdown. Compare serial execution and available alternatives. Bound the largest count meeting the same deadline and pressure limits.
 '''
 
 [[item]]
-id = "incremental-builds"
+id = "chrysopoet/belljar/incremental-builds"
 horizon = "later"
 title = "An incremental cargo build in a world fails"
 design = '''
@@ -120,7 +122,7 @@ Defects found while counting misses. With incremental compilation, rustc fails i
 '''
 
 [[item]]
-id = "fork-stress-hang"
+id = "chrysopoet/belljar/fork-stress-hang"
 horizon = "later"
 title = "The fork stress test with spinning threads hangs now and then under load"
 design = '''
@@ -128,7 +130,7 @@ design = '''
 '''
 
 [[item]]
-id = "small-world-start"
+id = "chrysopoet/belljar/small-world-start"
 horizon = "later"
 title = "A small world's start is 33 µs slower since the sentry clears blocks by `mincore`"
 design = '''
@@ -136,16 +138,16 @@ Clearing every block by `mincore` makes the start 19 % faster but the build 3 % 
 '''
 
 [[item]]
-id = "lock-waits"
+id = "chrysopoet/belljar/lock-waits"
 horizon = "later"
 title = "Profile what still waits for the lock, then split it further"
-after = ["small-world-start"]
+after = ["chrysopoet/belljar/small-world-start"]
 design = '''
 The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).
 '''
 
 [[item]]
-id = "walk-gate"
+id = "chrysopoet/belljar/walk-gate"
 horizon = "later"
 title = "The walk's gate (500,000 ticks) and a null call's 2 to 7 %"
 adr = ["zyq4"]
@@ -154,7 +156,7 @@ Both missed after the last speed work. The whole read of a carboy image in a wor
 '''
 
 [[item]]
-id = "signal-without-calls"
+id = "chrysopoet/belljar/signal-without-calls"
 horizon = "later"
 title = "A signal that reaches a thread making no system call"
 adr = ["hku3", "srkc"]
@@ -163,7 +165,7 @@ A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a t
 '''
 
 [[item]]
-id = "gate-all-in-ledgerbook"
+id = "chrysopoet/belljar/gate-all-in-ledgerbook"
 horizon = "later"
 title = "Move gate-all's status check from `build.sh` to ledgerbook"
 design = '''
@@ -171,7 +173,7 @@ The host cells print no run JSON, so `equals` needs the host path changed first.
 '''
 
 [[item]]
-id = "enforced-protections"
+id = "chrysopoet/belljar/enforced-protections"
 horizon = "later"
 title = "Protections enforced, a thread's guard page among them"
 adr = ["2qux"]
@@ -180,7 +182,7 @@ Only if a caller needs them, with their cost measured. Among them, a page shared
 '''
 
 [[item]]
-id = "host-sandbox"
+id = "chrysopoet/belljar/host-sandbox"
 horizon = "later"
 title = "The host process confined by the system's own sandbox"
 adr = ["4bc4"]
@@ -189,7 +191,7 @@ belljar's host process is confined by the system's own sandbox (App Sandbox, Lan
 '''
 
 [[item]]
-id = "fuzz-and-fault-tests"
+id = "chrysopoet/belljar/fuzz-and-fault-tests"
 horizon = "later"
 title = "Fuzz tests of the sentry's input, and fault injection of the platform"
 adr = ["4bc4"]
@@ -198,7 +200,7 @@ Fuzz tests of the system-call decoder and of every structure the program can wri
 '''
 
 [[item]]
-id = "boundary-program"
+id = "chrysopoet/belljar/boundary-program"
 horizon = "later"
 title = "A boundary crossing for a program outside the world"
 adr = ["nz4h"]
@@ -207,7 +209,7 @@ Starting a program outside the world is a crossing of the boundary port (ADR nz4
 '''
 
 [[item]]
-id = "refusals-in-the-core"
+id = "chrysopoet/belljar/refusals-in-the-core"
 horizon = "later"
 title = "What a platform refuses before a world runs, decided once in the core"
 adr = ["4bc4", "zyq4"]
@@ -216,7 +218,7 @@ The refusals that run no program (a cancel before the run, a missing image, a la
 '''
 
 [[item]]
-id = "process-pool"
+id = "chrysopoet/belljar/process-pool"
 horizon = "later"
 title = "A pool of kept processes, with the read set read ahead"
 adr = ["jup3", "zyq4", "pn7j", "a9w2"]
@@ -229,16 +231,16 @@ Before a pooled world runs a program, the adapter asks the host to read ahead th
 '''
 
 [[item]]
-id = "fork-latency"
+id = "chrysopoet/belljar/fork-latency"
 horizon = "later"
 title = "A fork of a running world in microseconds, with the work of the fork done lazily"
-after = ["process-pool"]
+after = ["chrysopoet/belljar/process-pool"]
 design = '''
 Time from "fork this world" to its first instruction. Move work out of the fork: map instead of copy, build the file and process tables on first use. Many forks start at once, so the pool and the lock work (`lock-waits`, `cheaper-lock-vdso`) decide how it scales; the limit of 64 processes (`more-processes`) bounds a swarm and is raised as the baseline requires.
 '''
 
 [[item]]
-id = "fork-memory-of-a-pack"
+id = "chrysopoet/belljar/fork-memory-of-a-pack"
 horizon = "later"
 title = "The memory a fork adds for the userland it reads"
 design = '''
@@ -246,7 +248,7 @@ potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take 
 '''
 
 [[item]]
-id = "carboy-check-buffer"
+id = "chrysopoet/belljar/carboy-check-buffer"
 horizon = "later"
 title = "A snapshot checked whole leaves no heap behind"
 adr = ["a9w2"]
@@ -255,7 +257,7 @@ carboy's `ExtentFile::open` checks a file's digest by reading it whole through a
 '''
 
 [[item]]
-id = "misses-buffer"
+id = "chrysopoet/belljar/misses-buffer"
 horizon = "later"
 title = "The read set's buffer runs out for an image that holds its toolchain"
 adr = ["x397"]
@@ -264,7 +266,7 @@ The buffer is carboy's 8,192 slots, one for each miss, repeated misses included.
 '''
 
 [[item]]
-id = "more-processes"
+id = "chrysopoet/belljar/more-processes"
 horizon = "later"
 title = "More than 64 processes in a world"
 design = '''
@@ -272,7 +274,7 @@ design = '''
 '''
 
 [[item]]
-id = "base-image-and-delta"
+id = "chrysopoet/belljar/base-image-and-delta"
 horizon = "later"
 title = "A world's project folder as a delta over a shared base, not a whole image"
 design = '''
@@ -280,7 +282,7 @@ Packing the whole project folder into each world's image costs time and space in
 '''
 
 [[item]]
-id = "clone-idle-cost"
+id = "chrysopoet/belljar/clone-idle-cost"
 horizon = "later"
 title = "A clone after the platform is idle misses the 1 ms gate"
 adr = ["pn7j"]
@@ -289,17 +291,17 @@ A clone of 64 MiB meets the gate on a platform in use, but after 20 ms idle it t
 '''
 
 [[item]]
-id = "clone-threads"
+id = "chrysopoet/belljar/clone-threads"
 horizon = "later"
 title = "Snapshots of a world with threads"
-after = ["clone-idle-cost"]
+after = ["chrysopoet/belljar/clone-idle-cost"]
 adr = ["pn7j"]
 design = '''
 A snapshot refuses a world with more than one thread. Keep every thread's registers and its wait, and start each again in the clone, so a program with a thread pool (a toolchain, a server) can be kept warm.
 '''
 
 [[item]]
-id = "clone-layer"
+id = "chrysopoet/belljar/clone-layer"
 horizon = "later"
 title = "Clones that keep their writes to files, in a layer of their own"
 adr = ["pn7j"]
@@ -308,7 +310,7 @@ A snapshot and a clone refuse a layer. A clone needs the layer of its world at t
 '''
 
 [[item]]
-id = "snapshot-in-command"
+id = "chrysopoet/belljar/snapshot-in-command"
 horizon = "later"
 title = "Snapshots, clones and the deterministic mode in belljar's command"
 adr = ["pn7j", "h5d2"]
@@ -317,7 +319,7 @@ The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `Wor
 '''
 
 [[item]]
-id = "deterministic-preemption"
+id = "chrysopoet/belljar/deterministic-preemption"
 horizon = "later"
 title = "A thread that spins never gives up its turn in the deterministic mode"
 adr = ["h5d2"]
@@ -326,7 +328,7 @@ Turns hand over only at a wait, a sleep or an end, so a program that spins on a 
 '''
 
 [[item]]
-id = "deterministic-clones"
+id = "chrysopoet/belljar/deterministic-clones"
 horizon = "later"
 title = "Snapshots and clones of a deterministic world, and a log of boundary calls for replay"
 adr = ["h5d2", "pn7j"]
@@ -335,7 +337,7 @@ A deterministic world refuses a snapshot, since its turns, its clock and its gen
 '''
 
 [[item]]
-id = "kvm-windows-platforms"
+id = "chrysopoet/belljar/kvm-windows-platforms"
 horizon = "later"
 title = "The KVM and Windows platforms"
 adr = ["4bc4"]
@@ -344,7 +346,7 @@ The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that p
 '''
 
 [[item]]
-id = "platform-reference-implementation"
+id = "chrysopoet/belljar/platform-reference-implementation"
 horizon = "later"
 title = "A reference implementation of the Platform port, for the part of the contract that runs programs"
 adr = ["4bc4", "zyq4"]
@@ -353,7 +355,7 @@ The part of the contract that runs programs is run against one adapter alone, `H
 '''
 
 [[item]]
-id = "machine-definition-document"
+id = "chrysopoet/belljar/machine-definition-document"
 horizon = "later"
 title = "The machine definition as a document, and belljar's fingerprint"
 blocked_by = ["Q2"]
@@ -363,7 +365,7 @@ Everything a program can observe comes from a versioned document named by its di
 '''
 
 [[item]]
-id = "alternative-comparison"
+id = "chrysopoet/belljar/alternative-comparison"
 horizon = "later"
 title = "A measured comparison with the closest alternative"
 adr = ["zyq4"]
@@ -372,7 +374,7 @@ For the product's positioning, recorded with ledgerbook. Its scope and timing ar
 '''
 
 [[item]]
-id = "node-tests-pinned-root"
+id = "chrysopoet/belljar/node-tests-pinned-root"
 horizon = "later"
 title = "Run belljar's Node tests on the pinned root"
 adr = ["srkc"]
@@ -381,7 +383,7 @@ design = '''
 '''
 
 [[item]]
-id = "named-unix-sockets"
+id = "chrysopoet/belljar/named-unix-sockets"
 horizon = "later"
 title = "Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path"
 adr = ["dpam"]
@@ -404,7 +406,7 @@ Why it matters: a program that serves on a socket for its own parts (an agent ha
 '''
 
 [[item]]
-id = "sigtimedwait"
+id = "chrysopoet/belljar/sigtimedwait"
 horizon = "later"
 title = "rt_sigtimedwait, for glibc's SIGEV_THREAD timers"
 adr = ["srkc"]
@@ -413,19 +415,19 @@ glibc's timer_create with SIGEV_THREAD makes a SIGEV_THREAD_ID timer, which the 
 '''
 
 [[item]]
-id = "warm-worker"
+id = "chrysopoet/belljar/warm-worker"
 horizon = "later"
 title = "Compare warm process forks and virtual time with fresh calls"
-after = ["clone-threads"]
+after = ["chrysopoet/belljar/clone-threads"]
 design = '''
 Exercise a sleeping process, ready descriptor and pending signal. Advance only when all threads wait. Check process isolation, branch limits and unchanged output with and without a warm worker.
 '''
 
 [[item]]
-id = "gate-costs"
+id = "chrysopoet/belljar/gate-costs"
 horizon = "later"
 title = "Attribute gate time to exits, contention and image reads"
-after = ["walk-gate"]
+after = ["chrysopoet/belljar/walk-gate"]
 design = '''
 Profile representative calls before changing locks or mappings. Compare concurrent readers, host exits and remapped image pages. Include HVF zero-fill and pool reuse regressions.
 '''
@@ -433,7 +435,7 @@ Profile representative calls before changing locks or mappings. Compare concurre
 # ---- inbox
 
 [[item]]
-id = "cli-test-image-isolation"
+id = "chrysopoet/belljar/cli-test-image-isolation"
 horizon = "inbox"
 title = "Isolate images written by concurrent CLI tests"
 evidence = "On macOS a parallel check failed five CLI tests including a_run_goes_on_from_an_earlier_layer_with_resume_layer reporting a damaged image. RUST_TEST_THREADS=1 check passed. crates/belljar-cli/tests/cli.rs writes tree.img under the same process-wide image directory in image_with_readme.\nOn macOS at 85120c5 a parallel check failed only a_run_with_a_layer_writes_the_layer_file at cli.rs:333 with image_damaged (not a carboy image) on tree.img while the other 25 CLI tests passed."

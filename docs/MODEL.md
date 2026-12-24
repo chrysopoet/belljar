@@ -18,55 +18,55 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ### Next
 
-- `build-speed-footprint` The speed and the footprint of the build · ready
-- `cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · after `build-speed-footprint`
-- `remap-test-under-load` The remap test fails now and then when the workspace's tests run at once · ready
-- `conformance` Conformance against Linux · blocked · after `cheaper-lock-vdso` · question `Q8`
+- `chrysopoet/belljar/build-speed-footprint` The speed and the footprint of the build · ready
+- `chrysopoet/belljar/cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · after `chrysopoet/belljar/build-speed-footprint`
+- `chrysopoet/belljar/remap-test-under-load` The remap test fails now and then when the workspace's tests run at once · ready
+- `chrysopoet/belljar/conformance` Conformance against Linux · blocked · after `chrysopoet/belljar/cheaper-lock-vdso` · question `Q8`
 
 ### Later
 
-- `compounder-execution` Verify isolation when independent reads share a base image
-- `call-outcome` Explain why a tool stopped and what it observed
-- `wait-attribution` Identify where a bounded operation waited inside the world · after `call-outcome`
-- `fork-frontier` Measure useful fork capacity while a coding model is resident · after `call-outcome`
-- `incremental-builds` An incremental cargo build in a world fails
-- `fork-stress-hang` The fork stress test with spinning threads hangs now and then under load
-- `small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
-- `lock-waits` Profile what still waits for the lock, then split it further · after `small-world-start`
-- `walk-gate` The walk's gate (500,000 ticks) and a null call's 2 to 7 %
-- `signal-without-calls` A signal that reaches a thread making no system call
-- `gate-all-in-ledgerbook` Move gate-all's status check from `build.sh` to ledgerbook
-- `enforced-protections` Protections enforced, a thread's guard page among them
-- `host-sandbox` The host process confined by the system's own sandbox
-- `fuzz-and-fault-tests` Fuzz tests of the sentry's input, and fault injection of the platform
-- `boundary-program` A boundary crossing for a program outside the world
-- `refusals-in-the-core` What a platform refuses before a world runs, decided once in the core
-- `process-pool` A pool of kept processes, with the read set read ahead
-- `fork-latency` A fork of a running world in microseconds, with the work of the fork done lazily · after `process-pool`
-- `fork-memory-of-a-pack` The memory a fork adds for the userland it reads
-- `carboy-check-buffer` A snapshot checked whole leaves no heap behind
-- `misses-buffer` The read set's buffer runs out for an image that holds its toolchain
-- `more-processes` More than 64 processes in a world
-- `base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
-- `clone-idle-cost` A clone after the platform is idle misses the 1 ms gate
-- `clone-threads` Snapshots of a world with threads · after `clone-idle-cost`
-- `clone-layer` Clones that keep their writes to files, in a layer of their own
-- `snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
-- `deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
-- `deterministic-clones` Snapshots and clones of a deterministic world, and a log of boundary calls for replay
-- `kvm-windows-platforms` The KVM and Windows platforms
-- `platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
-- `machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
-- `alternative-comparison` A measured comparison with the closest alternative
-- `node-tests-pinned-root` Run belljar's Node tests on the pinned root
-- `named-unix-sockets` Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path
-- `sigtimedwait` rt_sigtimedwait, for glibc's SIGEV_THREAD timers
-- `warm-worker` Compare warm process forks and virtual time with fresh calls · after `clone-threads`
-- `gate-costs` Attribute gate time to exits, contention and image reads · after `walk-gate`
+- `chrysopoet/belljar/compounder-execution` Verify isolation when independent reads share a base image
+- `chrysopoet/belljar/call-outcome` Explain why a tool stopped and what it observed
+- `chrysopoet/belljar/wait-attribution` Identify where a bounded operation waited inside the world · after `chrysopoet/belljar/call-outcome`
+- `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident · after `chrysopoet/belljar/call-outcome`
+- `chrysopoet/belljar/incremental-builds` An incremental cargo build in a world fails
+- `chrysopoet/belljar/fork-stress-hang` The fork stress test with spinning threads hangs now and then under load
+- `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
+- `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further · after `chrysopoet/belljar/small-world-start`
+- `chrysopoet/belljar/walk-gate` The walk's gate (500,000 ticks) and a null call's 2 to 7 %
+- `chrysopoet/belljar/signal-without-calls` A signal that reaches a thread making no system call
+- `chrysopoet/belljar/gate-all-in-ledgerbook` Move gate-all's status check from `build.sh` to ledgerbook
+- `chrysopoet/belljar/enforced-protections` Protections enforced, a thread's guard page among them
+- `chrysopoet/belljar/host-sandbox` The host process confined by the system's own sandbox
+- `chrysopoet/belljar/fuzz-and-fault-tests` Fuzz tests of the sentry's input, and fault injection of the platform
+- `chrysopoet/belljar/boundary-program` A boundary crossing for a program outside the world
+- `chrysopoet/belljar/refusals-in-the-core` What a platform refuses before a world runs, decided once in the core
+- `chrysopoet/belljar/process-pool` A pool of kept processes, with the read set read ahead
+- `chrysopoet/belljar/fork-latency` A fork of a running world in microseconds, with the work of the fork done lazily · after `chrysopoet/belljar/process-pool`
+- `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
+- `chrysopoet/belljar/carboy-check-buffer` A snapshot checked whole leaves no heap behind
+- `chrysopoet/belljar/misses-buffer` The read set's buffer runs out for an image that holds its toolchain
+- `chrysopoet/belljar/more-processes` More than 64 processes in a world
+- `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
+- `chrysopoet/belljar/clone-idle-cost` A clone after the platform is idle misses the 1 ms gate
+- `chrysopoet/belljar/clone-threads` Snapshots of a world with threads · after `chrysopoet/belljar/clone-idle-cost`
+- `chrysopoet/belljar/clone-layer` Clones that keep their writes to files, in a layer of their own
+- `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
+- `chrysopoet/belljar/deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
+- `chrysopoet/belljar/deterministic-clones` Snapshots and clones of a deterministic world, and a log of boundary calls for replay
+- `chrysopoet/belljar/kvm-windows-platforms` The KVM and Windows platforms
+- `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
+- `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
+- `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
+- `chrysopoet/belljar/node-tests-pinned-root` Run belljar's Node tests on the pinned root
+- `chrysopoet/belljar/named-unix-sockets` Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path
+- `chrysopoet/belljar/sigtimedwait` rt_sigtimedwait, for glibc's SIGEV_THREAD timers
+- `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls · after `chrysopoet/belljar/clone-threads`
+- `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
 
 ### Inbox
 
-- `cli-test-image-isolation` Isolate images written by concurrent CLI tests
+- `chrysopoet/belljar/cli-test-image-isolation` Isolate images written by concurrent CLI tests
 
 ## Open questions
 
