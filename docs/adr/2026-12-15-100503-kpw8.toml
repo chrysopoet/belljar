@@ -1,5 +1,5 @@
 area = "data"
-needs = ["x397", "tu5k", "rncn"]
+needs = ["chrysopoet/belljar/x397", "chrysopoet/belljar/tu5k", "chrysopoet/belljar/rncn"]
 
 # Each claim is what must be true for the decision to be built, with the check that shows it:
 # [[claim]]

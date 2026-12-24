@@ -1,4 +1,4 @@
-# ADR srkc: Threads, locks and signals in a world
+# ADR chrysopoet/belljar/srkc: Threads, locks and signals in a world
 
 ## Context
 

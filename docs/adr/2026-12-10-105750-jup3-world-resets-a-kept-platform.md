@@ -1,4 +1,4 @@
-# ADR jup3: A world is a reset of a kept platform, and carries nothing over
+# ADR chrysopoet/belljar/jup3: A world is a reset of a kept platform, and carries nothing over
 
 ## Context
 

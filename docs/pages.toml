@@ -1,6 +1,6 @@
 [["docs/adr/2026-12-09-124338-4bc4-belljar-product.md"]]
 heading = """
-# ADR 4bc4: belljar: a process VM with no guest kernel
+# ADR chrysopoet/belljar/4bc4: belljar: a process VM with no guest kernel
 """
 body = """
 
@@ -168,7 +168,7 @@ body = """
 
 [["docs/adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md"]]
 heading = """
-# ADR x397: The sentry, the machine it runs on, and the file calls on an image
+# ADR chrysopoet/belljar/x397: The sentry, the machine it runs on, and the file calls on an image
 """
 body = """
 
@@ -337,7 +337,7 @@ body = """
 
 [["docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md"]]
 heading = """
-# ADR zyq4: Speed: the ring, the memory the host touches, and the measured gates
+# ADR chrysopoet/belljar/zyq4: Speed: the ring, the memory the host touches, and the measured gates
 """
 body = """
 
@@ -507,7 +507,7 @@ body = """
 
 [["docs/adr/2026-12-10-105108-2qux-guest-memory.md"]]
 heading = """
-# ADR 2qux: Guest memory: a pool backed on first touch, spans, zeroing and give-back
+# ADR chrysopoet/belljar/2qux: Guest memory: a pool backed on first touch, spans, zeroing and give-back
 """
 body = """
 
@@ -676,7 +676,7 @@ body = """
 
 [["docs/adr/2026-12-10-105750-jup3-world-resets-a-kept-platform.md"]]
 heading = """
-# ADR jup3: A world is a reset of a kept platform, and carries nothing over
+# ADR chrysopoet/belljar/jup3: A world is a reset of a kept platform, and carries nothing over
 """
 body = """
 
@@ -818,7 +818,7 @@ body = """
 
 [["docs/adr/2026-12-10-165922-rncn-layer.md"]]
 heading = """
-# ADR rncn: A world writes a carboy layer, spills it, reads paths in place, and keeps paths that take no write
+# ADR chrysopoet/belljar/rncn: A world writes a carboy layer, spills it, reads paths in place, and keeps paths that take no write
 """
 body = """
 
@@ -960,7 +960,7 @@ body = """
 
 [["docs/adr/2026-12-10-174524-tu5k-image-file-mappings.md"]]
 heading = """
-# ADR tu5k: A file mapping names the image's pages and copies a page at its first write
+# ADR chrysopoet/belljar/tu5k: A file mapping names the image's pages and copies a page at its first write
 """
 body = """
 
@@ -1093,7 +1093,7 @@ body = """
 
 [["docs/adr/2026-12-10-184358-as6z-processes-and-programs.md"]]
 heading = """
-# ADR as6z: Programs and processes in a world
+# ADR chrysopoet/belljar/as6z: Programs and processes in a world
 """
 body = """
 
@@ -1317,7 +1317,7 @@ body = """
 
 [["docs/adr/2026-12-10-224225-srkc-threads-locks-and-signals.md"]]
 heading = """
-# ADR srkc: Threads, locks and signals in a world
+# ADR chrysopoet/belljar/srkc: Threads, locks and signals in a world
 """
 body = """
 
@@ -1479,7 +1479,7 @@ body = """
 
 [["docs/adr/2026-12-11-000643-dpam-descriptors-pipes-and-events.md"]]
 heading = """
-# ADR dpam: Descriptors, pipes and the calls that wait
+# ADR chrysopoet/belljar/dpam: Descriptors, pipes and the calls that wait
 """
 body = """
 
@@ -1657,7 +1657,7 @@ body = """
 
 [["docs/adr/2026-12-11-104134-qsu9-command-line.md"]]
 heading = """
-# ADR qsu9: The command line: help, exit codes, cancel and checked JSON
+# ADR chrysopoet/belljar/qsu9: The command line: help, exit codes, cancel and checked JSON
 """
 body = """
 
@@ -1755,7 +1755,7 @@ body = """
 
 [["docs/adr/2026-12-14-004948-cp5n-answer-waitid-a-child-s-end-by-its-siginfo-wnowait-and-the-r.md"]]
 heading = """
-# ADR cp5n: Answer waitid: a child's end by its siginfo, WNOWAIT, and the refusals Linux gives
+# ADR chrysopoet/belljar/cp5n: Answer waitid: a child's end by its siginfo, WNOWAIT, and the refusals Linux gives
 """
 body = """
 
@@ -1823,7 +1823,7 @@ body = """
 
 [["docs/adr/2026-12-14-005500-5gzn-a-harness-on-node-a-scripted-turn-of-tool-calls-runs-in-a-wo.md"]]
 heading = """
-# ADR 5gzn: A harness on Node: a scripted turn of tool calls runs in a world, and a tool call costs less than in Docker
+# ADR chrysopoet/belljar/5gzn: A harness on Node: a scripted turn of tool calls runs in a world, and a tool call costs less than in Docker
 """
 body = """
 
@@ -1889,7 +1889,7 @@ body = """
 
 [["docs/adr/2026-12-14-213252-pn7j-clones-of-a-running-world-a-world-kept-at-its-read-of-standa.md"]]
 heading = """
-# ADR pn7j: Clones of a running world: a world kept at its read of standard input in a file of extents, and clones that map it privately
+# ADR chrysopoet/belljar/pn7j: Clones of a running world: a world kept at its read of standard input in a file of extents, and clones that map it privately
 """
 body = """
 
@@ -1973,7 +1973,7 @@ Each claim's check is in the record of this ADR.
 
 [["docs/adr/2026-12-14-215112-h5d2-a-deterministic-mode-one-thread-at-a-time-in-a-fixed-order-a.md"]]
 heading = """
-# ADR h5d2: A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values
+# ADR chrysopoet/belljar/h5d2: A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values
 """
 body = """
 
@@ -2051,7 +2051,7 @@ Each claim's check is in the record of this ADR.
 
 [["docs/adr/2026-12-15-002347-nz4h-a-boundary-port-every-crossing-of-a-world-goes-to-the-caller.md"]]
 heading = """
-# ADR nz4h: A boundary port: every crossing of a world goes to the caller's port, which refuses by default
+# ADR chrysopoet/belljar/nz4h: A boundary port: every crossing of a world goes to the caller's port, which refuses by default
 """
 body = """
 
@@ -2114,7 +2114,7 @@ body = """
 
 [["docs/adr/2026-12-15-013631-hf8d-the-first-program-s-start-its-environment-its-working-folder.md"]]
 heading = """
-# ADR hf8d: The first program's start: its environment, its working folder, and standard streams the caller gives
+# ADR chrysopoet/belljar/hf8d: The first program's start: its environment, its working folder, and standard streams the caller gives
 """
 body = """
 
@@ -2190,7 +2190,7 @@ body = """
 
 [["docs/adr/2026-12-15-020854-hku3-a-terminal-the-caller-gives-linux-s-terminal-calls-answered.md"]]
 heading = """
-# ADR hku3: A terminal the caller gives: Linux's terminal calls answered on the host's, and signals the caller sends
+# ADR chrysopoet/belljar/hku3: A terminal the caller gives: Linux's terminal calls answered on the host's, and signals the caller sends
 """
 body = """
 
@@ -2261,7 +2261,7 @@ body = """
 
 [["docs/adr/2026-12-15-094745-peee-a-terminal-s-name-dev-pts-0-through-proc-self-fd-its-stat-th.md"]]
 heading = """
-# ADR peee: A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty
+# ADR chrysopoet/belljar/peee: A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty
 """
 body = """
 
@@ -2326,7 +2326,7 @@ body = """
 
 [["docs/adr/2026-12-15-095604-z6eg-a-world-reports-the-most-memory-it-held-at-once-its-pool-blo.md"]]
 heading = """
-# ADR z6eg: A world reports the most memory it held at once: its pool blocks in use or kept warm
+# ADR chrysopoet/belljar/z6eg: A world reports the most memory it held at once: its pool blocks in use or kept warm
 """
 body = """
 
@@ -2390,7 +2390,7 @@ body = """
 
 [["docs/adr/2026-12-15-100503-kpw8-an-image-with-a-base-a-world-maps-an-image-and-the-base-it-k.md"]]
 heading = """
-# ADR kpw8: An image with a base: a world maps an image and the base it keeps unchanged data in, one after the other, as one tree
+# ADR chrysopoet/belljar/kpw8: An image with a base: a world maps an image and the base it keeps unchanged data in, one after the other, as one tree
 """
 body = """
 
@@ -2462,7 +2462,7 @@ body = """
 
 [["docs/adr/2026-12-16-010014-a9w2-a-fork-costs-the-pages-it-writes-a-snapshot-s-identity-spare.md"]]
 heading = """
-# ADR a9w2: A fork costs the pages it writes: a snapshot's identity spares a new platform the read of the whole file
+# ADR chrysopoet/belljar/a9w2: A fork costs the pages it writes: a snapshot's identity spares a new platform the read of the whole file
 """
 body = """
 
@@ -2529,7 +2529,7 @@ body = """
 
 [["docs/adr/2026-12-16-011311-77cj-a-world-s-priority-a-speculative-world-runs-on-what-the-mach.md"]]
 heading = """
-# ADR 77cj: A world's priority: a speculative world runs on what the machine has spare
+# ADR chrysopoet/belljar/77cj: A world's priority: a speculative world runs on what the machine has spare
 """
 body = """
 
@@ -2596,7 +2596,7 @@ body = """
 
 [["docs/adr/2026-12-24-201728-zpgg-reduce-build-time-and-memory-use-on-matched-workloads.md"]]
 heading = """
-# ADR zpgg: Reduce build time and memory use on matched workloads
+# ADR chrysopoet/belljar/zpgg: Reduce build time and memory use on matched workloads
 """
 body = """
 

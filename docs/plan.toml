@@ -25,9 +25,9 @@ namespace = "chrysopoet/belljar"
 # ---- goals
 
 [[goal]]
-id = "build-cost"
+id = "chrysopoet/belljar/build-cost"
 title = "Reduce build time and memory use on matched workloads"
-adr = "zpgg"
+adr = "chrysopoet/belljar/zpgg"
 
 # --------------------------------------------------------------- next
 
@@ -35,8 +35,8 @@ adr = "zpgg"
 id = "chrysopoet/belljar/build-speed-footprint"
 horizon = "next"
 title = "The speed and the footprint of the build"
-adr = ["tu5k", "rncn"]
-delivers = ["zpgg/c1"]
+adr = ["chrysopoet/belljar/tu5k", "chrysopoet/belljar/rncn"]
+delivers = ["chrysopoet/belljar/zpgg/c1"]
 design = '''
 The aim is a build faster than the host's with less memory. The build is already faster with the toolchain and userland from potion's packs (ledgerbook measurement `belljar-packs-build`, ADR zyq4 claim c46: carboy's cold build 1248 ms in a world against 1453 ms on the host, medians of 20 on a loaded machine), and its tree's peak footprint is about twice the host's (630 MiB against 325 MiB). A counts build of the build on the earlier root, copied from a Linux container (measurement `belljar-step-6y-hwcap`, when the footprint was 978 MiB), showed where it goes: a pool peak of 500 blocks (1000 MiB), of which only 2 are table blocks; 1123 blocks zeroed whole on reuse (3.9 GB of zeroing), 1549 blocks backed. So the footprint is the program's anonymous memory in 2 MiB blocks, and giving table blocks back saves at most 4 MiB: that option is dropped. The next measurement splits the peak by what each block holds (stacks, heaps, small mappings) before an option is chosen. The split is a counts build's (ADR zyq4, decision 11): a table of each pool block's use, set where the sentry takes a block (program memory by the region of the address it backs: loaded segments, break, stack, a mapping under or over 2 MiB; a table slot's block; a level 3 table block; a copy after a fork) and cleared where it frees one, with the uses at the pool's peak written as counts (the result block has room for 49 more). The fault handler holds the faulting process's address space (`Heap`), which gives the region; a block the sentry backs inside a call is counted as the call's. The table exists only in a counts build, so a normal sentry keeps its size. Measured on the build gate's root of potion's packs, as `belljar-packs-build` is. The options, each measured before it is built:
 
@@ -52,7 +52,7 @@ id = "chrysopoet/belljar/cheaper-lock-vdso"
 horizon = "next"
 title = "A cheaper lock for calls that touch no shared state, then a vDSO for the clocks"
 after = ["chrysopoet/belljar/build-speed-footprint"]
-adr = ["zyq4", "srkc"]
+adr = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/srkc"]
 design = '''
 Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Build it only for a program that calls the clocks or `gettid` far more often than a build does (a measurement of such a program first); a vDSO for the clocks likewise.
 '''
@@ -61,7 +61,7 @@ Measured 2026-12-15 (a counts build of carboy's cold build in a world over potio
 id = "chrysopoet/belljar/remap-test-under-load"
 horizon = "next"
 title = "The remap test fails now and then when the workspace's tests run at once"
-adr = ["zyq4"]
+adr = ["chrysopoet/belljar/zyq4"]
 design = '''
 `tests/remap.rs` (`the_remap_removes_the_hosts_second_charge_and_the_control_keeps_it`) failed once in `cargo test --workspace` on 2026-12-15 and passed three times alone. It reads the process's footprint, which other test binaries running at the same time can disturb. Find what moves it, and bound the test so it holds under the whole group's load, or move it to a group that runs it alone.
 '''
@@ -72,7 +72,7 @@ horizon = "next"
 title = "Conformance against Linux"
 after = ["chrysopoet/belljar/cheaper-lock-vdso"]
 blocked_by = ["Q8"]
-adr = ["4bc4"]
+adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
 '''
@@ -150,7 +150,7 @@ The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by 
 id = "chrysopoet/belljar/walk-gate"
 horizon = "later"
 title = "The walk's gate (500,000 ticks) and a null call's 2 to 7 %"
-adr = ["zyq4"]
+adr = ["chrysopoet/belljar/zyq4"]
 design = '''
 Both missed after the last speed work. The whole read of a carboy image in a world (`belljar-whole-read`, zyq4 claim c49) is above the walk's gate too, and above carboy's estimate of 35 ns a call (carboy ADR k7qa): the cost of a call is the work here, not the read.
 '''
@@ -159,7 +159,7 @@ Both missed after the last speed work. The whole read of a carboy image in a wor
 id = "chrysopoet/belljar/signal-without-calls"
 horizon = "later"
 title = "A signal that reaches a thread making no system call"
-adr = ["hku3", "srkc"]
+adr = ["chrysopoet/belljar/hku3", "chrysopoet/belljar/srkc"]
 design = '''
 A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a thread at its next call or as its wait ends, so an interrupt key does not stop a program that computes without calls. Needs an interrupt the host raises in the vCPU and a vector of the sentry's that takes it, delivering the signal as a call's return does. A caller's cancel ends such a world meanwhile.
 '''
@@ -176,7 +176,7 @@ The host cells print no run JSON, so `equals` needs the host path changed first.
 id = "chrysopoet/belljar/enforced-protections"
 horizon = "later"
 title = "Protections enforced, a thread's guard page among them"
-adr = ["2qux"]
+adr = ["chrysopoet/belljar/2qux"]
 design = '''
 Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.
 '''
@@ -185,7 +185,7 @@ Only if a caller needs them, with their cost measured. Among them, a page shared
 id = "chrysopoet/belljar/host-sandbox"
 horizon = "later"
 title = "The host process confined by the system's own sandbox"
-adr = ["4bc4"]
+adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 belljar's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.
 '''
@@ -194,7 +194,7 @@ belljar's host process is confined by the system's own sandbox (App Sandbox, Lan
 id = "chrysopoet/belljar/fuzz-and-fault-tests"
 horizon = "later"
 title = "Fuzz tests of the sentry's input, and fault injection of the platform"
-adr = ["4bc4"]
+adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.
 '''
@@ -203,7 +203,7 @@ Fuzz tests of the system-call decoder and of every structure the program can wri
 id = "chrysopoet/belljar/boundary-program"
 horizon = "later"
 title = "A boundary crossing for a program outside the world"
-adr = ["nz4h"]
+adr = ["chrysopoet/belljar/nz4h"]
 design = '''
 Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.
 '''
@@ -212,7 +212,7 @@ Starting a program outside the world is a crossing of the boundary port (ADR nz4
 id = "chrysopoet/belljar/refusals-in-the-core"
 horizon = "later"
 title = "What a platform refuses before a world runs, decided once in the core"
-adr = ["4bc4", "zyq4"]
+adr = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/zyq4"]
 design = '''
 The refusals that run no program (a cancel before the run, a missing image, a layer file that exists, a clone of a missing snapshot or with a layer, a world with a layer kept) are decided in `HvfPlatform` and again in the scripted platform, and every new adapter would decide them a third time. One function of the core that checks a world and gives its refusal, called by every platform before it starts, keeps the rule in one place; `check_refusals` stays as the contract that every platform calls it. Measure nothing: it moves no hot path.
 '''
@@ -221,7 +221,7 @@ The refusals that run no program (a cancel before the run, a missing image, a la
 id = "chrysopoet/belljar/process-pool"
 horizon = "later"
 title = "A pool of kept processes, with the read set read ahead"
-adr = ["jup3", "zyq4", "pn7j", "a9w2"]
+adr = ["chrysopoet/belljar/jup3", "chrysopoet/belljar/zyq4", "chrysopoet/belljar/pn7j", "chrysopoet/belljar/a9w2"]
 design = '''
 A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.
 
@@ -251,7 +251,7 @@ potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take 
 id = "chrysopoet/belljar/carboy-check-buffer"
 horizon = "later"
 title = "A snapshot checked whole leaves no heap behind"
-adr = ["a9w2"]
+adr = ["chrysopoet/belljar/a9w2"]
 design = '''
 carboy's `ExtentFile::open` checks a file's digest by reading it whole through a 1 MiB buffer on the heap, which the allocator keeps dirty after it is freed: 1.05 MiB of every process that checks a snapshot (measured 2026-12-16, `belljar-fork-memory`). A clone told its snapshot's identity skips the check (ADR a9w2), but a file checked whole still pays it. The fix is carboy's: a check whose buffer is not kept, such as a smaller one or a mapping of the file, asked of carboy's plan. Also: carboy's branch now in progress gives `carboy-fs` a `libc` dependency; belljar's `Cargo.lock` takes it when that branch is merged, and not before.
 '''
@@ -260,7 +260,7 @@ carboy's `ExtentFile::open` checks a file's digest by reading it whole through a
 id = "chrysopoet/belljar/misses-buffer"
 horizon = "later"
 title = "The read set's buffer runs out for an image that holds its toolchain"
-adr = ["x397"]
+adr = ["chrysopoet/belljar/x397"]
 design = '''
 The buffer is carboy's 8,192 slots, one for each miss, repeated misses included. A cold test build of a Rust workspace in an image that holds its toolchain comes close to it (`belljar-misses`, x397 claim c47), and a build then a rebuild runs out of it, so the margin of 3.5 times over the Linux counts does not hold there. carboy owns the type and chooses in its item `read-set-repeated-misses` (record a repeated miss once, or let the caller size the buffer); belljar adapts once it has.
 '''
@@ -285,7 +285,7 @@ Packing the whole project folder into each world's image costs time and space in
 id = "chrysopoet/belljar/clone-idle-cost"
 horizon = "later"
 title = "A clone after the platform is idle misses the 1 ms gate"
-adr = ["pn7j"]
+adr = ["chrysopoet/belljar/pn7j"]
 design = '''
 A clone of 64 MiB meets the gate on a platform in use, but after 20 ms idle it takes longer than 1 ms (`belljar-clone-gate`, group gap-20ms). A fresh world's start shows part of that cost, and the rest is not explained. Profile the idle case (the VM's mappings made again, the pages the host dropped, the vCPU's start), then decide by a new ADR. Gate: the gap-20ms group within 1 ms.
 '''
@@ -295,7 +295,7 @@ id = "chrysopoet/belljar/clone-threads"
 horizon = "later"
 title = "Snapshots of a world with threads"
 after = ["chrysopoet/belljar/clone-idle-cost"]
-adr = ["pn7j"]
+adr = ["chrysopoet/belljar/pn7j"]
 design = '''
 A snapshot refuses a world with more than one thread. Keep every thread's registers and its wait, and start each again in the clone, so a program with a thread pool (a toolchain, a server) can be kept warm.
 '''
@@ -304,7 +304,7 @@ A snapshot refuses a world with more than one thread. Keep every thread's regist
 id = "chrysopoet/belljar/clone-layer"
 horizon = "later"
 title = "Clones that keep their writes to files, in a layer of their own"
-adr = ["pn7j"]
+adr = ["chrysopoet/belljar/pn7j"]
 design = '''
 A snapshot and a clone refuse a layer. A clone needs the layer of its world at the snapshot, copied or shared, and a layer of its own over it. Waits for carboy's item `carboy-kept-layers`, a layer kept between sessions that another can go on from.
 '''
@@ -313,7 +313,7 @@ A snapshot and a clone refuse a layer. A clone needs the layer of its world at t
 id = "chrysopoet/belljar/snapshot-in-command"
 horizon = "later"
 title = "Snapshots, clones and the deterministic mode in belljar's command"
-adr = ["pn7j", "h5d2"]
+adr = ["chrysopoet/belljar/pn7j", "chrysopoet/belljar/h5d2"]
 design = '''
 The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `World::deterministic`; the command has none of them. Added by a decision when a person or a script needs them: flags or a `snapshot` verb, their `--json` outputs, error codes and the schema.
 '''
@@ -322,7 +322,7 @@ The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `Wor
 id = "chrysopoet/belljar/deterministic-preemption"
 horizon = "later"
 title = "A thread that spins never gives up its turn in the deterministic mode"
-adr = ["h5d2"]
+adr = ["chrysopoet/belljar/h5d2"]
 design = '''
 Turns hand over only at a wait, a sleep or an end, so a program that spins on a memory word never ends. Hand over after a fixed count of the thread's instructions or calls, counted the same in every run, so the order stays fixed.
 '''
@@ -331,7 +331,7 @@ Turns hand over only at a wait, a sleep or an end, so a program that spins on a 
 id = "chrysopoet/belljar/deterministic-clones"
 horizon = "later"
 title = "Snapshots and clones of a deterministic world, and a log of boundary calls for replay"
-adr = ["h5d2", "pn7j"]
+adr = ["chrysopoet/belljar/h5d2", "chrysopoet/belljar/pn7j"]
 design = '''
 A deterministic world refuses a snapshot, since its turns, its clock and its generator are not kept. Keep them in the state. With the boundary port, record the boundary calls of a run that has outside input, so a run replays from its log.
 '''
@@ -340,7 +340,7 @@ A deterministic world refuses a snapshot, since its turns, its clock and its gen
 id = "chrysopoet/belljar/kvm-windows-platforms"
 horizon = "later"
 title = "The KVM and Windows platforms"
-adr = ["4bc4"]
+adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Done when the contract passes on those real machines, after the macOS work, as the compatibility principle orders; it waits for the owner and the machines.
 '''
@@ -349,7 +349,7 @@ The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that p
 id = "chrysopoet/belljar/platform-reference-implementation"
 horizon = "later"
 title = "A reference implementation of the Platform port, for the part of the contract that runs programs"
-adr = ["4bc4", "zyq4"]
+adr = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/zyq4"]
 design = '''
 The part of the contract that runs programs is run against one adapter alone, `HvfPlatform` (with the ring off and on), so its cases are checked against no second implementation. The adapters for KVM and WHP (item `kvm-windows-platforms`) would be second ones, on machines that are not here. A reference implementation, slow and obviously right, that runs the test programs without a hypervisor is the one that fits the testing principle; whether one can be small enough to be obviously right is the question its ADR answers first.
 '''
@@ -359,7 +359,7 @@ id = "chrysopoet/belljar/machine-definition-document"
 horizon = "later"
 title = "The machine definition as a document, and belljar's fingerprint"
 blocked_by = ["Q2"]
-adr = ["4bc4"]
+adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 Everything a program can observe comes from a versioned document named by its digest, `world/1`, with a fixed clock, time zone, locale, host name, user and entropy, or ones the caller gives. belljar reports its fingerprint (its version, the definition's digest and the CPU features it presented) with a run's result, so a caller can put them in a receipt.
 '''
@@ -368,7 +368,7 @@ Everything a program can observe comes from a versioned document named by its di
 id = "chrysopoet/belljar/alternative-comparison"
 horizon = "later"
 title = "A measured comparison with the closest alternative"
-adr = ["zyq4"]
+adr = ["chrysopoet/belljar/zyq4"]
 design = '''
 For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.
 '''
@@ -377,7 +377,7 @@ For the product's positioning, recorded with ledgerbook. Its scope and timing ar
 id = "chrysopoet/belljar/node-tests-pinned-root"
 horizon = "later"
 title = "Run belljar's Node tests on the pinned root"
-adr = ["srkc"]
+adr = ["chrysopoet/belljar/srkc"]
 design = '''
 `tests/node.rs` (ignored) needs Node 26 on the root `make-root.sh` builds at `/tmp/belljar-6h/node.img`, pinned by digest. That root is not on the development machine, so the tests were not run after the epoll and link changes of 2026-12-15 (ADR dpam, nz4h). Build the root, run the ignored tests in the 1 h group, and record the result. Until then the Node path is unverified against the epoll edges.
 '''
@@ -386,7 +386,7 @@ design = '''
 id = "chrysopoet/belljar/named-unix-sockets"
 horizon = "later"
 title = "Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path"
-adr = ["dpam"]
+adr = ["chrysopoet/belljar/dpam"]
 design = '''
 A program that listens on a Unix socket stops the world: the sentry answers `socket`, `socketpair`, `connect` and `setsockopt` but not `bind`, `listen` or `accept4`, and a socket is an unnamed pair (`socket.rs`). The run ends with `the belljar tier does not answer system call 200` (200 is `bind` on aarch64).
 
@@ -409,7 +409,7 @@ Why it matters: a program that serves on a socket for its own parts (an agent ha
 id = "chrysopoet/belljar/sigtimedwait"
 horizon = "later"
 title = "rt_sigtimedwait, for glibc's SIGEV_THREAD timers"
-adr = ["srkc"]
+adr = ["chrysopoet/belljar/srkc"]
 design = '''
 glibc's timer_create with SIGEV_THREAD makes a SIGEV_THREAD_ID timer, which the sentry answers, and a helper thread that waits for its signal in rt_sigtimedwait (137), which goes to the host and ends the world (ADR srkc, decision 31). Answer rt_sigtimedwait as Linux does: take a pending signal of the set, or wait as rt_sigsuspend waits with the set unblocked and a time limit, and give its siginfo. Then a SIGEV_THREAD timer runs its function, checked by a test program that sets one.
 '''

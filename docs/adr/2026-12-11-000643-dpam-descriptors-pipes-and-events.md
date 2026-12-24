@@ -1,4 +1,4 @@
-# ADR dpam: Descriptors, pipes and the calls that wait
+# ADR chrysopoet/belljar/dpam: Descriptors, pipes and the calls that wait
 
 ## Context
 

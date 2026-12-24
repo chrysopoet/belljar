@@ -1,5 +1,5 @@
 area = "design"
-needs = ["pn7j"]
+needs = ["chrysopoet/belljar/pn7j"]
 
 # Each claim is what must be true for the decision to be built, with the check that shows it:
 # [[claim]]

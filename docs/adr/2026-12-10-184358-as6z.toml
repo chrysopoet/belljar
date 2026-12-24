@@ -1,5 +1,5 @@
 area = "interfaces"
-needs = ["4bc4", "x397", "2qux", "rncn", "jup3", "zyq4"]
+needs = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/x397", "chrysopoet/belljar/2qux", "chrysopoet/belljar/rncn", "chrysopoet/belljar/jup3", "chrysopoet/belljar/zyq4"]
 
 [[claim]]
 id = "c1"

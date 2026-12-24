@@ -1,4 +1,4 @@
-# ADR 77cj: A world's priority: a speculative world runs on what the machine has spare
+# ADR chrysopoet/belljar/77cj: A world's priority: a speculative world runs on what the machine has spare
 
 ## Context
 

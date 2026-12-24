@@ -1,4 +1,4 @@
-# ADR peee: A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty
+# ADR chrysopoet/belljar/peee: A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty
 
 ## Context
 
