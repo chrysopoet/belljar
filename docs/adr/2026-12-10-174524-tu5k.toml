@@ -1,5 +1,5 @@
 area = "data"
-needs = ["zyq4", "x397", "2qux", "jup3", "rncn", "as6z", "dpam"]
+needs = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/x397", "chrysopoet/belljar/2qux", "chrysopoet/belljar/jup3", "chrysopoet/belljar/rncn", "chrysopoet/belljar/as6z", "chrysopoet/belljar/dpam"]
 
 [[claim]]
 id = "c1"

@@ -1,5 +1,5 @@
 area = "interfaces"
-needs = ["hf8d", "nz4h", "srkc"]
+needs = ["chrysopoet/belljar/hf8d", "chrysopoet/belljar/nz4h", "chrysopoet/belljar/srkc"]
 
 # Each claim is what must be true for the decision to be built, with the check that shows it:
 # [[claim]]

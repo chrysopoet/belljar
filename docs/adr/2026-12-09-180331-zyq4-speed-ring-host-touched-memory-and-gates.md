@@ -1,4 +1,4 @@
-# ADR zyq4: Speed: the ring, the memory the host touches, and the measured gates
+# ADR chrysopoet/belljar/zyq4: Speed: the ring, the memory the host touches, and the measured gates
 
 ## Context
 

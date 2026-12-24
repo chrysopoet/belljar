@@ -1,5 +1,5 @@
 area = "interfaces"
-needs = ["as6z", "dpam"]
+needs = ["chrysopoet/belljar/as6z", "chrysopoet/belljar/dpam"]
 
 [[claim]]
 id = "c1"

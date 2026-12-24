@@ -11,8 +11,8 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-- **Current** · `build-cost` Reduce build time and memory use on matched workloads
-  - [ ] `zpgg/c1` Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline.
+- **Current** · `chrysopoet/belljar/build-cost` Reduce build time and memory use on matched workloads
+  - [ ] `chrysopoet/belljar/zpgg/c1` Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline.
 
 ## Plan
 
@@ -76,51 +76,51 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Decisions
 
-- [`4bc4` belljar: a process VM with no guest kernel](adr/2026-12-09-124338-4bc4-belljar-product.md#decision)
+- [`chrysopoet/belljar/4bc4` belljar: a process VM with no guest kernel](adr/2026-12-09-124338-4bc4-belljar-product.md#decision)
   > The product's stage is recorded in `docs/stage.toml`.
-- [`x397` The sentry, the machine it runs on, and the file calls on an image](adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md#decision)
+- [`chrysopoet/belljar/x397` The sentry, the machine it runs on, and the file calls on an image](adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md#decision)
   > ### The machine
-- [`zyq4` Speed: the ring, the memory the host touches, and the measured gates](adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md#decision)
+- [`chrysopoet/belljar/zyq4` Speed: the ring, the memory the host touches, and the measured gates](adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md#decision)
   > ### Crossings to the host: the ring
-- [`2qux` Guest memory: a pool backed on first touch, spans, zeroing and give-back](adr/2026-12-10-105108-2qux-guest-memory.md#decision)
+- [`chrysopoet/belljar/2qux` Guest memory: a pool backed on first touch, spans, zeroing and give-back](adr/2026-12-10-105108-2qux-guest-memory.md#decision)
   > ### Two parts of guest memory
-- [`jup3` A world is a reset of a kept platform, and carries nothing over](adr/2026-12-10-105750-jup3-world-resets-a-kept-platform.md#decision)
+- [`chrysopoet/belljar/jup3` A world is a reset of a kept platform, and carries nothing over](adr/2026-12-10-105750-jup3-world-resets-a-kept-platform.md#decision)
   > ### A world is a reset of a kept VM
-- [`rncn` A world writes a carboy layer, spills it, reads paths in place, and keeps paths that take no write](adr/2026-12-10-165922-rncn-layer.md#decision)
+- [`chrysopoet/belljar/rncn` A world writes a carboy layer, spills it, reads paths in place, and keeps paths that take no write](adr/2026-12-10-165922-rncn-layer.md#decision)
   > ### The layer zone
-- [`tu5k` A file mapping names the image's pages and copies a page at its first write](adr/2026-12-10-174524-tu5k-image-file-mappings.md#decision)
+- [`chrysopoet/belljar/tu5k` A file mapping names the image's pages and copies a page at its first write](adr/2026-12-10-174524-tu5k-image-file-mappings.md#decision)
   > ### A read-only mapping is the file's address in the image
-- [`as6z` Programs and processes in a world](adr/2026-12-10-184358-as6z-processes-and-programs.md#decision)
+- [`chrysopoet/belljar/as6z` Programs and processes in a world](adr/2026-12-10-184358-as6z-processes-and-programs.md#decision)
   > ### Loading a program
-- [`srkc` Threads, locks and signals in a world](adr/2026-12-10-224225-srkc-threads-locks-and-signals.md#decision)
+- [`chrysopoet/belljar/srkc` Threads, locks and signals in a world](adr/2026-12-10-224225-srkc-threads-locks-and-signals.md#decision)
   > ### Threads
-- [`dpam` Descriptors, pipes and the calls that wait](adr/2026-12-11-000643-dpam-descriptors-pipes-and-events.md#decision)
+- [`chrysopoet/belljar/dpam` Descriptors, pipes and the calls that wait](adr/2026-12-11-000643-dpam-descriptors-pipes-and-events.md#decision)
   > ### Descriptors and descriptions
-- [`qsu9` The command line: help, exit codes, cancel and checked JSON](adr/2026-12-11-104134-qsu9-command-line.md#decision)
+- [`chrysopoet/belljar/qsu9` The command line: help, exit codes, cancel and checked JSON](adr/2026-12-11-104134-qsu9-command-line.md#decision)
   > ### Help, version, usage and output
-- [`cp5n` Answer waitid: a child's end by its siginfo, WNOWAIT, and the refusals Linux gives](adr/2026-12-14-004948-cp5n-answer-waitid-a-child-s-end-by-its-siginfo-wnowait-and-the-r.md#decision)
+- [`chrysopoet/belljar/cp5n` Answer waitid: a child's end by its siginfo, WNOWAIT, and the refusals Linux gives](adr/2026-12-14-004948-cp5n-answer-waitid-a-child-s-end-by-its-siginfo-wnowait-and-the-r.md#decision)
   > `waitid` (syscall 95) is answered in `belljar-linux/src/proc.rs`, beside `wait4`, with the same process table and waits:
-- [`5gzn` A harness on Node: a scripted turn of tool calls runs in a world, and a tool call costs less than in Docker](adr/2026-12-14-005500-5gzn-a-harness-on-node-a-scripted-turn-of-tool-calls-runs-in-a-wo.md#decision)
+- [`chrysopoet/belljar/5gzn` A harness on Node: a scripted turn of tool calls runs in a world, and a tool call costs less than in Docker](adr/2026-12-14-005500-5gzn-a-harness-on-node-a-scripted-turn-of-tool-calls-runs-in-a-wo.md#decision)
   > 1. **The harness is a Node program, `tests/harness/turn.js`,** which belljar has no code for. belljar gives it a world; the root is the caller's (ADR dpam). 2. **A plan drives a turn.** The plan is JSON: `turns`, each with `calls` run in…
-- [`pn7j` Clones of a running world: a world kept at its read of standard input in a file of extents, and clones that map it privately](adr/2026-12-14-213252-pn7j-clones-of-a-running-world-a-world-kept-at-its-read-of-standa.md#decision)
+- [`chrysopoet/belljar/pn7j` Clones of a running world: a world kept at its read of standard input in a file of extents, and clones that map it privately](adr/2026-12-14-213252-pn7j-clones-of-a-running-world-a-world-kept-at-its-read-of-standa.md#decision)
   > 1. **A world reads its standard input from the caller.** `World::input` holds its bytes, and the end of file follows them. A read of descriptor 0 is forwarded to the host, at most `INPUT_READ` (64 KiB) at a time, and the host answers it…
-- [`h5d2` A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values](adr/2026-12-14-215112-h5d2-a-deterministic-mode-one-thread-at-a-time-in-a-fixed-order-a.md#decision)
+- [`chrysopoet/belljar/h5d2` A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values](adr/2026-12-14-215112-h5d2-a-deterministic-mode-one-thread-at-a-time-in-a-fixed-order-a.md#decision)
   > 1. **`World::deterministic(seed)` makes a world deterministic.** It is a mode, on demand, because it costs the threads' parallelism. 2. **Its threads take turns.** One thread runs at a time. It gives the turn on only where it waits, sleeps…
-- [`nz4h` A boundary port: every crossing of a world goes to the caller's port, which refuses by default](adr/2026-12-15-002347-nz4h-a-boundary-port-every-crossing-of-a-world-goes-to-the-caller.md#decision)
+- [`chrysopoet/belljar/nz4h` A boundary port: every crossing of a world goes to the caller's port, which refuses by default](adr/2026-12-15-002347-nz4h-a-boundary-port-every-crossing-of-a-world-goes-to-the-caller.md#decision)
   > - **Every crossing goes to a `Boundary` port the caller gives,** `World::boundary(port)`. A crossing is a stream connection a program makes: its `connect`, with the address as `Crossing::Connect { address }`, an `Address::Inet { ip, port }`…
-- [`hf8d` The first program's start: its environment, its working folder, and standard streams the caller gives](adr/2026-12-15-013631-hf8d-the-first-program-s-start-its-environment-its-working-folder.md#decision)
+- [`chrysopoet/belljar/hf8d` The first program's start: its environment, its working folder, and standard streams the caller gives](adr/2026-12-15-013631-hf8d-the-first-program-s-start-its-environment-its-working-folder.md#decision)
   > - **The program may be named by its path.** `World::at(path)` names a file of the image, absolute or from the working folder, found as `execve` finds it: links followed, an executable file. A `#!` script runs its interpreter, with the…
-- [`hku3` A terminal the caller gives: Linux's terminal calls answered on the host's, and signals the caller sends](adr/2026-12-15-020854-hku3-a-terminal-the-caller-gives-linux-s-terminal-calls-answered.md#decision)
+- [`chrysopoet/belljar/hku3` A terminal the caller gives: Linux's terminal calls answered on the host's, and signals the caller sends](adr/2026-12-15-020854-hku3-a-terminal-the-caller-gives-linux-s-terminal-calls-answered.md#decision)
   > - **A terminal is a kind of standard stream.** A stream the caller gives that the host finds is a terminal becomes a terminal link: it reads and writes as a pipe does, `fstat` gives a character device, and the socket calls are `ENOTSOCK`. -…
-- [`peee` A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty](adr/2026-12-15-094745-peee-a-terminal-s-name-dev-pts-0-through-proc-self-fd-its-stat-th.md#decision)
+- [`chrysopoet/belljar/peee` A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty](adr/2026-12-15-094745-peee-a-terminal-s-name-dev-pts-0-through-proc-self-fd-its-stat-th.md#decision)
   > - **A terminal the caller gives is `/dev/pts/0`,** whichever of the host's it is, and every terminal stream of the world has that one name. - **`/proc/self/fd/N` reads as `/dev/pts/0`** for a descriptor `N` that is a terminal. Any other…
-- [`z6eg` A world reports the most memory it held at once: its pool blocks in use or kept warm](adr/2026-12-15-095604-z6eg-a-world-reports-the-most-memory-it-held-at-once-its-pool-blo.md#decision)
+- [`chrysopoet/belljar/z6eg` A world reports the most memory it held at once: its pool blocks in use or kept warm](adr/2026-12-15-095604-z6eg-a-world-reports-the-most-memory-it-held-at-once-its-pool-blo.md#decision)
   > - **`Outcome::peak_memory` is the most memory the world held at once,** in bytes: the most pool blocks that held the host's memory at the same time, in use or free and kept warm, from the blocks its program was loaded in, times 2 MiB. -…
-- [`kpw8` An image with a base: a world maps an image and the base it keeps unchanged data in, one after the other, as one tree](adr/2026-12-15-100503-kpw8-an-image-with-a-base-a-world-maps-an-image-and-the-base-it-k.md#decision)
+- [`chrysopoet/belljar/kpw8` An image with a base: a world maps an image and the base it keeps unchanged data in, one after the other, as one tree](adr/2026-12-15-100503-kpw8-an-image-with-a-base-a-world-maps-an-image-and-the-base-it-k.md#decision)
   > - **A world takes the image's base with `World::base`,** and the command with `run --base PATH`. An image that names no base reads as it is, a base given or not. - **A world takes the image's shared images with `World::shared`,** once for…
-- [`a9w2` A fork costs the pages it writes: a snapshot's identity spares a new platform the read of the whole file](adr/2026-12-16-010014-a9w2-a-fork-costs-the-pages-it-writes-a-snapshot-s-identity-spare.md#decision)
+- [`chrysopoet/belljar/a9w2` A fork costs the pages it writes: a snapshot's identity spares a new platform the read of the whole file](adr/2026-12-16-010014-a9w2-a-fork-costs-the-pages-it-writes-a-snapshot-s-identity-spare.md#decision)
   > - **A snapshot has an identity, `Checked`,** seven words the platform reads from the file's metadata when it writes the snapshot or checks its digest. On macOS they are the device, the inode, the length, and the modification and change…
-- [`77cj` A world's priority: a speculative world runs on what the machine has spare](adr/2026-12-16-011311-77cj-a-world-s-priority-a-speculative-world-runs-on-what-the-mach.md#decision)
+- [`chrysopoet/belljar/77cj` A world's priority: a speculative world runs on what the machine has spare](adr/2026-12-16-011311-77cj-a-world-s-priority-a-speculative-world-runs-on-what-the-mach.md#decision)
   > - **A world has a priority, `World::priority`,** one of `Priority::Normal` (the default), `Priority::Utility` and `Priority::Background`. A clone takes it as a fresh world does: `World::clone_of(path).priority(Priority::Background)`. - **A…
-- [`zpgg` Reduce build time and memory use on matched workloads](adr/2026-12-24-201728-zpgg-reduce-build-time-and-memory-use-on-matched-workloads.md#decision)
+- [`chrysopoet/belljar/zpgg` Reduce build time and memory use on matched workloads](adr/2026-12-24-201728-zpgg-reduce-build-time-and-memory-use-on-matched-workloads.md#decision)
   > Compare the same toolchain, inputs and outputs on the host and in the guest.
