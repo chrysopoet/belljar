@@ -1,4 +1,4 @@
-//! Writes the images `examples/base-start.toml` starts worlds over (ADR kpw8), into the folder
+//! Writes the images `measurements/worlds/base-start.toml` starts worlds over (ADR kpw8), into the folder
 //! given:
 //!
 //!     base_images DIR

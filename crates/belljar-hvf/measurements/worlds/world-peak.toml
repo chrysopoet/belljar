@@ -3,7 +3,7 @@
 # 256 MiB, and a read of a 64 MiB image. A run passes when the world's figure is at least the
 # process's growth and less than 8 MiB above it.
 # Run from the repository's root:
-#   ledgerbook spec run crates/belljar-hvf/examples/world-peak.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/world-peak.toml
 spec = 1
 measurement = "belljar-world-peak"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example world_peak && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/world_peak"]

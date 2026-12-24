@@ -2,7 +2,7 @@
 # tree of 64 MiB, one file of it changed. Each run is a process of its own, so `first_ns` is the
 # platform's first world, which checks and maps the files, and `median_ns` the later worlds on the
 # kept platform. Run from the repository's root:
-#   ledgerbook spec run crates/belljar-hvf/examples/base-start.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/base-start.toml
 spec = 1
 measurement = "belljar-base-start"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example start --example base_images && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/start && target/release/examples/base_images target/base-start"]

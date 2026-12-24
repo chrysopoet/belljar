@@ -9,3 +9,7 @@ license.workspace = true
 
 [dependencies]
 belljar = { workspace = true }
+
+[[example]]
+name = "programs"
+path = "measurements/guest-programs/programs.rs"

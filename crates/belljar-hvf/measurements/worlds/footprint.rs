@@ -9,7 +9,7 @@
 //! `read_tree`, mapping each file or reading it; its criterion is under 2 MiB.
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[path = "../tests/support/mod.rs"]
+#[path = "../../tests/support/mod.rs"]
 mod support;
 
 /// The platform runs only on macOS on Apple silicon; elsewhere there is nothing to measure.

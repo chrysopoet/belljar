@@ -1,6 +1,6 @@
 //! Prints one ledgerbook run: a world's own peak memory, as `Outcome::peak_memory` reports it,
 //! beside the growth of the process's lifetime peak footprint across that world (ADR z6eg).
-//! `spec` runs it (`examples/world-peak.toml`); a person may run it too:
+//! `spec` runs it (`measurements/worlds/world-peak.toml`); a person may run it too:
 //!
 //!     cargo run --release --example world_peak -- touch MIB | read
 //!
@@ -9,7 +9,7 @@
 //! process's growth holds what the platform makes for a world as well as the world's memory.
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[path = "../tests/support/mod.rs"]
+#[path = "../../tests/support/mod.rs"]
 mod support;
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

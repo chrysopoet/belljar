@@ -2,7 +2,7 @@
 # imported, kept at its read of the script on standard input, against the same program run whole.
 # The image is potion's root of Python, and the program's path is its unpacked root on the host.
 # Run from the repository's root:
-#   ledgerbook spec run crates/belljar-hvf/examples/clone-python.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/clone-python.toml
 spec = 1
 measurement = "belljar-clone-python"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone && rm -f /tmp/belljar-clone-python.snapshot"]

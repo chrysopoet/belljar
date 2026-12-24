@@ -2,7 +2,7 @@
 # a root of 32 MiB and a toolchain of 256 MiB placed in it. Each run is a process of its own, so
 # `first_ns` is the platform's first world, which checks and maps the files, and `median_ns` the
 # later worlds on the kept platform. Run from the repository's root:
-#   ledgerbook spec run crates/belljar-hvf/examples/shared-start.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/shared-start.toml
 spec = 1
 measurement = "belljar-shared-start"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example start --example shared_images && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/start && target/release/examples/shared_images target/shared-start"]

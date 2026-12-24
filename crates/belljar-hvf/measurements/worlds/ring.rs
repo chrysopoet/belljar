@@ -70,7 +70,7 @@ fn main() {
     let median_ticks: u64 = line
         .split_whitespace()
         .next()
-        .unwrap()
+        .expect("world measurement requires a complete sample")
         .parse()
         .expect("a number");
     let frequency = out.frequency_hz;

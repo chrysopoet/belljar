@@ -4,7 +4,7 @@
 # userland and Rust packs with the workspace under /work (made as belljar's build gate makes its
 # root, ADR zyq4), and for Python 3.13's imports in potion's root of Python. The programs' paths
 # are the unpacked roots on the host. Run from the repository's root:
-#   ledgerbook spec run crates/belljar-hvf/examples/misses.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/misses.toml
 spec = 1
 measurement = "belljar-misses"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-cli && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/belljar"]
