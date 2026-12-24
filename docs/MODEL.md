@@ -11,7 +11,8 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-No goal recorded.
+- **Current** · `build-cost` Reduce build time and memory use on matched workloads
+  - [ ] `zpgg/c1` Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline.
 
 ## Plan
 
