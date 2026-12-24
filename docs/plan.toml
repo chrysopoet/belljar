@@ -432,6 +432,33 @@ design = '''
 Profile representative calls before changing locks or mappings. Compare concurrent readers, host exits and remapped image pages. Include HVF zero-fill and pool reuse regressions.
 '''
 
+[[item]]
+id = "chrysopoet/belljar/linux-replay"
+horizon = "later"
+title = "Compare seeded Linux calls with fresh and reset Belljar worlds"
+acceptance = "Replay a failing seed twice. Catch a changed errno and a stale file after reset, accept documented timing variation and report unsupported calls separately."
+design = '''
+Helios priority 1 of 6. Build small unprivileged arm64 fixtures independently of the external suites in belljar/conformance. Replay identical seeds on reference Linux and Apple silicon Belljar. Compare returns, errno, files, descriptors, process state, mappings, signals, clocks, synchronization and policy denials. Specify allowed differences for unstable IDs and timing. Save minimized failures.
+'''
+
+[[item]]
+id = "chrysopoet/belljar/guest-effects"
+horizon = "later"
+title = "Enforce scoped grants at the guest call boundary"
+acceptance = "Paired fixtures permit the scoped operation and deny its out-of-scope twin without side effects. Children inherit no extra rights and the next world sees no previous grant."
+design = '''
+Helios priority 2 of 6. Consume ampoule/effect-grants in the sentry for existing Linux binaries. Map alternate call paths, inherited descriptors, child processes and reset state to the same checks. Document which clock and entropy sources can be mediated and reject unsupported guarantees.
+'''
+
+[[item]]
+id = "chrysopoet/belljar/world-temporaries"
+horizon = "later"
+title = "Release temporary build and verification data at world reset"
+acceptance = "Run seeded reset loops with success, cancellation and failure. Require matching grades, preserved outputs and no stale data. Report peak and retained resident bytes and elapsed time against the current allocator."
+design = '''
+Helios priority 4 of 6. Profile temporary allocations during compilation and verification. Prototype a scoped arena for data proven to expire at reset. Keep results and durable layers separately owned. Compare with existing pooling and block return in Ledgerbook.
+'''
+
 # ---- inbox
 
 [[item]]
