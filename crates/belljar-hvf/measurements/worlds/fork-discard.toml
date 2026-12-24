@@ -2,7 +2,7 @@
 # world of 64 MiB, each writing 32 MiB and then cancelled while it sleeps. Times the cancel until
 # `run` returns, and until the footprint is back to the idle platform's. Run from the repository's
 # root:
-#   ledgerbook spec run crates/belljar-hvf/examples/fork-discard.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/fork-discard.toml
 spec = 1
 measurement = "belljar-fork-discard"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone"]

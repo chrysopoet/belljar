@@ -1,4 +1,4 @@
-//! Writes the images `examples/shared-start.toml` starts worlds over (ADR kpw8), into the folder
+//! Writes the images `measurements/worlds/shared-start.toml` starts worlds over (ADR kpw8), into the folder
 //! given:
 //!
 //!     shared_images DIR

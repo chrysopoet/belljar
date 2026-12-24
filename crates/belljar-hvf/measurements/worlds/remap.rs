@@ -4,7 +4,7 @@
 //! `cargo run --example remap`.
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[path = "../tests/support/mod.rs"]
+#[path = "../../tests/support/mod.rs"]
 mod support;
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -23,7 +23,8 @@ fn probe(step: &'static str, bytes: u64) {
         "read" => 1,
         _ => 2,
     };
-    SEEN.lock().unwrap()[slot] = bytes;
+    SEEN.lock()
+        .expect("world measurement requires a complete sample")[slot] = bytes;
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -47,7 +48,9 @@ fn main() {
         .unwrap_or_else(|e| panic!("world: {e}"));
     drop(platform);
     let _ = std::fs::remove_dir_all(&dir);
-    let [before, read, remapped] = *SEEN.lock().unwrap();
+    let [before, read, remapped] = *SEEN
+        .lock()
+        .expect("world measurement requires a complete sample");
     let read_added = read as i64 - before as i64;
     let after_added = remapped as i64 - before as i64;
     let passed = out.status == 0 && out.output.len() == 56 << 20;

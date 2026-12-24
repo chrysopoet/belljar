@@ -2,7 +2,7 @@
 # threads spin without end, at Background, Utility or Normal, while a real world at Normal does a
 # fixed load, timed alone (the others stopped) and with them, in turn. Run from the repository's
 # root:
-#   ledgerbook spec run crates/belljar-hvf/examples/priority-gate.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/priority-gate.toml
 spec = 1
 measurement = "belljar-priority-gate"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example priority && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/priority"]

@@ -29,3 +29,87 @@ carboy-testkit = { workspace = true }
 [features]
 # Keeps the sentry's counts of a run: the host reads them into Outcome::counts.
 counts = ["belljar-linux/counts"]
+
+[[example]]
+name = "base_images"
+path = "measurements/worlds/base_images.rs"
+
+[[example]]
+name = "clear_release"
+path = "measurements/worlds/clear_release.rs"
+
+[[example]]
+name = "clone"
+path = "measurements/worlds/clone.rs"
+
+[[example]]
+name = "deterministic"
+path = "measurements/worlds/deterministic.rs"
+
+[[example]]
+name = "footprint"
+path = "measurements/worlds/footprint.rs"
+
+[[example]]
+name = "host_read"
+path = "measurements/worlds/host_read.rs"
+
+[[example]]
+name = "host_spawn"
+path = "measurements/worlds/host_spawn.rs"
+
+[[example]]
+name = "layer_cost"
+path = "measurements/worlds/layer_cost.rs"
+
+[[example]]
+name = "memory"
+path = "measurements/worlds/memory.rs"
+
+[[example]]
+name = "priority"
+path = "measurements/worlds/priority.rs"
+
+[[example]]
+name = "profile"
+path = "measurements/worlds/profile.rs"
+
+[[example]]
+name = "remap"
+path = "measurements/worlds/remap.rs"
+
+[[example]]
+name = "ring"
+path = "measurements/worlds/ring.rs"
+
+[[example]]
+name = "second_world"
+path = "measurements/worlds/second_world.rs"
+
+[[example]]
+name = "shared_images"
+path = "measurements/worlds/shared_images.rs"
+
+[[example]]
+name = "start"
+path = "measurements/worlds/start.rs"
+
+[[example]]
+name = "start_parts"
+path = "measurements/worlds/start_parts.rs"
+
+[[example]]
+name = "thread_starts"
+path = "measurements/worlds/thread_starts.rs"
+
+[[example]]
+name = "world_peak"
+path = "measurements/worlds/world_peak.rs"
+
+[[example]]
+name = "world_read"
+path = "measurements/worlds/world_read.rs"
+
+[[example]]
+name = "zero_cost"
+path = "measurements/worlds/zero_cost.rs"

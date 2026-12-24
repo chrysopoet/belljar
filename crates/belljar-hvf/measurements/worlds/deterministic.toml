@@ -3,7 +3,7 @@
 # deterministic world with one seed and in a world that is not deterministic. The image is
 # potion's root of Python, and the program's path is its unpacked root on the host.
 # Run from the repository's root:
-#   ledgerbook spec run crates/belljar-hvf/examples/deterministic.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/deterministic.toml
 spec = 1
 measurement = "belljar-deterministic"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example deterministic && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/deterministic"]

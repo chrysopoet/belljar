@@ -4,8 +4,8 @@
 //!     start --worlds N [--image IMAGE [--base BASE] [--shared IMAGE]...] [--gap-ms MS] [--layer]
 //!
 //! Without `--image`, the image is one small file, written in a scratch folder. `--base` gives the
-//! image its base (ADR kpw8); `examples/base_images.rs` writes such a pair. `--shared`, repeated in
-//! the image's order, gives it its shared images; `examples/shared_images.rs` writes such a world. With `--layer`,
+//! image its base (ADR kpw8); `measurements/worlds/base_images.rs` writes such a pair. `--shared`, repeated in
+//! the image's order, gives it its shared images; `measurements/worlds/shared_images.rs` writes such a world. With `--layer`,
 //! each world has a new layer, as a world that may write has: its making is in the time, and its
 //! file is removed after the run, outside the timing.
 //!

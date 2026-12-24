@@ -20,7 +20,9 @@ mod measure {
     static SEEN: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
 
     fn probe(step: &'static str, bytes: u64) {
-        SEEN.lock().unwrap().push((step, bytes));
+        SEEN.lock()
+            .expect("world measurement requires a complete sample")
+            .push((step, bytes));
     }
 
     fn at(seen: &[(&'static str, u64)], step: &str) -> u64 {
@@ -46,9 +48,14 @@ mod measure {
             .layer(dir.join("run.layer"));
         // A first world warms the framework and the page cache; the second is measured.
         platform.run(&world).expect("the first world");
-        SEEN.lock().unwrap().clear();
+        SEEN.lock()
+            .expect("world measurement requires a complete sample")
+            .clear();
         let out = platform.run(&world).expect("the measured world");
-        let seen = SEEN.lock().unwrap().clone();
+        let seen = SEEN
+            .lock()
+            .expect("world measurement requires a complete sample")
+            .clone();
         let made = at(&seen, "layer-made").saturating_sub(at(&seen, "before-layer"));
         let freed = at(&seen, "before-spill").saturating_sub(at(&seen, "spilled"));
         let left = out.spilled_bytes.saturating_sub(freed);

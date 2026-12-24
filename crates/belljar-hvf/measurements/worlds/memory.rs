@@ -53,7 +53,10 @@ mod measure {
             let (samples, done) = (samples.clone(), done.clone());
             std::thread::spawn(move || {
                 while !done.load(Ordering::Relaxed) {
-                    samples.lock().unwrap().push(process_footprint());
+                    samples
+                        .lock()
+                        .expect("world measurement requires a complete sample")
+                        .push(process_footprint());
                     std::thread::sleep(Duration::from_millis(5));
                 }
             })
@@ -67,8 +70,13 @@ mod measure {
             .args(rest.iter().map(|a| a.as_bytes().to_vec()).collect());
         let outcome = platform.run(&world).expect("the world runs");
         done.store(true, Ordering::Relaxed);
-        sampler.join().unwrap();
-        let samples = samples.lock().unwrap().clone();
+        sampler
+            .join()
+            .expect("world measurement requires a complete sample");
+        let samples = samples
+            .lock()
+            .expect("world measurement requires a complete sample")
+            .clone();
         let peak = samples.iter().copied().max().unwrap_or(0);
         // The last samples are the program's spin after its hold: what the world still holds then.
         let tail = samples[samples.len().saturating_sub(10)..]

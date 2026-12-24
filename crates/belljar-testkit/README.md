@@ -38,7 +38,7 @@ Test programs, a scripted platform, and the contract every platform passes.
   | `heap`, `heap_release`, `heap_loop` | The memory calls ([ADR 2qux](../../docs/adr/2026-12-10-105108-2qux-guest-memory.md)): 20 checks of `brk`, `mmap`, `munmap`, `mprotect` and `madvise` with the zeroing rule, a block given back and mapped again reads as zero, and a loop of allocating and freeing 56 MiB, for the gates of [ADR 2qux](../../docs/adr/2026-12-10-105108-2qux-guest-memory.md) |
 
 - **`LOW_PROGRAMS`** are `exit_status`, `heap`, `threads`, `fork`, `exec`, `args` and `fault` linked again at 0x10000 with `programs/low.ld`, as Go links its programs; `fault` with a decimal address reads it (`low(name)`, [ADR x397](../../docs/adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md)).
-- **`examples/programs.rs`** writes every program to a folder, `<name>.elf`, so a measurement names a program by a path that does not change: `cargo run -p belljar-testkit --example programs -- DIR`.
+- **`measurements/guest-programs/programs.rs`** writes every program to a folder, `<name>.elf`, so a measurement names a program by a path that does not change: `cargo run -p belljar-testkit --example programs -- DIR`.
 - **`ScriptedPlatform`** answers runs and snapshots (`then_snapshot`) from a script and fails on demand, on every system. It refuses first what every platform refuses, so a scripted answer never stands in for a refusal.
 - **The contract is split by what a platform can do.** Every platform passes the first part; a platform that runs programs passes both.
 

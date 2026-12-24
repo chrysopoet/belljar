@@ -3,7 +3,7 @@
 # against the host reading the same tree from its folder with the same walk, both warm, in turns.
 # A new process each run, so each world's read is its first, with the image checked before it.
 # The host's tree is the folder ws-100000 was packed from. Run from the repository's root:
-#   ledgerbook spec run crates/belljar-hvf/examples/whole-read.toml
+#   ledgerbook spec run crates/belljar-hvf/measurements/worlds/whole-read.toml
 spec = 1
 measurement = "belljar-whole-read-host"
 setup = ["sh", "-c", "cargo build --release -q -p belljar-hvf --example world_read --example host_read && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/world_read"]

@@ -766,7 +766,7 @@ These hold for every change to the adapter, such as `fork`:
 
 ### Measurement programs
 
-`examples/start.rs` and `examples/start_parts.rs` are measurement programs kept in the crate, not product code. `start.rs` has the `--gap-ms` option the measurement uses.
+`measurements/worlds/start.rs` and `measurements/worlds/start_parts.rs` are measurement programs kept in the crate, not product code. `start.rs` has the `--gap-ms` option the measurement uses.
 
 """
 
