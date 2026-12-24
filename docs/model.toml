@@ -1,0 +1,10 @@
+version = 1
+project = "belljar"
+github = "chrysopoet/belljar"
+managed_pages = true
+
+[types]
+
+[records]
+
+[outbox]

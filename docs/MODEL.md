@@ -11,7 +11,8 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-No goal recorded.
+- **Current** · `build-cost` Reduce build time and memory use on matched workloads
+  - [ ] `zpgg/c1` Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline.
 
 ## Plan
 
@@ -121,3 +122,5 @@ No goal recorded.
   > - **A snapshot has an identity, `Checked`,** seven words the platform reads from the file's metadata when it writes the snapshot or checks its digest. On macOS they are the device, the inode, the length, and the modification and change…
 - [`77cj` A world's priority: a speculative world runs on what the machine has spare](adr/2026-12-16-011311-77cj-a-world-s-priority-a-speculative-world-runs-on-what-the-mach.md#decision)
   > - **A world has a priority, `World::priority`,** one of `Priority::Normal` (the default), `Priority::Utility` and `Priority::Background`. A clone takes it as a fresh world does: `World::clone_of(path).priority(Priority::Background)`. - **A…
+- [`zpgg` Reduce build time and memory use on matched workloads](adr/2026-12-24-201728-zpgg-reduce-build-time-and-memory-use-on-matched-workloads.md#decision)
+  > Compare the same toolchain, inputs and outputs on the host and in the guest.

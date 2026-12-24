@@ -22,6 +22,11 @@
 
 # ---- goals
 
+[[goal]]
+id = "build-cost"
+title = "Reduce build time and memory use on matched workloads"
+adr = "zpgg"
+
 # --------------------------------------------------------------- next
 
 [[item]]
@@ -29,6 +34,7 @@ id = "build-speed-footprint"
 horizon = "next"
 title = "The speed and the footprint of the build"
 adr = ["tu5k", "rncn"]
+delivers = ["zpgg/c1"]
 design = '''
 The aim is a build faster than the host's with less memory. The build is already faster with the toolchain and userland from potion's packs (ledgerbook measurement `belljar-packs-build`, ADR zyq4 claim c46: carboy's cold build 1248 ms in a world against 1453 ms on the host, medians of 20 on a loaded machine), and its tree's peak footprint is about twice the host's (630 MiB against 325 MiB). A counts build of the build on the earlier root, copied from a Linux container (measurement `belljar-step-6y-hwcap`, when the footprint was 978 MiB), showed where it goes: a pool peak of 500 blocks (1000 MiB), of which only 2 are table blocks; 1123 blocks zeroed whole on reuse (3.9 GB of zeroing), 1549 blocks backed. So the footprint is the program's anonymous memory in 2 MiB blocks, and giving table blocks back saves at most 4 MiB: that option is dropped. The next measurement splits the peak by what each block holds (stacks, heaps, small mappings) before an option is chosen. The split is a counts build's (ADR zyq4, decision 11): a table of each pool block's use, set where the sentry takes a block (program memory by the region of the address it backs: loaded segments, break, stack, a mapping under or over 2 MiB; a table slot's block; a level 3 table block; a copy after a fork) and cleared where it frees one, with the uses at the pool's peak written as counts (the result block has room for 49 more). The fault handler holds the faulting process's address space (`Heap`), which gives the region; a block the sentry backs inside a call is counted as the call's. The table exists only in a counts build, so a normal sentry keeps its size. Measured on the build gate's root of potion's packs, as `belljar-packs-build` is. The options, each measured before it is built:
 
