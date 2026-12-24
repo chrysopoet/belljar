@@ -1,0 +1,5 @@
+area = "quality"
+
+[[claim]]
+id = "c1"
+text = "Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline."
