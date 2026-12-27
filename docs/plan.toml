@@ -75,14 +75,6 @@ For matched warm parents on macOS, vary clone count and dirty pages. Record firs
 '''
 
 [[item]]
-id = "chrysopoet/belljar/incremental-builds"
-horizon = "later"
-title = "An incremental cargo build in a world fails"
-design = '''
-Defects found while counting misses. With incremental compilation, rustc fails in a world to find `dep-graph.part.bin` (ENOENT) in its session folder; a rebuild after an edit ends with status 101 and no message. Find the call that differs from Linux (a rename over a folder, a lock, a `stat` after a rename), with a regression test for each.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/fork-stress-hang"
 horizon = "later"
 title = "The fork stress test with spinning threads hangs now and then under load"

@@ -26,7 +26,6 @@ No goal recorded.
 - `chrysopoet/belljar/call-outcome` Explain why a tool stopped and what it observed
 - `chrysopoet/belljar/wait-attribution` Identify where a bounded operation waited inside the world · after `chrysopoet/belljar/call-outcome`
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident · after `chrysopoet/belljar/call-outcome`
-- `chrysopoet/belljar/incremental-builds` An incremental cargo build in a world fails
 - `chrysopoet/belljar/fork-stress-hang` The fork stress test with spinning threads hangs now and then under load
 - `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
 - `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further · after `chrysopoet/belljar/small-world-start`
