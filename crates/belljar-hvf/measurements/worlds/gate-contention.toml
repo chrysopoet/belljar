@@ -1,0 +1,35 @@
+# Apple silicon, one VM at a time, 4 GiB resident budget and ten minutes across all four specs.
+spec = 1
+measurement = "belljar-gate-contention"
+group = "{mode}-{schedule}"
+command = ["sh","crates/belljar-hvf/measurements/worlds/gate.sh","readers","counts","{mode}","{schedule}"]
+repeat = 12
+warmup = 1
+order = "interleaved"
+timeout = "20s"
+observe = [
+  {name="status", pointer="/status", unit="status", equals=0},
+  {name="elapsed_ticks", pointer="/elapsed_ticks", unit="ticks"},
+  {name="exits", pointer="/exits", unit="count"},
+  {name="first", pointer="/first", unit="ticks"},
+  {name="warm", pointer="/warm", unit="ticks"},
+  {name="locks", pointer="/counts/locks", unit="count"},
+  {name="lock_wait_ticks", pointer="/counts/lock_wait_ticks", unit="ticks"},
+  {name="lock_hold_ticks", pointer="/counts/lock_hold_ticks", unit="ticks"},
+  {name="map_image_ticks", pointer="/counts/map_image_ticks", unit="ticks"},
+  {name="image_mappings", pointer="/counts/image_mappings", unit="count"},
+  {name="image_copies", pointer="/counts/image_copies", unit="count"},
+  {name="image_copy_bytes", pointer="/counts/image_copy_bytes", unit="bytes"},
+  {name="page_remap_ticks", pointer="/counts/page_remap_ticks", unit="ticks"},
+  {name="page_copies", pointer="/counts/page_copies", unit="count"},
+  {name="fault_ticks", pointer="/counts/fault_ticks", unit="ticks"},
+  {name="space_switch_ticks", pointer="/counts/space_switch_ticks", unit="ticks"},
+]
+[conditions]
+item = "chrysopoet/belljar/gate-costs"
+base = "5a53dc50"
+[conditions_from]
+image_sha256 = ["sh","-ec",'shasum -a 256 "$V/ws.img" | cut -d" " -f1']
+[grid]
+mode = ["read","map"]
+schedule = ["serial","parallel"]

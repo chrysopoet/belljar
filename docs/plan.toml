@@ -201,6 +201,8 @@ For the product's positioning, recorded with ledgerbook. Its scope and timing ar
 id = "chrysopoet/belljar/gate-costs"
 horizon = "later"
 title = "Attribute gate time to exits, contention and image reads"
+adr = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/2qux"]
+category = "experiment"
 design = '''
 Profile representative calls before changing locks or mappings. Compare concurrent readers, host exits and remapped image pages. Include HVF zero-fill and pool reuse regressions.
 '''

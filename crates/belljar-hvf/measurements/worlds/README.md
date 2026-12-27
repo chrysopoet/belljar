@@ -1,5 +1,51 @@
 # Worlds
 
+## Reader, exit and memory controls
+
+Use one idle Apple silicon Mac, one VM at a time and 4 GiB available.
+Budget twelve minutes for the five specs. Export `V` as a fresh scratch
+directory. From the Belljar root, prepare the same image and guests for
+both builds. The checksum covers 128 files, each 65536 copies of byte 120.
+
+```sh
+export TMPDIR="$V"
+mkdir "$V/files"
+for i in $(seq 1 128); do
+    dd if=/dev/zero bs=65536 count=1 2>/dev/null | tr '\000' x > "$V/files/f$i"
+done
+../../carboy/src/target/release/examples/measure pack "$V/files" "$V/ws.img"
+cargo run -q --offline -p belljar-testkit --example programs -- "$V/programs"
+cargo build --locked --offline --release -p belljar-cli -p belljar-hvf --bin belljar --example start --example ring
+for f in target/release/belljar target/release/examples/start target/release/examples/ring; do
+    codesign -s - -f --entitlements .cargo/hypervisor.entitlements "$f"
+    cp "$f" "$V/$(basename "$f")"
+done
+cargo build --locked --offline --release -p belljar-cli --features counts --bin belljar
+codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/belljar
+cp target/release/belljar "$V/counts"
+d=crates/belljar-hvf/measurements/worlds
+sh "$d/gate.sh" readers belljar read serial
+if sh "$d/gate.sh" readers belljar read bad; then exit 1; fi
+```
+
+Run each spec with `ledgerbook spec run`. Keep the plain and counted
+builds separate. Both reader schedules fork once and each process scans
+twice. The serial parent waits before scanning. The parallel parent waits
+after scanning. Each child reports first and the grader checks both lines.
+
+- [Readers](gate-readers.toml) compares guest elapsed ticks across the
+  whole job. First and warm ticks describe the parent only.
+- [Contention](gate-contention.toml) records cumulative wait and hold
+  ticks across workers. They overlap. Image mappings count mappings of
+  file data. Page remap ticks count translation changes on page copies.
+- [Exits](gate-exits.toml) checks every output byte for 100000 eight-byte
+  writes with direct exits, the ring and the ring without output remaps.
+- [Zero fill](gate-zero.toml) touches one byte per page, remaps and
+  checks the same bytes for zero. [Reuse](gate-reuse.toml) repeats that
+  job on one platform or runs a minimal exit guest at size zero. Compare
+  the first run with the median of the next ten. A repeated run can wait
+  for the previous clear.
+
 ## Debug walk and call cost
 
 Export `V` as a fresh scratch directory. Use the 100000 case of the project

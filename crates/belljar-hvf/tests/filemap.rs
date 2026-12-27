@@ -51,5 +51,22 @@ fn mapping_and_reading_give_the_same_bytes() {
         ));
     }
     assert_eq!(seen[0], seen[1], "the same bytes by mapping as by reading");
+    for mode in ["map", "read"] {
+        for schedule in ["serial", "parallel"] {
+            let args = ["map_files", mode, schedule];
+            let world = World::new(belljar_testkit::MAP_FILES.to_vec())
+                .args(args.map(|s| s.as_bytes().to_vec()).to_vec())
+                .image(&image);
+            let out = platform.run(&world).expect("two readers");
+            let text = String::from_utf8_lossy(&out.output);
+            assert_eq!(out.status, 0, "{args:?}: {text}");
+            assert_eq!(text.lines().count(), 2);
+            for line in text.lines() {
+                assert_eq!(field(line, "files"), "4");
+                assert_eq!(field(line, "bytes"), seen[0].0);
+                assert_eq!(field(line, "sum"), seen[0].1);
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
