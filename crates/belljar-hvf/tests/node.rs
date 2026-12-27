@@ -18,6 +18,10 @@ const PLAN: &str = r#"{"turns":[{"calls":[{"sh":"echo hi"},{"sh":"echo a; exit 3
 const ROOT: &str = "/tmp/belljar-6h/node.img";
 const ROOT_DIGEST: &str = "52d5ebbae6dc3924ef3fb82d0910426316799aa6c56fd916a231978d2bc2e0cc";
 
+fn root() -> std::path::PathBuf {
+    std::env::var_os("BELLJAR_NODE_IMAGE").map_or_else(|| ROOT.into(), Into::into)
+}
+
 /// One test at a time: Hypervisor.framework allows one VM per process.
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -30,7 +34,7 @@ fn node_with(platform: &mut HvfPlatform, program: &[u8], args: &[&str]) -> (i32,
     let layer = std::env::temp_dir().join(format!("belljar-node-{}.layer", std::process::id()));
     let _ = std::fs::remove_file(&layer);
     let world = World::new(program.to_vec())
-        .image(ROOT)
+        .image(root())
         .layer(&layer)
         .args(args.iter().map(|a| a.as_bytes().to_vec()).collect());
     let out = platform.run(&world).expect("the world runs");
@@ -53,10 +57,12 @@ fn run_turn(platform: &mut HvfPlatform, program: &[u8], plan: &str) -> (i32, Str
 
 /// Node's binary from the pinned root: its bytes, after the root's digest is checked.
 fn node_program() -> Vec<u8> {
-    let Ok(bytes) = std::fs::read(ROOT) else {
-        panic!("no {ROOT}: run the organisation's measurements/belljar/step-6h/make-root.sh first");
+    let path = root();
+    let Ok(bytes) = std::fs::read(&path) else {
+        panic!("missing Node image at {}", path.display());
     };
     let image = carboy::Image::open(&bytes).expect("the image opens");
+    image.verify().expect("the image is intact");
     let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(digest, ROOT_DIGEST, "the pinned Node root");
     let entry = image

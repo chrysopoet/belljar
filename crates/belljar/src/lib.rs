@@ -425,7 +425,7 @@ impl Drop for Watch<'_> {
 pub struct ReadSummary {
     /// Entries the run read, looked up, listed or stat-ed.
     pub entries: u64,
-    /// Lookups that found nothing.
+    /// Lookups that found nothing, including repeats and misses after overflow.
     pub misses: u64,
     /// Whether the set could not hold everything the run did: it is then not a complete record.
     pub incomplete: bool,

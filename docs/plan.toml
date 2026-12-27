@@ -75,14 +75,6 @@ For matched warm parents on macOS, vary clone count and dirty pages. Record firs
 '''
 
 [[item]]
-id = "chrysopoet/belljar/incremental-builds"
-horizon = "later"
-title = "An incremental cargo build in a world fails"
-design = '''
-Defects found while counting misses. With incremental compilation, rustc fails in a world to find `dep-graph.part.bin` (ENOENT) in its session folder; a rebuild after an edit ends with status 101 and no message. Find the call that differs from Linux (a rename over a folder, a lock, a `stat` after a rename), with a regression test for each.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/fork-stress-hang"
 horizon = "later"
 title = "The fork stress test with spinning threads hangs now and then under load"
@@ -123,14 +115,6 @@ title = "A signal that reaches a thread making no system call"
 adr = ["chrysopoet/belljar/hku3", "chrysopoet/belljar/srkc"]
 design = '''
 A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a thread at its next call or as its wait ends, so an interrupt key does not stop a program that computes without calls. Needs an interrupt the host raises in the vCPU and a vector of the sentry's that takes it, delivering the signal as a call's return does. A caller's cancel ends such a world meanwhile.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/gate-all-in-ledgerbook"
-horizon = "later"
-title = "Move gate-all's status check from `build.sh` to ledgerbook"
-design = '''
-The host cells print no run JSON, so `equals` needs the host path changed first.
 '''
 
 [[item]]
@@ -215,15 +199,6 @@ title = "A snapshot checked whole leaves no heap behind"
 adr = ["chrysopoet/belljar/a9w2"]
 design = '''
 carboy's `ExtentFile::open` checks a file's digest by reading it whole through a 1 MiB buffer on the heap, which the allocator keeps dirty after it is freed: 1.05 MiB of every process that checks a snapshot (measured 2026-12-16, `belljar-fork-memory`). A clone told its snapshot's identity skips the check (ADR a9w2), but a file checked whole still pays it. The fix is carboy's: a check whose buffer is not kept, such as a smaller one or a mapping of the file, asked of carboy's plan. Also: carboy's branch now in progress gives `carboy-fs` a `libc` dependency; belljar's `Cargo.lock` takes it when that branch is merged, and not before.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/misses-buffer"
-horizon = "later"
-title = "The read set's buffer runs out for an image that holds its toolchain"
-adr = ["chrysopoet/belljar/x397"]
-design = '''
-The buffer is carboy's 8,192 slots, one for each miss, repeated misses included. A cold test build of a Rust workspace in an image that holds its toolchain comes close to it (`belljar-misses`, x397 claim c47), and a build then a rebuild runs out of it, so the margin of 3.5 times over the Linux counts does not hold there. carboy owns the type and chooses in its item `read-set-repeated-misses` (record a repeated miss once, or let the caller size the buffer); belljar adapts once it has.
 '''
 
 [[item]]
@@ -332,15 +307,6 @@ title = "A measured comparison with the closest alternative"
 adr = ["chrysopoet/belljar/zyq4"]
 design = '''
 For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/node-tests-pinned-root"
-horizon = "later"
-title = "Run belljar's Node tests on the pinned root"
-adr = ["chrysopoet/belljar/srkc"]
-design = '''
-`tests/node.rs` (ignored) needs Node 26 on the root `make-root.sh` builds at `/tmp/belljar-6h/node.img`, pinned by digest. That root is not on the development machine, so the tests were not run after the epoll and link changes of 2026-12-15 (ADR dpam, nz4h). Build the root, run the ignored tests in the 1 h group, and record the result. Until then the Node path is unverified against the epoll edges.
 '''
 
 [[item]]

@@ -26,13 +26,11 @@ No goal recorded.
 - `chrysopoet/belljar/call-outcome` Explain why a tool stopped and what it observed
 - `chrysopoet/belljar/wait-attribution` Identify where a bounded operation waited inside the world · after `chrysopoet/belljar/call-outcome`
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident · after `chrysopoet/belljar/call-outcome`
-- `chrysopoet/belljar/incremental-builds` An incremental cargo build in a world fails
 - `chrysopoet/belljar/fork-stress-hang` The fork stress test with spinning threads hangs now and then under load
 - `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
 - `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further · after `chrysopoet/belljar/small-world-start`
 - `chrysopoet/belljar/walk-gate` The walk's gate (500,000 ticks) and a null call's 2 to 7 %
 - `chrysopoet/belljar/signal-without-calls` A signal that reaches a thread making no system call
-- `chrysopoet/belljar/gate-all-in-ledgerbook` Move gate-all's status check from `build.sh` to ledgerbook
 - `chrysopoet/belljar/enforced-protections` Protections enforced, a thread's guard page among them
 - `chrysopoet/belljar/host-sandbox` The host process confined by the system's own sandbox
 - `chrysopoet/belljar/fuzz-and-fault-tests` Fuzz tests of the sentry's input, and fault injection of the platform
@@ -42,7 +40,6 @@ No goal recorded.
 - `chrysopoet/belljar/fork-latency` A fork of a running world in microseconds, with the work of the fork done lazily · after `chrysopoet/belljar/process-pool`
 - `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
 - `chrysopoet/belljar/carboy-check-buffer` A snapshot checked whole leaves no heap behind
-- `chrysopoet/belljar/misses-buffer` The read set's buffer runs out for an image that holds its toolchain
 - `chrysopoet/belljar/more-processes` More than 64 processes in a world
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
 - `chrysopoet/belljar/clone-idle-cost` A clone after the platform is idle misses the 1 ms gate
@@ -55,7 +52,6 @@ No goal recorded.
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
 - `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
-- `chrysopoet/belljar/node-tests-pinned-root` Run belljar's Node tests on the pinned root
 - `chrysopoet/belljar/named-unix-sockets` Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path
 - `chrysopoet/belljar/sigtimedwait` rt_sigtimedwait, for glibc's SIGEV_THREAD timers
 - `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls · after `chrysopoet/belljar/clone-threads`

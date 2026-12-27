@@ -1,0 +1,10 @@
+commit = "e06ba0d4dd19119c1a80415b8176fa804d14d142"
+date = 2026-12-27
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-rebuild-misses --group build-twice --require-completed"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/hypervisor.rs::repeated_missing_opens_are_counted_without_exhausting_the_read_set"
+verdict = "pass"

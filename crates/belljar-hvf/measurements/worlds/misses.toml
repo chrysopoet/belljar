@@ -1,5 +1,5 @@
-# The misses a world records on macOS (ADR x397): carboy's read set keeps one slot for each lookup
-# that finds nothing, 8,192 of them (carboy's DEFAULT_MISSES), and says when it ran out. Counted
+# Failed lookups on macOS (ADR x397) include repeats. Only distinct nonzero hashes use
+# the 8,192 slots. Check incomplete separately, since the total can exceed capacity. Counted
 # for a cold `cargo test --no-run` of carboy's workspace in a world whose image is potion's
 # userland and Rust packs with the workspace under /work (made as belljar's build gate makes its
 # root, ADR zyq4), and for Python 3.13's imports in potion's root of Python. The programs' paths

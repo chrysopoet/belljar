@@ -8,6 +8,24 @@ From the repository root validate each spec, starting with `ledgerbook spec chec
 
 ## Carboy cold builds
 
+For the repeated-miss check use the root from Carboy’s
+`crates/carboy-fs/measurements/layers/misses.toml`, prepared as below
+with host Cargo 1.100.0. Export `V` and build and sign the release CLI.
+Run `ledgerbook spec run crates/belljar-hvf/measurements/worlds/rebuild.toml`
+from the Belljar repository root. Allow five fresh guests, 60 seconds each.
+The script requires jq and rejects an incomplete result, a guest error
+or a workload that no longer crosses the old capacity. The reported count
+includes every repeat. The earlier Carboy comparison counted occupied slots.
+
+With the same image, signed release binary and environment, run
+`sh crates/belljar-hvf/measurements/worlds/incremental.sh`. This enables
+incremental compilation, builds the test workspace, edits one test in
+the private layer and checks that Cargo discovers and runs it. Before the
+descriptor fix Rust 1.100.1 reported ENOENT on dep-graph.part.bin while
+dep-graph.bin already existed. A smaller regression writes through an open
+descriptor after rename and after the original name is reused. The earlier
+silent failure on edit alone was not independently reproduced.
+
 Use an empty case-sensitive scratch volume `V` with at least 8 GiB available.
 The `origins.toml` and `build-matched.toml` specifications use the same
 source and packs. Run them separately from the repository root.

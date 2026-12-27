@@ -52,6 +52,22 @@ fn the_platform_passes_the_contract() {
 }
 
 #[test]
+fn repeated_missing_opens_are_counted_without_exhausting_the_read_set() {
+    let _turn = turn();
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.folder(b"d0000");
+    tree.file(b"d0000/f000.txt", &[b'x'; 64]);
+    let image = write_image(&tree, "misses");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let out = platform
+        .run(&World::new(belljar_testkit::BENCH_CALLS.to_vec()).image(&image))
+        .expect("the calls run");
+    assert_eq!(out.status, 0);
+    assert_eq!(out.reads.misses, 100_000);
+    assert!(!out.reads.incomplete);
+}
+
+#[test]
 fn a_tree_is_read_whole_and_the_read_set_counts_it() {
     let _turn = turn();
     let mut tree = carboy_testkit::FakeTree::new();

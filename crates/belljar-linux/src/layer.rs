@@ -1081,6 +1081,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let (f, t) = (from_path.as_bytes(), to_path.as_bytes());
         self.writable(t)?;
         self.change(f, |l| l.rename(f, t))?;
+        if f != t {
+            self.move_open_paths(f, t, &src);
+        }
         if self.watching() && f != t {
             let folder = src.kind == Kind::Folder;
             if let Some(dst) = to.stat {
@@ -1091,6 +1094,38 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.notify(t, src.number, folder, IN_MOVED_TO, IN_MOVE_SELF, cookie);
         }
         Ok(0)
+    }
+
+    // The layer commits first. All duplicates and inherited descriptors share
+    // these descriptions, including a writer flushing after a successful rename.
+    fn move_open_paths(&mut self, from: &[u8], to: &[u8], src: &Stat) {
+        let Some(zone) = self.layer.as_mut() else {
+            return;
+        };
+        let paths = zone.paths.chunks_exact_mut(PATH_MAX);
+        for (desc, buf) in self.descs.iter_mut().zip(paths) {
+            let Slot::Node { path, number, .. } = &mut desc.slot else {
+                continue;
+            };
+            if *number == src.number {
+                buf[..to.len()].copy_from_slice(to);
+                *path = to.len() as u16;
+                continue;
+            }
+            if src.kind != Kind::Folder || *path == PATH_UNKNOWN {
+                continue;
+            }
+            let len = usize::from(*path);
+            let old = &buf[..len];
+            if old.starts_with(from) && old.get(from.len()) == Some(&b'/') {
+                let new_len = to.len() + len - from.len();
+                if new_len <= PATH_MAX {
+                    buf.copy_within(from.len()..len, to.len());
+                    buf[..to.len()].copy_from_slice(to);
+                    *path = new_len as u16;
+                }
+            }
+        }
     }
 
     pub(crate) fn l_symlinkat(&mut self, target: u64, newdir: u64, link: u64) -> Result<i64, Flow> {
