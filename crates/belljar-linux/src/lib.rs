@@ -875,6 +875,8 @@ pub struct Sentry<'a, M: Memory> {
     /// The image file last opened or read, and its bytes: a slot names a file by its number, and
     /// a read of the same file looks nothing up.
     file: (Number, &'a [u8]),
+    /// A hint for a walk opening regular files in the order getdents64 gave them.
+    listing: Option<Listing<'a>>,
     /// The pipes.
     pipes: pipe::Pipes<'a>,
     /// The locks between processes.
@@ -1072,6 +1074,28 @@ pub struct Clock {
     pub frequency: u64,
 }
 
+struct Listing<'a> {
+    folder: Number,
+    prefix: &'a [u8],
+    children: carboy::Children<'a>,
+    skip: usize,
+}
+
+impl<'a> Listing<'a> {
+    fn candidate(&mut self, from: Number) -> Option<Entry<'a>> {
+        if self.folder != from {
+            return None;
+        }
+        let entry = self.children.nth(core::mem::take(&mut self.skip))?.ok()?;
+        let name = if self.prefix.is_empty() {
+            entry.path()
+        } else {
+            entry.path().strip_prefix(self.prefix)?.strip_prefix(b"/")?
+        };
+        (entry.kind() == Kind::File && carboy::valid_name(name)).then_some(entry)
+    }
+}
+
 impl<'a, M: Memory> Sentry<'a, M> {
     /// A sentry over `image`, with the program's memory `mem`, the read set `reads` and the table
     /// of its processes, `table`.
@@ -1101,6 +1125,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             procs,
             descs,
             file: (Number::MAX, &[]),
+            listing: None,
             pipes,
             locks: lock::Locks::new(locks),
             events: event::Events::new(),
@@ -1268,6 +1293,19 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // answered.
         self.fire_alarms();
         self.take_outside();
+        // Every descriptor closes the same way. An immutable image file can also go
+        // straight to read_file. Streams, devices and writable worlds still dispatch below.
+        if nr == nr::CLOSE {
+            return Step::Return(self.close(args[0]));
+        }
+        if nr == nr::READ
+            && self.layer.is_none()
+            && self
+                .desc_index(args[0])
+                .is_some_and(|d| matches!(self.descs[d].slot, Slot::File { .. }))
+        {
+            return Step::Return(self.read(args[0], args[1], args[2]));
+        }
         // `readv` reads into its first buffer that is not empty, a short read Linux allows too, so
         // every kind of descriptor answers it as it answers `read`.
         // `preadv2` is the same at an offset, or at the file's position when the offset is -1; the
@@ -1809,9 +1847,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let write = open_flags & flags::ACCMODE != 0;
         let result = (|| -> Result<usize, Flow> {
-            let path = self.path(path_addr)?;
+            let len = self.path_len(path_addr)?;
+            let path = self.mem.bytes(path_addr, len).ok_or(errno::EFAULT)?;
             let from = self.base(dirfd)?;
-            let entry = match self.lookup(from, path, Last::Follow) {
+            let listed = self.listing.as_mut().and_then(|l| l.candidate(from));
+            let found = if let Some(entry) = listed.filter(|e| e.name() == path) {
+                self.reads.record(Access::Lookup, entry.number());
+                Ok(entry)
+            } else {
+                self.lookup(from, path, Last::Follow)
+            };
+            let entry = match found {
                 Ok(entry) => entry,
                 Err(_) if write => return Err(Flow::Err(errno::EROFS)),
                 Err(e) => return Err(Flow::Err(e)),
@@ -2036,6 +2082,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         // The children before this position were given by earlier calls.
         let mut skip = position.saturating_sub(2) as usize;
+        self.listing = image.list(&folder).ok().map(|children| Listing {
+            folder: number,
+            prefix: folder.path(),
+            children,
+            skip,
+        });
         let Some(out) = self.mem.bytes_mut(buf, count) else {
             return (-errno::EFAULT, position);
         };

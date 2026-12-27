@@ -25,7 +25,6 @@ No goal recorded.
 
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident
 - `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further
-- `chrysopoet/belljar/walk-gate` The walk's gate (500,000 ticks) and a null call's 2 to 7 %
 - `chrysopoet/belljar/enforced-protections` Protections enforced, a thread's guard page among them
 - `chrysopoet/belljar/host-sandbox` The host process confined by the system's own sandbox
 - `chrysopoet/belljar/fuzz-and-fault-tests` Fuzz tests of the sentry's input, and fault injection of the platform
@@ -40,7 +39,7 @@ No goal recorded.
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
 - `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
-- `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
+- `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads
 
 ### Inbox
 

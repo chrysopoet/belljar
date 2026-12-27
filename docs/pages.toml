@@ -429,6 +429,7 @@ How the gates are measured:
     - **belljar is signed once.** The gate's scripts sign each belljar once in the spec's setup, not before every run, so the world column measures belljar and not macOS's check of a new signature.
     - **The world's toolchain is the packs' alone:** `cargo` and `rustc` from the Rust pack, and the userland pack's `cc` (gcc) and `ld` as the linker. The host builds with its own toolchain and linker, as a developer does.
     - **Each run records the machine's load** when it started, so a gate measured on a busy machine says so.
+    - After scope and signal checks, close uses the common descriptor release and reads of immutable regular files go directly to the image reader. A walk can reuse the next entry from the last image directory listing for a regular file with the same parent and exact single name. Record the lookup on a hit. Resolve links, other paths and misses normally. The hint holds no guest memory and confers no permissions.
     - **A change to the call path is measured first.** The walk's gate is measured on a quiet machine before the next change to the call path, since a loaded machine says nothing about a gate that sits near its limit.
 
 ### Measurement tools

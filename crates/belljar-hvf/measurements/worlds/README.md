@@ -1,5 +1,37 @@
 # Worlds
 
+## Debug walk and call cost
+
+Export `V` as a fresh scratch directory. Use the 100000 case of the project
+script `measurements/ampoule/adr-0056/make-trees.sh` under that directory,
+including the empty `.made` file. Pack it once with Carboy's `measure pack
+"$V/ws-100000" "$V/ws.img"`. Keep that image and the same guest programs
+for both revisions. From the Belljar root run
+
+```sh
+cargo run -q --offline -p belljar-testkit --example programs -- "$V/programs"
+```
+
+In the baseline checkout (7a3942bb, label `head`) and the checkout under
+test (label `final`), set `label` and run
+
+```sh
+cargo build --locked --offline -p belljar-cli -p belljar-hvf --bin belljar --example profile
+for f in target/debug/belljar target/debug/examples/profile; do
+    codesign -s - -f --entitlements .cargo/hypervisor.entitlements "$f"
+    cp "$f" "$V/$label-$(basename "$f")"
+done
+```
+
+On a quiet machine run [walk-tree.toml](walk-tree.toml) and
+[walk-calls.toml](walk-calls.toml) with `ledgerbook spec run`. The tree
+check requires all 6400000 bytes and their checksum. Its counter includes
+guest startup and printing. The null call is 100000 closes of an invalid
+descriptor. Compare the medians of `walk` and `null_call` separately.
+[walk-profile.toml](walk-profile.toml) samples ten baseline walks in one
+process. Read the result with `pcprofile report "$V/head-profile-dir"`.
+Keep profiling separate from the timed trials.
+
 ## Lock callers and file pages
 
 Use the cold build setup below with `prepare-build`. Build the CLI and

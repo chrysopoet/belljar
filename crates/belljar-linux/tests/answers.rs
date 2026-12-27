@@ -364,6 +364,40 @@ fn a_sealed_world_refuses_links_and_owners_and_answers_getrusage() {
 }
 
 #[test]
+fn listed_files_still_resolve_by_folder_and_name_and_follow_links() {
+    let mut tree = FakeTree::new();
+    tree.folder(b"dir");
+    tree.file(b"dir/a", b"first");
+    tree.file(b"dir/b", b"second");
+    tree.file(b"a", b"root");
+    tree.symlink(b"dir/c", b"../a");
+    let mut r = Rig::of(tree);
+    let dir = r.path("dir");
+    let a = r.path("a");
+    let b = r.path("b");
+    let c = r.path("c");
+    let buf = r.area(512);
+    let mut s = r.sentry();
+    let fd = open(&mut s, AT_FDCWD, dir, O_DIRECTORY) as u64;
+    assert!(ret(&mut s, nr::GETDENTS64, [fd, buf, 512, 0, 0, 0]) > 0);
+    assert_eq!(open(&mut s, 9999, a, O_RDONLY), -errno::EBADF);
+    for (base, name, expected) in [
+        (AT_FDCWD, a, &b"root"[..]),
+        (fd, a, b"first"),
+        (fd, b, b"second"),
+        (fd, c, b"root"),
+        (fd, a, b"first"),
+    ] {
+        let file = open(&mut s, base, name, O_RDONLY);
+        assert_eq!(read_all(&mut s, file, buf, 3), expected);
+        let args = [file as u64, 0, 0, 0, 0, 0];
+        assert_eq!(ret(&mut s, nr::CLOSE, args), 0);
+        assert_eq!(ret(&mut s, nr::CLOSE, args), -errno::EBADF);
+    }
+    assert!(!s.reads().is_incomplete());
+}
+
+#[test]
 fn getdents_lists_dot_dotdot_then_the_children_in_image_order() {
     let mut r = Rig::new();
     let root = r.path("/");
