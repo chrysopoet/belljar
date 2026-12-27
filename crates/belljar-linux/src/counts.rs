@@ -95,8 +95,11 @@ pub const BLOCK_COPIES_OUTSIDE: usize = 37;
 /// the lock was taken again.
 pub const BLOCK_COPIES_DROPPED: usize = 38;
 
+/// Start of the live block breakdown in pool origin order.
+pub const PEAK_ORIGINS: usize = 39;
+
 /// Every count, in index order.
-pub const COUNTERS: [Counter; 39] = [
+pub const COUNTERS: [Counter; PEAK_ORIGINS + crate::pool::ORIGINS] = [
     Counter {
         name: "locks",
         unit: "count",
@@ -252,6 +255,46 @@ pub const COUNTERS: [Counter; 39] = [
     Counter {
         name: "block_copies_dropped",
         unit: "count",
+    },
+    Counter {
+        name: "peak_initial_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_segment_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_break_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_stack_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_small_mapping_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_large_mapping_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_slot_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_l3_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_copy_blocks",
+        unit: "blocks",
+    },
+    Counter {
+        name: "peak_call_blocks",
+        unit: "blocks",
     },
 ];
 

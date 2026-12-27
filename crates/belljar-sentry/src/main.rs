@@ -22,6 +22,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, INOTIFY_AREA, MAX_PROCS, MAX_THREADS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
 use belljar_linux::counts;
+use belljar_linux::pool::Origin;
 use belljar_ring::{self as ring, Words};
 use carboy::{Image, ReadSet, DEFAULT_MISSES, MAX_SHARED};
 
@@ -764,7 +765,7 @@ fn make_writable(va: u64) -> Option<()> {
         unsafe { asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) va >> 12, options(nostack)) };
         return Some(());
     }
-    let taken = pool().take()?;
+    let taken = pool().take_for(Origin::Copy)?;
     let copy = u64::from(taken.block);
     mark_dirty(copy);
     copy_block(block, copy);
@@ -836,7 +837,7 @@ fn writable_fault(va: u64) -> Writing {
     if !pool().is_shared(source as u32) {
         return Writing::Done(make_writable(va));
     }
-    let Some(taken) = pool().take() else {
+    let Some(taken) = pool().take_for(Origin::Copy) else {
         return Writing::Done(None);
     };
     let copy = u64::from(taken.block);
@@ -973,7 +974,7 @@ fn take_l3() -> Option<u64> {
 /// blocks run out.
 fn cut_l3_block() -> Option<()> {
     let k = L3_BLOCK.iter().position(|b| b.load(Ordering::Relaxed) == 0)?;
-    let block = u64::from(pool().take()?.block);
+    let block = u64::from(pool().take_for(Origin::L3)?.block);
     // Each table is zeroed when it is handed out, so the block's old bytes need no clearing.
     mark_dirty(block);
     counts::add(counts::TABLE_BLOCKS, 1);
@@ -1122,7 +1123,7 @@ fn forget_page(va: u64) {
 /// is empty.
 fn fill_slot(l3: u64) -> Option<u64> {
     counts::add(counts::SLOT_FILLS, 1);
-    let taken = pool().take()?;
+    let taken = pool().take_for(Origin::Slot)?;
     let block = u64::from(taken.block);
     mark_dirty(block);
     if taken.zero {
@@ -1164,7 +1165,7 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
         forget_pages(slot_va, &valid_pages(l3));
         return Some(());
     }
-    let taken = pool().take()?;
+    let taken = pool().take_for(Origin::Copy)?;
     let copy = u64::from(taken.block);
     mark_dirty(copy);
     counts::add(counts::SLOT_BLOCK_COPIES, 1);
@@ -2173,6 +2174,14 @@ fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u6
     // The counts of a counts build follow the flag; the host reads them only when set.
     write_u64(RESULT + 8 * counts::FLAG_WORD as u64, counts::ENABLED as u64);
     if counts::ENABLED {
+        #[cfg(feature = "counts")]
+        {
+            let peak = pool().peak_origins();
+            counts::max(counts::POOL_PEAK_BLOCKS, peak.iter().copied().sum::<u32>() as u64);
+            for (i, &blocks) in peak.iter().enumerate() {
+                counts::add(counts::PEAK_ORIGINS + i, u64::from(blocks));
+            }
+        }
         for i in 0..counts::COUNTERS.len() {
             write_u64(RESULT + 8 * (counts::FIRST_WORD + i) as u64, counts::read(i));
         }
@@ -2891,7 +2900,13 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     }
     let t0 = counts::now();
     let done = if translation {
-        match back_fault(far) {
+        // Only while holding the lock, including the fallback through back_as.
+        #[cfg(feature = "counts")]
+        pool().set_context(sentry.fault_origin(far));
+        let backing = back_fault(far);
+        #[cfg(feature = "counts")]
+        pool().set_context(Origin::Call);
+        match backing {
             Backing::Done(done) => done,
             Backing::Zero(block) => {
                 counts::add(counts::FAULTS, 1);

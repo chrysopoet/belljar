@@ -15,6 +15,72 @@
 pub const BLOCK: u64 = 2 << 20;
 /// The most blocks a pool holds: 32 GiB.
 pub const MAX_BLOCKS: usize = 16384;
+
+/// Why a block was first taken. The order matches the peak counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Origin {
+    /// Blocks supplied at reset, including the initial stack.
+    Initial,
+    /// A fault in a loaded segment.
+    Segment,
+    /// A fault in the program break.
+    Break,
+    /// A fault in the main stack.
+    Stack,
+    /// A mapping span smaller than a block.
+    SmallMapping,
+    /// A mapping span at least one block long.
+    LargeMapping,
+    /// The backing block of a slot containing a level three table.
+    Slot,
+    /// A level three page table.
+    L3,
+    /// A private copy after a fork.
+    Copy,
+    /// Backing acquired while servicing a call.
+    Call,
+}
+
+/// Number of disjoint allocation origins.
+pub const ORIGINS: usize = Origin::Call as usize + 1;
+
+#[cfg(feature = "counts")]
+struct Usage {
+    origin: [Origin; MAX_BLOCKS],
+    current: [u32; ORIGINS],
+    peak: [u32; ORIGINS],
+    live: u32,
+    high: u32,
+    context: Origin,
+}
+
+#[cfg(feature = "counts")]
+impl Usage {
+    const EMPTY: Self = Self {
+        origin: [Origin::Initial; MAX_BLOCKS],
+        current: [0; ORIGINS],
+        peak: [0; ORIGINS],
+        live: 0,
+        high: 0,
+        context: Origin::Call,
+    };
+
+    fn add(&mut self, block: usize, origin: Origin) {
+        self.origin[block] = origin;
+        self.current[origin as usize] += 1;
+        self.live += 1;
+        if self.live > self.high {
+            self.high = self.live;
+            self.peak = self.current;
+        }
+    }
+
+    fn remove(&mut self, block: usize) {
+        self.current[self.origin[block] as usize] -= 1;
+        self.live -= 1;
+    }
+}
 /// The words of a bitmap of `MAX_BLOCKS` bits.
 pub const WORDS: usize = MAX_BLOCKS / 64;
 
@@ -63,6 +129,8 @@ pub struct Pool {
     held: usize,
     /// The most blocks held at once in this world.
     peak: usize,
+    #[cfg(feature = "counts")]
+    usage: Usage,
 }
 
 fn get(map: &[u64], i: usize) -> bool {
@@ -93,6 +161,8 @@ impl Pool {
         low: 0,
         held: 0,
         peak: 0,
+        #[cfg(feature = "counts")]
+        usage: Usage::EMPTY,
     };
 
     /// Makes this a pool of `blocks` blocks, whose first `loaded` blocks the host has filled with
@@ -119,7 +189,18 @@ impl Pool {
         self.low = loaded;
         self.held = loaded;
         self.peak = loaded;
+        #[cfg(feature = "counts")]
+        {
+            // Only live entries are read. Avoid a MAX_BLOCKS temporary on the guest stack.
+            self.usage.current.fill(0);
+            self.usage.peak.fill(0);
+            self.usage.live = 0;
+            self.usage.high = 0;
+            self.usage.context = Origin::Call;
+        }
         for i in 0..loaded {
+            #[cfg(feature = "counts")]
+            self.usage.add(i, Origin::Initial);
             put(&mut self.used, i, true);
             put(&mut self.dirty, i, true);
         }
@@ -145,6 +226,28 @@ impl Pool {
 
     /// Hands out the lowest free block, or `None` when every block is in use.
     pub fn take(&mut self) -> Option<Taken> {
+        #[cfg(feature = "counts")]
+        let origin = self.usage.context;
+        #[cfg(not(feature = "counts"))]
+        let origin = Origin::Call;
+        self.take_for(origin)
+    }
+
+    /// Default origin while the sentry holds the translation fault lock.
+    #[cfg(feature = "counts")]
+    pub fn set_context(&mut self, origin: Origin) {
+        self.usage.context = origin;
+    }
+
+    /// Live blocks by origin at the first maximum. Excludes free warm blocks.
+    #[cfg(feature = "counts")]
+    pub fn peak_origins(&self) -> &[u32; ORIGINS] {
+        &self.usage.peak
+    }
+
+    /// Like `take`, with a specific allocation origin for counts builds.
+    #[inline]
+    pub fn take_for(&mut self, _origin: Origin) -> Option<Taken> {
         let mut i = self.low;
         while i < self.blocks {
             let word = self.used[i / 64] | ((1u64 << (i % 64)) - 1);
@@ -168,6 +271,8 @@ impl Pool {
             put(&mut self.freed, i, false);
             self.shares[i] = 0;
             self.low = i + 1;
+            #[cfg(feature = "counts")]
+            self.usage.add(i, _origin);
             return Some(Taken {
                 block: i as u32,
                 zero,
@@ -206,6 +311,8 @@ impl Pool {
             return;
         }
         put(&mut self.used, i, false);
+        #[cfg(feature = "counts")]
+        self.usage.remove(i);
         put(&mut self.freed, i, true);
         self.free_since[i] = now;
         self.waiting = true;
@@ -271,6 +378,28 @@ mod tests {
         let mut p = Box::new(Pool::EMPTY);
         p.reset(blocks, loaded, reserve, hold).unwrap();
         p
+    }
+
+    #[test]
+    #[cfg(feature = "counts")]
+    fn peak_origins_follow_last_release_reuse_and_reset() {
+        let mut p = pool(4, 1, 0, 0);
+        p.set_context(Origin::Stack);
+        let a = p.take().unwrap();
+        assert!(p.share(a.block));
+        p.free(a.block, 1);
+        p.take_for(Origin::Copy).unwrap();
+        assert_eq!(p.peak_origins()[Origin::Stack as usize], 1);
+        p.free(a.block, 2);
+        assert_eq!(p.take_for(Origin::L3).unwrap().block, a.block);
+        assert_eq!(p.peak_origins()[Origin::Stack as usize], 1);
+        p.take_for(Origin::Slot).unwrap();
+        assert_eq!(p.peak_origins()[Origin::Stack as usize], 0);
+        assert_eq!(p.peak_origins().iter().sum::<u32>(), 4);
+        p.reset(4, 0, 0, 0).unwrap();
+        assert_eq!(p.peak_origins(), &[0; ORIGINS]);
+        p.take().unwrap();
+        assert_eq!(p.peak_origins()[Origin::Call as usize], 1);
     }
 
     #[test]
