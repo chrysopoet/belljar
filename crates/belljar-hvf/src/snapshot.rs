@@ -1,14 +1,16 @@
 //! What a snapshot of a world holds besides its memory, and which of its extents a clone maps
 //! where (ADR pn7j). Platform-neutral, so it is tested on every system.
 //!
-//! A snapshot is a carboy file of extents. Extent 0 is the [`State`] below; the extent named
-//! [`REGION_BASE`] is the sentry's block; every other extent is a run of whole pool blocks, named
-//! by its guest address. A clone maps each of them privately at that address.
+//! A snapshot is a carboy file of extents. Extent 0 holds the reader's [`State`],
+//! 1 and 2 hold an optional layer and its paths, and 3 holds the parked workers.
+//! Guest addresses name the sentry's block and runs of whole pool blocks.
 
 use crate::layout::{BLOCK, POOL_BASE, REGION_BASE, REGION_SIZE};
 
 /// The name of the extent that holds the [`State`].
 pub const STATE: u64 = 0;
+/// The ordered worker records, absent for a lone reader.
+pub const WORKERS: u64 = 3;
 /// The bytes a state starts with: its kind, then its version in the last byte.
 const KIND: [u8; 7] = *b"BJSNAP\0";
 /// The version of the state's layout. A host that reads the state or the sentry's block in
@@ -17,6 +19,54 @@ const VERSION: u8 = 2;
 /// The system registers a state keeps, in this order.
 pub const SYS: usize = 7;
 const LEN: usize = 8 + 32 + 32 + 8 * 7 + 4 + 4 + 31 * 8 + 4 * 8 + SYS * 8 + 32 * 16;
+
+/// A thread stopped inside a guest wait. Zero mask denotes sleep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Worker {
+    pub state: State,
+    pub wait: crate::crew::Parked,
+}
+
+impl Worker {
+    pub const SIZE: usize = LEN + 20;
+
+    pub fn append(&self, out: &mut Vec<u8>) {
+        out.extend(self.state.encode());
+        out.extend(self.wait.addr.to_le_bytes());
+        out.extend(self.wait.mask.to_le_bytes());
+        out.extend(self.wait.remaining.to_le_bytes());
+    }
+
+    pub fn decode(bytes: &[u8], reader: u32) -> Option<Vec<Self>> {
+        let max = belljar_linux::MAX_THREADS;
+        if bytes.is_empty() || bytes.len() > (max - 1) * Self::SIZE || bytes.len() % Self::SIZE != 0
+        {
+            return None;
+        }
+        let mut seen = [false; belljar_linux::MAX_THREADS];
+        *seen.get_mut(reader as usize)? = true;
+        let mut workers = Vec::new();
+        for record in bytes.chunks_exact(Self::SIZE) {
+            let state = State::decode(&record[..LEN]).ok()?;
+            let used = seen.get_mut(state.slot as usize)?;
+            if *used {
+                return None;
+            }
+            *used = true;
+            let wait = crate::crew::Parked {
+                slot: state.slot,
+                addr: u64::from_le_bytes(record[LEN..LEN + 8].try_into().ok()?),
+                mask: u32::from_le_bytes(record[LEN + 8..LEN + 12].try_into().ok()?),
+                remaining: u64::from_le_bytes(record[LEN + 12..].try_into().ok()?),
+            };
+            if wait.mask == 0 && wait.addr != 0 {
+                return None;
+            }
+            workers.push(Self { state, wait });
+        }
+        Some(workers)
+    }
+}
 
 /// Why the bytes of extent 0 are not a state this platform reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +299,26 @@ mod tests {
             sys: std::array::from_fn(|i| 100 + i as u64),
             simd: std::array::from_fn(|i| [i as u8; 16]),
         }
+    }
+
+    #[test]
+    fn parked_records_reject_duplicate_slots_and_incomplete_waits() {
+        let worker = Worker {
+            state: state(),
+            wait: crate::crew::Parked {
+                slot: 2,
+                addr: 16,
+                mask: 4,
+                remaining: 123,
+            },
+        };
+        let mut bytes = vec![];
+        worker.append(&mut bytes);
+        assert_eq!(Worker::decode(&bytes, 1), Some(vec![worker.clone()]));
+        assert!(Worker::decode(&bytes, 2).is_none());
+        assert!(Worker::decode(&bytes[1..], 1).is_none());
+        worker.append(&mut bytes);
+        assert!(Worker::decode(&bytes, 1).is_none());
     }
 
     #[test]

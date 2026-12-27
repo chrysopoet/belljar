@@ -730,8 +730,8 @@ pub enum Error {
         /// The status it ended with.
         status: i32,
     },
-    /// The world cannot be kept where it waited, such as with more than one thread running
-    /// then, or when resuming an existing layer. Nothing is written.
+    /// The world cannot be kept where it waited, for example when a sibling is
+    /// executing outside a guest wait or sleep, or a layer was resumed. Nothing is written.
     SnapshotRefused {
         /// What stops it.
         reason: &'static str,

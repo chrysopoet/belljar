@@ -37,7 +37,6 @@ No goal recorded.
 - `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
 - `chrysopoet/belljar/more-processes` More than 64 processes in a world
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
-- `chrysopoet/belljar/clone-threads` Snapshots of a world with threads
 - `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
 - `chrysopoet/belljar/deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
 - `chrysopoet/belljar/deterministic-clones` Snapshots and clones of a deterministic world, and a log of boundary calls for replay
@@ -45,7 +44,7 @@ No goal recorded.
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
 - `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
-- `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls · after `chrysopoet/belljar/clone-threads`
+- `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls
 - `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
 - `chrysopoet/belljar/world-temporaries` Release temporary build and verification data at world reset
 

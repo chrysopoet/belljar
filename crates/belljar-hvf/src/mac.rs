@@ -24,14 +24,14 @@ use carboy::layer::Capacity;
 use carboy_fs::{ExtentFile, LayerFile, MappedImage, Pages};
 
 use crate::batch::{Span, TouchedBatch};
-use crate::crew::{Crew, SleepEnd, WaitEnd};
+use crate::crew::{Crew, Parked, SleepEnd, WaitEnd};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
     PROGRAM_LOW, READ_ONLY, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP,
     SENTRY_START, SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
 };
-use crate::snapshot::{self, State};
+use crate::snapshot::{self, State, Worker};
 use crate::spares::Spares;
 
 /// The sentry, a flat binary built by `build.rs`.
@@ -1170,6 +1170,7 @@ enum Done {
 /// The world's standard input on the host: its bytes, how many were read, and whether a read with
 /// none left keeps the world instead of answering its end.
 struct Input {
+    workers: Vec<Worker>,
     bytes: Vec<u8>,
     at: usize,
     pause: bool,
@@ -1392,10 +1393,22 @@ impl HvfPlatform {
                 reason: "only a layered snapshot needs a new clone layer",
             });
         }
+        let workers = if let Some(e) = snap.extents().find(snapshot::WORKERS) {
+            let invalid = || Error::SnapshotDamaged {
+                path: path.to_path_buf(),
+                reason: "invalid parked threads".into(),
+            };
+            if e.len > ((belljar_linux::MAX_THREADS - 1) * Worker::SIZE) as u64 {
+                return Err(invalid());
+            }
+            Worker::decode(&snap.read(e).map_err(|_| invalid())?, state.slot).ok_or_else(invalid)?
+        } else {
+            Vec::new()
+        };
         let ranges = snapshot::ranges(
             snap.extents()
                 .iter()
-                .filter(|e| !matches!(e.name, LAYER_DATA | LAYER_PATHS))
+                .filter(|e| !matches!(e.name, LAYER_DATA | LAYER_PATHS | snapshot::WORKERS))
                 .map(|e| (e.name, e.offset, e.len)),
             state.pool_len,
         )
@@ -1429,7 +1442,7 @@ impl HvfPlatform {
                 let host = layer.insert(LayerHost::make(dest, image, false)?);
                 saved.restore(&snap, host)?;
             }
-            self.run_clone_in(&mut region, world, layer.as_mut(), &state)
+            self.run_clone_in(&mut region, world, layer.as_mut(), &state, workers)
         })();
         if let Some(layer) = layer {
             let path = layer.file.path().to_owned();
@@ -1461,6 +1474,7 @@ impl HvfPlatform {
         world: &World,
         mut layer: Option<&mut LayerHost<'_, '_>>,
         state: &State,
+        workers: Vec<Worker>,
     ) -> Result<Outcome, Error> {
         let vcpu = self.vcpu;
         if let Some(mark) = self.clone_probe {
@@ -1469,6 +1483,7 @@ impl HvfPlatform {
         // SAFETY: this platform's vCPU, on its own thread; nothing runs.
         unsafe { restore(vcpu, state, self.sctlr) }?;
         let mut input = Input {
+            workers,
             bytes: world.input.clone(),
             at: 0,
             pause: false,
@@ -1791,6 +1806,7 @@ impl HvfPlatform {
         keep: Option<Keep<'_>>,
     ) -> Result<Done, Error> {
         let input = Input {
+            workers: Vec::new(),
             bytes: world.input.clone(),
             at: 0,
             pause: keep.is_some(),
@@ -1950,10 +1966,23 @@ impl HvfPlatform {
                 hwcap2: self.caps.hwcap2,
                 sctlr: self.sctlr,
                 warm_reserve: self.warm_reserve,
-                ..paused
+                ..paused.reader
             };
+            let mut workers = Vec::new();
+            for wait in paused.waits {
+                let state = paused
+                    .registers
+                    .iter()
+                    .find(|s| s.slot == wait.slot)
+                    .cloned()
+                    .ok_or(Error::SnapshotRefused {
+                        reason: "a parked thread did not save its registers",
+                    })?;
+                workers.push(Worker { state, wait });
+            }
             let saved = layer.map(LayerHost::snapshot_bytes).transpose()?;
-            return write_snapshot(region, &state, keep.path, ended.output, saved).map(Done::Kept);
+            return write_snapshot(region, &state, keep.path, ended.output, saved, workers)
+                .map(Done::Kept);
         }
         if let Some(layer) = layer {
             // The program has ended: the layer's file is written whole.
@@ -2094,6 +2123,7 @@ fn write_snapshot(
     path: &Path,
     output: Vec<u8>,
     saved: Option<(&[u8], &[u8])>,
+    workers: Vec<Worker>,
 ) -> Result<Snapshot, Error> {
     let encoded = state.encode();
     let blocks = dirty_blocks(region.block.bytes(), region.pool_blocks());
@@ -2103,6 +2133,13 @@ fn write_snapshot(
     if let Some((data, paths)) = saved {
         extents.push((LAYER_DATA, data));
         extents.push((LAYER_PATHS, paths));
+    }
+    let mut parked = Vec::new();
+    for worker in workers {
+        worker.append(&mut parked);
+    }
+    if !parked.is_empty() {
+        extents.push((snapshot::WORKERS, &parked));
     }
     extents.push((REGION_BASE, region.block.bytes()));
     for (first, count) in runs {
@@ -2171,7 +2208,7 @@ struct Ended {
     spills: u64,
     spilled_bytes: u64,
     /// The registers of the thread that waited for input, when the world was kept there.
-    paused: Option<State>,
+    paused: Option<Paused>,
 }
 
 /// The layer's memory as carboy's `LayerFile` sees it: the host's mapping of the guest's layer.
@@ -2943,10 +2980,11 @@ impl HvfPlatform {
         region: &Region,
         layer: Option<&mut LayerHost<'_, '_>>,
         ends: Ends<'_>,
-        input: Input,
+        mut input: Input,
         slot: u32,
         mode: Mode,
     ) -> Result<Ended, Error> {
+        let workers = std::mem::take(&mut input.workers);
         let (cancel, boundary) = (ends.cancel, ends.boundary);
         let ring = mode.ring;
         let vcpu = self.vcpu;
@@ -3000,6 +3038,27 @@ impl HvfPlatform {
             shared.crew.take_turns();
         }
         shared.crew.join(slot, vcpu);
+        // Install the whole queue before any guest can issue a wake.
+        let mut gates = Vec::new();
+        for worker in workers {
+            shared.crew.enqueue_saved(worker.wait);
+            let (tx, rx) = std::sync::mpsc::channel();
+            if start_thread(ThreadStart::Saved(Box::new(worker), rx), &shared) != 0 {
+                finish(
+                    &shared,
+                    Err(Error::Host {
+                        call: "restore a parked worker",
+                    }),
+                );
+                break;
+            }
+            gates.push(tx);
+        }
+        for gate in gates {
+            if !shared.crew.ending() {
+                let _ = gate.send(());
+            }
+        }
         // From here a cancel ends the world, with every vCPU that runs stopped; one made already
         // ends it before the first instruction.
         let watch = cancel.map(|c| {
@@ -3136,7 +3195,7 @@ struct Shared<'w, 'l, 'a, 'b> {
     /// The world's links, which its boundary port gave (ADR nz4h).
     links: crate::links::Links,
     /// The registers of the thread that waited for input, when the world is kept there.
-    paused: Mutex<Option<State>>,
+    paused: Mutex<Option<Paused>>,
     /// The random bytes of a deterministic world, from its seed.
     random: Option<Mutex<Seeded>>,
     /// Whether the program may read the counter itself (not in a deterministic world).
@@ -3246,9 +3305,20 @@ struct Start {
     simd: [[u8; 16]; 32],
 }
 
+struct Paused {
+    reader: State,
+    waits: Vec<Parked>,
+    registers: Vec<State>,
+}
+
+enum ThreadStart {
+    New(Box<Start>),
+    Saved(Box<Worker>, std::sync::mpsc::Receiver<()>),
+}
+
 /// Starts the thread `t` on a kept vCPU, or on a new one when none waits. Gives 0 once
 /// it runs, or `-EAGAIN` when no vCPU could be had.
-fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
+fn start_thread(t: ThreadStart, shared: &Shared<'_, '_, '_, '_>) -> i64 {
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
     let jobs = shared.jobs.clone();
     jobs.begin();
@@ -3263,16 +3333,48 @@ fn start_thread(t: Start, shared: &Shared<'_, '_, '_, '_>) -> i64 {
         let shared = unsafe { &*(shared_at as *const Shared<'_, '_, '_, '_>) };
         // SAFETY: the kept vCPU belongs to this host thread, which runs it alone.
         unsafe {
+            let (slot, registers) = match &t {
+                ThreadStart::New(t) => (
+                    t.slot,
+                    thread_registers(v.id, t, shared.sctlr, shared.counter_el0),
+                ),
+                ThreadStart::Saved(worker, _) => (
+                    worker.state.slot,
+                    restore(v.id, &worker.state, shared.sctlr),
+                ),
+            };
             if crate::qos::set(class).is_err()
-                || thread_registers(v.id, &t, shared.sctlr, shared.counter_el0).is_err()
-                || !shared.crew.join(t.slot, v.id)
+                || registers.is_err()
+                || !shared.crew.join(slot, v.id)
             {
                 let _ = tx.send(false);
                 return;
             }
             let _ = tx.send(true);
-            let left = serve(v.id, t.slot, v.exit, shared);
-            shared.crew.leave(t.slot);
+            let left = if let ThreadStart::Saved(worker, gate) = t {
+                let end = if gate.recv().is_ok() {
+                    shared.crew.resume_saved(slot)
+                } else {
+                    WaitEnd::Ended
+                };
+                let answer = match end {
+                    WaitEnd::Woken => Some(0),
+                    WaitEnd::TimedOut if worker.wait.mask == 0 => Some(0),
+                    WaitEnd::TimedOut => Some(-ETIMEDOUT),
+                    WaitEnd::Interrupted => Some(-EINTR),
+                    WaitEnd::Changed => Some(-EAGAIN),
+                    WaitEnd::Unmapped => Some(-EFAULT),
+                    WaitEnd::Ended => None,
+                };
+                match answer {
+                    None => Ok(Leave::Stopped),
+                    Some(n) => hv("hv_vcpu_set_reg", hv_vcpu_set_reg(v.id, X0, n as u64))
+                        .and_then(|_| serve(v.id, slot, v.exit, shared)),
+                }
+            } else {
+                serve(v.id, slot, v.exit, shared)
+            };
+            shared.crew.leave(slot);
             finish(shared, left);
         }
     };
@@ -3525,7 +3627,7 @@ unsafe fn serve(
                     fpcr: reg(FPCR),
                     fpsr: reg(FPSR),
                 };
-                set_x0(start_thread(t, shared) as u64)?;
+                set_x0(start_thread(ThreadStart::New(Box::new(t)), shared) as u64)?;
                 continue;
             }
             7 => {
@@ -3783,16 +3885,21 @@ unsafe fn serve(
                 if input.pause && input.at >= input.bytes.len() {
                     let _interval = shared.waits.map(|t| t.enter(Cause::Input));
                     drop(input);
-                    // The world is kept here, where the thread waits: only it may be running,
-                    // as the other threads' places are on host threads a snapshot does not hold.
-                    if shared.crew.running().len() != 1 {
-                        break Err(Error::SnapshotRefused {
-                            reason: "another thread runs where the program waits",
-                        });
-                    }
                     // SAFETY: the caller's vCPU, stopped on this thread.
                     let state = unsafe { capture(vcpu, slot) }?;
-                    *shared.paused.lock().expect("the pause lock") = Some(state);
+                    let mut paused = shared.paused.lock().expect("the pause lock");
+                    let waits = if shared.crew.running().len() == 1 {
+                        Vec::new()
+                    } else {
+                        shared.crew.freeze(slot).ok_or(Error::SnapshotRefused {
+                            reason: "another thread runs where the program waits",
+                        })?
+                    };
+                    *paused = Some(Paused {
+                        reader: state,
+                        waits,
+                        registers: Vec::new(),
+                    });
                     break Ok(Leave::Group(0));
                 }
                 let n = answer_input(region, image, ttbr0, args[1], args[2], &mut input)?;
@@ -3802,6 +3909,16 @@ unsafe fn serve(
             other => break Err(Error::UnknownCall { nr: other }),
         }
     };
+    if matches!(left, Ok(Leave::Stopped)) {
+        let mut paused = shared.paused.lock().expect("the pause lock");
+        if let Some(p) = paused
+            .as_mut()
+            .filter(|p| p.waits.iter().any(|w| w.slot == slot))
+        {
+            // SAFETY: only this thread owns its stopped vCPU.
+            p.registers.push(unsafe { capture(vcpu, slot) }?);
+        }
+    }
     if remap {
         if let Some(span) = batch.take() {
             remap_span(region.pool.ptr, region.pool.len, span)?;

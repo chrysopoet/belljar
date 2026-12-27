@@ -228,7 +228,30 @@ fn a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file() {
 }
 
 #[test]
-fn two_threads_or_a_resumed_layer_are_refused_and_nothing_is_written() {
+fn each_clone_wakes_its_own_workers_and_joins_the_sleeper() {
+    let _turn = turn();
+    let dir = scratch("workers");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().expect("the hypervisor");
+    let path = dir.join("workers.snapshot");
+    platform
+        .snapshot(&pause(&img, &["pause", "1", "pool"]), &path)
+        .unwrap();
+    for n in [1, 3] {
+        let out = platform
+            .run(&World::clone_of(&path).image(&img).input(vec![b' '; n]))
+            .unwrap();
+        assert_eq!(out.status, 0);
+        assert_eq!(
+            text(&out.output),
+            format!("workers={}\nread {n}\n", 2 * n + 1)
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_busy_sibling_or_a_resumed_layer_is_refused_and_nothing_is_written() {
     let _turn = turn();
     let dir = scratch("refused");
     let img = image(&dir, b"hello\n");
