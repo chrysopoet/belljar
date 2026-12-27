@@ -154,12 +154,12 @@ check = "command ledgerbook compare --measurement belljar-packs-build --observat
 [[claim]]
 id = "c47"
 text = "100 cold builds of carboy in a row, in a world whose root is potion's userland and Rust packs alone, each end 0"
-check = "command ledgerbook summary --measurement belljar-packs-reliability --require-passed"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-packs-reliability"
 
 [[claim]]
 id = "c48"
 text = "In the build gate's world of potion's packs, `sh -c`, `ls` and `git status` from the userland pack run, with no guest image"
-check = "command ledgerbook summary --measurement belljar-packs-userland --require-passed"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-packs-userland"
 
 [[claim]]
 id = "c49"

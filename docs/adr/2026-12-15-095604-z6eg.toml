@@ -25,4 +25,4 @@ check = "test crates/belljar-cli/tests/cli.rs::the_schema_refuses_what_the_comma
 [[claim]]
 id = "c4"
 text = "A world's peak memory is at least the growth of the process's lifetime peak footprint across it and less than 8 MiB above it, in every run of a world that touches 1, 64 or 256 MiB and of a read of a 64 MiB image"
-check = "command ledgerbook summary --measurement belljar-world-peak --batch 20261215T095715-4699 --require-passed"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-world-peak --batch 20261215T095715-4699"

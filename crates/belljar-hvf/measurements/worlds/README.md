@@ -1,5 +1,16 @@
 # Worlds
 
+## Replay archived gates
+
+Run the archived checks from the Belljar checkout with Bash, jq and
+Ledgerbook. The ten older checks in ADRs x397, zyq4, z6eg, a9w2 and 77cj
+use [archive.sh](archive.sh). They read Belljar's local store. Keep the
+original group, batch and condition selectors on both the listing and the
+summary. All selected rows must carry a true completion flag, including
+the older spelling `passed`. The current `--require-completed` alone
+accepts rows without a `completed` observation. Empty or truncated lists
+fail. Ledgerbook still evaluates the original median bounds.
+
 ## Fork capacity during local decoding
 
 Use Apple silicon with normal memory pressure and budget ten minutes,
