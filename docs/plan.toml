@@ -139,6 +139,7 @@ design = '''
 id = "chrysopoet/belljar/base-image-and-delta"
 horizon = "later"
 title = "A world's project folder as a delta over a shared base, not a whole image"
+adr = ["chrysopoet/belljar/kpw8"]
 design = '''
 Packing the whole project folder into each world's image costs time and space in proportion to the folder, and the image's 16 GiB bound is what refuses a large project (ampoule's `workspace_too_large`). A read-only base shared between worlds, with only what changed since it in the world's own layer, would make the cost follow the change. Risk: a base that is read-only and checked against its digest on every start adds none (the toolchain packs and ampoule's seeds work this way, ampoule ADR zkbg); a delta merged back into the shared base would let one run leave something for the next, the risk for which zkbg rejected a writable cache shared by runs, so it must never be merged back, and a test must show a world cannot write the base. Needs a field check of what exists for copy-on-write layers before its ADR. ampoule's item `hide-regenerable-by-marker` is the cheaper step and comes first.
 '''

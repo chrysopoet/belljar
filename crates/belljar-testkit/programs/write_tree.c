@@ -1,6 +1,7 @@
 /* Writes a small tree in the world's layer: a folder, files, a rename, a symlink, a FIFO and a
  * socket node, a removal, and an image file changed in place. Each check prints its name and `ok` or `FAIL`; the
- * exit status is the number that failed. */
+ * exit status is the number that failed. An optional path names a second file to patch
+ * without truncating its remaining pages. */
 #include "sys.h"
 
 #define SYS_mknodat 33
@@ -40,7 +41,11 @@ static i64 slurp(const char *path) {
 }
 
 void c_main(i64 argc, char **argv) {
-    (void)argc; (void)argv;
+    if (argc == 2) {
+        i64 file = xopen(AT_FDCWD, argv[1], O_RDWR);
+        check("second file changed", file >= 3 && xwrite(file, "PATCH", 5) == 5);
+        if (file >= 3) xclose(file);
+    }
     check("mkdir", sc(SYS_mkdirat, AT_FDCWD, (i64)"out", 0755, 0, 0, 0) == 0);
     i64 fd = sc(SYS_openat, AT_FDCWD, (i64)"out/hello.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644, 0, 0);
     check("create", fd >= 3);
