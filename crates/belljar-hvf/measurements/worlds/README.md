@@ -1,5 +1,23 @@
 # Worlds
 
+## Clearing small dirty sets
+
+Use the same pack variables and scratch directory as the reset comparison.
+Build `belljar-cli` and the `start` example in release mode at `62ad9cd` and
+with ADR bc8e. Sign each binary with the hypervisor entitlement. Place them
+in `$V` as `head-belljar`, `head-start`, `work-belljar` and `work-start`.
+
+Pack 1,000 folders named `d0000` to `d0999`, each with `f000.txt` to
+`f099.txt` containing 64 lowercase x bytes, and an empty root `.made` file
+into `$V/ws.img`. Pack the vendored Carboy tree below into `$V/host.img`
+with Carboy's `measure pack`. Check the digests against [start-split.toml](start-split.toml)
+and [clear.toml](clear.toml). Use the same signed reset example with
+`prepare-build` in place of `prepare`. Check that both policies pass
+`clear-build.sh` with status zero. Run both specs with `ledgerbook spec run`.
+The shared read-only project and packs keep the fixtures small. Each cold
+build gets a new writable layer. Compare wall time for builds and the median
+of 101 starts for startup. Allow 4 GiB resident and five minutes.
+
 ## Compilation across resets
 
 On Apple silicon, export `V` as a fresh scratch directory and set
