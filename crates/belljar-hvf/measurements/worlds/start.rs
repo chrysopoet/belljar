@@ -1,7 +1,9 @@
 //! Times a world's start on one kept platform: runs the smallest program
 //! `--worlds` times and prints one JSON line with the median host time of a whole run.
 //!
-//!     start --worlds N [--image IMAGE [--base BASE] [--shared IMAGE]...] [--gap-ms MS] [--layer]
+//!     start --worlds N [--image IMAGE [--base BASE] [--shared IMAGE]...] [--gap-ms MS] [--layer] [--touch-mib N]
+//!
+//! With `--touch-mib` each guest dirties that many MiB and checks for zeroes after remapping.
 //!
 //! Without `--image`, the image is one small file, written in a scratch folder. `--base` gives the
 //! image its base (ADR kpw8); `measurements/worlds/base_images.rs` writes such a pair. `--shared`, repeated in
@@ -35,9 +37,15 @@ fn main() {
     let mut base = None;
     let mut shared = Vec::new();
     let mut layer = false;
+    let mut touch = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--touch-mib" => {
+                let mib = args.next().expect("--touch-mib needs a size");
+                assert!(mib.parse::<u32>().is_ok_and(|n| n > 0));
+                touch = Some(mib.into_bytes());
+            }
             "--worlds" => {
                 worlds = args
                     .next()
@@ -69,13 +77,19 @@ fn main() {
         path
     });
     let layer_path = scratch.join("run.layer");
-    // The program exits with status 42 (`programs/exit_status.c`); any other status is a failed run.
-    let program = belljar_testkit::EXIT_STATUS.to_vec();
+    let (program, expected) = if touch.is_some() {
+        (belljar_testkit::TOUCH_BIG, 0)
+    } else {
+        (belljar_testkit::EXIT_STATUS, 42)
+    };
     let mut platform = HvfPlatform::new().unwrap_or_else(|e| panic!("platform: {e}"));
     let mut times = Vec::with_capacity(worlds);
     let mut status_ok = true;
     for _ in 0..worlds {
-        let mut world = World::new(program.clone());
+        let mut world = World::new(program.to_vec());
+        if let Some(size) = &touch {
+            world = world.args(vec![b"touch_big".to_vec(), size.clone()]);
+        }
         world.image = Some(image.clone());
         world.base = base.clone();
         world.shared = shared.clone();
@@ -86,7 +100,7 @@ fn main() {
         let out = platform.run(&world).unwrap_or_else(|e| panic!("run: {e}"));
         times.push(t.elapsed().as_nanos() as u64);
         let _ = std::fs::remove_file(&layer_path);
-        status_ok &= out.status == 42;
+        status_ok &= out.status == expected;
         if !gap.is_zero() {
             std::thread::sleep(gap);
         }

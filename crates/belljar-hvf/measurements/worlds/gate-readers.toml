@@ -1,0 +1,24 @@
+# Apple silicon, one VM at a time, 4 GiB resident budget and ten minutes across all four specs.
+spec = 1
+measurement = "belljar-gate-readers"
+group = "{mode}-{schedule}"
+command = ["sh","crates/belljar-hvf/measurements/worlds/gate.sh","readers","belljar","{mode}","{schedule}"]
+repeat = 12
+warmup = 1
+order = "interleaved"
+timeout = "20s"
+observe = [
+  {name="status", pointer="/status", unit="status", equals=0},
+  {name="elapsed_ticks", pointer="/elapsed_ticks", unit="ticks"},
+  {name="exits", pointer="/exits", unit="count"},
+  {name="first", pointer="/first", unit="ticks"},
+  {name="warm", pointer="/warm", unit="ticks"},
+]
+[conditions]
+item = "chrysopoet/belljar/gate-costs"
+base = "5a53dc50"
+[conditions_from]
+image_sha256 = ["sh","-ec",'shasum -a 256 "$V/ws.img" | cut -d" " -f1']
+[grid]
+mode = ["read","map"]
+schedule = ["serial","parallel"]

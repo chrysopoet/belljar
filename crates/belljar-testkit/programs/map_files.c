@@ -1,11 +1,15 @@
 /* Reads every file under the working directory twice, by mapping it or by reading it, and prints
- * one JSON line with the ticks of each pass: `map_files [map|read]`, map by default.
+ * one JSON line with the ticks of each pass: `map_files [map|read] [serial|parallel]`.
+ * With a second argument, fork a second reader. Print the child's line first.
  * Each pass touches every 8-byte word of every file, so both ways read the same bytes. With `map`,
  * each file is mapped read-only whole and unmapped after; with `read`, it is read into one
  * buffer of 1 MiB, so the copy's memory is that buffer. Exits 1 if a call fails. */
 #include "sys.h"
 
 #define SYS_fstat 80
+#define SYS_clone 220
+#define SYS_wait4 260
+#define SIGCHLD 17
 #define CHUNK (1u << 20)
 
 struct dirent64 {
@@ -79,10 +83,25 @@ static u64 pass(void) {
     return guest_ticks() - t0;
 }
 
+static void reap(i64 child) {
+    int status = -1;
+    if (sc(SYS_wait4, child, (i64)&status, 0, 0, 0, 0) != child || status != 0) fail();
+}
+
 void c_main(i64 argc, char **argv) {
     if (argc > 1 && argv[1][0] == 'r') map_mode = 0;
+    i64 child = 0;
+    if (argc > 2) {
+        if (argv[2][0] != 's' && argv[2][0] != 'p') fail();
+        child = sc(SYS_clone, SIGCHLD, 0, 0, 0, 0, 0);
+        if (child < 0) fail();
+        if (child && argv[2][0] == 's') reap(child);
+    }
     u64 first = pass();
+    u64 first_files = files, first_bytes = bytes, first_sum = sum;
     u64 warm = pass();
+    if (files != first_files || bytes != first_bytes || sum != first_sum) fail();
+    if (child && argv[2][0] == 'p') reap(child);
     put("{\"mode\":\""); put(map_mode ? "map" : "read");
     put("\",\"files\":"); put_u64(files);
     put(",\"bytes\":"); put_u64(bytes);

@@ -2,6 +2,7 @@
 //! object for ledgerbook. `ring burst` runs 100,000 writes back to back; `ring sparse` runs 2,000
 //! writes 20 us apart. Each run prints the guest's median time per write (in its own ticks, 24 MHz
 //! here), the host thread's CPU time and its wall time, and what the host thread did.
+//! A second argument of `direct` disables the ring for a matched exit control.
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::time::Instant;
@@ -45,10 +46,12 @@ fn main() {
     };
     // `no-remap` is the control: the ring's writes are not remapped, so the cost of the
     // remap is the difference between the two.
-    let remap = std::env::args().nth(2).as_deref() != Some("no-remap");
+    let control = std::env::args().nth(2);
+    let remap = control.as_deref() != Some("no-remap");
+    let ring = control.as_deref() != Some("direct");
     let mut platform = HvfPlatform::new()
         .expect("the hypervisor")
-        .with_ring(true)
+        .with_ring(ring)
         .with_remap(remap);
     let world = World::new(belljar_testkit::WRITE_RING.to_vec())
         .args(vec![b"write_ring".to_vec(), n.into(), gap.into()])
@@ -56,13 +59,17 @@ fn main() {
     let started = Instant::now();
     let out = platform.run(&world).expect("the world runs");
     let wall_ns = started.elapsed().as_nanos() as u64;
-    let stats = platform.last_ring_stats().expect("the responder ran");
+    let stats = platform.last_ring_stats();
+    assert_eq!(stats.is_some(), ring);
+    let stats = stats.unwrap_or_default();
     // The process's own footprint, read by the kernel, not sampled as the process tree is.
     let self_footprint = belljar_hvf::footprint::process_footprint();
     assert_eq!(out.status, 0, "the program ends cleanly");
 
     // The program's last line: "\nmedian_ticks=<median> n=<count>\n".
     let text = String::from_utf8_lossy(&out.output);
+    let body = text.split_once("\nmedian_ticks=").expect("report").0;
+    assert_eq!(body, "ABCDEFGH".repeat(n.parse().expect("write count")));
     let line = text
         .rsplit("median_ticks=")
         .next()
@@ -76,9 +83,10 @@ fn main() {
     let frequency = out.frequency_hz;
     let median_ns = median_ticks * 1_000_000_000 / frequency;
     println!(
-        "{{\"mode\":\"{mode}\",\"remap\":{remap},\"calls\":{n},\"gap_ticks\":{gap},\"frequency_hz\":{frequency},\
+        "{{\"mode\":\"{mode}\",\"ring\":{ring},\"exits\":{},\"remap\":{remap},\"calls\":{n},\"gap_ticks\":{gap},\"frequency_hz\":{frequency},\
 \"median_ticks\":{median_ticks},\"median_ns\":{median_ns},\"served\":{},\"parks\":{},\
 \"responder_cpu_ns\":{},\"wall_ns\":{wall_ns},\"responder_cpu_percent\":{:.4},\"self_footprint_bytes\":{self_footprint}}}",
+        out.exits,
         stats.served,
         stats.parks,
         stats.cpu_ns,
