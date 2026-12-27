@@ -325,6 +325,58 @@ fn list(s: &mut Sentry<'_, SliceMemory<'_>>, path: u64, buf: u64) -> Vec<String>
 }
 
 #[test]
+fn writing_a_renamed_open_file_follows_the_file_even_when_the_old_name_is_reused() {
+    let mut r = Rig::new(64);
+    let old = r.path("dep-graph.part.bin");
+    let new = r.path("dep-graph.bin");
+    let data = r.put(b"graph");
+    let buf = r.area(64);
+    let mut s = r.sentry();
+    let fd = openat(&mut s, old, O_CREAT | O_RDWR, 0o644);
+    assert!(fd >= 3);
+    assert_eq!(
+        ret(&mut s, nr::RENAMEAT, [AT_FDCWD, old, AT_FDCWD, new, 0, 0]),
+        0
+    );
+    assert_eq!(ret(&mut s, nr::WRITE, [fd as u64, data, 2, 0, 0, 0]), 2);
+    let reused = openat(&mut s, old, O_CREAT | O_RDWR, 0o644);
+    assert!(reused >= 3);
+    assert_eq!(ret(&mut s, nr::WRITE, [fd as u64, data + 2, 3, 0, 0, 0]), 3);
+    let reader = openat(&mut s, new, O_RDONLY, 0);
+    assert_eq!(read_all(&mut s, reader, buf), b"graph");
+    assert_eq!(read_all(&mut s, reused, buf), b"");
+}
+
+#[test]
+fn renaming_a_session_folder_moves_its_open_children_after_success_only() {
+    let mut r = Rig::new(64);
+    let old = r.path("s");
+    let new = r.path("session-final");
+    let child = r.path("s/graph");
+    let moved = r.path("session-final/graph");
+    let other = r.path("src/main.rs");
+    let data = r.put(b"12");
+    let buf = r.area(64);
+    let mut s = r.sentry();
+    assert_eq!(ret(&mut s, nr::MKDIRAT, [AT_FDCWD, old, 0o755, 0, 0, 0]), 0);
+    let fd = openat(&mut s, child, O_CREAT | O_RDWR, 0o644);
+    let sibling = openat(&mut s, other, O_RDONLY, 0);
+    assert_eq!(
+        ret(&mut s, nr::RENAMEAT, [AT_FDCWD, old, AT_FDCWD, other, 0, 0]),
+        -errno::ENOTDIR
+    );
+    assert_eq!(ret(&mut s, nr::WRITE, [fd as u64, data, 1, 0, 0, 0]), 1);
+    assert_eq!(
+        ret(&mut s, nr::RENAMEAT, [AT_FDCWD, old, AT_FDCWD, new, 0, 0]),
+        0
+    );
+    assert_eq!(ret(&mut s, nr::WRITE, [fd as u64, data + 1, 1, 0, 0, 0]), 1);
+    let reader = openat(&mut s, moved, O_RDONLY, 0);
+    assert_eq!(read_all(&mut s, reader, buf), b"12");
+    assert_eq!(read_all(&mut s, sibling, buf), b"fn main() {}\n");
+}
+
+#[test]
 fn rename_moves_a_file_and_noreplace_refuses_an_existing_one() {
     let mut r = Rig::new(64);
     let a = r.path("a.txt");
