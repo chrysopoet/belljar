@@ -2,6 +2,7 @@
    prints `ready MIB`, and reads its standard input, where a snapshot keeps it. Then it obeys the
    input, a word at a time:
      r      prints `sum=N`, a checksum of the whole memory (one word in each page)
+     f      prints the first 64 bytes at most of README.md in the mounted image
      w K    writes the pattern 2 into the first K MiB
      s MS   sleeps MS milliseconds, so a measurement can read the process's footprint
      t      prints the guest's ticks since its counter started, as `ticks=N`
@@ -62,6 +63,14 @@ void c_main(i64 argc, char **argv) {
             put("sum=");
             put_u64(sum());
             put("\n");
+        } else if (c == 'f') {
+            char buf[64];
+            i64 fd = xopen(AT_FDCWD, "README.md", O_RDONLY);
+            if (fd < 0) xexit(4);
+            i64 n = xread(fd, buf, sizeof buf);
+            xclose(fd);
+            if (n <= 0) xexit(5);
+            xwrite(1, buf, (u64)n);
         } else if (c == 'w') {
             u64 n = arg << 20;
             fill(n < size ? n : size, 2);

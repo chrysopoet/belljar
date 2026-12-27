@@ -25,7 +25,6 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ### Later
 
-- `chrysopoet/belljar/compounder-execution` Verify isolation when independent reads share a base image
 - `chrysopoet/belljar/call-outcome` Explain why a tool stopped and what it observed
 - `chrysopoet/belljar/wait-attribution` Identify where a bounded operation waited inside the world · after `chrysopoet/belljar/call-outcome`
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident · after `chrysopoet/belljar/call-outcome`

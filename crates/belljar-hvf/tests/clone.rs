@@ -101,6 +101,56 @@ fn clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes() {
 }
 
 #[test]
+fn composed_reads_survive_a_cancelled_sibling() {
+    let _turn = turn();
+    let dir = scratch("composed");
+    let img = image(&dir, b"granted bytes\n");
+    let base = std::fs::read(&img).unwrap();
+    let path = dir.join("shared.snapshot");
+    let mut host = HvfPlatform::new().unwrap();
+    let separate = || pause(&img, &["pause", "2"]);
+    let snapshot = host.snapshot(&separate(), &path).unwrap();
+    let cloned = || World::clone_of(&path).image(&img);
+
+    for (world, prefix) in [(separate(), "ready 2\n"), (cloned(), "")] {
+        let run = host.run(&world.input(b"w 2 r f".to_vec())).unwrap();
+        assert_eq!(run.status, 0);
+        assert_eq!(
+            text(&run.output),
+            format!("{prefix}sum={}\ngranted bytes\nread 7\n", sum(2, 2))
+        );
+    }
+
+    for world in [separate(), cloned()] {
+        let cancel = belljar::Cancel::new();
+        let waiting = world.input(b"w 2 s 5000".to_vec()).cancelled_by(&cancel);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                cancel.cancel();
+            });
+            assert_eq!(host.run(&waiting), Err(Error::Cancelled));
+        });
+        // Reuse the same host immediately. Each reader must see the original pages.
+        for (reader, prefix) in [(separate(), "ready 2\n"), (cloned(), "")] {
+            let run = host.run(&reader.input(b"r f".to_vec())).unwrap();
+            assert_eq!(run.status, 0);
+            assert_eq!(
+                text(&run.output),
+                format!("{prefix}sum={}\ngranted bytes\nread 3\n", sum(2, 0))
+            );
+        }
+    }
+    drop(host);
+    assert_eq!(std::fs::read(&img).unwrap(), base);
+    let checked = carboy_fs::ExtentFile::open(&path).unwrap();
+    assert_eq!(checked.digest(), snapshot.digest);
+    drop(checked);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file() {
     let _turn = turn();
     let dir = scratch("ends");
