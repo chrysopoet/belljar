@@ -8,7 +8,7 @@
 //
 // The frame is 32 slots of 8 bytes: x0 to x30 at 0 to 240, all of them, so a thread's `clone` can
 // copy the parent's registers for the host. x19 to x28 are the callee's to keep, so
-// they are saved but not restored, except after an `execve`, which clears them.
+// the full restore is used for exec, signal return and interrupts.
 
     .section .text.vectors, "ax"
     .global start
@@ -36,7 +36,7 @@ vectors:
     .balign 0x80
     b sync_lower
     .balign 0x80
-    hvc #2
+    b irq_lower
     .balign 0x80
     hvc #2
     .balign 0x80
@@ -83,7 +83,7 @@ start:
     eret                        // to the program's entry, at EL0
 
     .balign 0x80
-sync_lower:
+    .macro save_frame
     sub sp, sp, #256
     stp x0, x1, [sp, #0]
     stp x2, x3, [sp, #16]
@@ -101,6 +101,18 @@ sync_lower:
     stp x26, x27, [sp, #208]
     stp x28, x29, [sp, #224]
     str x30, [sp, #240]
+    .endm
+irq_lower:
+    save_frame
+    hvc #8                      // lower the virtual IRQ before checking pending signals
+    mov x0, sp
+    mov x1, #1
+    bl sentry_svc
+    cmp x0, #1                  // a fatal signal can forward exit_group
+    b.eq forward
+    b 3f
+sync_lower:
+    save_frame
     mrs x9, esr_el1
     lsr x10, x9, #26
     cmp x10, #0x15              // EC: SVC from AArch64
@@ -112,10 +124,12 @@ sync_lower:
     b fault
 2:
     mov x0, sp
+    mov x1, #0
     bl sentry_svc               // 0: answered, the result is in the frame; 1: forward it
     cbz x0, 1f
     cmp x0, #2                  // 2: a new program, every register from the frame
     b.eq 3f
+forward:
     ldp x0, x1, [sp, #0]
     ldp x2, x3, [sp, #16]
     ldp x4, x5, [sp, #32]

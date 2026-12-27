@@ -79,6 +79,12 @@ fn a_read_cut_short_starts_again_with_sa_restart() {
 }
 
 #[test]
+fn a_sibling_interrupts_computation_without_a_call() {
+    let _turn = turn();
+    assert_eq!(run(&["spin"]), (0, "spin ok\n".to_string()));
+}
+
+#[test]
 fn a_sleep_is_cut_short_by_a_signal_from_another_thread() {
     let _turn = turn();
     assert_eq!(run(&["sleep"]), (0, "sleep ok\n".to_string()));

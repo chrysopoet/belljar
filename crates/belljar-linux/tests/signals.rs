@@ -253,6 +253,9 @@ fn a_signal_to_oneself_runs_its_handler_on_a_frame_and_sigreturn_undoes_it() {
     assert_eq!(r.sp % 16, 0);
     assert!(r.sp < SP - 600, "the frame is below the stack");
     assert_eq!((r.x[1], r.x[2]), (r.sp, r.sp + UC), "siginfo and ucontext");
+    let vectors = r.sp + MCONTEXT + 288;
+    assert_eq!(word(&s, vectors), (528 << 32) | 0x4650_8001);
+    assert_eq!(word(&s, vectors + 528), 0, "end of context records");
     assert_eq!(word(&s, r.sp) & 0xffff_ffff, SIGUSR1, "si_signo");
     let info = s.memory().bytes(r.sp + 8, 4).unwrap();
     assert_eq!(i32::from_le_bytes(info.try_into().unwrap()), -6, "SI_TKILL");
@@ -618,7 +621,7 @@ fn a_wait_is_cut_short_by_a_signal_and_a_call_that_would_wait_finds_it_first() {
     let mut r = regs();
     r.x[0] = (-errno::EINTR) as u64;
     assert_eq!(s.deliver(&mut r, nr::WAIT4, 9), Delivery::Handled);
-    // A thread that is not waiting is not told.
+    // The handler still masks SIGUSR1 until sigreturn.
     s.on_thread(slot);
     assert_eq!(
         s.syscall(nr::TGKILL, [1, 1, SIGUSR1, 0, 0, 0]),
@@ -626,7 +629,7 @@ fn a_wait_is_cut_short_by_a_signal_and_a_call_that_would_wait_finds_it_first() {
     );
     s.on_thread(0);
     let _ = pid;
-    assert_eq!(s.interrupt_due(), None, "the parent was not waiting");
+    assert_eq!(s.interrupt_due(), None);
 }
 
 #[test]

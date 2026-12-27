@@ -1171,7 +1171,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Gives the sentry the word of signals the caller sends from outside the world, a bit for
-    /// each signal's number, which it takes at each call and after each wait (ADR hku3).
+    /// each signal's number, checked at calls, after waits and on guest IRQs (ADR hku3).
     pub fn with_outside_word(mut self, word: &'a AtomicU64) -> Sentry<'a, M> {
         self.outside_word = Some(word);
         self

@@ -174,6 +174,8 @@ pub struct Crew<E> {
     /// The slots whose waits a signal cuts short, a bit each. Set under the lock, so a
     /// wait that has not begun yet still sees it.
     signalled: AtomicU64,
+    // A wait can consume its wake independently of the interrupt at guest entry.
+    irqs: AtomicU64,
 }
 
 impl<E> Default for Crew<E> {
@@ -190,6 +192,7 @@ impl<E> Default for Crew<E> {
             ended: AtomicBool::new(false),
             stopped: AtomicU64::new(0),
             signalled: AtomicU64::new(0),
+            irqs: AtomicU64::new(0),
         }
     }
 }
@@ -261,6 +264,7 @@ impl<E> Crew<E> {
         }
         self.stopped.fetch_and(!bit(slot), Ordering::AcqRel);
         self.signalled.fetch_and(!bit(slot), Ordering::AcqRel);
+        self.irqs.fetch_and(!bit(slot), Ordering::AcqRel);
         s.running.push((slot, vcpu));
         // The thread that started it waits for this join, so the order is the starter's.
         if let Some(turns) = s.turns.as_mut().filter(|t| t.blocked & bit(slot) == 0) {
@@ -337,6 +341,23 @@ impl<E> Crew<E> {
         }
         self.cond.notify_all();
         poke_all(&s.waiters);
+    }
+
+    /// Ask the owner to inject an IRQ. Keep the slot bound to its vCPU through the exit request.
+    pub fn request_irq(&self, target: Option<u32>, stop: impl Fn(&[u64])) {
+        let s = self.lock();
+        for &(slot, vcpu) in &s.running {
+            if target.is_none_or(|t| t == slot) {
+                self.irqs.fetch_or(bit(slot), Ordering::Release);
+                stop(&[vcpu]);
+            }
+        }
+    }
+
+    /// Transfer the pending request to the vCPU owner until the guest acknowledges it.
+    pub fn take_irq(&self, slot: u32) -> bool {
+        self.irqs.load(Ordering::Acquire) & bit(slot) != 0
+            && self.irqs.fetch_and(!bit(slot), Ordering::AcqRel) & bit(slot) != 0
     }
 
     /// Whether a signal was sent to the thread in `slot`; clears it.

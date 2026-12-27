@@ -481,3 +481,8 @@ check = "test crates/belljar-hvf/tests/signals.rs::a_posix_timer_ends_a_sleeping
 id = "c96"
 text = "On the hypervisor a POSIX timer whose SIGALRM is not caught ends the world with 128 + 14"
 check = "test crates/belljar-hvf/tests/signals.rs::a_posix_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_sigalrm"
+
+[[claim]]
+id = "c97"
+text = "A sibling interrupts a loop without calls and the handler returns with vector and floating-point status preserved"
+check = "test crates/belljar-hvf/tests/signals.rs::a_sibling_interrupts_computation_without_a_call"
