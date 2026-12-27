@@ -1,0 +1,106 @@
+commit = "774354da424fb1e09ae8800db46fbb8fe4dbbbdc"
+date = 2026-12-27
+
+[[result]]
+check = "test crates/belljar-hvf/src/crew.rs::turns_run_threads_in_the_order_they_were_made_ready_and_sleeps_on_their_own_clock"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/crew.rs::a_woken_thread_runs_after_the_one_that_woke_it_gives_up_its_turn"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/deterministic.rs::the_same_deterministic_world_gives_the_same_output_and_another_seed_other_random_bytes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/deterministic.rs::a_deterministic_world_is_told_of_fixed_values_and_its_clocks_count_its_own_time"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/deterministic.rs::deterministic_clones_preserve_clock_entropy_turns_and_counter_traps"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/boundary.rs::replay_checks_the_request_and_never_opens_a_live_connection"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-deterministic --group deterministic --observation output_sha256 --require-completed --require-one-value output_sha256"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/private_map.rs::a_private_file_mapping_is_one_memory_for_host_and_guest_and_the_file_stays"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::a_busy_sibling_or_a_resumed_layer_is_refused_and_nothing_is_written"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_receives_once_after_validation_and_can_abandon_a_request"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_signals_readiness_after_mapping_and_before_guest_output"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::each_clone_wakes_its_own_workers_and_joins_the_sleeper"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::layered_clones_keep_open_files_and_independent_writes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::a_clone_reads_the_host_counter_so_its_clocks_go_on_from_its_world"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/snapshot.rs::a_state_reads_back_as_written_and_damage_is_refused"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/tests/clone.rs::a_snapshot_another_build_made_is_refused_as_outdated"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/answers.rs::the_standard_streams_are_pipes_and_the_working_folder_is_the_root"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-clone-gate --group gap-1ms --observation clone_us --require-completed --require-median-at-most clone_us=1000"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-clone-gate --observation charge_over_written_mib --require-completed --require-median-at-most charge_over_written_mib=1MiB"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-clone-swarm --observation per_clone_mib --a fresh-50 --b clones-50 --require-better clones-50"
+verdict = "pass"
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-clone-python --observation run_ms --a fresh --b clone --require-better clone"
+verdict = "pass"
