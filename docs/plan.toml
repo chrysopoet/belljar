@@ -40,10 +40,11 @@ id = "chrysopoet/belljar/conformance"
 horizon = "next"
 title = "Conformance against Linux"
 after = ["chrysopoet/belljar/cheaper-lock-vdso"]
-blocked_by = ["Q8"]
 adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
+
+ADR 4bc4 answers Q8. The conformance example matched the archived Linux replay for seed 7. Build the two pinned dup cases and obtain stable successful Linux transcripts before counting either suite. See crates/belljar-hvf/examples/conformance.md.
 '''
 
 # --------------------------------------------------------------- later
