@@ -53,6 +53,7 @@ No goal recorded.
 - `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls · after `chrysopoet/belljar/clone-threads`
 - `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
 - `chrysopoet/belljar/world-temporaries` Release temporary build and verification data at world reset
+- `chrysopoet/belljar/scoped-image-access` Keep sealed image pages private to the sentry during scoped reads
 
 ### Inbox
 

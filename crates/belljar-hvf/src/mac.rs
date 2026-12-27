@@ -1731,6 +1731,17 @@ impl HvfPlatform {
             at: 0,
             pause: keep.is_some(),
         };
+        // The image mapping depends on the scope. Set it before building the
+        // tables, including the empty list when reusing an ordinary world.
+        let at = (READ_ONLY - REGION_BASE) as usize;
+        let block = region.block.bytes_mut();
+        if let Some(path) = &self.scoped_read {
+            block[at] = belljar_linux::read_only::SINGLE_READ;
+            block[at + 1..at + 1 + path.len()].copy_from_slice(path);
+            block[at + 1 + path.len()] = 0;
+        } else {
+            read_only_list(world, &mut block[at..at + belljar_linux::read_only::MAX])?;
+        }
         let (sp, random_at) = load_region(
             region,
             &world.program,
@@ -1844,16 +1855,6 @@ impl HvfPlatform {
         // The standard streams the caller gave, and which of them are sockets.
         let at = (CONTROL_STREAMS - REGION_BASE) as usize;
         block[at..at + 8].copy_from_slice(&standard_streams(world)?.to_le_bytes());
-
-        // The paths that take no write, in the sentry's own memory.
-        let at = (READ_ONLY - REGION_BASE) as usize;
-        if let Some(path) = &self.scoped_read {
-            block[at] = belljar_linux::read_only::SINGLE_READ;
-            block[at + 1..at + 1 + path.len()].copy_from_slice(path);
-            block[at + 1 + path.len()] = 0;
-        } else {
-            read_only_list(world, &mut block[at..at + belljar_linux::read_only::MAX])?;
-        }
 
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;

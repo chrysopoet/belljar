@@ -228,11 +228,12 @@ impl<'a> Tables<'a> {
         };
         // The sentry's block: EL1 reads, writes and runs it; EL0 has no access to it.
         tables.put(SENTRY_BASE, block(SENTRY_BASE, UXN))?;
-        // The image: read-only for both; the program may run it, as a library's code mapped from
-        // it runs in place; the sentry never does.
+        // Ordinary programs can run libraries in place. A scoped static reader
+        // receives bytes only through the sentry, including after a private fork.
+        let image_access = if scoped(tables.region) { UXN } else { AP_EL0 };
         for i in 0..image_len.div_ceil(BLOCK) {
             let addr = IMAGE_BASE + i * BLOCK;
-            tables.put(addr, block(addr, AP_EL0 | AP_RO | PXN))?;
+            tables.put(addr, block(addr, image_access | AP_RO | PXN))?;
         }
         // The layer: the sentry reads and writes it; the program has no access, and nothing runs it.
         for i in 0..layer_len.div_ceil(BLOCK) {
@@ -366,6 +367,10 @@ impl<'a> Guest<'a> {
     }
 }
 
+fn scoped(region: &[u8]) -> bool {
+    region.get(in_block(READ_ONLY)) == Some(&belljar_linux::read_only::SINGLE_READ)
+}
+
 /// A level 3 table's page entry.
 const PAGE_DESC: u64 = 0b11;
 /// A software bit: the page is the image's, read-only.
@@ -383,7 +388,11 @@ const PAGE: u64 = 0x1000;
 /// host's own writes into the program's memory, which the sentry made writable first.
 /// The image is never written.
 pub fn translate(guest: &Guest<'_>, l1: u64, va: u64, write: bool) -> Option<(Source, u64, u64)> {
-    let image_len = guest.image.len() as u64;
+    let image_len = if scoped(guest.block) {
+        0
+    } else {
+        guest.image.len() as u64
+    };
     if (IMAGE_BASE..IMAGE_BASE + image_len).contains(&va) {
         return (!write).then_some((Source::Image, va - IMAGE_BASE, IMAGE_BASE + image_len - va));
     }
@@ -602,6 +611,27 @@ mod tests {
         assert_eq!(translate(&region, pool, CONTROL, WINDOW.0), None);
         assert_eq!(translate(&region, pool, l1 + 8, WINDOW.0), None);
         assert_eq!(translate(&region, pool, TABLES_END, WINDOW.0), None);
+    }
+
+    #[test]
+    fn scoped_image_blocks_are_sentry_only_and_unavailable_as_program_buffers() {
+        let mut block = region();
+        block[in_block(READ_ONLY)] = belljar_linux::read_only::SINGLE_READ;
+        Tables::write(&mut block, BLOCK + 1, 0, 16).unwrap();
+        for addr in [IMAGE_BASE, IMAGE_BASE + BLOCK] {
+            let desc = entry(&block, addr);
+            assert_eq!(desc & (AP_EL0 | AP_RO | PXN | UXN), AP_RO | PXN | UXN);
+            assert_eq!(desc & ADDRESS, addr);
+        }
+        let guest = Guest {
+            block: &block,
+            pool: &[],
+            image: &[1; 16],
+        };
+        assert_eq!(super::translate(&guest, TABLES, IMAGE_BASE, false), None);
+        block[in_block(READ_ONLY)] = 0;
+        Tables::write(&mut block, BLOCK + 1, 0, 16).unwrap();
+        assert_eq!(entry(&block, IMAGE_BASE) & AP_EL0, AP_EL0);
     }
 
     #[test]

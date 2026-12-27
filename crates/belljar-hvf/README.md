@@ -9,6 +9,9 @@ Use an ordinary fresh world with captured output, empty stdin and no
 extra ports. Refuse an unsupported grant. Never retry unrestricted.
 
 The sentry receives a tagged path in the protected read-only list area.
+Image pages remain read-only and executable by neither privilege level.
+Only the sentry can read them. Guest buffers must lie in program memory.
+The host also refuses image addresses when resolving these buffers.
 Only that regular file may be opened, by exact absolute path, read-only.
 There are no symlink components. A private fork inherits the same check
 and opened descriptors. It may read them, close them, write to captured

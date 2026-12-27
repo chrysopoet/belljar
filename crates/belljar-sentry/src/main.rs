@@ -1467,7 +1467,9 @@ impl Memory for GuestMemory {
         let image = (IMAGE_BASE, IMAGE_BASE + self.image_len);
         if in_program(addr, len as u64) {
             back_range(addr, len as u64)?;
-        } else if !Self::inside(addr, len, image) && !self.in_stage(addr, len) {
+        } else if read_only_list().first() == Some(&belljar_linux::read_only::SINGLE_READ)
+            || (!Self::inside(addr, len, image) && !self.in_stage(addr, len))
+        {
             return None;
         }
         // SAFETY: the range lies in memory the guest maps for the whole run, backed above, or in
