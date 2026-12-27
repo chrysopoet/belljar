@@ -15,6 +15,7 @@ const PROGRAMS: &[&str] = &[
     "read_tree",
     "replay",
     "cat",
+    "scoped",
     "link",
     "stdio",
     "tty",

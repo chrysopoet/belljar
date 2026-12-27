@@ -75,6 +75,15 @@ impl HvfPlatform {
     pub fn with_compact_build(self) -> Self {
         self
     }
+
+    /// Scoped reads require the native platform.
+    pub fn read_step(
+        &mut self,
+        _world: &belljar::World,
+        _path: &[u8],
+    ) -> Result<belljar::Outcome, belljar::Error> {
+        Err(belljar::Error::NoPlatform)
+    }
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

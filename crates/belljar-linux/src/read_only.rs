@@ -18,6 +18,10 @@
 /// The bytes the list takes at most, its end among them.
 pub const MAX: usize = 2048;
 
+/// Disjoint from a normal prefix list, which starts with slash or NUL.
+/// A sealed static reader receives this tag, one absolute path and a NUL.
+pub const SINGLE_READ: u8 = 0xff;
+
 /// Why a list was refused. Each is a constant identity: a caller matches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {

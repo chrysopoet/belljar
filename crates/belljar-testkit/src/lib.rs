@@ -14,6 +14,10 @@ pub const READ_TREE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/read_tree
 /// Writes the file named by its first argument to standard output.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const CAT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cat.elf"));
+
+/// A sealed reader and its child use the same inherited descriptor.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const SCOPED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scoped.elf"));
 /// Sockets whose connections leave the world; its first argument names the case, listed in
 /// `programs/link.c`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
