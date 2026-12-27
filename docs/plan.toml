@@ -174,15 +174,6 @@ Packing the whole project folder into each world's image costs time and space in
 '''
 
 [[item]]
-id = "chrysopoet/belljar/clone-threads"
-horizon = "later"
-title = "Snapshots of a world with threads"
-adr = ["chrysopoet/belljar/pn7j"]
-design = '''
-A snapshot refuses a world with more than one thread. Keep every thread's registers and its wait, and start each again in the clone, so a program with a thread pool (a toolchain, a server) can be kept warm.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/snapshot-in-command"
 horizon = "later"
 title = "Snapshots, clones and the deterministic mode in belljar's command"
@@ -250,7 +241,6 @@ For the product's positioning, recorded with ledgerbook. Its scope and timing ar
 id = "chrysopoet/belljar/warm-worker"
 horizon = "later"
 title = "Compare warm process forks and virtual time with fresh calls"
-after = ["chrysopoet/belljar/clone-threads"]
 design = '''
 Exercise a sleeping process, ready descriptor and pending signal. Advance only when all threads wait. Check process isolation, branch limits and unchanged output with and without a warm worker.
 '''
