@@ -23,7 +23,6 @@ No goal recorded.
 
 ### Later
 
-- `chrysopoet/belljar/wait-attribution` Identify where a bounded operation waited inside the world
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident
 - `chrysopoet/belljar/fork-stress-hang` The fork stress test with spinning threads hangs now and then under load
 - `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
