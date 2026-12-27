@@ -117,6 +117,11 @@ sync_lower:
     lsr x10, x9, #26
     cmp x10, #0x15              // EC: SVC from AArch64
     b.eq 2f
+    cmp x10, #0x32              // EC: software step from EL0
+    b.ne 4f
+    hvc #9
+    b 1f
+4:
     mov x0, x9                  // an abort: a first touch is backed, else a fault
     mrs x1, far_el1
     bl sentry_abort             // 0: backed, run the instruction again; 1: the program's fault

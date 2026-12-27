@@ -215,6 +215,7 @@ const EXIT_EXCEPTION: u32 = 1;
 /// The run was stopped by `hv_vcpus_exit`.
 const EXIT_CANCELED: u32 = 0;
 const EC_HVC64: u64 = 0x16;
+const MDSCR_EL1: u16 = 0x8012;
 const EC_SHIFT: u32 = 26;
 
 const X0: u32 = 0;
@@ -807,6 +808,7 @@ pub struct HvfPlatform {
     probe: Option<fn(&'static str, u64)>,
     clone_probe: Option<fn(&'static str)>,
     prepare_clones: bool,
+    quantum: Option<std::num::NonZeroU32>,
     /// The interval of the sampler, when a profile is asked for.
     sample_every: Option<std::time::Duration>,
     /// What the last world's sampler saw.
@@ -1033,6 +1035,7 @@ impl HvfPlatform {
                 prepare_clones: false,
                 waits: None,
                 sample_every: None,
+                quantum: None,
                 last_profile: None,
                 clearing: None,
                 spares: Some(Spares::new(SPARES, Vcpu::make, Vcpu::unmake)),
@@ -3037,6 +3040,13 @@ impl HvfPlatform {
         self.last_ring
     }
 
+    /// Give deterministic worlds fixed user-instruction turns. Single stepping is slow.
+    /// Other worlds and the default cooperative scheduler are unchanged.
+    pub fn with_instruction_quantum(mut self, steps: std::num::NonZeroU32) -> Self {
+        self.quantum = Some(steps);
+        self
+    }
+
     /// The same platform with a sampler: every `every`, each vCPU of a world that is in
     /// a run is stopped for a moment and its program counter recorded. For profiles only: each
     /// sample costs the world an exit.
@@ -3165,6 +3175,7 @@ impl HvfPlatform {
             links: crate::links::Links::new(boundary.clone(), mode.seed.is_some(), ends.streams)?,
             paused: Mutex::new(None),
             random: mode.seed.map(|seed| Mutex::new(Seeded::new(seed))),
+            quantum: mode.seed.and(self.quantum),
             counter_el0: mode.counter_el0(),
         };
         let exit = self.exit;
@@ -3341,6 +3352,7 @@ struct Shared<'w, 'l, 'a, 'b> {
     paused: Mutex<Option<Paused>>,
     /// The random bytes of a deterministic world, from its seed.
     random: Option<Mutex<Seeded>>,
+    quantum: Option<std::num::NonZeroU32>,
     /// Whether the program may read the counter itself (not in a deterministic world).
     counter_el0: bool,
 }
@@ -3622,6 +3634,24 @@ fn program_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<
     Some(word.load(Ordering::SeqCst))
 }
 
+/// Enable software stepping at EL0 only. EL1 masks debug exceptions and owns the sentry lock.
+fn step_user(vcpu: u64) -> Result<(), Error> {
+    const SS: u64 = 1 << 21;
+    const D: u64 = 1 << 9;
+    // SAFETY: the owner has stopped the vCPU. If it is in EL1, change only its return state.
+    unsafe {
+        let status = get(vcpu, CPSR);
+        if status & 0xf == 0 {
+            hv(
+                "hv_vcpu_set_reg",
+                hv_vcpu_set_reg(vcpu, CPSR, (status | SS) & !D),
+            )
+        } else {
+            sys(vcpu, SPSR_EL1, (get_sys(vcpu, SPSR_EL1) | SS) & !D)
+        }
+    }
+}
+
 /// Runs one vCPU of the world until its thread ends, the world ends, or a fault.
 unsafe fn serve(
     vcpu: u64,
@@ -3638,6 +3668,11 @@ unsafe fn serve(
     };
     // The vCPU's own writes, remapped in batches.
     let mut batch = TouchedBatch::default();
+    // SAFETY: only the owner changes debug state, including on a reused vCPU.
+    unsafe {
+        sys(vcpu, MDSCR_EL1, 0)?;
+    }
+    let mut stepping = false;
     // HVF clears the virtual level on each exit. Reassert it until the vector acknowledges it.
     let mut irq = false;
     let left = 'run: loop {
@@ -3654,6 +3689,15 @@ unsafe fn serve(
         shared.crew.take_turn(slot);
         if shared.crew.ending() {
             break Ok(Leave::Stopped);
+        }
+        let contended = shared.quantum.is_some() && shared.crew.contended(slot);
+        if stepping != contended {
+            // SAFETY: this vCPU is stopped on its owner thread.
+            unsafe { sys(vcpu, MDSCR_EL1, u64::from(contended))? };
+            stepping = contended;
+        }
+        if stepping {
+            step_user(vcpu)?;
         }
         irq |= shared.crew.take_irq(slot);
         if irq {
@@ -3698,6 +3742,15 @@ unsafe fn serve(
         // SAFETY: the caller's vCPU, stopped on this thread.
         let reg = |r: u32| unsafe { get(vcpu, r) };
         let imm = info.syndrome & 0xffff;
+        if imm == 9
+            && let Some(quantum) = shared.quantum
+        {
+            if shared.crew.stopped(slot) {
+                break Ok(Leave::Thread);
+            }
+            shared.crew.stepped(slot, quantum.get());
+            continue;
+        }
         match imm {
             8 => {
                 // Only the EL0 IRQ vector acknowledges the level, even if a run ended in EL1.
