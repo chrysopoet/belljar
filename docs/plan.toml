@@ -333,15 +333,6 @@ Profile representative calls before changing locks or mappings. Compare concurre
 '''
 
 [[item]]
-id = "chrysopoet/belljar/linux-replay"
-horizon = "later"
-title = "Compare seeded Linux calls with fresh and reset Belljar worlds"
-acceptance = "Replay a failing seed twice. Catch a changed errno and a stale file after reset, accept documented timing variation and report unsupported calls separately."
-design = '''
-Helios priority 1 of 6. Build small unprivileged arm64 fixtures independently of the external suites in belljar/conformance. Replay identical seeds on reference Linux and Apple silicon Belljar. Compare returns, errno, files, descriptors, process state, mappings, signals, clocks, synchronization and policy denials. Specify allowed differences for unstable IDs and timing. Save minimized failures.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/guest-effects"
 horizon = "later"
 title = "Enforce scoped grants at the guest call boundary"
