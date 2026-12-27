@@ -1,0 +1,21 @@
+# One quiet host, 100000 files plus .made. Debug host and release sentry.
+spec = 1
+measurement = "belljar-walk-profile"
+group = "{policy}"
+command = ["sh","-ec",'exec "$V/$1-profile" --image "$V/ws.img" --out "$V/$1-profile-dir" -- "$V/programs/read_tree.elf" 10',"run","{policy}"]
+repeat = 1
+warmup = 1
+order = "interleaved"
+timeout = "40s"
+observe = [
+  {name="status",pointer="/status",unit="status",equals=0},
+  {name="samples",pointer="/sentry_samples",unit="count"},
+]
+[conditions]
+item = "chrysopoet/belljar/walk-gate"
+baseline = "7a3942bb"
+[conditions_from]
+image_sha256 = ["sh","-ec",'shasum -a 256 "$V/ws.img" | cut -d" " -f1']
+load = ["uptime"]
+[grid]
+policy = ["head"]

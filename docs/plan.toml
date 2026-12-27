@@ -72,6 +72,7 @@ id = "chrysopoet/belljar/walk-gate"
 horizon = "later"
 title = "The walk's gate (500,000 ticks) and a null call's 2 to 7 %"
 adr = ["chrysopoet/belljar/zyq4"]
+category = "experiment"
 design = '''
 Both missed after the last speed work. The whole read of a carboy image in a world (`belljar-whole-read`, zyq4 claim c49) is above the walk's gate too, and above carboy's estimate of 35 ns a call (carboy ADR k7qa): the cost of a call is the work here, not the read.
 '''
