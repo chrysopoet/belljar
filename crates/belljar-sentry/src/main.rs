@@ -2006,7 +2006,7 @@ extern "C" fn sentry_start() {
     if image.number_space() as usize > BITS_WORDS * 64 {
         fault();
     }
-    let reads = ReadSet::new(&BITS, &MISSES);
+    let reads = ReadSet::distinct(&BITS, &MISSES);
     // The break's base, the pool and the warm reserve, from the host. The
     // hold time is 250 ms.
     let (heap_base, pool_blocks, reserve) = (read_u64(CONTROL + 24), read_u64(CONTROL + 32), read_u64(CONTROL + 40));
@@ -2178,7 +2178,7 @@ fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u6
     write_u64(RESULT + 16, ticks());
     write_u64(RESULT + 24, frequency);
     write_u64(RESULT + 32, reads.numbers().count() as u64);
-    write_u64(RESULT + 40, reads.misses().count() as u64);
+    write_u64(RESULT + 40, reads.miss_count() as u64);
     write_u64(RESULT + 48, reads.is_incomplete() as u64);
     write_u64(RESULT + 8 * counts::PEAK_WORD as u64, pool().peak_held() as u64);
     // The counts of a counts build follow the flag; the host reads them only when set.

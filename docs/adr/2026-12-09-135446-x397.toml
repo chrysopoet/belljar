@@ -233,5 +233,10 @@ check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --
 
 [[claim]]
 id = "c47"
-text = "A cold `cargo test --no-run` of a Rust workspace, in a world whose image holds its toolchain, records every miss in the read set's buffer on macOS"
-check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-misses --group cargo-test-cold --require-passed --require-median-at-most misses=8191"
+text = "A cold Cargo test build and rebuild with the toolchain in the image report complete coverage beyond 8192 failed lookups on macOS"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-rebuild-misses --group build-twice --require-completed"
+
+[[claim]]
+id = "c48"
+text = "One hundred thousand opens of the same missing name count individually without exhausting the read set"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::repeated_missing_opens_are_counted_without_exhausting_the_read_set"

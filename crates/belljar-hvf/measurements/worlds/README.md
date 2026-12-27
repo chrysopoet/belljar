@@ -8,6 +8,15 @@ From the repository root validate each spec, starting with `ledgerbook spec chec
 
 ## Carboy cold builds
 
+For the repeated-miss check use the root from Carboy’s
+`crates/carboy-fs/measurements/layers/misses.toml`, prepared as below
+with host Cargo 1.100.0. Export `V` and build and sign the release CLI.
+Run `ledgerbook spec run crates/belljar-hvf/measurements/worlds/rebuild.toml`
+from the Belljar repository root. Allow five fresh guests, 60 seconds each.
+The script requires jq and rejects an incomplete result, a guest error
+or a workload that no longer crosses the old capacity. The reported count
+includes every repeat. The earlier Carboy comparison counted occupied slots.
+
 Use an empty case-sensitive scratch volume `V` with at least 8 GiB available.
 The `origins.toml` and `build-matched.toml` specifications use the same
 source and packs. Run them separately from the repository root.
