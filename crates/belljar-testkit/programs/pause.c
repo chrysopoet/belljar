@@ -40,6 +40,12 @@ void c_main(i64 argc, char **argv) {
     mem = (unsigned char *)xmmap(size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
     if ((i64)mem <= 0) xexit(1);
     fill(size, 1);
+    /* Keep a writable descriptor and its offset across the wait. */
+    i64 file = -1;
+    if (argc > 2 && argv[2][0] == 'l') {
+        file = xopen(AT_FDCWD, "README.md", 2 /* O_RDWR */);
+        if (file < 0 || xwrite(file, "A", 1) != 1) xexit(6);
+    }
     if (argc > 2 && argv[2][0] == 't' && spawn(0, sleeper) <= 0) xexit(3);
     put("ready ");
     put_u64(mib);
@@ -53,6 +59,10 @@ void c_main(i64 argc, char **argv) {
         got += (u64)n;
     }
     input[got] = 0;
+    if (file >= 0) {
+        if (!got || xwrite(file, input, 1) != 1) xexit(7);
+        xclose(file);
+    }
     for (char *p = input; *p;) {
         char c = *p++;
         u64 arg = 0;

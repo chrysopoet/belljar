@@ -422,20 +422,20 @@ pub fn check_refusals(platform: &mut dyn Platform, program: &[u8], image: &std::
     let layer = temp("clone-layer");
     assert!(
         matches!(
-            platform.run(&World::clone_of(&missing).image(image).layer(&layer)),
+            platform.run(&World::clone_of(&missing).image(image).resume_layer(&layer)),
             Err(Error::SnapshotRefused { .. })
         ),
-        "a clone with a layer is refused"
+        "a clone resuming an existing layer is refused"
     );
     assert!(!layer.exists(), "and makes no layer file");
 
     let kept = temp("layer.snapshot");
     assert!(
         matches!(
-            platform.snapshot(&world().layer(&layer), &kept),
+            platform.snapshot(&world().resume_layer(&layer), &kept),
             Err(Error::SnapshotRefused { .. })
         ),
-        "a world with a layer is not kept"
+        "a world resuming an existing layer is not kept"
     );
     assert!(
         !kept.exists() && !layer.exists(),

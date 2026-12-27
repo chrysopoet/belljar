@@ -7,6 +7,7 @@ use std::arch::asm;
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -1132,6 +1133,13 @@ impl Platform for HvfPlatform {
 
     fn snapshot(&mut self, world: &World, path: &Path) -> Result<Snapshot, Error> {
         belljar::preflight(world, belljar::Operation::Snapshot { ring: self.ring })?;
+        if world.layer.is_some()
+            && (self.compact_build || path.exists() || world.layer.as_deref() == Some(path))
+        {
+            return Err(Error::SnapshotRefused {
+                reason: "a layered snapshot needs a fresh path and a standard layer",
+            });
+        }
         let _held = crate::qos::hold(world.priority)?;
         match self.run_fresh(world, Some(path))? {
             Done::Kept(snapshot) => {
@@ -1371,16 +1379,52 @@ impl HvfPlatform {
                 reason: "a thread slot past the last".into(),
             });
         }
+        let saved = SavedLayer::read(&snap)?;
+        if saved.is_some() != world.layer.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "only a layered snapshot needs a new clone layer",
+            });
+        }
         let ranges = snapshot::ranges(
-            snap.extents().iter().map(|e| (e.name, e.offset, e.len)),
+            snap.extents()
+                .iter()
+                .filter(|e| !matches!(e.name, LAYER_DATA | LAYER_PATHS))
+                .map(|e| (e.name, e.offset, e.len)),
             state.pool_len,
         )
         .map_err(|reason| Error::SnapshotDamaged {
             path: path.to_path_buf(),
             reason: reason.into(),
         })?;
+        let host_image = layer_image(world, image_path)?;
+        let view = host_image.as_ref().map(|m| m.image());
         let mut region = self.take_region()?;
-        let ran = self.run_clone_in(&mut region, world, snap.file(), &ranges, &state);
+        let mut layer = None;
+        let ran = (|| {
+            for r in ranges {
+                region.map_from_file(snap.file(), r.ipa, r.len, r.offset)?;
+            }
+            let at = (CONTROL - REGION_BASE) as usize + 64;
+            let base = if saved.is_some() { LAYER_BASE } else { 0 };
+            if region.block.bytes()[at..at + 8] != base.to_le_bytes() {
+                return Err(Error::SnapshotDamaged {
+                    path: path.to_owned(),
+                    reason: "layer and sentry disagree".into(),
+                });
+            }
+            if let (Some(saved), Some(dest), Some(image)) = (saved, &world.layer, view.as_ref()) {
+                let host = layer.insert(LayerHost::make(dest, image, false)?);
+                saved.restore(&snap, host)?;
+            }
+            self.run_clone_in(&mut region, world, layer.as_mut(), &state)
+        })();
+        if let Some(layer) = layer {
+            let path = layer.file.path().to_owned();
+            layer.unmap();
+            if ran.is_err() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
         // The clear replaces what came from the file, and zeroes what the clone used besides.
         self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
         ran
@@ -1390,13 +1434,9 @@ impl HvfPlatform {
         &mut self,
         region: &mut Region,
         world: &World,
-        file: &File,
-        ranges: &[snapshot::Range],
+        mut layer: Option<&mut LayerHost<'_, '_>>,
         state: &State,
     ) -> Result<Outcome, Error> {
-        for r in ranges {
-            region.map_from_file(file, r.ipa, r.len, r.offset)?;
-        }
         let vcpu = self.vcpu;
         // SAFETY: this platform's vCPU, on its own thread; nothing runs.
         unsafe { restore(vcpu, state, self.sctlr) }?;
@@ -1423,12 +1463,15 @@ impl HvfPlatform {
         hv("hv_vcpu_set_reg", unsafe { hv_vcpu_set_reg(vcpu, X0, n) })?;
         let ended = self.run_threads(
             region,
-            None,
+            layer.as_deref_mut(),
             Ends::of(world),
             input,
             state.slot,
             Mode::default(),
         )?;
+        if let Some(layer) = layer {
+            layer.flush()?;
+        }
         let record = read_result(region.block.bytes())?;
         Ok(Outcome {
             status: ended.status,
@@ -1558,28 +1601,7 @@ impl HvfPlatform {
             (program, interp.map(<[u8]>::to_vec), image_digest)
         };
         // The image as carboy reads it, for the layer made over it. It was checked.
-        let host_image = match &world.layer {
-            Some(_) => Some(
-                match (world.base.as_deref(), world.shared.is_empty()) {
-                    (None, true) => MappedImage::open_unchecked(image_path),
-                    (Some(base), true) => MappedImage::open_on_unchecked(image_path, base),
-                    (base, false) => MappedImage::open_with_unchecked(
-                        image_path,
-                        base,
-                        &world
-                            .shared
-                            .iter()
-                            .map(PathBuf::as_path)
-                            .collect::<Vec<_>>(),
-                    ),
-                }
-                .map_err(|e| Error::ImageDamaged {
-                    path: image_path.to_path_buf(),
-                    reason: e.to_string(),
-                })?,
-            ),
-            None => None,
-        };
+        let host_image = layer_image(world, image_path)?;
         let image_view = host_image.as_ref().map(|m| m.image());
         // The region first: it waits for the last world's clear, so nothing else runs meanwhile.
         let mut region = self.take_region()?;
@@ -1604,6 +1626,7 @@ impl HvfPlatform {
         if let (Some(probe), Some(_)) = (self.probe, &layer) {
             probe("layer-made", crate::footprint::process_footprint());
         }
+        let snapshot = keep.is_some();
         let keep = keep.map(|path| Keep {
             path,
             image_digest,
@@ -1623,7 +1646,8 @@ impl HvfPlatform {
             // as of its last flush, which this run did not reach.
             let path = layer.file.path().to_path_buf();
             layer.unmap();
-            if outcome.is_err() && !world.resume_layer {
+            let missed_pause = snapshot && matches!(outcome, Ok(Done::Ended(_)));
+            if (outcome.is_err() || missed_pause) && !world.resume_layer {
                 let _ = std::fs::remove_file(&path);
             }
         }
@@ -1888,7 +1912,8 @@ impl HvfPlatform {
                 warm_reserve: self.warm_reserve,
                 ..paused
             };
-            return write_snapshot(region, &state, keep.path, ended.output).map(Done::Kept);
+            let saved = layer.map(LayerHost::snapshot_bytes).transpose()?;
+            return write_snapshot(region, &state, keep.path, ended.output, saved).map(Done::Kept);
         }
         if let Some(layer) = layer {
             // The program has ended: the layer's file is written whole.
@@ -1912,6 +1937,108 @@ impl HvfPlatform {
     }
 }
 
+fn layer_image(world: &World, path: &Path) -> Result<Option<MappedImage>, Error> {
+    if world.layer.is_none() {
+        return Ok(None);
+    }
+    let mapped = match (world.base.as_deref(), world.shared.is_empty()) {
+        (None, true) => MappedImage::open_unchecked(path),
+        (Some(base), true) => MappedImage::open_on_unchecked(path, base),
+        (base, false) => MappedImage::open_with_unchecked(
+            path,
+            base,
+            &world
+                .shared
+                .iter()
+                .map(PathBuf::as_path)
+                .collect::<Vec<_>>(),
+        ),
+    };
+    mapped.map(Some).map_err(|e| Error::ImageDamaged {
+        path: path.to_owned(),
+        reason: e.to_string(),
+    })
+}
+
+// Extent names below the first guest address, just after the CPU state.
+const LAYER_DATA: u64 = 1;
+const LAYER_PATHS: u64 = 2;
+
+struct SavedLayer {
+    data: carboy::extents::Extent,
+    paths: carboy::extents::Extent,
+}
+
+impl SavedLayer {
+    fn read(snap: &ExtentFile) -> Result<Option<Self>, Error> {
+        let find = |name| snap.extents().iter().find(|e| e.name == name);
+        match (find(LAYER_DATA), find(LAYER_PATHS)) {
+            (None, None) => Ok(None),
+            (Some(data), Some(paths)) if paths.len == LayerZone::PATHS_LEN as u64 => {
+                Ok(Some(Self { data, paths }))
+            }
+            _ => Err(Error::SnapshotDamaged {
+                path: snap.path().to_owned(),
+                reason: "incomplete layer or descriptor paths".into(),
+            }),
+        }
+    }
+
+    fn restore(&self, snap: &ExtentFile, host: &mut LayerHost<'_, '_>) -> Result<(), Error> {
+        let damaged = || Error::SnapshotDamaged {
+            path: snap.path().to_owned(),
+            reason: "invalid saved layer".into(),
+        };
+        let layout = host.file.layout();
+        if !(layout.data_off..=layout.total).contains(&self.data.len) {
+            return Err(damaged());
+        }
+        let bytes = host.mapping.bytes_mut();
+        snap.file()
+            .read_exact_at(&mut bytes[..layout.data_off as usize], self.data.offset)
+            .map_err(|_| damaged())?;
+        let start = host.paths_at as usize;
+        snap.file()
+            .read_exact_at(
+                &mut bytes[start..start + LayerZone::PATHS_LEN],
+                self.paths.offset,
+            )
+            .map_err(|_| damaged())?;
+        // The guest already counts these pages as spilled. Back them with the clone's file
+        // before any further write can copy a page or the final flush can skip it.
+        let valid = host
+            .file
+            .apply(|layer| {
+                let (used, spilled) = layer.data_pages();
+                Ok(layer.layout() == layout && used == spilled)
+            })
+            .map_err(|_| damaged())?;
+        if !valid {
+            return Err(damaged());
+        }
+        let pages = host.file.spilled_bytes().map_err(|_| damaged())?;
+        if pages.end != self.data.len {
+            return Err(damaged());
+        }
+        // Stream the data to disk without populating the whole anonymous mapping.
+        let mut buffer = vec![0; (pages.end - pages.start).min(1 << 20) as usize];
+        let mut at = pages.start;
+        while at < pages.end {
+            let n = buffer.len().min((pages.end - at) as usize);
+            snap.file()
+                .read_exact_at(&mut buffer[..n], self.data.offset + at)
+                .map_err(|_| damaged())?;
+            host.reader
+                .write_all_at(&buffer[..n], at)
+                .map_err(|_| Error::LayerUnwritable {
+                    path: host.file.path().to_owned(),
+                })?;
+            at += n as u64;
+        }
+        host.map_from_file(pages.start, pages.end - pages.start)
+    }
+}
+
 /// Where a world is kept when it waits for input, and what a clone of it must match.
 struct Keep<'p> {
     path: &'p Path,
@@ -1926,12 +2053,17 @@ fn write_snapshot(
     state: &State,
     path: &Path,
     output: Vec<u8>,
+    saved: Option<(&[u8], &[u8])>,
 ) -> Result<Snapshot, Error> {
     let encoded = state.encode();
     let blocks = dirty_blocks(region.block.bytes(), region.pool_blocks());
     let runs = snapshot::runs(&blocks);
     let mut extents: Vec<(u64, &[u8])> = Vec::with_capacity(runs.len() + 2);
     extents.push((snapshot::STATE, &encoded));
+    if let Some((data, paths)) = saved {
+        extents.push((LAYER_DATA, data));
+        extents.push((LAYER_PATHS, paths));
+    }
     extents.push((REGION_BASE, region.block.bytes()));
     for (first, count) in runs {
         let at = (first * BLOCK) as usize;
@@ -1942,6 +2074,9 @@ fn write_snapshot(
     let unwritable = || Error::SnapshotUnwritable {
         path: path.to_path_buf(),
     };
+    if saved.is_some() && path.symlink_metadata().is_ok() {
+        return Err(unwritable());
+    }
     let file = ExtentFile::write(path, &extents).map_err(|_| unwritable())?;
     // The file as it is now at `path`: open and read again after its rename into place.
     let key = ImageKey::of(&file.file().metadata().map_err(|_| unwritable())?);
@@ -2026,8 +2161,7 @@ struct LayerHost<'i, 'a> {
     compact: bool,
     mapping: Mapping,
     file: LayerFile<'i, 'a, GuestLayer>,
-    /// The layer's file opened to read, for the mappings of spilled pages: carboy writes through
-    /// a descriptor of its own, which may not be readable.
+    /// Maps spilled pages and, on new files, receives the snapshot's spilled bytes.
     reader: File,
     /// Where the paths start, from `LAYER_BASE`.
     paths_at: u64,
@@ -2035,6 +2169,20 @@ struct LayerHost<'i, 'a> {
 }
 
 impl<'i, 'a> LayerHost<'i, 'a> {
+    fn snapshot_bytes(&mut self) -> Result<(&[u8], &[u8]), Error> {
+        self.flush()?;
+        let used = self
+            .file
+            .spilled_bytes()
+            .map_err(|_| Error::LayerUnwritable {
+                path: self.file.path().to_owned(),
+            })?
+            .end as usize;
+        let bytes = self.mapping.bytes();
+        let paths = self.paths_at as usize;
+        Ok((&bytes[..used], &bytes[paths..paths + LayerZone::PATHS_LEN]))
+    }
+
     /// Maps the layer's memory in the VM and makes the empty layer in it, with its file at `path`.
     fn make(
         path: &std::path::Path,
@@ -2085,7 +2233,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
                 });
             }
         };
-        let Ok(reader) = File::open(path) else {
+        let Ok(reader) = File::options().read(true).write(true).open(path) else {
             // SAFETY: mapped just above; nothing runs.
             unsafe { hv_vm_unmap(LAYER_BASE, mapping.len) };
             return Err(Error::LayerUnwritable {

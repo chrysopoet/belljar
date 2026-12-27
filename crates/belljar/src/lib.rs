@@ -190,8 +190,8 @@ impl World {
 
     /// A clone: a world that goes on from the snapshot at `snapshot`, where its program waited
     /// for its standard input. Its first read is answered with this world's [`World::input`].
-    /// Give it the snapshot's image with [`World::image`]. A clone keeps no layer of its own, and
-    /// writes are refused as in any world without one.
+    /// Give it the snapshot's image with [`World::image`]. For a snapshot made with
+    /// [`World::layer`], give each clone a new layer path for its own copy of those writes.
     pub fn clone_of(snapshot: impl AsRef<Path>) -> World {
         World {
             clone_of: Some(snapshot.as_ref().to_path_buf()),
@@ -518,9 +518,9 @@ pub fn preflight(world: &World, operation: Operation) -> Result<(), Error> {
                 reason: "a clone is not kept again",
             });
         }
-        if world.layer.is_some() {
+        if world.resume_layer {
             return Err(Error::SnapshotRefused {
-                reason: "a world with a layer",
+                reason: "a snapshot cannot resume an existing layer",
             });
         }
         if world.streams.is_some() {
@@ -543,9 +543,9 @@ pub fn preflight(world: &World, operation: Operation) -> Result<(), Error> {
         return Err(Error::Cancelled);
     }
     if let Some(snapshot) = &world.clone_of {
-        if world.layer.is_some() {
+        if world.resume_layer {
             return Err(Error::SnapshotRefused {
-                reason: "a clone keeps no layer",
+                reason: "a clone cannot resume an existing layer",
             });
         }
         if world.streams.is_some()
@@ -731,7 +731,7 @@ pub enum Error {
         status: i32,
     },
     /// The world cannot be kept where it waited, such as with more than one thread running
-    /// then, or with a layer. Nothing is written.
+    /// then, or when resuming an existing layer. Nothing is written.
     SnapshotRefused {
         /// What stops it.
         reason: &'static str,
