@@ -35,7 +35,6 @@ No goal recorded.
 - `chrysopoet/belljar/process-pool` A pool of kept processes, with the read set read ahead
 - `chrysopoet/belljar/fork-latency` A fork of a running world in microseconds, with the work of the fork done lazily · after `chrysopoet/belljar/process-pool`
 - `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
-- `chrysopoet/belljar/carboy-check-buffer` A snapshot checked whole leaves no heap behind
 - `chrysopoet/belljar/more-processes` More than 64 processes in a world
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
 - `chrysopoet/belljar/clone-idle-cost` A clone after the platform is idle misses the 1 ms gate

@@ -158,16 +158,6 @@ potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take 
 '''
 
 [[item]]
-id = "chrysopoet/belljar/carboy-check-buffer"
-horizon = "later"
-title = "A snapshot checked whole leaves no heap behind"
-adr = ["chrysopoet/belljar/a9w2"]
-category = "experiment"
-design = '''
-carboy's `ExtentFile::open` checks a file's digest by reading it whole through a 1 MiB buffer on the heap, which the allocator keeps dirty after it is freed: 1.05 MiB of every process that checks a snapshot (measured 2026-12-16, `belljar-fork-memory`). A clone told its snapshot's identity skips the check (ADR a9w2), but a file checked whole still pays it. The fix is carboy's: a check whose buffer is not kept, such as a smaller one or a mapping of the file, asked of carboy's plan. Also: carboy's branch now in progress gives `carboy-fs` a `libc` dependency; belljar's `Cargo.lock` takes it when that branch is merged, and not before.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/more-processes"
 horizon = "later"
 title = "More than 64 processes in a world"
