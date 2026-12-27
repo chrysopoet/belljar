@@ -1900,6 +1900,9 @@ impl HvfPlatform {
             );
             Mapping::files(&parts)?
         };
+        // Fail before mapping, after the previous image has been unmapped.
+        #[cfg(test)]
+        recovery::check(&recovery::MAP, "hv_vm_map")?;
         // SAFETY: the mapping is kept in `self.image` for as long as the VM maps it.
         unsafe {
             hv(
@@ -3720,6 +3723,9 @@ unsafe fn serve(
         }
         // SAFETY: the caller's vCPU, on this thread; the exit information is read after the run.
         let ran = hv("hv_vcpu_run", unsafe { hv_vcpu_run(vcpu) });
+        // Discard a real stopped vCPU's exit as if the framework had returned an error.
+        #[cfg(test)]
+        let ran = ran.and_then(|()| recovery::check(&recovery::RUN, "hv_vcpu_run"));
         if let Some(samples) = &shared.samples {
             samples.leave(slot);
         }
@@ -4381,6 +4387,70 @@ unsafe fn get(vcpu: u64, reg: u32) -> u64 {
     // SAFETY: the caller owns the vCPU.
     unsafe { hv_vcpu_get_reg(vcpu, reg, &mut v) };
     v
+}
+
+#[cfg(test)]
+mod recovery {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    // This test owns the process's only VM. A vCPU may use another host thread.
+    pub(super) static MAP: AtomicBool = AtomicBool::new(false);
+    pub(super) static RUN: AtomicBool = AtomicBool::new(false);
+    const INJECTED: i32 = -1;
+
+    pub(super) fn check(armed: &AtomicBool, call: &'static str) -> Result<(), Error> {
+        if armed.swap(false, Ordering::Relaxed) {
+            return hv(call, INJECTED);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_platform_recovers_from_image_map_and_vcpu_run_errors() {
+        let dir = std::env::temp_dir().join(format!("bj-recovery-{}", std::process::id()));
+        std::fs::create_dir(&dir).expect("scratch");
+        let world = |name: &str| {
+            let mut tree = carboy_testkit::FakeTree::new();
+            tree.file(b"message", name.as_bytes());
+            let path = dir.join(name);
+            std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("image");
+            World::new(belljar_testkit::CAT.to_vec())
+                .args(vec![b"cat".to_vec(), b"/message".to_vec()])
+                .image(path)
+        };
+        let first = world("first");
+        let second = world("second");
+        let mut platform = HvfPlatform::new().expect("hypervisor");
+        let read = |platform: &mut HvfPlatform, world: &World, expected: &[u8]| {
+            let out = platform.run(world).expect("run");
+            assert_eq!(out.status, 0);
+            assert_eq!(out.output, expected);
+        };
+        read(&mut platform, &first, b"first");
+        MAP.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            platform.run(&second),
+            Err(Error::Hypervisor {
+                call: "hv_vm_map",
+                code: INJECTED
+            })
+        ));
+        assert!(platform.image.is_none());
+        read(&mut platform, &second, b"second");
+        RUN.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            platform.run(&second),
+            Err(Error::Hypervisor {
+                call: "hv_vcpu_run",
+                code: INJECTED
+            })
+        ));
+        read(&mut platform, &second, b"second");
+        read(&mut platform, &first, b"first");
+        drop(platform);
+        std::fs::remove_dir_all(dir).expect("scratch removed");
+    }
 }
 
 #[cfg(test)]
