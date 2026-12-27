@@ -1,5 +1,45 @@
 # Worlds
 
+## Charges after a block is released
+
+On Apple silicon with macOS 27.2.1, batch `20261227T224908-5609` touched
+32 private 2 MiB blocks, released each and rewrote every page or one page
+in four. All five runs per group verified the rewritten bytes and page
+residency with `mincore`. The two footprint readings came from task VM
+information and process resource usage. They agreed, but can share the
+same underlying accounting. The byte and residency checks are independent.
+
+| Policy | Before rewrite | After full rewrite | After sparse rewrite |
+|---|---:|---:|---:|
+| Reusable advice alone | 0.03 MiB | 0.03 MiB | 0.03 MiB |
+| Explicit reuse after advice | 64.03 MiB | 64.03 MiB | 64.03 MiB |
+| Fresh anonymous replacement | 0 MiB | 64.03 MiB | 16.03 MiB |
+
+These are median deltas from the initial mapping before its first touch.
+With advice alone, 64 MiB still counted as reusable after either rewrite.
+Explicit reuse charged even the untouched pages before writing. Replacement
+charged the pages written. This host control uses ordinary mappings without
+a VM. It cannot measure guest peak memory, reclamation under pressure or
+the behavior of other kernels.
+
+From the Belljar checkout, export a private scratch directory as `V` and run
+
+```sh
+w=crates/belljar-hvf/measurements/worlds
+clang -O2 -Wall -Wextra -Werror "$w/page-charge.c" -o "$V/page-charge"
+"$V/page-charge" control
+ledgerbook spec check "$w/page-charge.toml"
+ledgerbook spec run "$w/page-charge.toml"
+bash "$w/check-charge.sh" "$BATCH" replace
+```
+
+Set `BATCH` to the new ID before the last command. Select `replace` for
+fresh mapping, `release` for advice alone or `reuse` for explicit reuse.
+Both readings must cover the touched bytes within a 1 MiB allowance for
+process noise. This is a lower bound. Overcharging can still pass. The
+archived compact build uses replacement. For a different build, check its
+actual policy before comparing peaks. The release control here exits 3.
+
 ## Replay archived gates
 
 Run the archived checks from the Belljar checkout with Bash, jq and
