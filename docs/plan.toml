@@ -306,15 +306,6 @@ Why it matters: a program that serves on a socket for its own parts (an agent ha
 '''
 
 [[item]]
-id = "chrysopoet/belljar/sigtimedwait"
-horizon = "later"
-title = "rt_sigtimedwait, for glibc's SIGEV_THREAD timers"
-adr = ["chrysopoet/belljar/srkc"]
-design = '''
-glibc's timer_create with SIGEV_THREAD makes a SIGEV_THREAD_ID timer, which the sentry answers, and a helper thread that waits for its signal in rt_sigtimedwait (137), which goes to the host and ends the world (ADR srkc, decision 31). Answer rt_sigtimedwait as Linux does: take a pending signal of the set, or wait as rt_sigsuspend waits with the set unblocked and a time limit, and give its siginfo. Then a SIGEV_THREAD timer runs its function, checked by a test program that sets one.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/warm-worker"
 horizon = "later"
 title = "Compare warm process forks and virtual time with fresh calls"
