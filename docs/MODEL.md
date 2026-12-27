@@ -32,7 +32,6 @@ No goal recorded.
 - `chrysopoet/belljar/fork-latency` A fork of a running world in microseconds, with the work of the fork done lazily · after `chrysopoet/belljar/process-pool`
 - `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
 - `chrysopoet/belljar/more-processes` More than 64 processes in a world
-- `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
 - `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
 - `chrysopoet/belljar/kvm-windows-platforms` The KVM and Windows platforms
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
