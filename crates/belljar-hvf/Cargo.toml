@@ -21,6 +21,8 @@ belljar-ring = { path = "../belljar-ring" }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+# The waiting process example reads its own page faults over the first vCPU run.
+libc = { version = "0.2", default-features = false }
 carboy-fs = { workspace = true }
 belljar-testkit = { workspace = true }
 carboy = { workspace = true, features = ["std"] }

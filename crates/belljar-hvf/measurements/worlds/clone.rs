@@ -3,7 +3,7 @@
 //!     clone gate  [--image IMAGE] --mib M --write W [--clones N] [--gap MS]
 //!     clone swarm [--image IMAGE] --mib M --write W --count N [--fresh | --unchecked]
 //!     clone discard [--image IMAGE] --mib M --write W --count N
-//!     clone pool [--prepare 0|1|2]
+//!     clone pool [--prepare 0|1|2|3|4|5]
 //!     clone seed --image IMAGE --snapshot FILE
 //!     clone worker --image IMAGE --snapshot FILE --checked ID [--prepare 1]
 //!     clone child --image IMAGE --snapshot FILE [--checked ID] --input TEXT [--fresh M]
@@ -180,6 +180,73 @@ mod mac {
 
     thread_local! {
         static MARKS: std::cell::RefCell<Vec<(&'static str, Instant)>> = std::cell::RefCell::new(Vec::with_capacity(4));
+        static FAULTS: std::cell::Cell<[(i64, i64); 3]> = const { std::cell::Cell::new([(-1, -1); 3]) };
+    }
+
+    fn faults() -> (i64, i64) {
+        let mut usage = std::mem::MaybeUninit::uninit();
+        // SAFETY: the kernel receives space for one rusage. Read only on success.
+        let usage = unsafe {
+            assert_eq!(libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()), 0);
+            usage.assume_init()
+        };
+        (usage.ru_minflt, usage.ru_majflt)
+    }
+
+    fn mark_faults(name: &'static str) {
+        let mut samples = FAULTS.get();
+        if name == "enter" {
+            samples[0] = faults();
+        }
+        MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
+        if name == "exit" {
+            samples[1] = faults();
+        }
+        if name == "output" {
+            samples[2] = faults();
+        }
+        FAULTS.set(samples);
+    }
+
+    // Same request length, with a different number of MiB dirtied before output.
+    fn request_bytes(mode: u64) -> &'static [u8] {
+        match mode {
+            0..=2 => b" ",
+            3 => b"w00r",
+            4 => b"w01r",
+            5 => b"w64r",
+            _ => panic!("unknown preparation mode"),
+        }
+    }
+
+    fn checked_reply(mode: u64, output: &[u8]) -> bool {
+        if mode <= 2 {
+            return output == b"read 1\n";
+        }
+        let written = [0, 1, 64][(mode - 3) as usize] << 20;
+        let sum = (0..(64_u64 << 20)).step_by(4096).fold(0_u64, |sum, i| {
+            sum.wrapping_mul(31)
+                .wrapping_add(i + 1 + u64::from(i < written))
+        });
+        output == format!("sum={sum}\nread 4\n").as_bytes()
+    }
+
+    #[test]
+    fn a_stale_clone_reply_fails_the_other_write_sizes() {
+        for (mode, pages) in [(3, 0), (4, 256), (5, 16384)] {
+            let mut checksum = 0_u64;
+            for page in 0..16384 {
+                let word = page * 4096 + if page < pages { 2 } else { 1 };
+                checksum = checksum.wrapping_mul(31).wrapping_add(word);
+            }
+            let reply = format!("sum={checksum}\nread 4\n");
+            for candidate in 0..=5 {
+                assert_eq!(
+                    checked_reply(candidate, reply.as_bytes()),
+                    candidate == mode
+                );
+            }
+        }
     }
 
     pub fn seed(image: &Path, snapshot: String) {
@@ -268,7 +335,7 @@ mod mac {
             .stdin
             .take()
             .expect("piped worker input")
-            .write_all(b" ")
+            .write_all(request_bytes(prepare))
             .expect("send one byte");
         let reply = lines.next().expect("worker result").expect("read result");
         let round_trip = request.elapsed().as_secs_f64() * 1e6;
@@ -278,15 +345,19 @@ mod mac {
     }
 
     pub fn pool_child(image: &Path, snapshot: String, checked: belljar::Checked, mode: u64) {
-        assert!(mode <= 2);
+        let bytes = request_bytes(mode);
         let prepare = mode != 0;
         use std::io::Read;
         let started = Instant::now();
+        let probe: fn(&'static str) = if mode >= 3 {
+            let _ = faults();
+            mark_faults
+        } else {
+            |name| MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())))
+        };
         let mut platform = HvfPlatform::new()
             .expect("the hypervisor")
-            .with_clone_probe(|name| {
-                MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
-            });
+            .with_clone_probe(probe);
         let made = Instant::now();
         if mode == 2 {
             let prime = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(image);
@@ -298,12 +369,12 @@ mod mac {
         let mut request = None;
         let mut waiting = None;
         let mut receive = || {
-            let mut input = vec![0];
+            let mut input = vec![0; bytes.len()];
             waiting = Some(Instant::now());
             println!("waiting");
             std::io::stdin()
                 .read_exact(&mut input)
-                .expect("read one request byte");
+                .expect("read request");
             request = Some(Instant::now());
             Some(input)
         };
@@ -336,7 +407,16 @@ mod mac {
         let run = us(mark("enter"), mark("exit"));
         let output = us(mark("exit"), mark("output"));
         let total = us(request, returned);
-        let passed = out.status == 0 && out.output == b"read 1\n";
+        if mode >= 3 {
+            let [start, exit, reply] = FAULTS.get();
+            let (minor, major) = (exit.0 - start.0, exit.1 - start.1);
+            let (later_minor, later_major) = (reply.0 - exit.0, reply.1 - exit.1);
+            assert!(start.0 >= 0 && start.1 >= 0 && minor >= 0 && major >= 0);
+            assert!(later_minor >= 0 && later_major >= 0);
+            print!(r#""minor":{minor},"major":{major},"#);
+            print!(r#""later_minor":{later_minor},"later_major":{later_major},"#);
+        }
+        let passed = out.status == 0 && checked_reply(mode, &out.output);
         println!(
             r#""vm":{vm},"prime":{prime},"validation":{validation},"mapping":{mapping},"restore":{restore},"setup":{setup},"run":{run},"output":{output},"first":{first},"total":{total},"passed":{passed}"#
         );

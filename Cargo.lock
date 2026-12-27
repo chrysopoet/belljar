@@ -76,6 +76,7 @@ dependencies = [
  "carboy",
  "carboy-fs",
  "carboy-testkit",
+ "libc",
  "sha2",
 ]
 
