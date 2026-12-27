@@ -22,6 +22,16 @@ text = "A busy sibling or resumed layer prevents a snapshot, leaves no file and 
 check = "test crates/belljar-hvf/tests/clone.rs::a_busy_sibling_or_a_resumed_layer_is_refused_and_nothing_is_written"
 
 [[claim]]
+id = "c18"
+text = "A waiting clone validates its world before receiving input, survives a cancelled or interrupted request and returns the same output as an ordinary clone"
+check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_receives_once_after_validation_and_can_abandon_a_request"
+
+[[claim]]
+id = "c19"
+text = "The waiting process receives its request after mapping and before guest output"
+check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_signals_readiness_after_mapping_and_before_guest_output"
+
+[[claim]]
 id = "c17"
 text = "Two independent clones wake and join their own parked workers and sleeper with different inputs"
 check = "test crates/belljar-hvf/tests/clone.rs::each_clone_wakes_its_own_workers_and_joins_the_sleeper"

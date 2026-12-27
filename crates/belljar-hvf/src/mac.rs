@@ -321,6 +321,7 @@ impl<'a> Ends<'a> {
 /// How a world runs: with the ring, or deterministic with a seed.
 #[derive(Debug, Clone, Copy, Default)]
 struct Mode {
+    clone_probe: Option<fn(&'static str)>,
     ring: bool,
     seed: Option<u64>,
 }
@@ -329,6 +330,7 @@ impl Mode {
     /// The mode of `world` on a platform whose ring is `ring`: a deterministic world has none.
     fn of(world: &World, ring: bool) -> Mode {
         Mode {
+            clone_probe: None,
             ring: ring && world.deterministic.is_none(),
             seed: world.deterministic,
         }
@@ -1128,7 +1130,7 @@ impl Platform for HvfPlatform {
         // The world's threads take its class from this one, which has its own back at the end.
         let _held = crate::qos::hold(world.priority)?;
         if let Some(path) = &world.clone_of {
-            return self.run_clone(world, path);
+            return self.run_clone(world, path, || Some(world.input.clone()));
         }
         match self.run_fresh(world, None)? {
             Done::Ended(outcome) => Ok(outcome),
@@ -1330,10 +1332,56 @@ impl HvfPlatform {
         Ok((file, state, key.checked()))
     }
 
+    /// Validate and map a read-only clone and restore the reader before asking
+    /// for the request. The caller keeps the image and snapshot immutable until
+    /// return. The callback owns its wait and must handle cancellation while
+    /// blocked. Return None to abandon this request without running the guest.
+    pub fn run_waiting_clone(
+        &mut self,
+        world: &World,
+        receive: impl FnOnce() -> Option<Vec<u8>>,
+    ) -> Result<Outcome, Error> {
+        let Some(path) = &world.clone_of else {
+            return Err(Error::SnapshotRefused {
+                reason: "a waiting clone needs a snapshot",
+            });
+        };
+        if world.layer.is_some() || !world.input.is_empty() {
+            return Err(Error::SnapshotRefused {
+                reason: "a waiting clone needs a read-only world with no input yet",
+            });
+        }
+        belljar::preflight(world, belljar::Operation::Run)?;
+        let _held = crate::qos::hold(world.priority)?;
+        let mut panic = None;
+        let result = self.run_clone(world, path, || {
+            if world.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+                return None;
+            }
+            // Return the region for clearing before propagating a caller panic.
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(receive)) {
+                Ok(bytes) => bytes,
+                Err(payload) => {
+                    panic = Some(payload);
+                    None
+                }
+            }
+        });
+        if let Some(payload) = panic {
+            std::panic::resume_unwind(payload);
+        }
+        result
+    }
+
     /// Runs a clone of the snapshot at `path`: its memory mapped privately from the file, its
     /// thread's registers set, its waiting read answered with the world's input, then its
     /// threads run as any world's until the program ends.
-    fn run_clone(&mut self, world: &World, path: &Path) -> Result<Outcome, Error> {
+    fn run_clone(
+        &mut self,
+        world: &World,
+        path: &Path,
+        receive: impl FnOnce() -> Option<Vec<u8>>,
+    ) -> Result<Outcome, Error> {
         let image_path = world
             .image
             .as_deref()
@@ -1442,7 +1490,7 @@ impl HvfPlatform {
                 let host = layer.insert(LayerHost::make(dest, image, false)?);
                 saved.restore(&snap, host)?;
             }
-            self.run_clone_in(&mut region, world, layer.as_mut(), &state, workers)
+            self.run_clone_in(&mut region, world, layer.as_mut(), &state, workers, receive)
         })();
         if let Some(layer) = layer {
             let path = layer.file.path().to_owned();
@@ -1475,6 +1523,7 @@ impl HvfPlatform {
         mut layer: Option<&mut LayerHost<'_, '_>>,
         state: &State,
         workers: Vec<Worker>,
+        receive: impl FnOnce() -> Option<Vec<u8>>,
     ) -> Result<Outcome, Error> {
         let vcpu = self.vcpu;
         if let Some(mark) = self.clone_probe {
@@ -1484,7 +1533,7 @@ impl HvfPlatform {
         unsafe { restore(vcpu, state, self.sctlr) }?;
         let mut input = Input {
             workers,
-            bytes: world.input.clone(),
+            bytes: receive().ok_or(Error::Cancelled)?,
             at: 0,
             pause: false,
         };
@@ -1513,7 +1562,10 @@ impl HvfPlatform {
             Ends::of(world),
             input,
             state.slot,
-            Mode::default(),
+            Mode {
+                clone_probe: self.clone_probe,
+                ..Mode::default()
+            },
         )?;
         if let Some(mark) = self.clone_probe {
             mark("ended");
@@ -2929,9 +2981,11 @@ impl HvfPlatform {
         self
     }
 
-    /// Marks clone phases on the caller's thread for measurements. The marks follow
+    /// Marks clone phases for measurements. The marks follow
     /// validation and region acquisition, mapping, register and input restoration,
-    /// and guest execution. A failed clone may stop before the last mark.
+    /// and guest execution. The reader marks `enter` before its run loop and
+    /// the first vCPU back marks `exit`. The `output` mark is on the first guest
+    /// writer's thread, after copying bytes. A failed clone may stop early.
     pub fn with_clone_probe(mut self, probe: fn(&'static str)) -> HvfPlatform {
         self.clone_probe = Some(probe);
         self
@@ -3011,6 +3065,7 @@ impl HvfPlatform {
             call: "no kept vCPUs",
         })?;
         let shared = Shared {
+            clone_probe: mode.clone_probe,
             spares,
             jobs: std::sync::Arc::default(),
             region,
@@ -3091,6 +3146,9 @@ impl HvfPlatform {
                     samples
                 })
             });
+        if let Some(mark) = mode.clone_probe {
+            mark("enter");
+        }
         // SAFETY: this platform's vCPU, on its own thread.
         let left = unsafe { serve(vcpu, slot, exit, &shared) };
         shared.crew.leave(slot);
@@ -3172,6 +3230,7 @@ impl Drop for JobEnd {
 
 /// What the host threads of one world share.
 struct Shared<'w, 'l, 'a, 'b> {
+    clone_probe: Option<fn(&'static str)>,
     waits: Option<&'w Trace>,
     spares: &'w Spares<Vcpu>,
     jobs: std::sync::Arc<Jobs>,
@@ -3511,7 +3570,10 @@ unsafe fn serve(
             samples.leave(slot);
         }
         ran?;
-        shared.exits.fetch_add(1, Ordering::Relaxed);
+        let previous = shared.exits.fetch_add(1, Ordering::Relaxed);
+        if let Some(mark) = shared.clone_probe.filter(|_| previous == 0) {
+            mark("exit");
+        }
         // SAFETY: Hypervisor.framework keeps the exit information valid for the vCPU's life.
         let info = unsafe { &*exit };
         if info.reason == EXIT_CANCELED {
@@ -3801,10 +3863,14 @@ unsafe fn serve(
                 }
                 let guest = guest(region, image);
                 let mut sink = shared.out.lock().expect("the output lock");
+                let first = sink.is_empty() && len != 0;
                 for &piece in &pieces {
                     sink.extend_from_slice(guest.bytes(piece));
                 }
                 drop(sink);
+                if let Some(mark) = shared.clone_probe.filter(|_| first) {
+                    mark("output");
+                }
                 if let Some(probe) = probe {
                     probe("read", crate::footprint::process_footprint());
                 }
@@ -3872,10 +3938,14 @@ unsafe fn serve(
                 }
                 let guest = guest(region, image);
                 let mut sink = shared.out.lock().expect("the output lock");
+                let first = sink.is_empty() && total != 0;
                 for piece in pieces {
                     sink.extend_from_slice(guest.bytes(piece));
                 }
                 drop(sink);
+                if let Some(mark) = shared.clone_probe.filter(|_| first) {
+                    mark("output");
+                }
                 set_x0(total)?;
             }
             nr::READ => {

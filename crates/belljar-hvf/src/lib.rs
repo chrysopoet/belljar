@@ -84,6 +84,15 @@ impl HvfPlatform {
     ) -> Result<belljar::Outcome, belljar::Error> {
         Err(belljar::Error::NoPlatform)
     }
+
+    /// Waiting clones require the native platform.
+    pub fn run_waiting_clone(
+        &mut self,
+        _world: &belljar::World,
+        _receive: impl FnOnce() -> Option<Vec<u8>>,
+    ) -> Result<belljar::Outcome, belljar::Error> {
+        Err(belljar::Error::NoPlatform)
+    }
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

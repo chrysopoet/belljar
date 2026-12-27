@@ -2,6 +2,12 @@
 
 ## Parked workers
 
+For a waiting process use `HvfPlatform::run_waiting_clone` on a read-only
+clone without initial input. Keep the files immutable. The request callback
+runs once after mapping and reader restoration, and must handle its own
+cancellation. Return `None` to abandon the request or `Some(bytes)` to run it.
+See the [waiting process measurement](measurements/worlds/README.md#waiting-process).
+
 At the input read a snapshot can keep siblings parked in guest futex waits or sleeps.
 Extent 3 stores their registers, wait keys, masks and remaining time in queue order.
 The clone installs all waits before any thread resumes. A running sibling or a wait
