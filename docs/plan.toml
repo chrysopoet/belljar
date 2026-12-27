@@ -72,14 +72,6 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 # --------------------------------------------------------------- later
 
 [[item]]
-id = "chrysopoet/belljar/compounder-execution"
-horizon = "later"
-title = "Verify isolation when independent reads share a base image"
-design = '''
-Through the sandbox host compare separate worlds and isolated clones using one immutable base. Verify equivalent permitted reads, no visible sibling writes and cleanup after cancellation. Leave grouping decisions with the host. Exercise this optional adapter with a fixture for the Chrysopoet compounder-execution comparison.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/call-outcome"
 horizon = "later"
 title = "Explain why a tool stopped and what it observed"
