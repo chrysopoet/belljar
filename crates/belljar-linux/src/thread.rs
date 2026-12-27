@@ -753,7 +753,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.threads.slots[self.threads.current].map_or(0, |t| t.poll_until)
     }
 
-    fn set_poll_until(&mut self, until: u64) {
+    pub(crate) fn set_poll_until(&mut self, until: u64) {
         if let Some(t) = self.threads.slots[self.threads.current].as_mut() {
             t.poll_until = until;
         }

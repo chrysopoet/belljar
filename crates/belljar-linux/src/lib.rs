@@ -291,6 +291,8 @@ pub mod nr {
     pub const TGKILL: u64 = 131;
     /// `rt_sigpending(set, sigsetsize)`.
     pub const RT_SIGPENDING: u64 = 136;
+    /// `rt_sigtimedwait(set, info, timeout, sigsetsize)`.
+    pub const RT_SIGTIMEDWAIT: u64 = 137;
     /// `rt_sigsuspend(mask, sigsetsize)`.
     pub const RT_SIGSUSPEND: u64 = 133;
     /// `rt_sigreturn()`.

@@ -16,6 +16,20 @@ use carboy_testkit::{FakeTree, MemSink};
 
 static TURN: Mutex<()> = Mutex::new(());
 
+#[test]
+#[ignore = "set BELLJAR_TIMER_THREAD to the static glibc fixture"]
+fn glibc_timer_runs_its_thread_callback() {
+    let _turn = turn();
+    let path = std::env::var_os("BELLJAR_TIMER_THREAD").unwrap();
+    let world = World::new(std::fs::read(path).unwrap())
+        .image(image())
+        .args(vec![b"timer-thread".to_vec()]);
+    let mut platform = HvfPlatform::new().unwrap();
+    let out = platform.run(&world).unwrap();
+    assert_eq!(out.status, 0, "{out:?}");
+    assert_eq!(out.output, b"callback 42\n");
+}
+
 fn turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
