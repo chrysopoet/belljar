@@ -1,5 +1,48 @@
 # Worlds
 
+## Clock calls and the dispatch lock
+
+Ledgerbook batch `20261227T231454-c0ff` completed all 25 interleaved
+runs on one Apple silicon Mac. Medians of five runs per row follow.
+The share counts clock_gettime, gettimeofday, gettid, getpid and getppid
+at syscall entry, once per call, including signal returns in the
+denominator and excluding interrupts and internal retries. The last
+column counts dispatch acquisitions for the two clocks alone.
+
+| Workload | Entries | Five calls | Clock locks |
+|---|---:|---:|---:|
+| Python imports | 2680 | 33.05% | 0 |
+| asyncio queue with 1000 deadlines per side | 12714 | 70.00% | 0 |
+| SQLite with 1000 timestamped transactions | 3684 | 51.22% | 0 |
+| Go concurrent ticker stress | 5298 | 80.01% | 4211 |
+| gofmt on the time package | 2821 | 40.09% | 1047 |
+
+Use the Go cases for lock changes. The stress case exercises timers
+deliberately. Formatting is the ordinary workload. Python took no locks
+in these cases. Keep imports in the comparison since startup accounts
+for 882 clock_gettime calls by itself. Each column has its own median.
+Instrumentation adds work and the shares give no elapsed-time saving.
+
+Use private scratch as V and TMPDIR, ROOT_PACK for the userland and
+RUST_PACK for the Go image (the reset helper's second mount). Check both
+identities against [clock-work.toml](clock-work.toml). From the root
+with Go 1.27.4 and jq available run
+
+```sh
+cargo test --locked --offline -p belljar-hvf --features counts --test replay
+cargo build --locked --offline --release -p belljar-hvf --example reset -p belljar-cli --bin belljar --features counts
+target/release/examples/reset prepare
+cp target/release/belljar "$V/belljar"
+codesign -s - -f --entitlements .cargo/hypervisor.entitlements "$V/belljar"
+GOCACHE="$V/gocache" GOARCH=arm64 GOOS=linux CGO_ENABLED=0 go test -tags=timetzdata -trimpath -c -o "$V/timers" time
+w=crates/belljar-hvf/measurements/worlds
+if sh "$w/clock-work.sh" unknown; then exit 1; fi
+sh "$w/clock-work.sh" import
+ledgerbook spec check "$w/clock-work.toml"
+ledgerbook spec run "$w/clock-work.toml"
+ledgerbook summary --measurement belljar-clock-work --batch last --require-completed
+```
+
 ## Charges after a block is released
 
 On Apple silicon with macOS 27.2.1, batch `20261227T224908-5609` touched

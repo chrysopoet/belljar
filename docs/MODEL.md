@@ -18,7 +18,7 @@ No goal recorded.
 ### Next
 
 - `chrysopoet/belljar/cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · ready
-  > Progress · The two counts builds in this item attribute 4.6% of calls to the candidate group. Archived belljar-step-6w-profile records aggregate locks (119837 and 120170 medians, 55 runs each) without the split needed to select a clock-heavy consumer. Neither local Ledgerbook archive identified a measured gettid or clock_gettime workload meeting the condition. Keep the existing lock until a consumer supplies one.
+  > Progress · Belljar Ledgerbook 20261227T231454-c0ff, 25 of 25 completed. The five clock and identity calls made up a median 80.01% of Go timer stress calls and 40.09% in gofmt. Median clock dispatch locks were 4211 and 1047 respectively, zero for single-threaded Python despite 70% candidate calls in asyncio. Use Go timers and gofmt to judge a clock path. Preserve clock semantics, guest writes, signal delivery and deterministic replay. No production speedup measured.
 - `chrysopoet/belljar/conformance` Conformance against Linux · after `chrysopoet/belljar/cheaper-lock-vdso`
 
 ### Later
