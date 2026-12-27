@@ -796,6 +796,7 @@ pub struct HvfPlatform {
     /// Called with the process's footprint at each step of a boundary write: `before-read`,
     /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
     probe: Option<fn(&'static str, u64)>,
+    clone_probe: Option<fn(&'static str)>,
     /// The interval of the sampler, when a profile is asked for.
     sample_every: Option<std::time::Duration>,
     /// What the last world's sampler saw.
@@ -1017,6 +1018,7 @@ impl HvfPlatform {
                 ring: false,
                 last_ring: None,
                 probe: None,
+                clone_probe: None,
                 waits: None,
                 sample_every: None,
                 last_profile: None,
@@ -1399,6 +1401,9 @@ impl HvfPlatform {
         let host_image = layer_image(world, image_path)?;
         let view = host_image.as_ref().map(|m| m.image());
         let mut region = self.take_region()?;
+        if let Some(mark) = self.clone_probe {
+            mark("ready");
+        }
         let mut layer = None;
         let ran = (|| {
             for r in ranges {
@@ -1438,6 +1443,9 @@ impl HvfPlatform {
         state: &State,
     ) -> Result<Outcome, Error> {
         let vcpu = self.vcpu;
+        if let Some(mark) = self.clone_probe {
+            mark("mapped");
+        }
         // SAFETY: this platform's vCPU, on its own thread; nothing runs.
         unsafe { restore(vcpu, state, self.sctlr) }?;
         let mut input = Input {
@@ -1461,6 +1469,9 @@ impl HvfPlatform {
         )?;
         // SAFETY: as above.
         hv("hv_vcpu_set_reg", unsafe { hv_vcpu_set_reg(vcpu, X0, n) })?;
+        if let Some(mark) = self.clone_probe {
+            mark("restored");
+        }
         let ended = self.run_threads(
             region,
             layer.as_deref_mut(),
@@ -1469,6 +1480,9 @@ impl HvfPlatform {
             state.slot,
             Mode::default(),
         )?;
+        if let Some(mark) = self.clone_probe {
+            mark("ended");
+        }
         if let Some(layer) = layer {
             layer.flush()?;
         }
@@ -2849,6 +2863,14 @@ impl HvfPlatform {
     /// measurements and tests only.
     pub fn with_footprint_probe(mut self, probe: fn(&'static str, u64)) -> HvfPlatform {
         self.probe = Some(probe);
+        self
+    }
+
+    /// Marks clone phases on the caller's thread for measurements. The marks follow
+    /// validation and region acquisition, mapping, register and input restoration,
+    /// and guest execution. A failed clone may stop before the last mark.
+    pub fn with_clone_probe(mut self, probe: fn(&'static str)) -> HvfPlatform {
+        self.clone_probe = Some(probe);
         self
     }
 
