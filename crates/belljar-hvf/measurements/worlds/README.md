@@ -54,3 +54,17 @@ The consumer groups compile a test against the freshly built libraries and
 exercise packing, reading and tracking a read. They check observable behavior
 on the two native targets. They cannot establish binary identity or cover
 every API.
+
+On Apple silicon at `620db95`, batch `20261227T035123-9ca2` completed all
+124 runs. Median elapsed time went from 1901.744 to 1808.153 ms. Median
+process tree peak went from 397.694 to 378.972 MiB. Both comparisons passed
+Ledgerbook's rank test. Guest and host ranges overlap. The largest guest
+peak reached 410.113 MiB against 407.084 on the host. Single-process peak
+RSS went from 255.609 to 598.328 MiB. The guest hosts a whole VM in one
+process while Cargo runs compiler children on the host.
+
+This result covers one machine, source revision and pair of native targets.
+The 2 MiB alignment threshold in `20261227T034643-25ac` saved time but its
+memory difference was within noise. The 1 MiB threshold leaves smaller
+allocations packed together. Alignment gaps and reduced layer limits can
+exhaust space earlier. The allocator settings apply to this benchmark only.
