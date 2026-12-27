@@ -194,15 +194,6 @@ Turns hand over only at a wait, a sleep or an end, so a program that spins on a 
 '''
 
 [[item]]
-id = "chrysopoet/belljar/deterministic-clones"
-horizon = "later"
-title = "Snapshots and clones of a deterministic world, and a log of boundary calls for replay"
-adr = ["chrysopoet/belljar/h5d2", "chrysopoet/belljar/pn7j"]
-design = '''
-A deterministic world refuses a snapshot, since its turns, its clock and its generator are not kept. Keep them in the state. With the boundary port, record the boundary calls of a run that has outside input, so a run replays from its log.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/kvm-windows-platforms"
 horizon = "later"
 title = "The KVM and Windows platforms"
