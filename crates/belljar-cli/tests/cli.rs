@@ -66,9 +66,18 @@ fn the_golden_path_of_the_readme_runs() {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("belljar-cli-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch");
-    dir
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("belljar-cli-{pid}-{id}-{name}"));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => panic!("cannot create scratch folder {}: {e}", dir.display()),
+        }
+    }
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -82,10 +91,43 @@ fn image_with_readme() -> PathBuf {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn program(bytes: &[u8], name: &str) -> PathBuf {
-    // Its own folder: tests run in parallel, and one must not overwrite a program another runs.
+    // Two tests can run different instances of the same program in parallel.
     let path = scratch(&format!("program-{name}")).join(name);
     std::fs::write(&path, bytes).expect("write program");
     path
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn parallel_readers_get_complete_private_images_and_programs() {
+    let mut tree = carboy_testkit::FakeTree::new();
+    tree.file(b"README.md", b"hello\n");
+    let expected = carboy_testkit::image_of(&tree, 1);
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    let image = image_with_readme();
+                    let exe = program(belljar_testkit::EXIT_STATUS, "exit.elf");
+                    assert_eq!(std::fs::read(&image).unwrap(), expected);
+                    assert_eq!(std::fs::read(&exe).unwrap(), belljar_testkit::EXIT_STATUS);
+                    [image, exe]
+                })
+            })
+            .collect();
+        let mut paths = std::collections::BTreeSet::new();
+        for worker in workers {
+            for path in worker.join().unwrap() {
+                assert!(paths.insert(path));
+            }
+        }
+        for path in paths {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::remove_dir(path.parent().unwrap()).unwrap();
+        }
+    });
 }
 
 /// The error on standard error, as JSON, checked against the schema's `errors`.
