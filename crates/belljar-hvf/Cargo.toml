@@ -79,6 +79,10 @@ name = "remap"
 path = "measurements/worlds/remap.rs"
 
 [[example]]
+name = "reset"
+path = "measurements/worlds/reset.rs"
+
+[[example]]
 name = "ring"
 path = "measurements/worlds/ring.rs"
 

@@ -1,5 +1,34 @@
 # Worlds
 
+## Compilation across resets
+
+On Apple silicon, export `V` as a fresh scratch directory and set
+`ROOT_PACK` and `RUST_PACK` to the verified read-only pack images with
+the identities in [reset.toml](reset.toml). Allow 3 GiB resident, 3 minutes
+and space for sparse layers. From the repository root run
+
+```sh
+cargo build --offline --locked --release -p belljar-hvf --example reset
+codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/reset
+target/release/examples/reset prepare
+target/release/examples/reset control
+target/release/examples/reset stale
+```
+
+The control must pass. The stale case must fail at byte one of the source
+comparison. Then run `ledgerbook spec run crates/belljar-hvf/measurements/worlds/reset.toml`.
+Release scratch after every reader exits.
+
+Each process keeps one platform with normal block return. Each seed builds
+Rust metadata, grades an invalid source, cancels after a guest write and
+verifies the saved source and metadata in a resumed layer. The prototype
+clears and refills one input buffer between runs. It cannot lend memory to
+outputs or layers. The allocation counts and cumulative reserved bytes cover
+only input storage. Elapsed time spans eight runs through buffer release.
+Peak RSS covers the process lifetime. Retained RSS includes the kept platform
+after layer cleanup. The last asynchronous pool clear may still be running.
+Neither reading isolates the guest heap or establishes steady-state pressure.
+
 ## Waiting process
 
 Run `ledgerbook spec run crates/belljar-hvf/measurements/worlds/pool.toml` from

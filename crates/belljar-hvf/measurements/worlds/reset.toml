@@ -1,0 +1,26 @@
+# Serial, 512 MiB world. Allow 3 GiB resident, 3 minutes, two read-only packs.
+spec = 1
+measurement = "belljar-reset-input"
+command = ["target/release/examples/reset", "{strategy}"]
+group = "{strategy}"
+repeat = 7
+warmup = 1
+order = "interleaved"
+timeout = "20s"
+observe = [
+  {name="grades", pointer="/grades", unit="count", equals=8},
+  {name="allocations", pointer="/allocations", unit="count", better="lower"},
+  {name="reserved", pointer="/reserved", unit="bytes", better="lower"},
+  {name="peak", pointer="/peak", unit="bytes", better="lower"},
+  {name="retained", pointer="/retained", unit="bytes", better="lower"},
+  {name="elapsed", pointer="/us", unit="us", better="lower"},
+]
+[conditions]
+item = "chrysopoet/belljar/world-temporaries"
+root = "33d2a2546b84e10b553c3888619c3ba0195f913d2732950fe0ed735e0cdd0c88"
+rust = "b1bc621bec9bfb86becde15dfa89cfff400c33f6cca7e552c7f3fe84c1bf27d7"
+seeds = "27,28"
+[conditions_from]
+revision = ["git", "rev-parse", "HEAD"]
+[grid]
+strategy = ["fresh", "arena"]
