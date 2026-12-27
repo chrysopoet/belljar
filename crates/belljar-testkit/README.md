@@ -1,5 +1,33 @@
 # belljar-testkit
 
+## Linux replay
+
+`cargo test --locked --offline -p belljar-hvf --test replay` compares the
+same static ARM64 program across two fresh VMs, each running seeds 7, 0
+and 7 with separate layers. The expected lines in `tests/replay.rs` in
+belljar-hvf came from Linux 6.18.60 on ARM64, UID and GID 65534. The
+reference executable had SHA-256
+`a766f2134cb6ca96d719331f272c3b7fa5b020621ba523e46ce68fbce7289124`.
+
+To reproduce, build belljar-testkit on Apple silicon. Copy its
+`OUT_DIR/replay.elf` to an empty fixture directory as executable `probe`,
+add an empty mode 0666 file `protected` and mount the directory read-only
+at `/fixture` on Linux. As an unprivileged user in a new writable directory
+per seed, link `protected` to `/fixture/protected` with `ln -s`, run
+`/fixture/probe 7` or `/fixture/probe 0` and check that `item` contains
+only the seed byte. Belljar protects the same file with World::read_only.
+Compare the transcript and exit code exactly. The program checks positive
+stable process identity, descriptor usability after close, mapped bytes
+and monotonic ordering instead of comparing specific IDs, addresses or times.
+
+The minimized failing input is seed 7 with `item` already containing 7.
+Both Linux replays and both Belljar controls reported an existing descriptor
+in the second field, refused exclusive creation and exited 3. Successful
+descriptor numbers can vary. A separate control substitutes ENOENT for
+EBADF on a closed descriptor. Unsupported call 1000 is reported separately.
+These cases cover a small set of raw calls, without a libc or a scheduler
+equivalence claim.
+
 Test programs, a scripted platform, and the contract every platform passes.
 
 - **The programs** are C with raw system calls, built with `clang` for `aarch64-linux-gnu` and linked statically with `ld.lld` by `build.rs` (`pie_interp` and `pie_main` position-independent, the second naming the first as its interpreter, [ADR as6z](../../docs/adr/2026-12-10-184358-as6z-processes-and-programs.md)), only in a build for macOS on Apple silicon, the one platform that runs them ([ADR zyq4](../../docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md)). Elsewhere the crate has no programs and needs neither tool.
