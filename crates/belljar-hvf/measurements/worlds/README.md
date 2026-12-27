@@ -42,7 +42,7 @@ adjacent mappings, and a 2 MiB block can contain untouched pages.
 Follow steps 1–3 above with the root digest in `compact.toml`. Copy the
 signed uninstrumented binary to `$V/profile`. Run
 `ledgerbook spec run crates/belljar-hvf/measurements/worlds/compact.toml`.
-Allow 45 seconds per run, 48 builds including warmups, with no competing builds.
+Allow 45 seconds per run, 128 builds including warmups, with no competing builds.
 First check that `sh crates/belljar-hvf/measurements/worlds/compact.sh host bad`
 fails and that the host and compact consumer controls both pass.
 

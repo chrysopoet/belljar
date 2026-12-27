@@ -478,7 +478,7 @@ impl Heap {
         }
         let span = page_span(len).ok_or(errno::ENOMEM)?;
         let mut at = self.find(span).ok_or(errno::ENOMEM)?;
-        if mem.align_large_mappings() && span >= BLOCK && self.count + 1 < MAX_SPANS {
+        if mem.align_large_mappings() && span >= BLOCK / 2 && self.count + 1 < MAX_SPANS {
             let aligned = at / BLOCK * BLOCK;
             if aligned >= self.lo.max(self.brk_end()) && !self.in_use(aligned, at + span) {
                 at = aligned;
@@ -768,6 +768,17 @@ mod tests {
 
     fn anon() -> u64 {
         map::PRIVATE | map::ANONYMOUS
+    }
+
+    #[test]
+    fn compact_alignment_starts_at_half_a_block() {
+        let (mut heap, mut mem) = arena();
+        mem.align = true;
+        let top = BASE + SIZE;
+        let half = BLOCK / 2;
+        assert_eq!(heap.mmap(&mut mem, 0, half, 3, anon()), Ok(top - BLOCK));
+        let small = half - PAGE;
+        assert_eq!(heap.mmap(&mut mem, 0, small, 3, anon()), Ok(top - small));
     }
 
     #[test]
