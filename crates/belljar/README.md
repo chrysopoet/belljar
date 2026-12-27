@@ -1,5 +1,13 @@
 # belljar (core)
 
+Platform adapters call `preflight` before dispatching a run or snapshot.
+It checks cancellation, incompatible options, the presence of the input
+files and whether a fresh layer path is occupied, including a dangling
+symlink. A resume may use an existing file. Adapters still validate the
+opened inputs and create new files exclusively. If several inputs are
+invalid, a missing snapshot or occupied layer can now be reported before
+image decoding. The scripted platform also requires an image file.
+
 Use `call::Stop` with the actual outcome, input snapshot or platform error.
 Only the cancelling owner can supply a deadline, enforced quota or closed
 wait graph. A closed graph requires all workers to depend indefinitely on

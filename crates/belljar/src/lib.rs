@@ -497,6 +497,99 @@ pub struct Snapshot {
     pub output: Vec<u8>,
 }
 
+/// Intended platform operation for the shared preflight.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Operation {
+    /// Start a fresh world or resume a clone.
+    Run,
+    /// Capture at input. A ring responder cannot be captured.
+    Snapshot {
+        /// Whether the platform's ring responder is on.
+        ring: bool,
+    },
+}
+
+/// Common refusals before dispatch. The adapter must still verify opened
+/// files and create fresh layers exclusively. Paths can change after this.
+pub fn preflight(world: &World, operation: Operation) -> Result<(), Error> {
+    if let Operation::Snapshot { ring } = operation {
+        if world.clone_of.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a clone is not kept again",
+            });
+        }
+        if world.layer.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a world with a layer",
+            });
+        }
+        if world.streams.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a world with streams of its caller",
+            });
+        }
+        if ring {
+            return Err(Error::SnapshotRefused {
+                reason: "the ring is on",
+            });
+        }
+        if world.deterministic.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a deterministic world",
+            });
+        }
+    }
+    if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+        return Err(Error::Cancelled);
+    }
+    if let Some(snapshot) = &world.clone_of {
+        if world.layer.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a clone keeps no layer",
+            });
+        }
+        if world.streams.is_some()
+            || !world.env.is_empty()
+            || world.dir.is_some()
+            || world.program_at.is_some()
+            || world.memory.is_some()
+            || world.cpus.is_some()
+        {
+            return Err(Error::SnapshotRefused {
+                reason: "a clone goes on with its snapshot's program, streams, environment, folder, memory and processors",
+            });
+        }
+        if world.deterministic.is_some() {
+            return Err(Error::SnapshotRefused {
+                reason: "a deterministic clone",
+            });
+        }
+        if !snapshot.is_file() {
+            return Err(Error::SnapshotUnreadable {
+                path: snapshot.clone(),
+            });
+        }
+    }
+    let image = world
+        .image
+        .as_ref()
+        .ok_or(Error::Host { call: "no image" })?;
+    if !image.is_file() {
+        return Err(Error::ImageUnreadable {
+            path: image.clone(),
+        });
+    }
+    if let Some(layer) = world.layer.as_ref()
+        && !world.resume_layer
+        && layer.symlink_metadata().is_ok()
+    {
+        return Err(Error::LayerExists {
+            path: layer.clone(),
+        });
+    }
+    Ok(())
+}
+
 /// A platform: a hypervisor, or a fake in tests. It runs a world in a kept VM when it can.
 pub trait Platform {
     /// Runs `world` until its program ends, and returns what it did. A world made with

@@ -1084,6 +1084,7 @@ impl HvfPlatform {
 
 impl Platform for HvfPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
+        belljar::preflight(world, belljar::Operation::Run)?;
         // The world's threads take its class from this one, which has its own back at the end.
         let _held = crate::qos::hold(world.priority)?;
         if let Some(path) = &world.clone_of {
@@ -1098,31 +1099,7 @@ impl Platform for HvfPlatform {
     }
 
     fn snapshot(&mut self, world: &World, path: &Path) -> Result<Snapshot, Error> {
-        if world.clone_of.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a clone is not kept again",
-            });
-        }
-        if world.layer.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a world with a layer",
-            });
-        }
-        if world.streams.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a world with streams of its caller",
-            });
-        }
-        if self.ring {
-            return Err(Error::SnapshotRefused {
-                reason: "the ring is on",
-            });
-        }
-        if world.deterministic.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a deterministic world",
-            });
-        }
+        belljar::preflight(world, belljar::Operation::Snapshot { ring: self.ring })?;
         let _held = crate::qos::hold(world.priority)?;
         match self.run_fresh(world, Some(path))? {
             Done::Kept(snapshot) => {
@@ -1309,29 +1286,6 @@ impl HvfPlatform {
     /// thread's registers set, its waiting read answered with the world's input, then its
     /// threads run as any world's until the program ends.
     fn run_clone(&mut self, world: &World, path: &Path) -> Result<Outcome, Error> {
-        if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
-            return Err(Error::Cancelled);
-        }
-        if world.layer.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a clone keeps no layer",
-            });
-        }
-        if world.streams.is_some()
-            || world.env.len() + usize::from(world.dir.is_some()) > 0
-            || world.program_at.is_some()
-            || world.memory.is_some()
-            || world.cpus.is_some()
-        {
-            return Err(Error::SnapshotRefused {
-                reason: "a clone goes on with its snapshot's program, streams, environment, folder, memory and processors",
-            });
-        }
-        if world.deterministic.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a deterministic clone",
-            });
-        }
         let image_path = world
             .image
             .as_deref()
@@ -1510,10 +1464,6 @@ impl HvfPlatform {
 
     /// Runs a world from its program; with `keep`, until it waits for input, kept at that path.
     fn run_fresh(&mut self, world: &World, keep: Option<&Path>) -> Result<Done, Error> {
-        // A cancel before the run ends it before anything is made.
-        if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
-            return Err(Error::Cancelled);
-        }
         let image_path = world
             .image
             .as_deref()
