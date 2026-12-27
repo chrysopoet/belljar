@@ -97,9 +97,18 @@ pub const BLOCK_COPIES_DROPPED: usize = 38;
 
 /// Start of the live block breakdown in pool origin order.
 pub const PEAK_ORIGINS: usize = 39;
+/// Copy the bytes before publishing a writable file page.
+pub const PAGE_DATA_TICKS: usize = PEAK_ORIGINS + crate::pool::ORIGINS;
+/// Synchronize the copied instructions and data.
+pub const PAGE_SYNC_TICKS: usize = PAGE_DATA_TICKS + 1;
+/// Replace the translation and invalidate its old entry.
+pub const PAGE_REMAP_TICKS: usize = PAGE_SYNC_TICKS + 1;
+
+/// First locked block copy count by system call family.
+pub const LOCKED_COPY: usize = PAGE_REMAP_TICKS + 1;
 
 /// Every count, in index order.
-pub const COUNTERS: [Counter; PEAK_ORIGINS + crate::pool::ORIGINS] = [
+pub const COUNTERS: [Counter; LOCKED_COPY + 9] = [
     Counter {
         name: "locks",
         unit: "count",
@@ -295,6 +304,54 @@ pub const COUNTERS: [Counter; PEAK_ORIGINS + crate::pool::ORIGINS] = [
     Counter {
         name: "peak_call_blocks",
         unit: "blocks",
+    },
+    Counter {
+        name: "page_data_ticks",
+        unit: "ticks",
+    },
+    Counter {
+        name: "page_sync_ticks",
+        unit: "ticks",
+    },
+    Counter {
+        name: "page_remap_ticks",
+        unit: "ticks",
+    },
+    Counter {
+        name: "locked_copy_read",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_stat",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_clock",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_random",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_clone",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_exec",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_map",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_wait",
+        unit: "count",
+    },
+    Counter {
+        name: "locked_copy_other",
+        unit: "count",
     },
 ];
 

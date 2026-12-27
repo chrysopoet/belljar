@@ -681,6 +681,13 @@ pub trait Memory {
     fn fork_space(&mut self) -> Option<u32> {
         None
     }
+    /// Accept a child-only ID write in a newly forked space. A platform returning
+    /// true must finish it before starting the child, or discard it on startup
+    /// failure. The default writes synchronously via `bytes_mut`.
+    fn defer_child_tid(&mut self, _addr: u64, _tid: u32) -> bool {
+        false
+    }
+
     /// The calling processor runs space `id` from now on.
     fn enter_space(&mut self, id: u32) {
         let _ = id;

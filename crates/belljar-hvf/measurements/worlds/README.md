@@ -1,5 +1,23 @@
 # Worlds
 
+## Lock callers and file pages
+
+Use the cold build setup below with `prepare-build`. Build the CLI and
+the `profile` example in release mode with `--features counts`, then sign
+both binaries. Run [lock-counts.toml](lock-counts.toml) and
+[lock-callers.toml](lock-callers.toml) with `ledgerbook spec run`.
+For each callers directory in `$V`, use `pcprofile report DIR` and
+`pcprofile report DIR --addresses sentry_svc`. The sampler filters to the
+acquire leaf and records the branch four bytes before the return address.
+Samples include successful acquisitions. Counter reads add overhead.
+
+For [lock-split.toml](lock-split.toml), copy the signed CLI as `$V/work-belljar`.
+Build the same instrumented source with the synchronous default of
+`Memory::defer_child_tid` in place of the guest override for `$V/head-belljar`.
+Compare lock waits, hold ticks and wall time separately. The `locked_copy_*`
+counts cover synchronous block copies, including single-threaded calls that
+need no lock. A retry or a write outside initial dispatch counts as other.
+
 ## Clearing small dirty sets
 
 Use the same pack variables and scratch directory as the reset comparison.

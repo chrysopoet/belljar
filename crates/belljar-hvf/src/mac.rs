@@ -812,6 +812,7 @@ pub struct HvfPlatform {
     quantum: Option<std::num::NonZeroU32>,
     /// The interval of the sampler, when a profile is asked for.
     sample_every: Option<std::time::Duration>,
+    sample_callers: Option<std::ops::Range<u64>>,
     /// What the last world's sampler saw.
     last_profile: Option<crate::sample::Profile>,
     /// The thread that is zeroing the last world's region. The next world waits for it.
@@ -1036,6 +1037,7 @@ impl HvfPlatform {
                 prepare_clones: false,
                 waits: None,
                 sample_every: None,
+                sample_callers: None,
                 quantum: None,
                 last_profile: None,
                 clearing: None,
@@ -3048,6 +3050,13 @@ impl HvfPlatform {
         self
     }
 
+    /// Restrict sentry samples to a leaf and report its caller's branch instruction.
+    /// Use only with a leaf that preserves the link register.
+    pub fn with_sample_callers(mut self, leaf: std::ops::Range<u64>) -> Self {
+        self.sample_callers = Some(leaf);
+        self
+    }
+
     /// The same platform with a sampler: every `every`, each vCPU of a world that is in
     /// a run is stopped for a moment and its program counter recorded. For profiles only: each
     /// sample costs the world an exit.
@@ -3168,6 +3177,7 @@ impl HvfPlatform {
             probe: self.probe,
             waits: self.waits.as_ref(),
             samples: self.sample_every.map(|_| Arc::default()),
+            sample_callers: self.sample_callers.clone(),
             sctlr: self.sctlr,
             exits: AtomicU64::new(0),
             spills: AtomicU64::new(0),
@@ -3341,6 +3351,7 @@ struct Shared<'w, 'l, 'a, 'b> {
     probe: Option<fn(&'static str, u64)>,
     /// The world's samples, when a profile is asked for.
     samples: Option<Arc<crate::sample::Samples>>,
+    sample_callers: Option<std::ops::Range<u64>>,
     sctlr: u64,
     exits: AtomicU64,
     spills: AtomicU64,
@@ -3724,7 +3735,18 @@ unsafe fn serve(
             if let Some(samples) = shared.samples.as_ref().filter(|s| s.take_asked(slot)) {
                 // SAFETY: the caller's vCPU, stopped on this thread.
                 let (pc, cpsr) = unsafe { (get(vcpu, PC), get(vcpu, CPSR)) };
-                samples.record(pc, ((cpsr >> 2) & 3) as u8);
+                let el = ((cpsr >> 2) & 3) as u8;
+                if let Some(leaf) = &shared.sample_callers {
+                    if el == 1 && leaf.contains(&pc) {
+                        // SAFETY: this vCPU is stopped on the owning thread.
+                        let link = unsafe { get(vcpu, X30) };
+                        if let Some(caller) = link.checked_sub(4) {
+                            samples.record(caller, el);
+                        }
+                    }
+                } else {
+                    samples.record(pc, el);
+                }
             }
             continue;
         }
