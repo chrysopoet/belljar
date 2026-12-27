@@ -1,0 +1,21 @@
+spec = 1
+measurement = "belljar-build-settings"
+command = ["sh", "crates/belljar-hvf/measurements/worlds/build-settings.sh", "{setting}"]
+repeat = 5
+warmup = 1
+order = "interleaved"
+timeout = "45s"
+observe = [
+  { name = "artifacts", pointer = "/artifacts", unit = "count", equals = 7 },
+]
+
+[grid]
+setting = ["host", "default", "pair", "arenas"]
+
+[conditions]
+item = "chrysopoet/belljar/build-speed-footprint"
+source = "Carboy 182da393b4982ac13b14f204e6fc1f28c12e04f2, vendored"
+root = "3aa194a7bc57bb34b19c913c80cba6bc86f773dfcf9ad6f2383fb1f2b905850a"
+packs = "userland 2026.12.22 (33d2a254), Rust 1.100.1 (b1bc621b)"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]

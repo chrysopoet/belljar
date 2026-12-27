@@ -1182,6 +1182,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.heap.covers(addr, len)
     }
 
+    /// Allocation category for a covered translation fault.
+    #[cfg(feature = "counts")]
+    pub fn fault_origin(&self, addr: u64) -> pool::Origin {
+        self.heap.fault_origin(addr)
+    }
+
     /// The guest's memory, to change: a fault backs a page through it.
     pub fn memory_mut(&mut self) -> &mut M {
         &mut self.mem

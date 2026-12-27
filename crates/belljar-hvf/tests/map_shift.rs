@@ -88,6 +88,13 @@ fn a_profile_build_reports_its_counts_in_the_table_order() {
         "the shifted mapping is named"
     );
     assert!(count(&counts, "pool_peak_blocks") > 0);
+    let total: u64 = counts
+        .counters
+        .iter()
+        .filter(|c| c.name.starts_with("peak_") && c.unit == "blocks")
+        .map(|c| c.value)
+        .sum();
+    assert_eq!(total, count(&counts, "pool_peak_blocks"));
 }
 
 /// Threads take the sentry's lock, and the counts show it.

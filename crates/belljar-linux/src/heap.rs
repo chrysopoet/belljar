@@ -98,6 +98,26 @@ pub struct Heap {
 }
 
 impl Heap {
+    /// Region of a covered fault. Adjacent mappings may have merged into one span.
+    #[cfg(feature = "counts")]
+    pub(crate) fn fault_origin(&self, addr: u64) -> crate::pool::Origin {
+        use crate::pool::Origin;
+        if (self.floor..self.base).contains(&addr) {
+            Origin::Segment
+        } else if (self.base..self.brk_end()).contains(&addr) {
+            Origin::Break
+        } else if (self.stack.start..self.stack.end).contains(&addr) {
+            Origin::Stack
+        } else if self.spans[..self.count]
+            .iter()
+            .any(|s| (s.start..s.end).contains(&addr) && s.end - s.start < BLOCK)
+        {
+            Origin::SmallMapping
+        } else {
+            Origin::LargeMapping
+        }
+    }
+
     /// An address space with nothing in it: every call that needs memory is `ENOMEM`.
     pub const EMPTY: Heap = Heap {
         floor: 0,
@@ -1066,6 +1086,13 @@ mod tests {
             "a fixed mapping stays in the window"
         );
         assert!(heap.covers(lo + 2 * SIZE + 5, 8), "the stack is mapped");
+        #[cfg(feature = "counts")]
+        {
+            use crate::pool::Origin;
+            assert_eq!(heap.fault_origin(BASE), Origin::Break);
+            assert_eq!(heap.fault_origin(lo + 2 * SIZE), Origin::Stack);
+            assert_eq!(heap.fault_origin(lo + SIZE - 1), Origin::SmallMapping);
+        }
         assert!(!heap.covers(lo + 2 * SIZE - 1, 2), "below it is not");
     }
 
