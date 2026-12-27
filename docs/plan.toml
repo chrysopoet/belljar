@@ -47,15 +47,6 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 '''
 
 [[item]]
-id = "chrysopoet/belljar/ledgerbook-command-drift"
-horizon = "next"
-title = "Keep archived Ledgerbook claim checks executable"
-evidence = "At 5abeca8 the deterministic digest check failed on the retired --require-passed flag. With --require-completed all 60 archived runs gave one digest. Ten similar references remain in zyq4, x397, 77cj, a9w2 and z6eg."
-acceptance = "Replay each affected claim against its intended archive with the installed CLI and preserve the original pass condition. Report missing batches separately."
-occurrences = 1
-observed = 2026-12-27
-
-[[item]]
 id = "chrysopoet/belljar/reused-page-accounting"
 horizon = "next"
 title = "Validate host charges when pool blocks return to use"

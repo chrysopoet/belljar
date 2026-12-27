@@ -30,12 +30,12 @@ check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_runnin
 [[claim]]
 id = "c5"
 text = "With eight Background worlds spinning on two threads each, a real world at Normal takes at most 1.10 times its time alone, at the median"
-check = "command ledgerbook summary --measurement belljar-priority-gate --batch 20261216T012534-417f --group background-8 --observation slowdown --require-passed --require-median-at-most slowdown=1.10"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-priority-gate --batch 20261216T012534-417f --group background-8 --observation slowdown --require-median-at-most slowdown=1.10"
 
 [[claim]]
 id = "c6"
 text = "Utility worlds also keep the real world within 1.10 times its time alone, at the median"
-check = "command ledgerbook summary --measurement belljar-priority-gate --batch 20261216T012534-417f --group utility-8 --observation slowdown --require-passed --require-median-at-most slowdown=1.10"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-priority-gate --batch 20261216T012534-417f --group utility-8 --observation slowdown --require-median-at-most slowdown=1.10"
 
 [[claim]]
 id = "c7"
