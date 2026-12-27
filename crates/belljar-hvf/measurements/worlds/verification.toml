@@ -1,0 +1,39 @@
+# Build the release clone example twice at Belljar 0a83796 or e846560
+# (only the plan changed), against Carboy 5799295 then 41f3821. Copy
+# each to $VERIFY_DIR as BASE and MAPPED respectively and sign both
+# with codesign -s - -f --entitlements .cargo/hypervisor.entitlements.
+# --unchecked supplies no identity, so each child checks the entire file.
+spec = 1
+measurement = "belljar-verification-window"
+group = "{cell}"
+repeat = 7
+order = "interleaved"
+timeout = "30s"
+observe = [
+  {name = "retained", pointer = "/first_clone_mib", unit = "MiB", better = "lower"},
+  {name = "first", pointer = "/first_ms", unit = "ms", better = "lower"},
+  {name = "after", pointer = "/after_mib", unit = "MiB", better = "lower"},
+  {name = "valid", pointer = "/passed", kind = "flag", equals = true},
+  {name = "children", pointer = "/clones", unit = "count", equals = 8},
+]
+
+[conditions]
+item = "chrysopoet/belljar/carboy-check-buffer"
+base = "5799295"
+mapped = "41f3821"
+
+[conditions_from]
+before = ["sh", "-ec", 'shasum -a 256 "$VERIFY_DIR/BASE" | cut -d" " -f1']
+after = ["sh", "-ec", 'shasum -a 256 "$VERIFY_DIR/MAPPED" | cut -d" " -f1']
+
+[[cell]]
+name = "heap"
+command = ["sh", "-ec", 'exec "$VERIFY_DIR/BASE" swarm --mib 64 --write 1 --count 8 --unchecked']
+
+[[cell]]
+name = "mapped"
+command = ["sh", "-ec", 'exec "$VERIFY_DIR/MAPPED" swarm --mib 64 --write 1 --count 8 --unchecked']
+
+[[cell]]
+name = "identity"
+command = ["sh", "-ec", 'exec "$VERIFY_DIR/MAPPED" swarm --mib 64 --write 1 --count 8']
