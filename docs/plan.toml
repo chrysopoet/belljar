@@ -84,6 +84,8 @@ title = "Fuzz tests of the sentry's input, and fault injection of the platform"
 adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.
+
+The macOS HVF unit test mac::recovery::a_kept_platform_recovers_from_image_map_and_vcpu_run_errors now injects an image mapping refusal after retiring the previous image and an error at a real vCPU exit. It verifies both errors and then reads the expected bytes from both images on the kept VM. These are deterministic error paths, with no change to production runs. The input coverage portion remains open.
 '''
 
 [[item]]
