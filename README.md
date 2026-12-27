@@ -71,6 +71,37 @@ hello from the image
 belljar: the program exited with status 0
 ```
 
+### Confine the host reader on macOS
+
+For the sealed example above, the [reader packager](crates/belljar-cli/tools/sandbox-reader.zsh)
+signs a copy of the release CLI with App Sandbox and Hypervisor.
+It adds two [read-only path exceptions](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/AppSandboxTemporaryExceptionEntitlements.html)
+for the image and guest program. Run from a trusted checkout on Apple
+silicon with `jq` in `/usr/bin`. Use a private directory and stable
+input files. The grant follows a path, so replacing its contents changes
+what the reader can open. The bundle records both absolute paths.
+
+```sh
+cargo build --locked --release -p belljar-cli --bin belljar
+reader=$(zsh -f crates/belljar-cli/tools/sandbox-reader.zsh "$demo/project.img" \
+    "$demo/programs/cat.elf" "$demo/Reader.app") || exit 1
+codesign --verify --strict "$demo/Reader.app" || exit 1
+codesign -d --entitlements - "$reader"
+"$reader" run --json --image "$demo/project.img" -- "$demo/programs/cat.elf" hello.txt
+```
+
+Check for guest status zero and `hello from the image`. After interruption,
+discard an incomplete bundle and use a new destination. The packager
+refuses an existing destination. No read-write or network exceptions are
+added. The standard app container can persist across runs. Keep inherited
+file descriptors private. This option covers a standalone image and
+program. The normal CLI, library, writable layers and extra images keep
+their existing behavior.
+
+Run the [reader check](crates/belljar-cli/tests/sandbox-reader.zsh)
+with `zsh -f crates/belljar-cli/tests/sandbox-reader.zsh "$demo"` to
+verify the allowed read and three refusals on disposable inputs.
+
 ## Explore further
 
 Belljar exits zero when it delivers a completed run, even when the guest exits with an error. On the Mac setup above, run this example with Python 3 to check the guest separately. The test guest exits with status 42.

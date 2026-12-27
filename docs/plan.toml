@@ -75,6 +75,8 @@ title = "The host process confined by the system's own sandbox"
 adr = ["chrysopoet/belljar/4bc4"]
 design = '''
 belljar's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.
+
+The optional macOS reader bundle passed an actual sealed run and refused an ungranted program, an ungranted image and a new layer. See crates/belljar-cli/tests/sandbox-reader.zsh. The ordinary CLI, library callers, writable worlds and other platforms remain outside this packaging path.
 '''
 
 [[item]]
