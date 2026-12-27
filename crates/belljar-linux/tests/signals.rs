@@ -26,6 +26,61 @@ const RESTORER: u64 = PROGRAM_BASE + 0x200;
 const SP: u64 = STACK.1 - 0x1000;
 const VFORK: u64 = 0x100 | 0x4000 | 17;
 const CHILD_STACK: u64 = STACK.0 + 0x8000;
+
+#[test]
+fn timed_wait_consumes_one_matching_signal_and_keeps_the_mask() {
+    let mut rig = Rig::new();
+    let mask = 1u64 << (SIGUSR1 - 1);
+    let set = rig.put(&mask.to_le_bytes());
+    let info = rig.put(&[0xaa; 128]);
+    let zero = rig.put(&[0; 16]);
+    let invalid = rig.put(&[0xff; 16]);
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::RT_SIGPROCMASK, [0, set, 0, 8, 0, 0]), 0);
+    let wait =
+        |s: &mut S<'_>, time, size| ret(s, nr::RT_SIGTIMEDWAIT, [set, info, time, size, 0, 0]);
+    assert_eq!(wait(&mut s, zero, 4), -errno::EINVAL);
+    assert_eq!(wait(&mut s, invalid, 8), -errno::EINVAL);
+    assert_eq!(wait(&mut s, zero, 8), -errno::EAGAIN);
+    assert!(matches!(
+        s.syscall(nr::RT_SIGTIMEDWAIT, [set, info, 0, 8, 0, 0]),
+        Step::Block(_)
+    ));
+    assert_eq!(tgkill(&mut s, 1, SIGUSR1), Step::Return(0));
+    assert_eq!(s.interrupt_due(), Some(0));
+    s.on_thread(0);
+    assert_eq!(wait(&mut s, 0, 8), SIGUSR1 as i64);
+    assert_eq!(word(&s, info), SIGUSR1);
+    assert_eq!(word(&s, info + 8) as i32, -6);
+    assert_eq!(word(&s, info + 16), 1);
+    assert_eq!(word(&s, info + 120), 0);
+    assert_eq!(wait(&mut s, zero, 8), -errno::EAGAIN);
+    assert_eq!(mask_of(&mut s, info), mask);
+}
+
+#[test]
+fn timed_wait_keeps_its_deadline_on_a_spurious_wake_then_accepts_a_process_signal() {
+    let mut rig = Rig::new();
+    let set = rig.put(&(1u64 << (SIGUSR1 - 1)).to_le_bytes());
+    let limit = rig.put(&1u128.to_le_bytes());
+    let mut s = rig.sentry();
+    assert_eq!(ret(&mut s, nr::RT_SIGPROCMASK, [0, set, 0, 8, 0, 0]), 0);
+    let wait = [set, 0, limit, 8, 0, 0];
+    for (tick, left) in [(0, 1_000_000_000), (12_000_000, 500_000_000)] {
+        s.on_thread(0);
+        s.at(tick);
+        let Step::Block(block) = s.syscall(nr::RT_SIGTIMEDWAIT, wait) else {
+            panic!("expected a finite wait");
+        };
+        assert_eq!(block.timeout_ns, Some(left));
+    }
+    s.on_thread(0);
+    s.at(24_000_000);
+    assert_eq!(ret(&mut s, nr::RT_SIGTIMEDWAIT, wait), -errno::EAGAIN);
+    assert_eq!(word(&s, limit), 1);
+    assert_eq!(ret(&mut s, nr::KILL, [1, SIGUSR1, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::RT_SIGTIMEDWAIT, wait), SIGUSR1 as i64);
+}
 /// The offsets of Linux's aarch64 `rt_sigframe`.
 const UC: u64 = 128;
 const MCONTEXT: u64 = UC + 176;

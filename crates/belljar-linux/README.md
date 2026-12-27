@@ -1,5 +1,16 @@
 # belljar-linux
 
+The sentry handles [synchronous signal waits](https://man7.org/linux/man-pages/man2/sigwaitinfo.2.html)
+for blocked signals. A matching signal returns its number and optional
+128-byte information record. A relative deadline survives spurious wakes.
+The existing pending bits coalesce repeated signals of one number.
+
+To check glibc's timer helper, build the test on aarch64 Linux with
+`cc -O2 -static -pthread timer-thread.c -lrt -o timer` from the source
+in `crates/belljar-hvf/tests/fixtures`. Check the executable prints
+`callback 42` on Linux. On Apple silicon set `BELLJAR_TIMER_THREAD` to
+that same binary and run `cargo test -p belljar-hvf --test signals glibc_timer -- --ignored`.
+
 The sentry's answers to the file calls: `openat`, `close`, `read`, `lseek`, `getdents64`, `fstat`, `newfstatat`, to the process calls of a C library's start, and to the memory calls: `brk`, `mmap`, `munmap`, `mprotect`, `madvise` (in `heap.rs`), `mincore`, `msync`. `no_std`, so it runs in the guest. Every other call is forwarded to the host, which refuses it.
 
 - The program's address space (`heap.rs`, [ADR 2qux](../../docs/adr/2026-12-10-105108-2qux-guest-memory.md)): two places for the program's segments and break (`with_other_range`, `program_ranges`, `restart_in`), the break, mappings as up to 512 spans in a window, and the stack. A mapping costs nothing until touched; what backs it is the memory's (`Memory::zero`, `Memory::release`), and a block nothing maps goes back. `Heap::covers` says whether a faulting address is mapped. The pool of 2 MiB blocks (`pool.rs`, `Pool`) hands blocks out on first touch, zeroes a block used before, and gives a free one back to the host past the hold above the warm reserve (`Memory::release_due`); `peak_held` is the most blocks that held the host's memory at once, in use or warm ([ADR z6eg](../../docs/adr/2026-12-15-095604-z6eg-a-world-reports-the-most-memory-it-held-at-once-its-pool-blo.md)), which the sentry writes to the result block's word `counts::PEAK_WORD`. A forwarded `write`, `writev` or `getrandom` whose buffer the memory does not hold is `EFAULT`.

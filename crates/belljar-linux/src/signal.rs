@@ -78,6 +78,14 @@ struct Info {
 }
 
 impl Info {
+    fn write(self, sig: u64, out: &mut [u8]) {
+        put_u32(out, 0, sig as u32);
+        put_u32(out, 8, self.code as u32);
+        put_u32(out, 16, self.pid as u32);
+        put_u32(out, 20, self.extra as u32);
+        put_u64(out, 24, self.value);
+    }
+
     const NONE: Info = Info::new(0, 0);
 
     const fn new(code: i32, pid: i32) -> Info {
@@ -136,6 +144,8 @@ impl Signals {
 /// The signals of a thread: its mask, what is pending for it, and its alternate stack.
 #[derive(Clone, Copy)]
 pub(crate) struct ThreadSignals {
+    /// Signals that wake this thread for consumption even while blocked.
+    waiting_for: u64,
     pub(crate) mask: u64,
     pub(crate) pending: u64,
     alt_sp: u64,
@@ -153,6 +163,7 @@ impl ThreadSignals {
     /// A new thread's: its creator's mask, no alternate stack, nothing pending.
     pub(crate) const fn inheriting(mask: u64) -> ThreadSignals {
         ThreadSignals {
+            waiting_for: 0,
             mask,
             pending: 0,
             alt_sp: 0,
@@ -217,7 +228,7 @@ fn restartable(call: u64) -> bool {
 /// Whether `nr` may be a call about signals: the test every call passes.
 #[inline(always)]
 pub(crate) fn is_signal_call(nr: u64) -> bool {
-    (nr::KILL..=nr::RT_SIGPENDING).contains(&nr)
+    (nr::KILL..=nr::RT_SIGTIMEDWAIT).contains(&nr)
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
@@ -232,6 +243,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::RT_SIGPROCMASK => Step::Return(self.sigprocmask(a[0], a[1], a[2], a[3])),
             nr::SIGALTSTACK => Step::Return(self.sigaltstack(a[0], a[1])),
             nr::RT_SIGPENDING => Step::Return(self.sigpending(a[0], a[1])),
+            nr::RT_SIGTIMEDWAIT => self.timed_wait(a[0], a[1], a[2], a[3]),
             // Waits, with `mask` for the wait, until a signal ends it: its answer is `EINTR`.
             nr::RT_SIGSUSPEND => self.with_wait_mask(a[0], a[1], |s| s.poll_wait(None)),
             nr::KILL => self.kill(a[0] as i64, a[1]),
@@ -341,6 +353,65 @@ impl<'a, M: Memory> Sentry<'a, M> {
             t.mask = mask;
             self.check_signals(self.threads.slot());
         }
+    }
+
+    // Keep the normal mask while asleep. A matching blocked signal wakes the wait
+    // without first running a handler or triggering a default fatal disposition.
+    fn timed_wait(&mut self, set: u64, out: u64, timeout: u64, size: u64) -> Step {
+        let step = self.try_wait_signal(set, out, timeout, size);
+        if !matches!(step, Step::Block(_)) {
+            if let Some(t) = self.threads.sig_now() {
+                t.waiting_for = 0;
+            }
+            self.set_poll_until(0);
+        }
+        step
+    }
+
+    fn try_wait_signal(&mut self, set: u64, out: u64, timeout: u64, size: u64) -> Step {
+        if size != SIGSET_SIZE {
+            return Step::Return(-errno::EINVAL);
+        }
+        let Some(bytes) = self.mem.bytes(set, 8) else {
+            return Step::Return(-errno::EFAULT);
+        };
+        let mask = u64::from_le_bytes(bytes.try_into().unwrap_or_default()) & !UNBLOCKABLE;
+        let limit = if timeout == 0 {
+            None
+        } else {
+            match self.timeout(timeout, false, 1) {
+                Ok(ns) => Some(ns),
+                Err(e) => return Step::Return(-e),
+            }
+        };
+        let Some(t) = self.threads.sig_now() else {
+            return Step::Return(-errno::ESRCH);
+        };
+        let signals = &mut self.sigs[self.procs.cur];
+        let pending = if t.pending & mask != 0 {
+            &mut t.pending
+        } else {
+            &mut signals.pending
+        };
+        let bits = *pending & mask;
+        if bits == 0 {
+            t.waiting_for = mask;
+            return match self.poll_answer(0, Ok(limit)) {
+                Step::Return(0) => Step::Return(-errno::EAGAIN),
+                step => step,
+            };
+        }
+        let index = bits.trailing_zeros();
+        *pending &= !(1u64 << index);
+        let sig = u64::from(index) + 1;
+        if out != 0 {
+            let Some(dest) = self.mem.bytes_mut(out, 128) else {
+                return Step::Return(-errno::EFAULT);
+            };
+            dest.fill(0);
+            signals.info[index as usize].write(sig, dest);
+        }
+        Step::Return(sig as i64)
     }
 
     /// `rt_sigprocmask`: the thread's mask is read back into `old` and changed by `set`.
@@ -581,6 +652,23 @@ impl<'a, M: Memory> Sentry<'a, M> {
             _ => self.sigs[p].pending |= bit(sig),
         }
         if blocked {
+            let mut sleepers = self.waiting & slots;
+            if let Some(s) = thread {
+                sleepers &= 1 << s;
+            }
+            while sleepers != 0 {
+                let slot = sleepers.trailing_zeros() as usize;
+                sleepers &= sleepers - 1;
+                if self
+                    .threads
+                    .sig(slot)
+                    .is_some_and(|t| t.waiting_for & bit(sig) != 0)
+                {
+                    self.interrupts |= 1 << slot;
+                    self.active = true;
+                    break;
+                }
+            }
             return false;
         }
         if action.handler == SIG_DFL && !default_ignored(sig) {
@@ -855,11 +943,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return false;
         };
         out.fill(0);
-        put_u32(out, 0, sig as u32);
-        put_u32(out, 8, info.code as u32);
-        put_u32(out, 16, info.pid as u32);
-        put_u32(out, 20, info.extra as u32);
-        put_u64(out, 24, info.value);
+        info.write(sig, out);
         // ucontext: the alternate stack, the mask, and the registers.
         put_u64(out, UC + 16, alt_sp);
         put_u32(
