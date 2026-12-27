@@ -47,9 +47,19 @@ struct Waiter {
     addr: u64,
     bitset: u32,
     woken: bool,
+    deadline: Option<Instant>,
     /// How to reach a wait that sleeps outside the crew's condition, such as on the host's
     /// streams: poked whenever the condition would have woken it.
     poke: Option<Arc<dyn Poke>>,
+}
+
+/// One parked guest thread. A zero mask denotes a sleep, which no wake can match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Parked {
+    pub slot: u32,
+    pub addr: u64,
+    pub mask: u32,
+    pub remaining: u64,
 }
 
 /// A wait that sleeps outside the crew's condition: poked whenever the crew would wake it, so it
@@ -396,6 +406,7 @@ impl<E> Crew<E> {
             addr,
             bitset,
             woken: false,
+            deadline,
             poke: Some(poke),
         });
         let end = loop {
@@ -433,6 +444,72 @@ impl<E> Crew<E> {
     /// The threads that run now: each slot and its vCPU.
     pub fn running(&self) -> Vec<(u32, u64)> {
         self.lock().running.clone()
+    }
+
+    /// Stop the crew in the same critical section that checks the queues. Once
+    /// the reader owns the pause lock no sibling may return to guest code.
+    pub(crate) fn freeze(&self, reader: u32) -> Option<Vec<Parked>> {
+        let mut s = self.lock();
+        if s.end.is_some()
+            || s.turns.is_some()
+            || s.running.len() != s.waiters.len() + 1
+            || s.running.iter().any(|&(slot, _)| {
+                slot != reader
+                    && (self.stopped(slot)
+                        || self.signalled.load(Ordering::Acquire) & bit(slot) != 0
+                        || !s.waiters.iter().any(|w| w.slot == slot))
+            })
+            || s.waiters.iter().any(|w| w.woken || w.poke.is_some())
+        {
+            return None;
+        }
+        let now = Instant::now();
+        let parked = s
+            .waiters
+            .iter()
+            .map(|w| Parked {
+                slot: w.slot,
+                addr: w.addr,
+                mask: w.bitset,
+                remaining: w.deadline.map_or(u64::MAX, |d| {
+                    d.saturating_duration_since(now)
+                        .as_nanos()
+                        .min(u128::from(u64::MAX - 1)) as u64
+                }),
+            })
+            .collect();
+        s.end = Some(Ok(0));
+        self.ended.store(true, Ordering::Release);
+        self.cond.notify_all();
+        Some(parked)
+    }
+
+    /// Restore the queue in its original order before any guest resumes. The
+    /// word was compared at the original wait, so it must not be compared again.
+    pub(crate) fn enqueue_saved(&self, parked: Parked) {
+        let mut s = self.lock();
+        let id = s.next_id;
+        s.next_id += 1;
+        s.waiters.push(Waiter {
+            id,
+            slot: parked.slot,
+            addr: parked.addr,
+            bitset: parked.mask,
+            woken: false,
+            deadline: (parked.remaining != u64::MAX)
+                .then(|| Instant::now().checked_add(Duration::from_nanos(parked.remaining)))
+                .flatten(),
+            poke: None,
+        });
+    }
+
+    pub(crate) fn resume_saved(&self, slot: u32) -> WaitEnd {
+        let s = self.lock();
+        let Some(w) = s.waiters.iter().find(|w| w.slot == slot) else {
+            return WaitEnd::Ended;
+        };
+        let (id, deadline) = (w.id, w.deadline);
+        self.finish_wait(s, slot, id, deadline)
     }
 
     /// Whether the world is ending.
@@ -505,9 +582,9 @@ impl<E> Crew<E> {
             addr,
             bitset,
             woken: false,
+            deadline,
             poke: None,
         });
-        let turns = s.turns.is_some();
         if let Some(t) = s.turns.as_mut() {
             t.block(
                 slot,
@@ -515,6 +592,17 @@ impl<E> Crew<E> {
             );
             self.cond.notify_all();
         }
+        self.finish_wait(s, slot, id, deadline)
+    }
+
+    fn finish_wait<'a>(
+        &'a self,
+        mut s: MutexGuard<'a, State<E>>,
+        slot: u32,
+        id: u64,
+        deadline: Option<Instant>,
+    ) -> WaitEnd {
+        let turns = s.turns.is_some();
         let end = loop {
             let at = s.waiters.iter().position(|w| w.id == id);
             if at.is_none_or(|i| s.waiters[i].woken) {
@@ -590,6 +678,17 @@ impl<E> Crew<E> {
     pub fn sleep(&self, slot: u32, d: Duration) -> SleepEnd {
         let deadline = Instant::now().checked_add(d);
         let mut s = self.lock();
+        let id = s.next_id;
+        s.next_id += 1;
+        s.waiters.push(Waiter {
+            id,
+            slot,
+            addr: 0,
+            bitset: 0,
+            woken: false,
+            deadline,
+            poke: None,
+        });
         let turns = s.turns.is_some();
         if let Some(t) = s.turns.as_mut() {
             t.block(
@@ -625,6 +724,7 @@ impl<E> Crew<E> {
                 }
             };
         };
+        s.waiters.retain(|w| w.id != id);
         if let Some(t) = s.turns.as_mut() {
             t.unblock(slot);
         }
@@ -637,6 +737,41 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn restored_queue_keeps_order_and_a_wake_before_resume() {
+        let crew = Crew::<()>::default();
+        for slot in 0..3 {
+            assert!(crew.join(slot, u64::from(slot)));
+        }
+        assert!(crew.freeze(0).is_none());
+        for slot in [2, 1] {
+            crew.enqueue_saved(Parked {
+                slot,
+                addr: 8,
+                mask: 1,
+                remaining: u64::MAX,
+            });
+        }
+        let saved = crew.freeze(0).unwrap();
+        assert_eq!(saved.iter().map(|w| w.slot).collect::<Vec<_>>(), [2, 1]);
+        let clone = Crew::<()>::default();
+        for wait in saved {
+            clone.enqueue_saved(wait);
+        }
+        assert_eq!(clone.wake(8, 1, 1), 1);
+        assert!(clone.lock().waiters.iter().any(|w| w.slot == 2 && w.woken));
+        assert_eq!(clone.resume_saved(2), WaitEnd::Woken);
+        assert_eq!(clone.wake(8, 1, 1), 1);
+        assert_eq!(clone.resume_saved(1), WaitEnd::Woken);
+        clone.enqueue_saved(Parked {
+            slot: 1,
+            addr: 0,
+            mask: 0,
+            remaining: 0,
+        });
+        assert_eq!(clone.resume_saved(1), WaitEnd::TimedOut);
+    }
 
     #[test]
     fn a_wait_sleeps_until_a_wake_on_its_word() {

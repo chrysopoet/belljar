@@ -7,15 +7,24 @@
      s MS   sleeps MS milliseconds, so a measurement can read the process's footprint
      t      prints the guest's ticks since its counter started, as `ticks=N`
    and ends with status 0 at the end of its input, printing `read N` with the input's length.
-   `pause MIB thread` first starts a thread that sleeps forever, so two threads run where the
-   program waits. */
+   `thread` adds a busy sibling. `pool` adds two waiting workers and a sleeper. */
 #include "clone.h"
 
-static void sleeper(struct thread *t) {
+static void busy(struct thread *t) {
     (void)t;
-    for (;;) {
-        i64 ts[2] = {1, 0};
-        sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0);
+    for (;;) __asm__ volatile("yield");
+}
+
+static volatile int gate;
+static void worker(struct thread *t) {
+    __atomic_store_n(&t->seen, 1, __ATOMIC_RELEASE);
+    if (t == &threads[2]) {
+        i64 ts[2] = {0, 100000000};
+        if (sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0)) xexit(11);
+        t->arg = 1;
+    } else {
+        if (futex(&gate, FUTEX_WAIT, 0)) xexit(12);
+        t->arg = (u64)__atomic_load_n(&gate, __ATOMIC_ACQUIRE);
     }
 }
 
@@ -46,7 +55,16 @@ void c_main(i64 argc, char **argv) {
         file = xopen(AT_FDCWD, "README.md", 2 /* O_RDWR */);
         if (file < 0 || xwrite(file, "A", 1) != 1) xexit(6);
     }
-    if (argc > 2 && argv[2][0] == 't' && spawn(0, sleeper) <= 0) xexit(3);
+    if (argc > 2 && argv[2][0] == 't' && spawn(0, busy) <= 0) xexit(3);
+    int pool = argc > 2 && argv[2][0] == 'p';
+    if (pool) {
+        for (int i = 0; i < 3; i++) {
+            if (spawn(i, worker) <= 0) xexit(3);
+            while (!__atomic_load_n(&threads[i].seen, __ATOMIC_ACQUIRE)) __asm__ volatile("yield");
+        }
+        i64 ts[2] = {0, 10000000};
+        sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0);
+    }
     put("ready ");
     put_u64(mib);
     put("\n");
@@ -59,6 +77,14 @@ void c_main(i64 argc, char **argv) {
         got += (u64)n;
     }
     input[got] = 0;
+    if (pool) {
+        __atomic_store_n(&gate, (int)got, __ATOMIC_RELEASE);
+        if (futex(&gate, FUTEX_WAKE, 2) != 2) xexit(13);
+        for (int i = 0; i < 3; i++) join(i);
+        put("workers=");
+        put_u64(threads[0].arg + threads[1].arg + threads[2].arg);
+        put("\n");
+    }
     if (file >= 0) {
         if (!got || xwrite(file, input, 1) != 1) xexit(7);
         xclose(file);

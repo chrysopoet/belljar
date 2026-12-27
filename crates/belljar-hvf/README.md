@@ -1,5 +1,12 @@
 # belljar-hvf
 
+## Parked workers
+
+At the input read a snapshot can keep siblings parked in guest futex waits or sleeps.
+Extent 3 stores their registers, wait keys, masks and remaining time in queue order.
+The clone installs all waits before any thread resumes. A running sibling or a wait
+on a host resource prevents the snapshot. See `tests/clone.rs`.
+
 ## One scoped read
 
 For Ampoule's `Action::Read`, the trusted host checks the policy revision,
