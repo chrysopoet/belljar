@@ -304,6 +304,54 @@ Neither reading isolates the guest heap or establishes steady-state pressure.
 
 ## Waiting process
 
+### Faults over the first vCPU run
+
+Use the prepared worker with one 64 MiB snapshot and four input bytes
+after 20 ms idle. Modes 3, 4 and 5 write 0, 1 and 64 MiB respectively,
+one word per 4 KiB, before the first output. The guest then reads
+the whole pattern. The worker checks the resulting checksum and input
+length after timing the run. The example test rejects replies from
+either other mode, including a stale snapshot with no writes.
+
+Run on Apple silicon from the checkout root with TMPDIR set to private
+scratch. Allow three minutes and 1 GiB for one worker at a time.
+
+```sh
+cargo test --locked --offline -p belljar-hvf --example clone
+spec=crates/belljar-hvf/measurements/worlds/pool-faults.toml
+ledgerbook spec check "$spec"
+ledgerbook spec run "$spec"
+ledgerbook summary --measurement belljar-pool-faults --batch last --require-completed
+```
+
+The worker samples its own getrusage minor and major fault counters
+just before the entry timestamp and just after the first exit timestamp.
+The interval can include other threads in the process. It cannot
+locate a particular guest instruction or count translations handled
+privately by the hypervisor. The first exit can precede the first
+output. Keep these measurements separate from the one-byte trials.
+
+On one Apple silicon Mac, batch `20261227T233410-7c34` found 25 minor
+faults before the first exit in all 45 trials. Batch `20261227T233445-9f8f`
+also sampled immediately after the first output timestamp. All 45
+checksums passed. There were no major faults. Each mode had 15 runs.
+
+| Written MiB | Minor faults to exit | Additional minor faults to output | Median run to exit µs | Median request to output µs |
+|---:|---:|---:|---:|---:|
+| 0 | 25 | 2 | 48.458 | 66.875 |
+| 1 | 25 | 66 | 49.333 | 191.084 |
+| 64 | 25 | 4098 | 49.333 | 7481.917 |
+
+The additional faults equal two plus one per 16 KiB host page written.
+Moving the writes out of a request could reduce time to output. It
+would leave the first exit to explain. In the separate one-byte batch
+`20261227T233510-8a8c` all 45 passed. The prepared worker's median
+request to output was 79.959 µs with 1.954 MiB idle. It still missed
+10 µs. The variation across dates prevents attributing a speedup to
+the probe.
+
+### One-byte trials
+
 Run `ledgerbook spec run crates/belljar-hvf/measurements/worlds/pool.toml` from
 the repository root. Each trial starts a fresh process with a platform and
 a checked snapshot of a 64 MiB world. After the worker announces readiness

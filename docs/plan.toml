@@ -113,6 +113,8 @@ The older fork-memory first_ms timed the full run. Use pool.toml for first outpu
 On one Apple Silicon Mac, 64 MiB snapshot, one child after 20 ms idle, all 105 measured runs passed across Ledgerbook batches 20261227T173055-639d, 20261227T173525-6607 and 20261227T173901-4668. In the last batch, 15 runs per arm, preparation lowered median request receipt to first guest output from 1505.5 to 356 us. Idle footprint was 1.954 MiB in both. The full prepared pipe round trip took 1005.667 us. An extra exit-only guest cost 409 us before readiness and gave no clear gain (387.625 us to first output, p=0.512). Keep priming out of the default. The 10 us target remains open. Isolate faults on the first guest instruction and memory accesses in the prepared 336 us run to first hypervisor exit. These results do not measure contention or image read-ahead.
 
 Before a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.
+
+Ledgerbook 20261227T233445-9f8f found 25 worker minor faults through first exit in all 45 trials. Additional faults before output were 2, 66 and 4098 for 0, 1 and 64 MiB of guest writes. No major faults. The one-byte control 20261227T233510-8a8c had median 79.959 us to first output prepared, 1.954 MiB idle. The latency target remains open. Separate the fixed first-exit costs from subsequent guest writes. See crates/belljar-hvf/measurements/worlds/pool-faults.toml.
 '''
 
 [[item]]
