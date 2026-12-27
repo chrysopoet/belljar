@@ -125,6 +125,8 @@ Another product depends on belljar through a path dependency while they are deve
 - **No inference engine is involved,** so the runtimes do not apply.
 - **Tests:** the core with the fake platform (unit and integration); the platform contract for each adapter; property tests of the system-call answers and of the ring with random input, as both read input the program controls; security tests that a program cannot reach the sentry's memory, the ring or the layer zone, and that a pointer outside its memory is refused.
 
+- **An independent check for running programs.** Derive expected effects from the guest source. For `determinism.c`, track each worker through lines 0 to 2 and require a single counter of 12 after all four finish. Leave their interleaving free and compare the complete output across successful repeats. A scripted reply cannot show that the program ran. Even with snapshots refused, a second executor for this contract would need ELF loading, memory faults, SIMD state across calls, image reads, thread scheduling and cancellation during a spin or sleep. Keep the small checks independent of the adapter. Require a separate design for an executor that can run these cases without sharing the implementation under test.
+
 ### Criteria
 
 - **Publish:**
