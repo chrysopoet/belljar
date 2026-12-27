@@ -24,7 +24,6 @@ No goal recorded.
 ### Later
 
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident
-- `chrysopoet/belljar/fork-stress-hang` The fork stress test with spinning threads hangs now and then under load
 - `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
 - `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further · after `chrysopoet/belljar/small-world-start`
 - `chrysopoet/belljar/walk-gate` The walk's gate (500,000 ticks) and a null call's 2 to 7 %

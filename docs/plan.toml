@@ -57,14 +57,6 @@ For matched warm parents on macOS, vary clone count and dirty pages. Record firs
 '''
 
 [[item]]
-id = "chrysopoet/belljar/fork-stress-hang"
-horizon = "later"
-title = "The fork stress test with spinning threads hangs now and then under load"
-design = '''
-`fork.rs::a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get` (`stress 8 200 spin`) hangs in about 1 to 3 runs of 60 when three copies run at once, on main as well: two threads wait on a futex in the crew and nothing ends the process. Once in about 18 runs of the whole suite, one test of `fork.rs` failed alone. Find the lost wake or end, with a test that makes it happen without load.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/small-world-start"
 horizon = "later"
 title = "A small world's start is 33 µs slower since the sentry clears blocks by `mincore`"
