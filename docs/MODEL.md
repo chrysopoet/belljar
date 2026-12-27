@@ -20,7 +20,6 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 - `chrysopoet/belljar/build-speed-footprint` The speed and the footprint of the build · ready
 - `chrysopoet/belljar/cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · after `chrysopoet/belljar/build-speed-footprint`
-- `chrysopoet/belljar/remap-test-under-load` The remap test fails now and then when the workspace's tests run at once · ready
 - `chrysopoet/belljar/conformance` Conformance against Linux · blocked · after `chrysopoet/belljar/cheaper-lock-vdso` · question `Q8`
 
 ### Later
