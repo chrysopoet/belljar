@@ -108,7 +108,7 @@ fn a_deterministic_world_is_told_of_fixed_values_and_its_clocks_count_its_own_ti
 }
 
 #[test]
-fn a_deterministic_world_refuses_a_read_of_the_counter_register_and_is_not_kept() {
+fn deterministic_clones_preserve_clock_entropy_turns_and_counter_traps() {
     let _turn = turn();
     let img = image("counter");
     let mut platform = HvfPlatform::new().expect("the hypervisor");
@@ -122,17 +122,25 @@ fn a_deterministic_world_refuses_a_read_of_the_counter_register_and_is_not_kept(
         Err(Error::GuestFault { .. })
     ));
     let snapshot = img.with_extension("snapshot");
+    let parent = World::new(belljar_testkit::PAUSE.to_vec())
+        .image(&img)
+        .args(vec![b"pause".to_vec(), b"1".to_vec(), b"seed".to_vec()])
+        .deterministic(1);
+    let kept = platform.snapshot(&parent, &snapshot).unwrap();
+    let child = World::clone_of(&snapshot).image(&img);
+    for request in [b"r".as_slice(), b"w 1 r", b"r"] {
+        let fresh = run(&mut platform, &parent.clone().input(request.to_vec()));
+        let resumed = run(&mut platform, &child.clone().input(request.to_vec()));
+        assert!(resumed.contains("first\nsecond\n"));
+        assert_eq!(
+            fresh.as_bytes(),
+            [kept.output.as_slice(), resumed.as_bytes()].concat()
+        );
+    }
     assert!(matches!(
-        platform.snapshot(
-            &World::new(belljar_testkit::PAUSE.to_vec())
-                .image(&img)
-                .args(vec![b"pause".to_vec(), b"1".to_vec()])
-                .deterministic(1),
-            &snapshot
-        ),
-        Err(Error::SnapshotRefused { .. })
+        platform.run(&child.input(b"t".to_vec())),
+        Err(Error::GuestFault { .. })
     ));
-    assert!(!snapshot.exists());
     // The platform runs the next world as before, with the counter readable again.
     assert!(run(&mut platform, &counter).starts_with("counter="));
     std::fs::remove_dir_all(img.parent().unwrap()).unwrap();

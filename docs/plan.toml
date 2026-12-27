@@ -194,15 +194,6 @@ Turns hand over only at a wait, a sleep or an end, so a program that spins on a 
 '''
 
 [[item]]
-id = "chrysopoet/belljar/deterministic-clones"
-horizon = "later"
-title = "Snapshots and clones of a deterministic world, and a log of boundary calls for replay"
-adr = ["chrysopoet/belljar/h5d2", "chrysopoet/belljar/pn7j"]
-design = '''
-A deterministic world refuses a snapshot, since its turns, its clock and its generator are not kept. Keep them in the state. With the boundary port, record the boundary calls of a run that has outside input, so a run replays from its log.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/kvm-windows-platforms"
 horizon = "later"
 title = "The KVM and Windows platforms"
@@ -282,3 +273,12 @@ observed = 2026-12-27
 design = '''
 Check a released block after a full rewrite and a sparse rewrite. Compare explicit reuse, replacement and the current path with independent charge readings.
 '''
+
+[[item]]
+id = "chrysopoet/belljar/ledgerbook-command-drift"
+horizon = "inbox"
+title = "Keep archived Ledgerbook claim checks executable"
+evidence = "At 5abeca8 the deterministic digest check failed on the retired --require-passed flag. With --require-completed all 60 archived runs gave one digest. Ten similar references remain in zyq4, x397, 77cj, a9w2 and z6eg."
+acceptance = "Replay each affected claim against its intended archive with the installed CLI and preserve the original pass condition. Report missing batches separately."
+occurrences = 1
+observed = 2026-12-27

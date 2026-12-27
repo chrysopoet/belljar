@@ -19,7 +19,8 @@ Every wait and sleep of a thread already happens on the host, in the crew of the
 4. **Its random bytes come from the seed:** `getrandom`, `/dev/urandom` and `AT_RANDOM`, by SplitMix64 on the host. They are not secret.
 5. **It is told of fixed values:** one CPU, 4 GiB of memory, and floating point and Advanced SIMD as its processor's features, whatever the machine has.
 6. **A read of the counter register by the program traps,** and the run ends with `GuestFault`. A value that changes from run to run is refused, not given.
-7. **A deterministic world has no ring and is not kept** (`SnapshotRefused`), and a clone is not deterministic.
+7. **A deterministic world has no ring.** A snapshot keeps its generator position, turn clock, blocked queue and guest clock. The reader resumes first. A clone inherits the mode and refuses a new seed.
+8. **Replay a boundary log without a live port.** For a fresh, read-only, single-threaded program the caller can record socket calls through an explicit live port. Replay checks the program, image, ordered requests, sent bytes and complete consumption. It supplies recorded responses without connecting. Other inputs, clocks and entropy can still affect output.
 
 ## Consequences
 
@@ -27,7 +28,7 @@ Every wait and sleep of a thread already happens on the host, in the crew of the
 - A program that waits for another thread by spinning, with no call, never gives up its turn and does not end. A caller limits such a run with a cancel.
 - A program that reads the counter register itself fails in this mode. The usual C libraries and Python read the clocks with calls, as belljar has no vDSO.
 - A world that sleeps runs faster than in real time, since a sleep takes none.
-- A replay of a run with outside input is a run with the same input: belljar's only input is the world's, and its other boundary calls are answered by the sentry. A log of boundary calls waits for the boundary port.
+- A private boundary log can contain sensitive bytes. Keep it with the original workload. Recording can cause real effects and a failed recording must never be retried automatically. Replay refuses unsupported calls or a mismatch without asking the live port.
 
 ## Alternatives considered
 

@@ -533,11 +533,6 @@ pub fn preflight(world: &World, operation: Operation) -> Result<(), Error> {
                 reason: "the ring is on",
             });
         }
-        if world.deterministic.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a deterministic world",
-            });
-        }
     }
     if world.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
         return Err(Error::Cancelled);
@@ -561,7 +556,7 @@ pub fn preflight(world: &World, operation: Operation) -> Result<(), Error> {
         }
         if world.deterministic.is_some() {
             return Err(Error::SnapshotRefused {
-                reason: "a deterministic clone",
+                reason: "a clone inherits its snapshot's mode and random stream",
             });
         }
         if !snapshot.is_file() {

@@ -321,6 +321,7 @@ impl<'a> Ends<'a> {
 /// How a world runs: with the ring, or deterministic with a seed.
 #[derive(Debug, Clone, Copy, Default)]
 struct Mode {
+    turn_time: u64,
     clone_probe: Option<fn(&'static str)>,
     ring: bool,
     seed: Option<u64>,
@@ -330,6 +331,7 @@ impl Mode {
     /// The mode of `world` on a platform whose ring is `ring`: a deterministic world has none.
     fn of(world: &World, ring: bool) -> Mode {
         Mode {
+            turn_time: 0,
             clone_probe: None,
             ring: ring && world.deterministic.is_none(),
             seed: world.deterministic,
@@ -776,6 +778,7 @@ pub struct HvfPlatform {
     warm_reserve: u64,
     compact_build: bool,
     scoped_read: Option<Vec<u8>>,
+    journal: Option<Mutex<crate::journal::Journal>>,
     /// The images this platform has checked, by identity. A world whose
     /// image is listed here maps it without checking it again.
     checked: Vec<ImagesKey>,
@@ -1015,6 +1018,7 @@ impl HvfPlatform {
                 warm_reserve: WARM_RESERVE,
                 compact_build: false,
                 scoped_read: None,
+                journal: None,
                 checked: Vec::new(),
                 image: None,
                 snapshots: Vec::new(),
@@ -1056,6 +1060,57 @@ impl Drop for HvfPlatform {
 }
 
 impl HvfPlatform {
+    /// Record a fresh single-threaded read-only run with a caller-provided
+    /// boundary. Real calls may have side effects even if recording fails.
+    pub fn record_boundary(
+        &mut self,
+        world: &World,
+    ) -> Result<(Outcome, crate::BoundaryLog), Error> {
+        if !world.boundary.is_open() || world.deterministic.is_some() {
+            return Err(Error::Host {
+                call: "recording needs a live boundary",
+            });
+        }
+        let (out, journal) = self.journal_run(world, crate::journal::Journal::default())?;
+        Ok((out, journal.finish()?))
+    }
+
+    /// Replay socket calls from a private log. No caller port is invoked.
+    /// Only the boundary is replayed. Compare the returned status and output
+    /// separately when the program also depends on clocks or entropy.
+    pub fn replay_boundary(
+        &mut self,
+        world: &World,
+        log: &crate::BoundaryLog,
+    ) -> Result<Outcome, Error> {
+        let closed = world.clone().boundary(boundary::Closed);
+        let (out, journal) = self.journal_run(&closed, log.replay())?;
+        journal.finish()?;
+        Ok(out)
+    }
+
+    fn journal_run(
+        &mut self,
+        world: &World,
+        journal: crate::journal::Journal,
+    ) -> Result<(Outcome, crate::journal::Journal), Error> {
+        if self.ring
+            || world.streams.is_some()
+            || world.signals.is_some()
+            || world.layer.is_some()
+            || world.clone_of.is_some()
+        {
+            return Err(Error::Host {
+                call: "unsupported boundary log scope",
+            });
+        }
+        self.journal = Some(Mutex::new(journal));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(world)));
+        let saved = self.journal.take().expect("installed journal");
+        let outcome = run.unwrap_or_else(|p| std::panic::resume_unwind(p))?;
+        Ok((outcome, saved.into_inner().expect("the journal lock")))
+    }
+
     /// Run a trusted static executable with one workspace read and captured output.
     /// The caller checks the executable against its launch grant. No time or
     /// randomness isolation is promised. Never retry a refusal unrestricted.
@@ -1419,7 +1474,7 @@ impl HvfPlatform {
             });
         }
         // SAFETY: a plain read of the machine's counter.
-        if unsafe { mach_absolute_time() } < state.counter {
+        if state.deterministic.is_none() && unsafe { mach_absolute_time() } < state.counter {
             return Err(Error::SnapshotMismatch {
                 what: "the machine's clock is behind the snapshot's, as after a restart",
             });
@@ -1449,7 +1504,15 @@ impl HvfPlatform {
             if e.len > ((belljar_linux::MAX_THREADS - 1) * Worker::SIZE) as u64 {
                 return Err(invalid());
             }
-            Worker::decode(&snap.read(e).map_err(|_| invalid())?, state.slot).ok_or_else(invalid)?
+            let workers = Worker::decode(&snap.read(e).map_err(|_| invalid())?, state.slot)
+                .ok_or_else(invalid)?;
+            if workers
+                .iter()
+                .any(|w| w.state.deterministic != state.deterministic)
+            {
+                return Err(invalid());
+            }
+            workers
         } else {
             Vec::new()
         };
@@ -1564,6 +1627,8 @@ impl HvfPlatform {
             state.slot,
             Mode {
                 clone_probe: self.clone_probe,
+                seed: state.deterministic.map(|(position, _)| position),
+                turn_time: state.deterministic.map_or(0, |(_, now)| now),
                 ..Mode::default()
             },
         )?;
@@ -1701,6 +1766,12 @@ impl HvfPlatform {
             program.aux.hwcap2 = caps.hwcap2;
             (program, interp.map(<[u8]>::to_vec), image_digest)
         };
+        if let Some(journal) = &mut self.journal {
+            journal
+                .get_mut()
+                .expect("the journal lock")
+                .bind(&world.program, image_digest)?;
+        }
         // The image as carboy reads it, for the layer made over it. It was checked.
         let host_image = layer_image(world, image_path)?;
         let image_view = host_image.as_ref().map(|m| m.image());
@@ -2030,7 +2101,13 @@ impl HvfPlatform {
                     .ok_or(Error::SnapshotRefused {
                         reason: "a parked thread did not save its registers",
                     })?;
-                workers.push(Worker { state, wait });
+                workers.push(Worker {
+                    state: State {
+                        deterministic: paused.reader.deterministic,
+                        ..state
+                    },
+                    wait,
+                });
             }
             let saved = layer.map(LayerHost::snapshot_bytes).transpose()?;
             return write_snapshot(region, &state, keep.path, ended.output, saved, workers)
@@ -3065,6 +3142,7 @@ impl HvfPlatform {
             call: "no kept vCPUs",
         })?;
         let shared = Shared {
+            journal: self.journal.as_ref(),
             clone_probe: mode.clone_probe,
             spares,
             jobs: std::sync::Arc::default(),
@@ -3091,6 +3169,9 @@ impl HvfPlatform {
         let exit = self.exit;
         if mode.seed.is_some() {
             shared.crew.take_turns();
+            if mode.turn_time != 0 {
+                shared.crew.restore_time(mode.turn_time);
+            }
         }
         shared.crew.join(slot, vcpu);
         // Install the whole queue before any guest can issue a wake.
@@ -3230,6 +3311,7 @@ impl Drop for JobEnd {
 
 /// What the host threads of one world share.
 struct Shared<'w, 'l, 'a, 'b> {
+    journal: Option<&'w Mutex<crate::journal::Journal>>,
     clone_probe: Option<fn(&'static str)>,
     waits: Option<&'w Trace>,
     spares: &'w Spares<Vcpu>,
@@ -3630,6 +3712,11 @@ unsafe fn serve(
                 continue;
             }
             5 => {
+                if shared.journal.is_some() {
+                    return Err(Error::Host {
+                        call: "boundary log requires one thread",
+                    });
+                }
                 // A thread to start: the parent's registers are in the slot's frame.
                 let new_slot = reg(0) as u32;
                 if new_slot == 0 || new_slot as usize >= belljar_linux::MAX_THREADS {
@@ -3699,6 +3786,25 @@ unsafe fn serve(
                 let ttbr0 = unsafe { get_sys(vcpu, TTBR0_EL1) };
                 let image = shared.image();
                 let args = [reg(1), reg(2), reg(3), reg(4), reg(5)];
+                let program = Program {
+                    region,
+                    image,
+                    ttbr0,
+                };
+                let request = if let Some(journal) = shared.journal {
+                    let request = crate::journal::Request::read(reg(0), args, &program)?;
+                    if let Some(answer) = journal
+                        .lock()
+                        .expect("the journal lock")
+                        .answer(&request, &program)?
+                    {
+                        set_x0(answer as u64)?;
+                        continue;
+                    }
+                    Some(request)
+                } else {
+                    None
+                };
                 let answer: i64 = if reg(0) == belljar_linux::link::op::WAIT {
                     let _interval = shared.waits.map(|t| t.enter(Cause::Link));
                     let watched = shared.links.watched(args[0], args[1]);
@@ -3735,13 +3841,14 @@ unsafe fn serve(
                         WaitEnd::Interrupted => -EINTR,
                     }
                 } else {
-                    let program = Program {
-                        region,
-                        image,
-                        ttbr0,
-                    };
                     shared.links.call(reg(0), args, &program)
                 };
+                if let (Some(journal), Some(request)) = (shared.journal, request) {
+                    journal
+                        .lock()
+                        .expect("the journal lock")
+                        .record(request, answer, &program)?;
+                }
                 set_x0(answer as u64)?;
                 continue;
             }
@@ -3956,7 +4063,14 @@ unsafe fn serve(
                     let _interval = shared.waits.map(|t| t.enter(Cause::Input));
                     drop(input);
                     // SAFETY: the caller's vCPU, stopped on this thread.
-                    let state = unsafe { capture(vcpu, slot) }?;
+                    let mut state = unsafe { capture(vcpu, slot) }?;
+                    if let Some(random) = &shared.random {
+                        let position = random.lock().expect("the seeded lock").0;
+                        state.deterministic = Some((
+                            position,
+                            shared.crew.turn_time().expect("deterministic turns"),
+                        ));
+                    }
                     let mut paused = shared.paused.lock().expect("the pause lock");
                     let waits = if shared.crew.running().len() == 1 {
                         Vec::new()
@@ -4107,6 +4221,7 @@ unsafe fn capture(vcpu: u64, slot: u32) -> Result<State, Error> {
             sctlr: 0,
             warm_reserve: 0,
             counter: mach_absolute_time(),
+            deterministic: None,
             slot,
             regs: std::array::from_fn(|r| get(vcpu, r as u32)),
             pc: get(vcpu, PC),
@@ -4123,7 +4238,7 @@ unsafe fn capture(vcpu: u64, slot: u32) -> Result<State, Error> {
 unsafe fn restore(vcpu: u64, state: &State, sctlr: u64) -> Result<(), Error> {
     // SAFETY: the caller owns the vCPU, on this thread.
     unsafe {
-        set_system(vcpu, sctlr, true)?;
+        set_system(vcpu, sctlr, state.deterministic.is_none())?;
         for (r, v) in KEPT_SYS.iter().zip(state.sys) {
             sys(vcpu, *r, v)?;
         }

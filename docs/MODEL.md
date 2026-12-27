@@ -39,7 +39,6 @@ No goal recorded.
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
 - `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
 - `chrysopoet/belljar/deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
-- `chrysopoet/belljar/deterministic-clones` Snapshots and clones of a deterministic world, and a log of boundary calls for replay
 - `chrysopoet/belljar/kvm-windows-platforms` The KVM and Windows platforms
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
@@ -51,6 +50,7 @@ No goal recorded.
 
 - `chrysopoet/belljar/cli-test-image-isolation` Isolate images written by concurrent CLI tests
 - `chrysopoet/belljar/reused-page-accounting` Validate host charges when pool blocks return to use
+- `chrysopoet/belljar/ledgerbook-command-drift` Keep archived Ledgerbook claim checks executable
 
 ## Open questions
 
