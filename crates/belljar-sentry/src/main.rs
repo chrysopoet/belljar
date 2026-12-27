@@ -2381,6 +2381,7 @@ extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
                 // SAFETY: under the lock (see `Cell`).
                 if let Some(sentry) = unsafe { (*STATE.0.get()).sentry() } {
                     sentry.thread_failed(t.slot);
+                    wake_waiters(sentry);
                     count_threads(sentry);
                 }
                 refused
@@ -2424,12 +2425,20 @@ fn thread_started(new: u32) {
         let _guard = lock();
         // SAFETY: under the lock (see `Cell`).
         match unsafe { (*STATE.0.get()).sentry() } {
+            // Keep the reservation until the host has finished stopping
+            // this occupant. A concurrent free_slots otherwise permits reuse.
+            Some(sentry) if sentry.thread_ending(new) => 1 << new,
             Some(sentry) => sentry.thread_started(new),
             None => 0,
         }
     };
     if stop != 0 {
         host_thread_call(4, [stop, 0, 0, 0]);
+        let _guard = lock();
+        // SAFETY: under the lock (see `Cell`).
+        if let Some(sentry) = unsafe { (*STATE.0.get()).sentry() } {
+            sentry.thread_started(new);
+        }
     }
 }
 

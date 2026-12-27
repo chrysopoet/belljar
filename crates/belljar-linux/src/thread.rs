@@ -167,10 +167,19 @@ impl Threads {
         self.slots.get(slot).copied().flatten().map(|t| t.proc)
     }
 
+    // A child can exit before its creator gets the host's reply. That reply
+    // still names the slot and must never confirm or stop a later occupant.
+    fn vacant(&self) -> Option<usize> {
+        self.slots
+            .iter()
+            .enumerate()
+            .position(|(i, slot)| slot.is_none() && self.starting & (1 << i) == 0)
+    }
+
     /// A new thread of process `p`, the first of a new process: its slot and ID.
     pub(crate) fn add(&mut self, p: u8) -> Option<(u32, i64)> {
         let mask = self.slots[self.current].map_or(0, |t| t.sig.mask);
-        let slot = self.slots.iter().position(Option::is_none)?;
+        let slot = self.vacant()?;
         let tid = self.next_tid;
         self.next_tid += 1;
         self.slots[slot] = Some(Thread {
@@ -435,7 +444,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if stack == 0 || stack % 16 != 0 {
             return Step::Return(-errno::EINVAL);
         }
-        let Some(slot) = self.threads.slots.iter().position(Option::is_none) else {
+        let Some(slot) = self.threads.vacant() else {
             return Step::Return(-errno::EAGAIN);
         };
         let tid = self.threads.next_tid;
