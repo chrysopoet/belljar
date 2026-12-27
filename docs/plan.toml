@@ -83,15 +83,6 @@ Both missed after the last speed work. The whole read of a carboy image in a wor
 '''
 
 [[item]]
-id = "chrysopoet/belljar/signal-without-calls"
-horizon = "later"
-title = "A signal that reaches a thread making no system call"
-adr = ["chrysopoet/belljar/hku3", "chrysopoet/belljar/srkc"]
-design = '''
-A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a thread at its next call or as its wait ends, so an interrupt key does not stop a program that computes without calls. Needs an interrupt the host raises in the vCPU and a vector of the sentry's that takes it, delivering the signal as a call's return does. A caller's cancel ends such a world meanwhile.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/enforced-protections"
 horizon = "later"
 title = "Protections enforced, a thread's guard page among them"
