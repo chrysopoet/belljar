@@ -42,7 +42,6 @@ No goal recorded.
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
 - `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
 - `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
-- `chrysopoet/belljar/world-temporaries` Release temporary build and verification data at world reset
 
 ### Inbox
 
