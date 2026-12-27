@@ -11,15 +11,12 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-- **Current** · `chrysopoet/belljar/build-cost` Reduce build time and memory use on matched workloads
-  - [ ] `chrysopoet/belljar/zpgg/c1` Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline.
+No goal recorded.
 
 ## Plan
 
 ### Next
 
-- `chrysopoet/belljar/build-speed-footprint` The speed and the footprint of the build · ready
-  > Progress · Ledgerbook 20261227T014214-fbc0, five Carboy 182da39 cold builds on userland 2026.12.22 and Rust 1.100.1. Median 353 live blocks at peak, 216 first backed on faults in mapping spans at least 2 MiB long and 94 inside calls. These counts do not measure touched bytes. Screen 20261227T014328-54d4 used host Rust 1.100.0. Matched 1.100.1 batch 20261227T014448-5f5f, five runs per setting, all 35 produced seven nonempty libraries. Median wall ms and tree peak MiB were host 1921/393, default guest 1755/581, allocator settings 1814/465, two jobs with those settings 2720/385. No joint win. Different OS targets, no behavioral equivalence established. Measure touched pages in the large mapping spans before changing backing.
 - `chrysopoet/belljar/cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · ready
 - `chrysopoet/belljar/conformance` Conformance against Linux · blocked · after `chrysopoet/belljar/cheaper-lock-vdso` · question `Q8`
 
