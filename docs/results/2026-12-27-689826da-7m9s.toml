@@ -1,0 +1,10 @@
+commit = "689826dad1202c15f14b48df91bfd635f92f298a"
+date = 2026-12-27
+
+[[result]]
+check = "test crates/belljar-hvf/src/mac.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
+verdict = "pass"

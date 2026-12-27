@@ -57,18 +57,9 @@ For matched warm parents on macOS, vary clone count and dirty pages. Record firs
 '''
 
 [[item]]
-id = "chrysopoet/belljar/small-world-start"
-horizon = "later"
-title = "A small world's start is 33 µs slower since the sentry clears blocks by `mincore`"
-design = '''
-Clearing every block by `mincore` makes the start 19 % faster but the build 3 % slower. Choosing per block needs to know how much of a block the program touched. Options: a cheaper residency test than `mincore`, or a hint from the sentry, such as a mapping's extent within its block. A new ADR, measured with the `start-split.toml` and `clear.toml` specs. Scale, measured 2026-12-15 (spec `start-split`, batch 20261215T223424-54ee): a world starts in about 383 µs at the median, so the 33 µs is 9 % of the world's own start and under 0.1 % of the 60 ms an `ampoule vm run` of a command that does nothing takes; the gain is worth a user only for a program that starts thousands of worlds.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/lock-waits"
 horizon = "later"
 title = "Profile what still waits for the lock, then split it further"
-after = ["chrysopoet/belljar/small-world-start"]
 design = '''
 The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).
 '''

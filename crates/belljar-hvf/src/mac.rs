@@ -680,6 +680,8 @@ fn dirty_blocks(block: &[u8], pool_blocks: u64) -> Vec<u64> {
 /// touch is zero too.
 fn clear(mut region: Region) -> Result<Region, Error> {
     let blocks = dirty_blocks(region.block.bytes(), region.pool_blocks());
+    // At most 16 MiB dirty. A short program can touch only a few pages of each block.
+    let small = blocks.len() <= 8;
     for b in blocks {
         // A block a clone mapped from its snapshot is replaced whole below, never written.
         if region.in_file(POOL_BASE + b * BLOCK) {
@@ -687,9 +689,8 @@ fn clear(mut region: Region) -> Result<Region, Error> {
         }
         let at = (b * BLOCK) as usize;
         let block = &mut region.pool.bytes_mut()[at..at + BLOCK as usize];
-        // The sentry's own blocks hold little: only the pages that hold bytes are written, and
-        // the program's blocks, mostly written, are zeroed whole, which is cheaper.
-        if is_sparse(region.block.bytes(), b) {
+        // For a large build only check residency on the sentry's sparse blocks.
+        if small || is_sparse(region.block.bytes(), b) {
             zero_held(block)?;
         } else {
             block.fill(0);
@@ -4405,6 +4406,29 @@ mod clear_tests {
         let mut set = vec![0u8; REGION_SIZE as usize];
         set[sparse..sparse + 8].copy_from_slice(&0b0100u64.to_le_bytes());
         assert!(is_sparse(&set, 2) && !is_sparse(&set, 0) && !is_sparse(&set, 70));
+    }
+
+    #[test]
+    fn clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes() {
+        let size = BLOCK as usize;
+        for count in [8, 9] {
+            let mut region = Region {
+                block: Mapping::anonymous(REGION_SIZE as usize).expect("a block"),
+                pool: Mapping::anonymous(count * size).expect("a pool"),
+                from_file: Vec::new(),
+                prepared: None,
+            };
+            let dirty = (DIRTY - REGION_BASE) as usize;
+            region.block.bytes_mut()[dirty..dirty + 8]
+                .copy_from_slice(&((1u64 << count) - 1).to_le_bytes());
+            for block in region.pool.bytes_mut().chunks_exact_mut(size) {
+                block[0] = 1;
+                block[size / 2] = 2;
+                block[size - 1] = 3;
+            }
+            let region = clear(region).expect("clear the program blocks");
+            assert!(region.pool.bytes().iter().all(|&b| b == 0));
+        }
     }
 
     /// The clear zeroes every page that holds bytes, and does not fault in a page the

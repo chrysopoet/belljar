@@ -17,7 +17,7 @@ fn main() {
     let image = dir.join("world.img");
     let program = dir.join("dash");
     let mode = env::args().nth(1).expect("a reset mode");
-    if mode == "prepare" {
+    if matches!(mode.as_str(), "prepare" | "prepare-build") {
         let r = MappedImage::open(&root).expect("verified userland");
         let p = MappedImage::open(&rust).expect("verified Rust pack");
         let (r, p) = (r.image(), p.image());
@@ -32,7 +32,16 @@ fn main() {
             .at(b"tools", &pack)
             .expect("free tools path");
         let sink = carboy_testkit::MemSink::new();
-        carboy::build::snapshot_shared(&tree, &[r, p], &sink, 1).expect("shared image");
+        if mode == "prepare-build" {
+            let project = MappedImage::open(&dir.join("host.img")).expect("vendored project");
+            let project = project.image();
+            let source = ImageSource::new(&project, 2);
+            let build = tree.at(b"carboy", &source).expect("free project path");
+            carboy::build::snapshot_shared(&build, &[r, p, project], &sink, 1)
+                .expect("shared build image");
+        } else {
+            carboy::build::snapshot_shared(&tree, &[r, p], &sink, 1).expect("shared image");
+        }
         std::fs::write(&image, sink.into_bytes()).expect("write image");
         return;
     }

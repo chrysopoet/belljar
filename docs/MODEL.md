@@ -24,8 +24,7 @@ No goal recorded.
 ### Later
 
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident
-- `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
-- `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further · after `chrysopoet/belljar/small-world-start`
+- `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further
 - `chrysopoet/belljar/walk-gate` The walk's gate (500,000 ticks) and a null call's 2 to 7 %
 - `chrysopoet/belljar/enforced-protections` Protections enforced, a thread's guard page among them
 - `chrysopoet/belljar/host-sandbox` The host process confined by the system's own sandbox
@@ -109,3 +108,5 @@ No goal recorded.
   > - In a world with a writable layer, `bind` creates an `S_IFSOCK` node under the usual path and write rules. A listener owns its node number until the last close. Unlink removes the directory entry. Rebinding makes a new node. A stale node…
 - [`chrysopoet/belljar/mujc` Prepare clean mappings between repeated clones of a stable snapshot](adr/2026-12-27-164237-mujc-prepare-clean-mappings-between-repeated-clones-of-a-stable-s.md#decision)
   > Use `HvfPlatform::with_prepared_clones()` when a caller expects repeated read-only clones of one immutable snapshot. The caller must keep the file immutable while the platform lives. After a successful clone the clearing thread discards all…
+- [`chrysopoet/belljar/bc8e` Choose how to clear the pool by the size of the dirty set](adr/2026-12-27-201347-bc8e-choose-how-to-clear-the-pool-by-the-size-of-the-dirty-set.md#decision)
+  > With at most eight dirty pool blocks, clear the pages that `mincore` marks resident or paged out in every anonymous dirty block. With more than eight, check only sparse blocks and fill the remaining dirty blocks with zeroes. Keep the…

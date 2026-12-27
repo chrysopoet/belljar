@@ -1,0 +1,12 @@
+area = "design"
+needs = ["chrysopoet/belljar/jup3"]
+
+[[claim]]
+id = "c1"
+text = "The last small set and first large set both erase program bytes throughout their blocks."
+check = "test crates/belljar-hvf/src/mac.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
+
+[[claim]]
+id = "c2"
+text = "Clearing held pages leaves fresh pages untouched and erases every written byte."
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
