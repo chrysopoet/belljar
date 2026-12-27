@@ -37,7 +37,6 @@ No goal recorded.
 - `chrysopoet/belljar/more-processes` More than 64 processes in a world
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
 - `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
-- `chrysopoet/belljar/deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
 - `chrysopoet/belljar/kvm-windows-platforms` The KVM and Windows platforms
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`

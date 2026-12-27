@@ -176,15 +176,6 @@ The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `Wor
 '''
 
 [[item]]
-id = "chrysopoet/belljar/deterministic-preemption"
-horizon = "later"
-title = "A thread that spins never gives up its turn in the deterministic mode"
-adr = ["chrysopoet/belljar/h5d2"]
-design = '''
-Turns hand over only at a wait, a sleep or an end, so a program that spins on a memory word never ends. Hand over after a fixed count of the thread's instructions or calls, counted the same in every run, so the order stays fixed.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/kvm-windows-platforms"
 horizon = "later"
 title = "The KVM and Windows platforms"
