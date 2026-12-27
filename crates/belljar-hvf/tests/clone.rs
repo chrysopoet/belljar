@@ -309,6 +309,47 @@ fn waiting_clone_signals_readiness_after_mapping_and_before_guest_output() {
 }
 
 #[test]
+fn warm_calls_match_fresh_calls_and_preserve_the_parent_limits() {
+    let _turn = turn();
+    let dir = scratch("events");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().unwrap();
+    let path = dir.join("warm.snapshot");
+    let fresh = pause(&img, &["pause", "1"]).memory(64 << 20);
+    platform.snapshot(&fresh, &path).unwrap();
+    let world = World::clone_of(&path).image(img);
+    assert!(matches!(
+        platform.run_waiting_clone(&world.clone().memory(128 << 20), || panic!(
+            "accepted a new limit"
+        )),
+        Err(Error::SnapshotRefused { .. })
+    ));
+    for (request, written) in [("e w 1 r", 1), ("r", 0), ("e r", 0)] {
+        let bytes = request.as_bytes();
+        let cold = platform.run(&fresh.clone().input(bytes.to_vec())).unwrap();
+        let warm = platform
+            .run_waiting_clone(&world, || Some(bytes.to_vec()))
+            .unwrap();
+        let events = if request.starts_with('e') {
+            "ready pending joined\n"
+        } else {
+            ""
+        };
+        let expected = format!("{events}sum={}\nread {}\n", sum(1, written), bytes.len());
+        assert_eq!((cold.status, warm.status), (0, 0));
+        assert_eq!(text(&cold.output), format!("ready 1\n{expected}"));
+        assert_eq!(text(&warm.output), expected);
+    }
+    // Deterministic worlds still require a fresh run.
+    let timed = platform
+        .run(&fresh.deterministic(1).input(b"v".to_vec()))
+        .unwrap();
+    assert_eq!(timed.status, 0);
+    assert_eq!(timed.output, b"ready 1\nready pending joined\nread 1\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn each_clone_wakes_its_own_workers_and_joins_the_sleeper() {
     let _turn = turn();
     let dir = scratch("workers");
