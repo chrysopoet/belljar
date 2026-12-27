@@ -6,6 +6,8 @@
      w K    writes the pattern 2 into the first K MiB
      s MS   sleeps MS milliseconds, so a measurement can read the process's footprint
      t      prints the guest's ticks since its counter started, as `ticks=N`
+     e      checks a ready pipe and a pending signal while a sibling sleeps
+     v      same, checking virtual time in a deterministic run
    and ends with status 0 at the end of its input, printing `read N` with the input's length.
    `thread` adds a busy sibling. `pool` adds two waiting workers and a sleeper. */
 #include "clone.h"
@@ -26,6 +28,47 @@ static void worker(struct thread *t) {
         if (futex(&gate, FUTEX_WAIT, 0)) xexit(12);
         t->arg = (u64)__atomic_load_n(&gate, __ATOMIC_ACQUIRE);
     }
+}
+
+/* One short sleep gives the sibling a turn to start its longer sleep.
+   The ready descriptor and masked signal must not consume the rest of it. */
+static void check_time(i64 ns) {
+    i64 ts[2];
+    /* The guest counts completed sleeps plus one microsecond per call. */
+    if (sc(113 /* clock_gettime */, 1, (i64)ts, 0, 0, 0, 0) || ts[0] ||
+        ts[1] < ns || ts[1] >= ns + 1000000)
+        xexit(20);
+}
+
+static void events(int exact) {
+    u64 pending = 0;
+    if (sc(136 /* rt_sigpending */, (i64)&pending, 8, 0, 0, 0, 0) || pending)
+        xexit(30);
+    int fds[2];
+    if (sc(59 /* pipe2 */, (i64)fds, 0, 0, 0, 0, 0)) xexit(21);
+    if (spawn(2, worker) <= 0) xexit(22);
+    i64 delay[2] = {0, 1000000};
+    if (sc(SYS_nanosleep, (i64)delay, 0, 0, 0, 0, 0)) xexit(23);
+    if (exact) check_time(1000000);
+    if (xwrite(fds[1], "x", 1) != 1) xexit(24);
+    u64 mask = 1UL << 9; /* SIGUSR1 */
+    if (sc(135 /* rt_sigprocmask */, 0, (i64)&mask, 0, 8, 0, 0)) xexit(25);
+    i64 pid = sc(SYS_getpid, 0, 0, 0, 0, 0, 0);
+    i64 tid = sc(SYS_gettid, 0, 0, 0, 0, 0, 0);
+    if (sc(131 /* tgkill */, pid, tid, 10, 0, 0, 0)) xexit(26);
+    struct { int fd; short events, revents; } p = {fds[0], 1, 0};
+    i64 limit[2] = {1, 0};
+    if (sc(73 /* ppoll */, (i64)&p, 1, (i64)limit, 0, 8, 0) != 1 || p.revents != 1)
+        xexit(27);
+    if (sc(136 /* rt_sigpending */, (i64)&pending, 8, 0, 0, 0, 0) || pending != mask)
+        xexit(28);
+    if (exact) check_time(1000000);
+    xclose(fds[0]);
+    xclose(fds[1]);
+    join(2);
+    if (threads[2].arg != 1) xexit(29);
+    if (exact) check_time(101000000);
+    put("ready pending joined\n");
 }
 
 static unsigned char *mem;
@@ -113,6 +156,8 @@ void c_main(i64 argc, char **argv) {
         } else if (c == 's') {
             i64 ts[2] = {(i64)(arg / 1000), (i64)(arg % 1000) * 1000000};
             sc(SYS_nanosleep, (i64)ts, 0, 0, 0, 0, 0);
+        } else if (c == 'e' || c == 'v') {
+            events(c == 'v');
         } else if (c == 't') {
             put("ticks=");
             put_u64(guest_ticks());

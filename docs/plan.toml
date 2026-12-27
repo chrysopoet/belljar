@@ -240,14 +240,6 @@ For the product's positioning, recorded with ledgerbook. Its scope and timing ar
 '''
 
 [[item]]
-id = "chrysopoet/belljar/warm-worker"
-horizon = "later"
-title = "Compare warm process forks and virtual time with fresh calls"
-design = '''
-Exercise a sleeping process, ready descriptor and pending signal. Advance only when all threads wait. Check process isolation, branch limits and unchanged output with and without a warm worker.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/gate-costs"
 horizon = "later"
 title = "Attribute gate time to exits, contention and image reads"

@@ -739,6 +739,23 @@ mod tests {
     use std::sync::atomic::AtomicU32;
 
     #[test]
+    fn a_ready_thread_and_the_holder_both_prevent_a_jump_to_the_next_deadline() {
+        let mut turns = Turns::default();
+        turns.ready(0);
+        turns.ready(1);
+        turns.hand_on();
+        turns.block(0, Some(100));
+        assert_eq!((turns.holder, turns.now_ns), (Some(1), 0));
+        turns.block(1, Some(1));
+        assert_eq!((turns.holder, turns.now_ns), (Some(1), 1));
+        turns.unblock(1);
+        turns.hand_on();
+        assert_eq!((turns.holder, turns.now_ns), (Some(1), 1));
+        turns.block(1, None);
+        assert_eq!((turns.holder, turns.now_ns), (Some(0), 100));
+    }
+
+    #[test]
     fn restored_queue_keeps_order_and_a_wake_before_resume() {
         let crew = Crew::<()>::default();
         for slot in 0..3 {
