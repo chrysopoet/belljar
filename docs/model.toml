@@ -4,7 +4,7 @@ github = "chrysopoet/belljar"
 managed_pages = true
 
 [progress]
-"item:chrysopoet/belljar/build-speed-footprint" = "Ledgerbook 20261227T014214-fbc0, five Carboy 182da39 cold builds on userland 2026.12.22 and Rust 1.100.1. Median 353 live blocks at peak, 216 first backed on faults in mapping spans at least 2 MiB long and 94 inside calls. These counts do not measure touched bytes. Screen 20261227T014328-54d4 used host Rust 1.100.0. Matched 1.100.1 batch 20261227T014448-5f5f, five runs per setting, all 35 produced seven nonempty libraries. Median wall ms and tree peak MiB were host 1921/393, default guest 1755/581, allocator settings 1814/465, two jobs with those settings 2720/385. No joint win. Different OS targets, no behavioral equivalence established. Measure touched pages in the large mapping spans before changing backing."
+"item:chrysopoet/belljar/cheaper-lock-vdso" = "The two counts builds in this item attribute 4.6% of calls to the candidate group. Archived belljar-step-6w-profile records aggregate locks (119837 and 120170 medians, 55 runs each) without the split needed to select a clock-heavy consumer. Neither local Ledgerbook archive identified a measured gettid or clock_gettime workload meeting the condition. Keep the existing lock until a consumer supplies one."
 
 [types]
 

@@ -126,6 +126,8 @@ const CONTROL_MEMORY_OUT: u64 = CONTROL + 208;
 const CONTROL_BASE: u64 = CONTROL + 216;
 /// The number of the image's shared images; their places are at `SHARED_TABLE` (ADR kpw8).
 const CONTROL_SHARED: u64 = CONTROL + 240;
+// Final control word, set only on new compact build layers.
+const CONTROL_COMPACT: u64 = CONTROL + 248;
 /// Where each shared image lies in the image's range and its length, two words each.
 const SHARED_TABLE: u64 = 0x4010_0600;
 
@@ -1449,6 +1451,10 @@ impl GuestMemory {
 }
 
 impl Memory for GuestMemory {
+    fn align_large_mappings(&self) -> bool {
+        compact_build()
+    }
+
     fn host_link(&self, op: u64, args: [u64; 5]) -> i64 {
         host_link_call(op, args) as i64
     }
@@ -2005,7 +2011,11 @@ extern "C" fn sentry_start() {
     // hold time is 250 ms.
     let (heap_base, pool_blocks, reserve) = (read_u64(CONTROL + 24), read_u64(CONTROL + 32), read_u64(CONTROL + 40));
     let (loaded, tables) = (read_u64(CONTROL + 104), read_u64(CONTROL + 112));
-    let hold = frequency() / 4;
+    let (hold, reserve) = if compact_build() {
+        (0, 0)
+    } else {
+        (frequency() / 4, reserve)
+    };
     if tables == 0 || TABLES + tables * 0x1000 > TABLES_END {
         fault();
     }
@@ -2852,18 +2862,27 @@ fn zero_blocks(addr: u64, len: usize) {
     }
 }
 
-/// Asks the host to give a block of the pool back: `hvc #3`, with its
-/// physical address and length. The host unmaps it from the VM and maps it again, so its next use
-/// is fresh. Nothing maps it now.
+fn compact_build() -> bool {
+    read_u64(CONTROL_COMPACT) == 1
+}
+
+/// Return an unused block under the allocation lock. Only the host can
+/// confirm that a fresh anonymous mapping replaced the original pages.
 fn give_back(release: Release) {
-    // SAFETY: `hvc #3` is the host's give-back call; it returns with x0 and x1 unchanged or ignored.
+    let replaced: u64;
+    // SAFETY: hvc 3 accepts the physical address, length and replacement request.
+    // The host returns 1 in x0 only after replacing and remapping the block.
     unsafe {
         asm!(
             "hvc #3",
-            inout("x0") POOL_BASE + u64::from(release.block) * BLOCK => _,
+            inout("x0") POOL_BASE + u64::from(release.block) * BLOCK => replaced,
             inout("x1") BLOCK => _,
+            in("x2") u64::from(compact_build()),
             options(nostack),
         );
+    }
+    if replaced == 1 {
+        pool().replaced(release.block);
     }
 }
 

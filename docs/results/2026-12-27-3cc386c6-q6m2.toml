@@ -1,0 +1,6 @@
+commit = "3cc386c635658c4e9ee11af53577981046fc837b"
+date = 2026-12-27
+
+[[result]]
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-compact-build --batch 20261227T035123-9ca2 --require-completed && ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-compact-build --batch 20261227T035123-9ca2 --observation wall_time --a host-build --b compact-build --require-better compact-build && ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-compact-build --batch 20261227T035123-9ca2 --observation tree_peak_footprint --a host-build --b compact-build --require-better compact-build"
+verdict = "pass"

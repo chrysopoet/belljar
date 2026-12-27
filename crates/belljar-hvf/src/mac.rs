@@ -279,6 +279,8 @@ const CONTROL_BASE: u64 = CONTROL + 216;
 /// The number of the image's shared images, whose places in the image's range are at
 /// `layout::SHARED_TABLE` (ADR kpw8).
 const CONTROL_SHARED: u64 = CONTROL + 240;
+// Final control word, immediately before RESULT. Set only for a new compact layer.
+const CONTROL_COMPACT: u64 = CONTROL + 248;
 /// The wall clock's start in a deterministic world: 2000-01-01T00:00:00Z.
 const DET_EPOCH_NS: u64 = 946_684_800 * 1_000_000_000;
 /// The CPUs a deterministic world is told of: its threads run one at a time.
@@ -765,6 +767,7 @@ pub struct HvfPlatform {
     caps: Caps,
     /// The free memory a world keeps mapped, in bytes (see [`WARM_RESERVE`]).
     warm_reserve: u64,
+    compact_build: bool,
     /// The images this platform has checked, by identity. A world whose
     /// image is listed here maps it without checking it again.
     checked: Vec<ImagesKey>,
@@ -999,6 +1002,7 @@ impl HvfPlatform {
                 sctlr,
                 caps,
                 warm_reserve: WARM_RESERVE,
+                compact_build: false,
                 checked: Vec::new(),
                 image: None,
                 snapshots: Vec::new(),
@@ -1545,7 +1549,7 @@ impl HvfPlatform {
         }
         let made = |path: &Path, image| match world.resume_layer {
             true => LayerHost::resume(path, image),
-            false => LayerHost::make(path, image),
+            false => LayerHost::make(path, image, self.compact_build),
         };
         let mut layer = match (&world.layer, image_view.as_ref()) {
             (Some(path), Some(image)) => match made(path, image) {
@@ -1973,6 +1977,7 @@ impl AsMut<[u8]> for GuestLayer {
 /// A world's layer on the host: the mapping the VM sees at `LAYER_BASE`, which holds
 /// the layer and then the descriptors' paths, and carboy's file of the layer over it.
 struct LayerHost<'i, 'a> {
+    compact: bool,
     mapping: Mapping,
     file: LayerFile<'i, 'a, GuestLayer>,
     /// The layer's file opened to read, for the mappings of spilled pages: carboy writes through
@@ -1988,6 +1993,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
     fn make(
         path: &std::path::Path,
         image: &'i carboy::Image<'a>,
+        compact: bool,
     ) -> Result<LayerHost<'i, 'a>, Error> {
         // A run makes its layer: a file that is there is refused, not truncated.
         if std::fs::symlink_metadata(path).is_ok() {
@@ -1995,7 +2001,17 @@ impl<'i, 'a> LayerHost<'i, 'a> {
                 path: path.to_path_buf(),
             });
         }
-        let lay = carboy::layer::LayerLayout::new(LAYER_CAPACITY).ok_or(Error::Host {
+        let capacity = if compact {
+            Capacity {
+                entries: 8192,
+                path_bytes: 1 << 20,
+                extents: 8192,
+                data_pages: 1 << 14,
+            }
+        } else {
+            LAYER_CAPACITY
+        };
+        let lay = carboy::layer::LayerLayout::new(capacity).ok_or(Error::Host {
             call: "the layer's layout",
         })?;
         let paths_at = round_up(lay.total, HOST_PAGE);
@@ -2012,7 +2028,8 @@ impl<'i, 'a> LayerHost<'i, 'a> {
             ptr: mapping.ptr,
             len: lay.total as usize,
         };
-        let file = match LayerFile::create_in(path, image, LAYER_CAPACITY, LAYER_BUDGET, memory) {
+        let file = match LayerFile::create_in(path, image, capacity, layer_budget(compact), memory)
+        {
             Ok(f) => f,
             Err(_) => {
                 // SAFETY: mapped just above; nothing runs.
@@ -2030,6 +2047,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
             });
         };
         Ok(LayerHost {
+            compact,
             mapping,
             file,
             reader,
@@ -2089,6 +2107,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
             }
         };
         let mut host = LayerHost {
+            compact: false,
             mapping,
             file,
             reader,
@@ -2104,11 +2123,13 @@ impl<'i, 'a> LayerHost<'i, 'a> {
 
     /// Writes the layer's words of the control block (see `belljar-sentry`).
     fn write_control(&self, region: &mut [u8]) {
+        let flag = (CONTROL_COMPACT - REGION_BASE) as usize;
+        region[flag..flag + 8].copy_from_slice(&u64::from(self.compact).to_le_bytes());
         let at = (CONTROL - REGION_BASE) as usize + 64;
         let words = [
             LAYER_BASE,
             self.file.layout().total,
-            u64::from(LAYER_BUDGET),
+            u64::from(layer_budget(self.compact)),
             LAYER_BASE + self.paths_at,
         ];
         region[at..at + 32].copy_from_slice(&words.map(u64::to_le_bytes).concat());
@@ -2188,10 +2209,12 @@ impl<'i, 'a> LayerHost<'i, 'a> {
     }
 }
 
-/// Gives a block of the pool back to the host: unmapped from the VM, its host pages marked
-/// reusable, and mapped again, so the next touch is a fresh page. Refuses anything that is not a
-/// whole block of the pool.
-fn give_back(region: &Region, addr: u64, len: u64) -> Result<(), Error> {
+fn layer_budget(compact: bool) -> u32 {
+    if compact { 256 } else { LAYER_BUDGET }
+}
+
+/// Return an unused whole block. Only a successful replacement guarantees fresh zeroes.
+fn give_back(region: &Region, addr: u64, len: u64, fresh: bool) -> Result<(), Error> {
     let pool = POOL_BASE..POOL_BASE + region.pool.len as u64;
     if !pool.contains(&addr) || len != BLOCK || addr % BLOCK != 0 {
         return Err(Error::GuestFault {
@@ -2202,10 +2225,23 @@ fn give_back(region: &Region, addr: u64, len: u64) -> Result<(), Error> {
     let at = (addr - POOL_BASE) as usize;
     // SAFETY: `at + BLOCK` lies in the pool, which this mapping owns; the VM does not run now.
     let ptr = unsafe { region.pool.ptr.add(at) };
-    // SAFETY: the block is unmapped from the VM first, then mapped again over the same host pages.
+    // SAFETY: the checked block belongs to the pool. The sentry has removed its guest
+    // aliases and holds the allocation lock. Replace only after unmapping from the VM.
     unsafe {
         hv("hv_vm_unmap", hv_vm_unmap(addr, BLOCK as usize))?;
-        if madvise(ptr.cast(), BLOCK as usize, MADV_FREE_REUSABLE) != 0 {
+        if fresh {
+            let mapped = mmap(
+                ptr.cast(),
+                BLOCK as usize,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANON | MAP_FIXED,
+                -1,
+                0,
+            );
+            if mapped.cast::<u8>() != ptr {
+                return Err(Error::Host { call: "mmap" });
+            }
+        } else if madvise(ptr.cast(), BLOCK as usize, MADV_FREE_REUSABLE) != 0 {
             return Err(Error::Host { call: "madvise" });
         }
         hv(
@@ -2564,6 +2600,16 @@ fn write_stack(
 }
 
 impl HvfPlatform {
+    /// Opt in for small builds on newly created layers only. Bound the layer to
+    /// 8192 entries and extents, 1 MiB of paths and 256 MiB of data.
+    /// Spill data above 4 MiB.
+    /// Empty pool blocks are replaced immediately. Larger builds can exhaust
+    /// the layer sooner. Resumed layers keep their existing capacity.
+    pub fn with_compact_build(mut self) -> Self {
+        self.compact_build = true;
+        self
+    }
+
     /// The same platform with another warm reserve, in bytes. For measurements and tests of the
     /// give-back: a world's default is [`WARM_RESERVE`].
     pub fn with_warm_reserve(mut self, bytes: u64) -> HvfPlatform {
@@ -3140,8 +3186,9 @@ unsafe fn serve(
         match imm {
             3 => {
                 // The sentry gives a block of the arena back to the host.
-                give_back(region, reg(0), reg(1))?;
-                set_x0(0)?;
+                let fresh = reg(2) == 1;
+                give_back(region, reg(0), reg(1), fresh)?;
+                set_x0(u64::from(fresh))?;
                 continue;
             }
             4 => {

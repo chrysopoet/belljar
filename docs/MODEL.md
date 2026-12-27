@@ -11,16 +11,14 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 ## Goals
 
-- **Current** · `chrysopoet/belljar/build-cost` Reduce build time and memory use on matched workloads
-  - [ ] `chrysopoet/belljar/zpgg/c1` Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline.
+No goal recorded.
 
 ## Plan
 
 ### Next
 
-- `chrysopoet/belljar/build-speed-footprint` The speed and the footprint of the build · ready
-  > Progress · Ledgerbook 20261227T014214-fbc0, five Carboy 182da39 cold builds on userland 2026.12.22 and Rust 1.100.1. Median 353 live blocks at peak, 216 first backed on faults in mapping spans at least 2 MiB long and 94 inside calls. These counts do not measure touched bytes. Screen 20261227T014328-54d4 used host Rust 1.100.0. Matched 1.100.1 batch 20261227T014448-5f5f, five runs per setting, all 35 produced seven nonempty libraries. Median wall ms and tree peak MiB were host 1921/393, default guest 1755/581, allocator settings 1814/465, two jobs with those settings 2720/385. No joint win. Different OS targets, no behavioral equivalence established. Measure touched pages in the large mapping spans before changing backing.
-- `chrysopoet/belljar/cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · after `chrysopoet/belljar/build-speed-footprint`
+- `chrysopoet/belljar/cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · ready
+  > Progress · The two counts builds in this item attribute 4.6% of calls to the candidate group. Archived belljar-step-6w-profile records aggregate locks (119837 and 120170 medians, 55 runs each) without the split needed to select a clock-heavy consumer. Neither local Ledgerbook archive identified a measured gettid or clock_gettime workload meeting the condition. Keep the existing lock until a consumer supplies one.
 - `chrysopoet/belljar/conformance` Conformance against Linux · blocked · after `chrysopoet/belljar/cheaper-lock-vdso` · question `Q8`
 
 ### Later
@@ -69,6 +67,7 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 ### Inbox
 
 - `chrysopoet/belljar/cli-test-image-isolation` Isolate images written by concurrent CLI tests
+- `chrysopoet/belljar/reused-page-accounting` Validate host charges when pool blocks return to use
 
 ## Open questions
 
@@ -125,4 +124,4 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 - [`chrysopoet/belljar/77cj` A world's priority: a speculative world runs on what the machine has spare](adr/2026-12-16-011311-77cj-a-world-s-priority-a-speculative-world-runs-on-what-the-mach.md#decision)
   > - **A world has a priority, `World::priority`,** one of `Priority::Normal` (the default), `Priority::Utility` and `Priority::Background`. A clone takes it as a fresh world does: `World::clone_of(path).priority(Priority::Background)`. - **A…
 - [`chrysopoet/belljar/zpgg` Reduce build time and memory use on matched workloads](adr/2026-12-24-201728-zpgg-reduce-build-time-and-memory-use-on-matched-workloads.md#decision)
-  > Compare the same toolchain, inputs and outputs on the host and in the guest.
+  > Compare the same toolchain, inputs and outputs on the host and in the guest. Use cold release builds of the vendored Carboy tree with the same Rust version and Cargo settings on both native targets. Check all seven release libraries and run…

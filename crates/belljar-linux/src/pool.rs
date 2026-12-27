@@ -146,6 +146,14 @@ fn put(map: &mut [u64], i: usize, value: bool) {
 }
 
 impl Pool {
+    /// Only after the host has replaced this released range with fresh zero pages.
+    pub fn replaced(&mut self, block: u32) {
+        let i = block as usize;
+        if i < self.blocks && get(&self.released, i) && !get(&self.used, i) {
+            put(&mut self.dirty, i, false);
+        }
+    }
+
     /// A pool of no blocks: every `take` is `None` until `reset`.
     pub const EMPTY: Pool = Pool {
         blocks: 0,
@@ -482,6 +490,26 @@ mod tests {
         assert_eq!(pool.take().unwrap().block, 130);
         pool.free(5, 1);
         assert_eq!(pool.take().unwrap().block, 5, "the lowest free block first");
+    }
+
+    #[test]
+    fn only_a_replaced_released_block_can_skip_the_next_clear() {
+        let mut p = pool(1, 0, 0, 0);
+        let block = p.take().unwrap().block;
+        p.replaced(block);
+        p.free(block, 1);
+        p.replaced(block);
+        assert!(p.take().unwrap().zero);
+        p.free(block, 2);
+        assert_eq!(p.release_due(2), Some(Release { block }));
+        assert!(p.take().unwrap().zero);
+        p.free(block, 3);
+        assert_eq!(p.release_due(3), Some(Release { block }));
+        p.replaced(block);
+        assert!(!p.take().unwrap().zero);
+        p.free(block, 4);
+        assert!(p.take().unwrap().zero);
+        assert_eq!(p.peak_held(), 1);
     }
 
     #[test]

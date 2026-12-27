@@ -533,6 +533,11 @@ pub const STAT_SIZE: usize = 128;
 /// The guest's memory as the sentry sees it. An implementation gives `None` for a range that is
 /// not mapped, and refuses a write into the image.
 pub trait Memory {
+    /// Prefer whole-block alignment for large private mappings when space allows.
+    fn align_large_mappings(&self) -> bool {
+        false
+    }
+
     /// The bytes at `addr`, `len` long, if they are readable.
     fn bytes(&self, addr: u64, len: usize) -> Option<&[u8]>;
     /// The bytes at `addr`, `len` long, if they are writable.

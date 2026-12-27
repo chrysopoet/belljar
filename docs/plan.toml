@@ -24,35 +24,12 @@ namespace = "chrysopoet/belljar"
 
 # ---- goals
 
-[[goal]]
-id = "chrysopoet/belljar/build-cost"
-title = "Reduce build time and memory use on matched workloads"
-adr = "chrysopoet/belljar/zpgg"
-
 # --------------------------------------------------------------- next
-
-[[item]]
-id = "chrysopoet/belljar/build-speed-footprint"
-horizon = "next"
-title = "The speed and the footprint of the build"
-adr = ["chrysopoet/belljar/tu5k", "chrysopoet/belljar/rncn"]
-delivers = ["chrysopoet/belljar/zpgg/c1"]
-category = "experiment"
-design = '''
-The aim is a build faster than the host's with less memory. The build is already faster with the toolchain and userland from potion's packs (ledgerbook measurement `belljar-packs-build`, ADR zyq4 claim c46: carboy's cold build 1248 ms in a world against 1453 ms on the host, medians of 20 on a loaded machine), and its tree's peak footprint is about twice the host's (630 MiB against 325 MiB). A counts build of the build on the earlier root, copied from a Linux container (measurement `belljar-step-6y-hwcap`, when the footprint was 978 MiB), showed where it goes: a pool peak of 500 blocks (1000 MiB), of which only 2 are table blocks; 1123 blocks zeroed whole on reuse (3.9 GB of zeroing), 1549 blocks backed. So the footprint is the program's anonymous memory in 2 MiB blocks, and giving table blocks back saves at most 4 MiB: that option is dropped. The next measurement splits the peak by what each block holds (stacks, heaps, small mappings) before an option is chosen. The split is a counts build's (ADR zyq4, decision 11): a table of each pool block's use, set where the sentry takes a block (program memory by the region of the address it backs: loaded segments, break, stack, a mapping under or over 2 MiB; a table slot's block; a level 3 table block; a copy after a fork) and cleared where it frees one, with the uses at the pool's peak written as counts (the result block has room for 49 more). The fault handler holds the faulting process's address space (`Heap`), which gives the region; a block the sentry backs inside a call is counted as the call's. The table exists only in a counts build, so a normal sentry keeps its size. Measured on the build gate's root of potion's packs, as `belljar-packs-build` is. The options, each measured before it is built:
-
-- Take only the touched 4 KiB pages of anonymous memory in a slot that is a table (ADR tu5k).
-- Share a library's tables across processes, by placing it at the same address in every space (ADR tu5k).
-- A lookup of one name in a folder from a cursor, so a read through a layer closes the rest of its gap with a sealed read. It needs a change of carboy's interface, and is worth it only if a build's measurement shows the opens matter (ADR rncn).
-- A read with no lookup while nothing is written after a file is opened. It needs carboy to say, at the open, that the path's version is the image's (ADR rncn).
-- A carboy option to skip clearing a new layer's tables, whose memory is fresh and already zero (ADR rncn).
-'''
 
 [[item]]
 id = "chrysopoet/belljar/cheaper-lock-vdso"
 horizon = "next"
 title = "A cheaper lock for calls that touch no shared state, then a vDSO for the clocks"
-after = ["chrysopoet/belljar/build-speed-footprint"]
 adr = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/srkc"]
 design = '''
 Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Build it only for a program that calls the clocks or `gettid` far more often than a build does (a measurement of such a program first); a vDSO for the clocks likewise.
@@ -455,4 +432,16 @@ occurrences = 2
 observed = 2026-12-23
 design = '''
 Give each fixture a distinct image path or share one immutable image initialized once. Verify concurrent readers cannot observe a truncated header.
+'''
+
+[[item]]
+id = "chrysopoet/belljar/reused-page-accounting"
+horizon = "inbox"
+title = "Validate host charges when pool blocks return to use"
+evidence = "At e14a882 Ledgerbook batch 20261227T032643-a718 compared 10 ms holds with 8 MiB reserves on the matched Carboy build. Median tree peak was 356.144 MiB with reusable advice and 551.191 MiB with fresh anonymous mappings on release. The ordering against the host reverses."
+acceptance = "A repeatable control shows when a rewritten page is charged again. Document the accounting limits and prevent a release-only change from passing the footprint gate on excluded live bytes."
+occurrences = 1
+observed = 2026-12-27
+design = '''
+Check a released block after a full rewrite and a sparse rewrite. Compare explicit reuse, replacement and the current path with independent charge readings.
 '''

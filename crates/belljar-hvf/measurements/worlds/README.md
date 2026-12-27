@@ -36,3 +36,35 @@ This does not prove behavioral equivalence between Linux and macOS binaries.
 Each build starts with an empty target directory. Wall time includes cleanup.
 The first live block peak excludes free warm blocks. A span can contain several
 adjacent mappings, and a 2 MiB block can contain untouched pages.
+
+## Small build comparison
+
+Follow steps 1–3 above with the root digest in `compact.toml`. Copy the
+signed uninstrumented binary to `$V/profile`. Run
+`ledgerbook spec run crates/belljar-hvf/measurements/worlds/compact.toml`.
+Allow 45 seconds per run, 128 builds including warmups, with no competing builds.
+First check that `sh crates/belljar-hvf/measurements/worlds/compact.sh host bad`
+fails and that the host and compact consumer controls both pass.
+
+Compare host-build and compact-build for elapsed time and peak footprint of
+the whole process tree. Single-process RSS excludes host compiler children.
+The host uses macOS defaults. The Linux guest uses the allocator settings in
+`compact.sh` and a new compact layer. Both use the same Cargo defaults.
+The consumer groups compile a test against the freshly built libraries and
+exercise packing, reading and tracking a read. They check observable behavior
+on the two native targets. They cannot establish binary identity or cover
+every API.
+
+On Apple silicon at `620db95`, batch `20261227T035123-9ca2` completed all
+124 runs. Median elapsed time went from 1901.744 to 1808.153 ms. Median
+process tree peak went from 397.694 to 378.972 MiB. Both comparisons passed
+Ledgerbook's rank test. Guest and host ranges overlap. The largest guest
+peak reached 410.113 MiB against 407.084 on the host. Single-process peak
+RSS went from 255.609 to 598.328 MiB. The guest hosts a whole VM in one
+process while Cargo runs compiler children on the host.
+
+This result covers one machine, source revision and pair of native targets.
+The 2 MiB alignment threshold in `20261227T034643-25ac` saved time but its
+memory difference was within noise. The 1 MiB threshold leaves smaller
+allocations packed together. Alignment gaps and reduced layer limits can
+exhaust space earlier. The allocator settings apply to this benchmark only.
