@@ -415,7 +415,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     _ => r,
                 }
             }
-            Slot::Socket { rx, tx, shut } => {
+            Slot::Socket { rx, tx, shut, .. } => {
                 let (readable, writable, hung_up) =
                     self.socket_events(usize::from(rx), usize::from(tx), shut);
                 let mut r = 0;
@@ -454,7 +454,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 connected,
                 shut,
                 ..
-            } => self.link_events(id, connected, shut, asked),
+            } => match self.unix[id as usize].pending() {
+                Some(true) => read,
+                Some(false) => 0,
+                None => self.link_events(id, connected, shut, asked),
+            },
             // A file, a folder or a device reads and writes at once.
             _ => read | write,
         }

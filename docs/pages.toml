@@ -1537,10 +1537,10 @@ body = """
 ### Socket pairs
 
 - **A pair is two pipes.** `socketpair(AF_UNIX, type, 0, sv)` makes two pipes and two descriptions of a new kind, `Slot::Socket { rx, tx }`: one end reads `rx` and writes `tx`, the other the reverse. The last close of a description closes both pipes' ends. So a read of a pair whose peer closed is 0, a send to one is `EPIPE` after `SIGPIPE`, a read of an empty one waits for a write or the peer's close, and dups, `fork` and close-on-exec work as for any description. A pair takes two of the 511 pipes, so at most 255 pairs exist at once, and a closed pair gives its pipes back.
-- **The arguments.** The domain is `AF_UNIX` (`EAFNOSUPPORT` for another). The type is `SOCK_STREAM` or `SOCK_SEQPACKET`, with `SOCK_CLOEXEC` and `SOCK_NONBLOCK`; any other bit is `EINVAL`, any other type `ESOCKTNOSUPPORT`. The protocol is 0 (`EPROTONOSUPPORT`). A pair needs two free pipes (`ENFILE`), two descriptors and two descriptions (`EMFILE`). `socket` stays `EACCES`.
+- **The arguments.** The domain is `AF_UNIX` (`EAFNOSUPPORT` for another). The type is `SOCK_STREAM` or `SOCK_SEQPACKET`, with `SOCK_CLOEXEC` and `SOCK_NONBLOCK`; any other bit is `EINVAL`, any other type `ESOCKTNOSUPPORT`. The protocol is 0 (`EPROTONOSUPPORT`). A pair needs two free pipes (`ENFILE`), two descriptors and two descriptions (`EMFILE`). ADR em46 covers pathname streams and ADR nz4h covers external connections.
 - **The calls.** `read`, `write` and `writev` are a pipe's. `recvfrom` and `sendto` with no address are `read` and `write` with `MSG_DONTWAIT` and, for `sendto`, `MSG_NOSIGNAL` (no `SIGPIPE`). `recvfrom` sets an address length it was given to 0. `sendto` with a destination is `EISCONN`. Any other flag is `ENOTSUP` (`MSG_PEEK`, `MSG_OOB`, `MSG_WAITALL`, `MSG_TRUNC`). `fstat` is a socket (`S_IFSOCK`, mode 0777); `lseek` and `pread` are `ESPIPE`; `FIONREAD` gives the bytes waiting; `getsockname` and `getpeername` give `AF_UNIX` and a length of 2 (no name). `fcntl(F_GETFL)` gives `O_RDWR`; the size calls of a pipe are `EBADF`. `recvfrom` and `sendto` on a descriptor that is not a socket are `ENOTSOCK`, on one not open `EBADF`.
 - **Options and shutdown.** `getsockopt(SOL_SOCKET)` answers `SO_RCVBUF` and `SO_SNDBUF` with 65,536 and `SO_ERROR` with 0; any other option or level is `ENOPROTOOPT`; on a descriptor that is not a socket, `ENOTSOCK`. `shutdown(fd, how)`: `SHUT_RD` closes the reading side (a read is the end, the peer's write is `EPIPE`), `SHUT_WR` the writing side (the peer reads the end, a write is `EPIPE` after `SIGPIPE` unless `MSG_NOSIGNAL`), `SHUT_RDWR` both, any other `how` `EINVAL`. Twice changes nothing, and the last close closes only what is left. `setsockopt` is not carried.
-- **Not carried, and said so:** message boundaries of `SOCK_SEQPACKET` (both types carry a stream of bytes, so a short `recvfrom` leaves the rest and two sends can be one receive); `SOCK_DGRAM`; `sendmsg`, `recvmsg` and so file descriptors in messages; a socket with a name, `bind`, `listen`, `connect` and `accept`; a netlink socket (`socket` is refused, so `os.networkInterfaces()` throws `EACCES`). A program that needs one of these gets its error, not a wrong answer.
+- **Limits of pairs.** `SOCK_SEQPACKET` carries a byte stream, so a short receive leaves bytes for the next call. The sentry does not carry datagrams, `sendmsg`, `recvmsg`, descriptors in messages or netlink sockets.
 
 ### Waiting: ppoll and pselect6
 
@@ -2076,10 +2076,10 @@ body = """
 
 - **Every crossing goes to a `Boundary` port the caller gives,** `World::boundary(port)`. A crossing is a stream connection a program makes: its `connect`, with the address as `Crossing::Connect { address }`, an `Address::Inet { ip, port }` or an `Address::Unix { path }`. Nothing else decides one.
 - **The port answers with a link or a refusal.** `Decision::Link(link)` is a connected stream on the host, made by the port from a `UnixStream` or a `TcpStream`; the program's socket is carried over it, byte for byte. `Decision::Refuse { errno }` makes `connect` return `-errno`, and the world keeps running.
-- **A world with no port makes no socket.** The default port, `Closed`, refuses, and with it `socket` stays `EACCES`, so a run without a port is what it was.
-- **The sentry keeps the socket; the host does its I/O, never waiting.** A program's `socket` of `AF_INET`, `AF_INET6` or `AF_UNIX`, `SOCK_STREAM`, is a link, one of 64 a world may have. Its reads, writes, `shutdown`, `getpeername`, `FIONREAD` and readiness are host calls on the link's stream, which is non-blocking on the host and raises no signal there. A call that must wait waits on the host for the link or for anything a `poll` waits for, and is asked again, so `poll`, `ppoll`, `pselect6`, epoll (edge-triggered as well) and non-blocking sockets behave as on Linux. A link's change counter moves, and a waiting `poll` looks again, when a read or a write finds nothing to do or does less than it asked: a read shorter than asked took what was there, so the next data is an edge, as an async runtime that reads once expects. Blocking stays the sentry's decision, and a signal or the world's end cuts a wait short as it cuts a futex wait.
+- **A closed port refuses every crossing.** A sealed world without a port returns `EACCES` from `socket`. A world with a layer also supports local pathname streams (ADR em46). A connection to an existing layer entry stays inside the world.
+- **The sentry keeps the socket; the host does its I/O, never waiting.** For an external connection, the program's `socket` of `AF_INET`, `AF_INET6` or `AF_UNIX`, `SOCK_STREAM`, is a link, one of 64 a world may have. Its reads, writes, `shutdown`, `getpeername`, `FIONREAD` and readiness are host calls on the link's stream, which is non-blocking on the host and raises no signal there. A call that must wait waits on the host for the link or for anything a `poll` waits for, and is asked again, so `poll`, `ppoll`, `pselect6`, epoll (edge-triggered as well) and non-blocking sockets behave as on Linux. A link's change counter moves, and a waiting `poll` looks again, when a read or a write finds nothing to do or does less than it asked: a read shorter than asked took what was there, so the next data is an edge, as an async runtime that reads once expects. Blocking stays the sentry's decision, and a signal or the world's end cuts a wait short as it cuts a futex wait.
 - **Only what a program's stream needs.** `MSG_PEEK`, `MSG_DONTWAIT` and `MSG_NOSIGNAL`; `getsockopt` of the socket's type, family, error and buffers; every `setsockopt` taken with no effect, as options are the host stream's. No datagram socket, no `listen` or `accept`, no `sendmsg` or `recvmsg`: none is needed to reach a relay or a host port, and each is refused rather than guessed.
-- **A deterministic world connects nothing:** `connect` is `EACCES`, as a link's timing is the host's.
+- **A deterministic world makes no external connections.** An external `connect` is `EACCES`, as a link's timing is the host's.
 - **Domain types only.** `Crossing`, `Address`, `Decision`, `Link` and `Port` are belljar's own; the host stream is a descriptor, never a transport type of a caller.
 - **A terminal and a program outside the world are crossings too.** Each is decided when it is built; until then the sentry refuses it as before.
 
@@ -2092,8 +2092,8 @@ heading = """
 body = """
 
 - A caller lets a world reach a relay, a host port or a host socket by giving a port that maps the address to a stream it opens; belljar decides no access.
-- A world with no port is unchanged.
-- Each connection is one decision of one port, so the caller can log, count or refuse it.
+- A closed port still permits local pathname streams inside a writable world (ADR em46).
+- The caller can log, count or refuse each external connection at the port.
 - A read or a write of a link is a host call, and a wait for a link is a `poll` on the host; a link's round trip is the host's plus a call's exit.
 - A clone keeps its snapshot's port flag but starts with no link: a link is the host's, and a snapshot keeps the world, not the host.
 - Not verified: Linux and Windows, where belljar has no platform.
@@ -2631,6 +2631,77 @@ body = """
 
 Repeated builds produce equivalent outputs with lower median elapsed time and lower peak memory than the host baseline.
 """
+
+[["docs/adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md"]]
+heading = """
+# ADR chrysopoet/belljar/em46: Pathname Unix streams within a world
+"""
+body = """
+
+"""
+
+[["docs/adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md"]]
+heading = """
+## Context
+"""
+body = """
+
+A program can start a worker and give it a pathname for a private stream.
+The worker needs to find that stream after exec. An unnamed socket pair
+requires the parent to pass an open descriptor. A host listener would
+expose a connection outside the world.
+
+"""
+
+[["docs/adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md"]]
+heading = """
+## Decision
+"""
+body = """
+
+- In a world with a writable layer, `bind` creates an `S_IFSOCK` node
+  under the usual path and write rules. A listener owns its node number
+  until the last close. Unlink removes the directory entry. Rebinding
+  makes a new node. A stale node refuses connections.
+- `listen` queues up to backlog plus one streams in arrival order.
+  Each end uses one of the world's 64 link numbers, including an end
+  waiting for acceptance. Each connection uses two pipes (ADR dpam).
+  A full queue or an empty accept waits on the poll word, or returns
+  `EAGAIN` for a nonblocking socket. The listener becomes readable
+  when a connection arrives. Closing it releases queued ends.
+- `accept` and `accept4` return a new description. Only `accept4`
+  can set nonblocking and close-on-exec flags at creation. Both ends
+  remember their local and peer addresses independently of unlink.
+- An existing path resolves inside the world. For an unbound client
+  only, a missing path or abstract address can still reach a configured
+  boundary port (ADR nz4h). The caller decides every crossing.
+
+"""
+
+[["docs/adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md"]]
+heading = """
+## Consequences
+"""
+body = '''
+
+Local listeners require no host socket. Abstract listeners and datagrams
+remain unsupported. A sealed world without a boundary still refuses
+`socket`. The two contract tests use a real layer and fake program memory.
+
+For the process check, build Ampoule and its Belljar runner from the
+same checkout and sign the runner as described in Ampoule's README.
+Copy `crates/belljar-hvf/tests/fixtures/unix/main.go` into an empty
+project directory and run the following there with that build on PATH.
+
+```sh
+printf 'memory_mib = 2048\ncpus = 2\ntoolchains = ["go@1.27.4"]\n' |
+  ampoule vm run --init --workspace . --timeout 4m -- sh -c 'go run main.go'
+```
+
+Expect `/tmp/repro.sock`, then `ping pong` and exit zero. The child
+dials the parent and checks its reply. The parent checks removal of the
+socket path by Go's listener on close.
+'''
 
 [["docs/adr/README.md"]]
 heading = """

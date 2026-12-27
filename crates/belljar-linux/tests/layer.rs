@@ -104,7 +104,12 @@ impl Rig {
     }
 
     fn sentry(&mut self) -> Sentry<'_, SliceMemory<'_>> {
-        let mem = SliceMemory::new(PROGRAM_BASE, &mut self.program, IMAGE_BASE, &self.image);
+        self.with_buffers(&mut [])
+    }
+
+    fn with_buffers<'a>(&'a mut self, pipes: &'a mut [u8]) -> Sentry<'a, SliceMemory<'a>> {
+        let mem = SliceMemory::new(PROGRAM_BASE, &mut self.program, IMAGE_BASE, &self.image)
+            .with_pipes(pipes);
         let zone = LayerZone {
             mem: &mut self.layer,
             budget: self.budget,
@@ -149,6 +154,115 @@ fn ret(s: &mut Sentry<'_, SliceMemory<'_>>, nr: u64, args: [u64; 6]) -> i64 {
         Step::Return(v) => v,
         other => panic!("call {nr} gave {other:?}, not an answer"),
     }
+}
+
+fn stream(s: &mut Sentry<'_, SliceMemory<'_>>, flags: u64) -> u64 {
+    let fd = ret(s, nr::SOCKET, [1, 1 | flags, 0, 0, 0, 0]);
+    assert!(fd >= 3, "socket gave {fd}");
+    fd as u64
+}
+
+#[test]
+fn pathname_streams_keep_their_names_and_exchange_bytes() {
+    let mut r = Rig::new(64);
+    let server = r.put(b"\x01\0/src/server\0");
+    let client = r.put(b"\x01\0/src/client\0");
+    let buf = r.area(256);
+    let len = r.put(&110u32.to_le_bytes());
+    let ping = r.put(b"ping");
+    let mut pipes = vec![0; belljar_linux::PIPES * belljar_linux::PIPE_SIZE];
+    let mut s = r.with_buffers(&mut pipes);
+    let listener = stream(&mut s, 0);
+    let peer = stream(&mut s, 0);
+    let connect = [peer, server, 14, 0, 0, 0];
+    assert_eq!(ret(&mut s, nr::CONNECT, connect), -errno::ENOENT);
+    assert_eq!(ret(&mut s, nr::BIND, [listener, server, 110, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::BIND, connect), -98);
+    assert_eq!(ret(&mut s, nr::CONNECT, connect), -111);
+    assert_eq!(
+        ret(&mut s, nr::NEWFSTATAT, [AT_FDCWD, server + 2, buf, 0, 0, 0]),
+        0
+    );
+    let mode = u32::from_le_bytes(s.memory().bytes(buf + 16, 4).unwrap().try_into().unwrap());
+    assert_eq!(mode & 0o170000, 0o140000);
+    assert_eq!(ret(&mut s, nr::BIND, [peer, client, 13, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::LISTEN, [listener, 1, 0, 0, 0, 0]), 0);
+    let accept = [listener, buf, len, 0o2004000, 0, 0];
+    assert!(matches!(s.syscall(nr::ACCEPT4, accept), Step::Block(_)));
+    assert_eq!(ret(&mut s, nr::CONNECT, connect), 0);
+    assert_eq!(ret(&mut s, nr::WRITE, [peer, ping, 4, 0, 0, 0]), 4);
+    let accepted = ret(&mut s, nr::ACCEPT4, accept) as u64;
+    assert_eq!(s.memory().bytes(buf, 14).unwrap(), b"\x01\0/src/client\0");
+    assert_eq!(ret(&mut s, nr::FCNTL, [accepted, 1, 0, 0, 0, 0]), 1);
+    assert_eq!(ret(&mut s, nr::READ, [accepted, buf, 4, 0, 0, 0]), 4);
+    assert_eq!(s.memory().bytes(buf, 4).unwrap(), b"ping");
+    assert_eq!(
+        ret(&mut s, nr::READ, [accepted, buf, 4, 0, 0, 0]),
+        -errno::EAGAIN
+    );
+    assert_eq!(ret(&mut s, nr::WRITE, [accepted, ping, 4, 0, 0, 0]), 4);
+    assert_eq!(ret(&mut s, nr::READ, [peer, buf, 4, 0, 0, 0]), 4);
+    assert_eq!(
+        ret(&mut s, nr::UNLINKAT, [AT_FDCWD, server + 2, 0, 0, 0, 0]),
+        0
+    );
+    let replacement = stream(&mut s, 0);
+    assert_eq!(ret(&mut s, nr::BIND, [replacement, server, 14, 0, 0, 0]), 0);
+    let other = stream(&mut s, 0);
+    assert_eq!(ret(&mut s, nr::CONNECT, [other, server, 14, 0, 0, 0]), -111);
+    for (fd, call) in [(peer, nr::GETPEERNAME), (accepted, nr::GETSOCKNAME)] {
+        assert_eq!(ret(&mut s, call, [fd, buf, len, 0, 0, 0]), 0);
+        assert_eq!(s.memory().bytes(buf, 14).unwrap(), b"\x01\0/src/server\0");
+    }
+}
+
+#[test]
+fn a_listener_wakes_epoll_and_drops_queued_ends_on_last_close() {
+    let mut r = Rig::new(64);
+    let addr = r.put(b"\x01\0sock\0");
+    let ev = r.put(&[1, 0, 0, 128, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]);
+    let buf = r.area(32);
+    let mut pipes = vec![0; belljar_linux::PIPES * belljar_linux::PIPE_SIZE];
+    let mut s = r.with_buffers(&mut pipes);
+    let fd = stream(&mut s, 0o4000);
+    assert_eq!(ret(&mut s, nr::LISTEN, [fd, 0, 0, 0, 0, 0]), -errno::EINVAL);
+    for n in [2, 111] {
+        assert_eq!(
+            ret(&mut s, nr::BIND, [fd, addr, n, 0, 0, 0]),
+            -errno::EINVAL
+        );
+    }
+    assert_eq!(ret(&mut s, nr::BIND, [fd, addr, 7, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::LISTEN, [fd, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::ACCEPT, [fd, 0, 0, 0, 0, 0]), -errno::EAGAIN);
+    let ep = ret(&mut s, nr::EPOLL_CREATE1, [0; 6]) as u64;
+    assert_eq!(ret(&mut s, nr::EPOLL_CTL, [ep, 1, fd, ev, 0, 0]), 0);
+    let wait = [ep, buf, 1, 0, 0, 8];
+    assert_eq!(ret(&mut s, nr::EPOLL_PWAIT, wait), 0);
+    let a = stream(&mut s, 0);
+    let b = stream(&mut s, 0o4000);
+    let connect = [b, addr, 7, 0, 0, 0];
+    assert_eq!(ret(&mut s, nr::CONNECT, [a, addr, 7, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::EPOLL_PWAIT, wait), 1);
+    assert_eq!(ret(&mut s, nr::EPOLL_PWAIT, wait), 0);
+    assert_eq!(ret(&mut s, nr::CONNECT, connect), -errno::EAGAIN);
+    assert_eq!(
+        ret(&mut s, nr::ACCEPT4, [fd, 0, 0, 1, 0, 0]),
+        -errno::EINVAL
+    );
+    assert_eq!(
+        ret(&mut s, nr::ACCEPT4, [fd, buf, 1, 0, 0, 0]),
+        -errno::EFAULT
+    );
+    assert!(ret(&mut s, nr::ACCEPT, [fd, 0, 0, 0, 0, 0]) >= 3);
+    let dup = ret(&mut s, nr::DUP, [fd, 0, 0, 0, 0, 0]) as u64;
+    assert_eq!(ret(&mut s, nr::CLOSE, [fd, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::CONNECT, connect), 0);
+    assert_eq!(ret(&mut s, nr::EPOLL_PWAIT, wait), 1);
+    assert_eq!(ret(&mut s, nr::CLOSE, [dup, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::READ, [b, buf, 1, 0, 0, 0]), 0);
+    let c = stream(&mut s, 0);
+    assert_eq!(ret(&mut s, nr::CONNECT, [c, addr, 7, 0, 0, 0]), -111);
 }
 
 fn openat(s: &mut Sentry<'_, SliceMemory<'_>>, path: u64, flags: u64, mode: u64) -> i64 {

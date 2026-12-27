@@ -22,6 +22,11 @@ Each program runs in its own machine: the host gives it memory and a processor, 
 
 Before a run, the host checks the image's structure and maps it read-only from its file, so its pages are the host's page cache and not a copy. The [core](crates/belljar/README.md) defines a run and the platform port that runs it. The command is one adapter over it, and other programs can use the same libraries ([consumer tests](crates/belljar-consumer/README.md)).
 
+Processes in the same writable world can exchange bytes through a Unix
+stream socket bound to a path. A listener creates a socket file in the
+world's layer. It opens no listener on the host. See the [Go example and
+limits](docs/adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md).
+
 ## Quick start
 
 ### Install
