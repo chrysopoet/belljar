@@ -163,6 +163,12 @@ fn a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file() {
         Err(Error::NotPaused { status: 42 })
     );
     assert!(!path.exists());
+    let layer = dir.join("not-paused.layer");
+    assert_eq!(
+        platform.snapshot(&world.layer(&layer), &path),
+        Err(Error::NotPaused { status: 42 })
+    );
+    assert!(!layer.exists() && !path.exists());
     // Given input the program reads, a world is kept only at the read with none left.
     let snap = platform
         .snapshot(&pause(&img, &["pause", "1"]).input(b"w 1 ".to_vec()), &path)
@@ -179,7 +185,7 @@ fn a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file() {
 }
 
 #[test]
-fn a_world_with_two_threads_or_a_layer_is_refused_and_nothing_is_written() {
+fn two_threads_or_a_resumed_layer_are_refused_and_nothing_is_written() {
     let _turn = turn();
     let dir = scratch("refused");
     let img = image(&dir, b"hello\n");
@@ -190,7 +196,10 @@ fn a_world_with_two_threads_or_a_layer_is_refused_and_nothing_is_written() {
         Err(Error::SnapshotRefused { .. })
     ));
     assert!(matches!(
-        platform.snapshot(&pause(&img, &["pause", "1"]).layer(dir.join("l")), &path),
+        platform.snapshot(
+            &pause(&img, &["pause", "1"]).resume_layer(dir.join("l")),
+            &path
+        ),
         Err(Error::SnapshotRefused { .. })
     ));
     assert!(!path.exists());
@@ -200,6 +209,77 @@ fn a_world_with_two_threads_or_a_layer_is_refused_and_nothing_is_written() {
         .expect("the next world");
     assert_eq!(out.status, 42);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn layered_clones_keep_open_files_and_independent_writes() {
+    let _turn = turn();
+    let dir = scratch("layers");
+    let img = image(&dir, b"hello\n");
+    let path = dir.join("world.snapshot");
+    let source = dir.join("source");
+    let mut platform = HvfPlatform::new().unwrap();
+    let world = pause(&img, &["pause", "1", "layer"]).layer(&source);
+    platform.snapshot(&world, &path).unwrap();
+    let clone = World::clone_of(&path).image(&img);
+    assert!(matches!(
+        platform.run(&clone),
+        Err(Error::SnapshotRefused { .. })
+    ));
+    let read = |file: &std::path::Path| {
+        let bytes = carboy_fs::read_layer_file(file).unwrap();
+        let mapped = carboy_fs::MappedImage::open(&img).unwrap();
+        let image = mapped.image();
+        let view = carboy::layer::LayerView::open(&bytes, &image).unwrap();
+        view.verify().unwrap();
+        let mut data = [0; 6];
+        view.read_at(b"README.md", 0, &mut data).unwrap();
+        data
+    };
+    assert_eq!(&read(&source), b"Aello\n");
+    std::fs::remove_file(source).unwrap();
+    for (name, value) in [("one", b'B'), ("two", b'C')] {
+        let run = clone.clone().layer(dir.join(name)).input(vec![value, b'f']);
+        let out = platform.run(&run).unwrap();
+        assert_eq!(out.status, 0);
+        assert_eq!(
+            text(&out.output),
+            format!("A{}llo\nread 2\n", char::from(value))
+        );
+        assert!(matches!(platform.run(&run), Err(Error::LayerExists { .. })));
+    }
+    assert_eq!(&read(&dir.join("one")), b"ABllo\n");
+    assert_eq!(&read(&dir.join("two")), b"ACllo\n");
+    // Keep a valid extent digest but replace the layer header. A failed restore
+    // must release the mapping and leave the destination available for retry.
+    let bad = dir.join("bad.snapshot");
+    let file = carboy_fs::ExtentFile::open(&path).unwrap();
+    let mut parts: Vec<_> = file
+        .extents()
+        .iter()
+        .map(|e| (e.name, file.read(e).unwrap()))
+        .collect();
+    parts.iter_mut().find(|(name, _)| *name == 1).unwrap().1[0] ^= 1;
+    let rows: Vec<_> = parts
+        .iter()
+        .map(|(name, b)| (*name, b.as_slice()))
+        .collect();
+    carboy_fs::ExtentFile::write(&bad, &rows).unwrap();
+    let retry = dir.join("retry");
+    let damaged = World::clone_of(bad).image(&img).layer(&retry);
+    assert!(matches!(
+        platform.run(&damaged),
+        Err(Error::SnapshotDamaged { .. })
+    ));
+    assert!(!retry.exists());
+    assert_eq!(
+        platform
+            .run(&clone.layer(retry).input(b"D".to_vec()))
+            .unwrap()
+            .status,
+        0
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

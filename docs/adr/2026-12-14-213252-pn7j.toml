@@ -18,12 +18,17 @@ check = "test crates/belljar-hvf/tests/clone.rs::a_world_that_ends_before_it_rea
 
 [[claim]]
 id = "c4"
-text = "A world with two threads or a layer is refused, nothing is written, and the platform runs the next world"
-check = "test crates/belljar-hvf/tests/clone.rs::a_world_with_two_threads_or_a_layer_is_refused_and_nothing_is_written"
+text = "A world with two threads or a resumed layer is refused, nothing is written, and the platform runs the next world"
+check = "test crates/belljar-hvf/tests/clone.rs::two_threads_or_a_resumed_layer_are_refused_and_nothing_is_written"
+
+[[claim]]
+id = "c16"
+text = "Clones inherit open files and keep independent writes after the original layer is gone. A damaged layer leaves no file and a retry succeeds"
+check = "test crates/belljar-hvf/tests/clone.rs::layered_clones_keep_open_files_and_independent_writes"
 
 [[claim]]
 id = "c5"
-text = "A snapshot of another image, a missing or damaged snapshot, and a clone with a layer are refused before anything maps"
+text = "A snapshot of another image, a missing or damaged snapshot, and a layer requested on a read-only snapshot are refused"
 check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
 
 [[claim]]
