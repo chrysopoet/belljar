@@ -332,16 +332,6 @@ design = '''
 Helios priority 4 of 6. Profile temporary allocations during compilation and verification. Prototype a scoped arena for data proven to expire at reset. Keep results and durable layers separately owned. Compare with existing pooling and block return in Ledgerbook.
 '''
 
-[[item]]
-id = "chrysopoet/belljar/scoped-image-access"
-horizon = "later"
-title = "Keep sealed image pages private to the sentry during scoped reads"
-adr = ["chrysopoet/belljar/4bc4"]
-acceptance = "Scoped image mappings deny program access, including caller buffers and child mappings. The approved reader and normal library mappings still work."
-design = '''
-Complete guest-effects for the sealed static reader. Restrict mappings and buffer validation for this single use while preserving ordinary worlds.
-'''
-
 # ---- inbox
 
 [[item]]
