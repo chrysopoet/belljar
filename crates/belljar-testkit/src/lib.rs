@@ -498,11 +498,40 @@ pub fn check_platform_contract(platform: &mut dyn Platform, image: &std::path::P
         .deterministic(3);
     let first = platform.run(&det).expect("a deterministic world runs");
     assert_eq!(first.status, 0);
+    check_workers(std::str::from_utf8(&first.output).expect("determinism prints text"));
+    let second = platform.run(&det).expect("again");
+    assert_eq!(second.status, 0);
     assert_eq!(
-        platform.run(&det).expect("again").output,
-        first.output,
+        second.output, first.output,
         "the same deterministic world gives the same output"
     );
+}
+
+/// Model the work in determinism.c without choosing an order between workers.
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+fn check_workers(output: &str) {
+    let mut next = [0; 4];
+    let mut joined = false;
+    for line in output.lines() {
+        if let Some(record) = line.strip_prefix("thread ") {
+            assert!(!joined, "worker output after the join");
+            let (id, step) = record.split_once(" line ").expect("worker record");
+            let id: usize = id.parse().expect("worker number");
+            assert!((1..=4).contains(&id), "unknown worker {id}");
+            assert_eq!(
+                step,
+                next[id - 1].to_string(),
+                "worker {id} ran out of order"
+            );
+            next[id - 1] += 1;
+        } else if line.starts_with("counter=") {
+            assert!(!joined, "duplicate counter");
+            assert_eq!(next, [3; 4], "each worker finishes three steps");
+            assert_eq!(line, "counter=12", "each step adds one");
+            joined = true;
+        }
+    }
+    assert!(joined, "missing counter");
 }
 
 /// Clones of a running world (ADR pn7j): a clone goes on from where its world waited, with its own
@@ -607,6 +636,18 @@ fn check_cancels(platform: &mut dyn Platform, image: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "missing counter")]
+    fn two_empty_runs_cannot_establish_determinism() {
+        check_workers("");
+    }
+
+    #[test]
+    #[should_panic(expected = "worker 2 ran out of order")]
+    fn a_repeated_step_is_not_progress() {
+        check_workers("thread 2 line 0\nthread 1 line 0\nthread 2 line 0\n");
+    }
 
     /// A file the scripted platform takes for an image: it opens nothing.
     fn image(name: &str) -> std::path::PathBuf {
