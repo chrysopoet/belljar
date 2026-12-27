@@ -1,5 +1,13 @@
 # belljar-hvf
 
+On Apple silicon run `cargo test-remap` from the repository root after
+`cargo test --workspace` finishes. The separate invocation selects only the
+physical footprint probe and its control. The ordinary suite checks the full
+56 MiB output with remapping on and off. The footprint samples include the
+host output allocation between probes. The isolated test checks removal of
+the second charge while the output stays live. It does not assert a return
+to the pre-copy level while those bytes are still allocated.
+
 The macOS (aarch64) platform: a process VM on Hypervisor.framework. Implements `belljar::Platform`. On other systems `HvfPlatform` is a stub that returns `Error::NoPlatform`.
 
 - One VM per process (a framework rule). Test and run binaries need the `com.apple.security.hypervisor` entitlement; `.cargo/sign-and-run.sh` signs them.

@@ -1,7 +1,9 @@
 //! The remap after a boundary call: a program writes 56 MiB of its own memory in one
 //! call, so the host reads all of it. The host's read is charged to the process a second time;
 //! the remap removes that charge, and the control, with the remap off, keeps it.
-//! One test, since one process holds one VM.
+//! Run alone with `cargo test-remap`. The process footprint includes the output
+//! buffer allocated between the probes. The regular suite checks those bytes
+//! separately without making assertions about the kernel's accounting.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -46,6 +48,7 @@ fn at(seen: &[(&'static str, u64)], step: &str) -> u64 {
 }
 
 #[test]
+#[ignore = "process footprint requires an isolated invocation: cargo test-remap"]
 fn the_remap_removes_the_hosts_second_charge_and_the_control_keeps_it() {
     const MIB: u64 = 1 << 20;
 
