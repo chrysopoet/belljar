@@ -24,8 +24,7 @@ No goal recorded.
 ### Later
 
 - `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident
-- `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
-- `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further · after `chrysopoet/belljar/small-world-start`
+- `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further
 - `chrysopoet/belljar/walk-gate` The walk's gate (500,000 ticks) and a null call's 2 to 7 %
 - `chrysopoet/belljar/enforced-protections` Protections enforced, a thread's guard page among them
 - `chrysopoet/belljar/host-sandbox` The host process confined by the system's own sandbox
