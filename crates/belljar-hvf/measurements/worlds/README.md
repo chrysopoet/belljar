@@ -8,6 +8,9 @@ a checked snapshot of a 64 MiB world. After the worker announces readiness
 the parent waits 20 ms, samples its footprint and sends one byte by pipe.
 With preparation the child maps the snapshot and restores the reader before
 waiting. Without preparation it runs an ordinary clone after reading the byte.
+Mode 2 first runs an independent exit-only guest on the same platform. The
+child checks its status and reports its cost as `prime_us`. Its asynchronous
+clear can overlap the subsequent validation and region acquisition.
 
 The child times `first_us` from receiving the byte to the first guest output
 copied by the host. `total_us` ends at return. The parent's `round_trip_us`

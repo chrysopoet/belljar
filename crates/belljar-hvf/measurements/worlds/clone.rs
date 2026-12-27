@@ -3,7 +3,7 @@
 //!     clone gate  [--image IMAGE] --mib M --write W [--clones N] [--gap MS]
 //!     clone swarm [--image IMAGE] --mib M --write W --count N [--fresh | --unchecked]
 //!     clone discard [--image IMAGE] --mib M --write W --count N
-//!     clone pool [--prepare 0|1]
+//!     clone pool [--prepare 0|1|2]
 //!     clone child --image IMAGE --snapshot FILE [--checked ID] --input TEXT [--fresh M]
 //!     clone tool  --image IMAGE --snapshot FILE --input TEXT [--fresh] -- PROGRAM ARGS...
 //!
@@ -60,7 +60,7 @@ fn main() {
         None => panic!("--image IMAGE"),
     };
     match mode {
-        "pool" => mac::pool(&image, number("--prepare", 0) == 1),
+        "pool" => mac::pool(&image, number("--prepare", 0)),
         "pool-child" => mac::pool_child(
             &image,
             flag("--snapshot").expect("--snapshot"),
@@ -68,7 +68,7 @@ fn main() {
                 .expect("--checked")
                 .parse()
                 .expect("snapshot identity"),
-            number("--prepare", 0) == 1,
+            number("--prepare", 0),
         ),
         "idle" => mac::idle(
             &image,
@@ -175,7 +175,7 @@ mod mac {
 
     /// One waiting process per trial. A pipe carries a request only after
     /// the parent has observed the child's idle footprint.
-    pub fn pool(image: &Path, prepare: bool) {
+    pub fn pool(image: &Path, prepare: u64) {
         use std::io::Write;
         let path = snapshot_path("pool");
         let snap = HvfPlatform::new()
@@ -191,7 +191,7 @@ mod mac {
                 "--checked",
                 &snap.checked.to_string(),
                 "--prepare",
-                if prepare { "1" } else { "0" },
+                &prepare.to_string(),
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -221,7 +221,9 @@ mod mac {
         println!(r#"{{"idle":{idle},"round_trip":{round_trip},{reply}}}"#);
     }
 
-    pub fn pool_child(image: &Path, snapshot: String, checked: belljar::Checked, prepare: bool) {
+    pub fn pool_child(image: &Path, snapshot: String, checked: belljar::Checked, mode: u64) {
+        assert!(mode <= 2);
+        let prepare = mode != 0;
         use std::io::Read;
         let started = Instant::now();
         let mut platform = HvfPlatform::new()
@@ -230,6 +232,11 @@ mod mac {
                 MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
             });
         let made = Instant::now();
+        if mode == 2 {
+            let prime = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(image);
+            assert_eq!(platform.run(&prime).expect("prime the vCPU").status, 42);
+        }
+        let primed = Instant::now();
         let world = World::clone_of(snapshot).image(image).checked(checked);
         MARKS.with_borrow_mut(|marks| marks.reserve(8));
         let mut request = None;
@@ -264,7 +271,8 @@ mod mac {
         let us = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64() * 1e6;
         let vm = us(started, made);
         let wait = waiting.expect("worker became ready");
-        let validation = us(if prepare { made } else { request }, mark("ready"));
+        let prime = us(made, primed);
+        let validation = us(if prepare { primed } else { request }, mark("ready"));
         let mapping = us(mark("ready"), mark("mapped"));
         let restore = us(mark("mapped"), mark("restored")) - us(wait, request) * f64::from(prepare);
         let first = us(request, mark("output"));
@@ -274,7 +282,7 @@ mod mac {
         let total = us(request, returned);
         let passed = out.status == 0 && out.output == b"read 1\n";
         println!(
-            r#""vm":{vm},"validation":{validation},"mapping":{mapping},"restore":{restore},"setup":{setup},"run":{run},"output":{output},"first":{first},"total":{total},"passed":{passed}"#
+            r#""vm":{vm},"prime":{prime},"validation":{validation},"mapping":{mapping},"restore":{restore},"setup":{setup},"run":{run},"output":{output},"first":{first},"total":{total},"passed":{passed}"#
         );
     }
 

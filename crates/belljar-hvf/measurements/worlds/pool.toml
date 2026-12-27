@@ -12,6 +12,7 @@ observe = [
   {name="checked", pointer="/passed", kind="flag", equals=true},
   {name="idle_mib", pointer="/idle", unit="MiB", better="lower"},
   {name="vm_us", pointer="/vm", unit="us", better="lower"},
+  {name="prime_us", pointer="/prime", unit="us", better="lower"},
   {name="validation_us", pointer="/validation", unit="us", better="lower"},
   {name="mapping_us", pointer="/mapping", unit="us", better="lower"},
   {name="restore_us", pointer="/restore", unit="us", better="lower"},
@@ -29,4 +30,4 @@ idle_ms = "20"
 [conditions_from]
 commit = ["git", "rev-parse", "HEAD"]
 [grid]
-prepare = [0, 1]
+prepare = [0, 1, 2]
