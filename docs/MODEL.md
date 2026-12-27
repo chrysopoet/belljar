@@ -69,6 +69,7 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 ### Inbox
 
 - `chrysopoet/belljar/cli-test-image-isolation` Isolate images written by concurrent CLI tests
+- `chrysopoet/belljar/reused-page-accounting` Validate host charges when pool blocks return to use
 
 ## Open questions
 
