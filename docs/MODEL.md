@@ -42,7 +42,6 @@ No goal recorded.
 
 - `Q1` **Whether macOS programs must run** (Swift, Xcode, programs that link Apple frameworks), through a Darwin interface on the same core. The owner decides; if they must, a spike first measures the system-call surface of `clang --version` and a small `cargo build`. Whether running the host's macOS programs under a sentry is allowed by Apple's licence is a question for a lawyer. (From ADR 4bc4.)
 - `Q2` **Whether a world is a machine belljar defines** (`world/1`) in full, or only the rows spike 3 shows cheap. The owner decides after the spike. (From ADR 4bc4.)
-- `Q8` How are gVisor's system-call tests and the Linux Test Project to be built as aarch64 Linux programs and packed for the `conformance` tool?
 
 ## Decisions
 
