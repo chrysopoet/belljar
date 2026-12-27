@@ -13,7 +13,10 @@ The child times `first_us` from receiving the byte to the first guest output
 copied by the host. `total_us` ends at return. The parent's `round_trip_us`
 includes the pipe and the worker's report. `vm_us` covers platform creation.
 `validation_us` includes region acquisition, and the prepared case includes
-world setup. `restore_us` excludes the request wait. Every run checks output
+world setup. `restore_us` excludes the request wait. `setup_us` covers the
+time between the restored input and entering the reader loop. `run_us`
+ends at the first return from the hypervisor. `output_us` covers subsequent
+execution and output copying until the first guest write. Every run checks output
 and status. The older `fork-memory.toml` times the complete first run.
 
 Measure virtual machine setup and execution. Follow the platform, signing and input requirements in each spec. Compare only runs with matching guest inputs and successful exits.

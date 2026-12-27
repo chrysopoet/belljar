@@ -300,7 +300,9 @@ fn waiting_clone_signals_readiness_after_mapping_and_before_guest_output() {
     PHASES.with_borrow(|phases| {
         assert_eq!(
             phases.as_slice(),
-            ["ready", "mapped", "request", "restored", "output", "ended"]
+            [
+                "ready", "mapped", "request", "restored", "enter", "exit", "output", "ended"
+            ]
         );
     });
     std::fs::remove_dir_all(&dir).unwrap();

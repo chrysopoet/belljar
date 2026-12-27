@@ -2983,7 +2983,8 @@ impl HvfPlatform {
 
     /// Marks clone phases for measurements. The marks follow
     /// validation and region acquisition, mapping, register and input restoration,
-    /// and guest execution. The additional `output` mark is on the first guest
+    /// and guest execution. The reader marks `enter` before its run loop and
+    /// the first vCPU back marks `exit`. The `output` mark is on the first guest
     /// writer's thread, after copying bytes. A failed clone may stop early.
     pub fn with_clone_probe(mut self, probe: fn(&'static str)) -> HvfPlatform {
         self.clone_probe = Some(probe);
@@ -3145,6 +3146,9 @@ impl HvfPlatform {
                     samples
                 })
             });
+        if let Some(mark) = mode.clone_probe {
+            mark("enter");
+        }
         // SAFETY: this platform's vCPU, on its own thread.
         let left = unsafe { serve(vcpu, slot, exit, &shared) };
         shared.crew.leave(slot);
@@ -3566,7 +3570,10 @@ unsafe fn serve(
             samples.leave(slot);
         }
         ran?;
-        shared.exits.fetch_add(1, Ordering::Relaxed);
+        let previous = shared.exits.fetch_add(1, Ordering::Relaxed);
+        if let Some(mark) = shared.clone_probe.filter(|_| previous == 0) {
+            mark("exit");
+        }
         // SAFETY: Hypervisor.framework keeps the exit information valid for the vCPU's life.
         let info = unsafe { &*exit };
         if info.reason == EXIT_CANCELED {

@@ -231,7 +231,7 @@ mod mac {
             });
         let made = Instant::now();
         let world = World::clone_of(snapshot).image(image).checked(checked);
-        MARKS.with_borrow_mut(|marks| marks.reserve(6));
+        MARKS.with_borrow_mut(|marks| marks.reserve(8));
         let mut request = None;
         let mut waiting = None;
         let mut receive = || {
@@ -268,10 +268,13 @@ mod mac {
         let mapping = us(mark("ready"), mark("mapped"));
         let restore = us(mark("mapped"), mark("restored")) - us(wait, request) * f64::from(prepare);
         let first = us(request, mark("output"));
+        let setup = us(mark("restored"), mark("enter"));
+        let run = us(mark("enter"), mark("exit"));
+        let output = us(mark("exit"), mark("output"));
         let total = us(request, returned);
         let passed = out.status == 0 && out.output == b"read 1\n";
         println!(
-            r#""vm":{vm},"validation":{validation},"mapping":{mapping},"restore":{restore},"first":{first},"total":{total},"passed":{passed}"#
+            r#""vm":{vm},"validation":{validation},"mapping":{mapping},"restore":{restore},"setup":{setup},"run":{run},"output":{output},"first":{first},"total":{total},"passed":{passed}"#
         );
     }
 
@@ -282,7 +285,7 @@ mod mac {
         }
         if probe {
             platform = platform.with_clone_probe(|name| {
-                if name != "output" {
+                if matches!(name, "ready" | "mapped" | "restored" | "ended") {
                     MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
                 }
             });
