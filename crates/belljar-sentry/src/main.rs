@@ -221,7 +221,11 @@ static TICKS_PER_US: AtomicU64 = AtomicU64::new(1);
 /// no longer than this, then fires it (`alarm_rang`).
 static ALARM_TICKS: AtomicU64 = AtomicU64::new(u64::MAX);
 
-struct Guard(u64);
+struct Guard {
+    acquired: u64,
+    #[cfg(feature = "counts")]
+    wait: u64,
+}
 
 /// A leaf in the instrumented build so the link register names the waiting call site.
 #[cfg_attr(feature = "counts", inline(never))]
@@ -246,7 +250,11 @@ fn lock() -> Option<Guard> {
     counts::add(counts::LOCKS, 1);
     counts::add(counts::LOCK_WAIT_TICKS, t1.wrapping_sub(t0));
     deferred(slot()).holds = true;
-    Some(Guard(t1))
+    Some(Guard {
+        acquired: t1,
+        #[cfg(feature = "counts")]
+        wait: t1.wrapping_sub(t0),
+    })
 }
 
 /// Records how many threads the world runs, the last change to the state before the lock goes.
@@ -258,7 +266,7 @@ impl Drop for Guard {
     fn drop(&mut self) {
         let mine = deferred(slot());
         mine.holds = false;
-        counts::add(counts::LOCK_HOLD_TICKS, counts::now().wrapping_sub(self.0));
+        counts::add(counts::LOCK_HOLD_TICKS, counts::now().wrapping_sub(self.acquired));
         LOCK.store(false, Ordering::Release);
         mine.run(true);
     }
@@ -2308,6 +2316,22 @@ extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
     let slot = slot();
     // x8 in an interrupted computation is arbitrary. Never dispatch or restart it as a call.
     let mut forced: Option<Step> = None;
+    // Count each user call once, before signal return and any pipe retries.
+    #[cfg(feature = "counts")]
+    if irq == 0 {
+        counts::add(counts::SVC, 1);
+        let index = match f[8] {
+            nr::CLOCK_GETTIME => 1,
+            nr::GETTIMEOFDAY => 2,
+            nr::GETTID => 3,
+            nr::GETPID => 4,
+            nr::GETPPID => 5,
+            _ => 0,
+        };
+        if index != 0 {
+            counts::add(counts::SVC + index, 1);
+        }
+    }
     if irq != 0 {
         if !signal_due(slot) {
             return 2;
@@ -2334,6 +2358,13 @@ extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
     // What the host carries out after the lock is let go: a thread to start, a wait, a sleep.
     let later = {
         let _guard = lock();
+        #[cfg(feature = "counts")]
+        if irq == 0 && matches!(f[8], nr::CLOCK_GETTIME | nr::GETTIMEOFDAY) {
+            if let Some(guard) = &_guard {
+                counts::add(counts::CLOCK_LOCKS, 1);
+                counts::add(counts::CLOCK_WAIT_TICKS, guard.wait);
+            }
+        }
         let state = STATE.0.get();
         // SAFETY: under the lock (see `Cell`).
         let state = unsafe { &mut *state };

@@ -60,6 +60,19 @@ fn linux_seeds_match_fresh_and_reset_worlds_and_expose_stale_state() {
                 .layer(&layer);
             let result = platform.run(&world);
             assert_eq!(compare(seed, result.clone()), Ok(()), "{result:?}");
+            #[cfg(feature = "counts")]
+            {
+                let counters = &result.as_ref().unwrap().counts.as_ref().unwrap().counters;
+                let calls = |name| counters.iter().find(|c| c.name == name).unwrap().value;
+                assert_eq!(calls("svc_clock_gettime"), 2);
+                assert_eq!(calls("clock_locks"), 0);
+                assert_eq!(calls("clock_wait_ticks"), 0);
+                assert_eq!(calls("svc_getpid"), 2);
+                assert_eq!(calls("svc_gettid"), 0);
+                assert_eq!(calls("svc_getppid"), 0);
+                assert_eq!(calls("svc_gettimeofday"), 0);
+                assert!(calls("svc_entries") > 4);
+            }
             let bytes = carboy_fs::read_layer_file(&layer).unwrap();
             let view = LayerView::open(&bytes, &image).unwrap();
             view.verify().unwrap();

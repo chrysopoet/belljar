@@ -108,7 +108,7 @@ pub const PAGE_REMAP_TICKS: usize = PAGE_SYNC_TICKS + 1;
 pub const LOCKED_COPY: usize = PAGE_REMAP_TICKS + 1;
 
 /// Every count, in index order.
-pub const COUNTERS: [Counter; LOCKED_COPY + 9] = [
+pub const COUNTERS: [Counter; CLOCK_WAIT_TICKS + 1] = [
     Counter {
         name: "locks",
         unit: "count",
@@ -353,7 +353,46 @@ pub const COUNTERS: [Counter; LOCKED_COPY + 9] = [
         name: "locked_copy_other",
         unit: "count",
     },
+    Counter {
+        name: "svc_entries",
+        unit: "count",
+    },
+    Counter {
+        name: "svc_clock_gettime",
+        unit: "count",
+    },
+    Counter {
+        name: "svc_gettimeofday",
+        unit: "count",
+    },
+    Counter {
+        name: "svc_gettid",
+        unit: "count",
+    },
+    Counter {
+        name: "svc_getpid",
+        unit: "count",
+    },
+    Counter {
+        name: "svc_getppid",
+        unit: "count",
+    },
+    Counter {
+        name: "clock_locks",
+        unit: "count",
+    },
+    Counter {
+        name: "clock_wait_ticks",
+        unit: "ticks",
+    },
 ];
+
+/// System call entries followed by the five clock and identity calls.
+pub const SVC: usize = LOCKED_COPY + 9;
+/// Dispatch locks taken for clock_gettime and gettimeofday.
+pub const CLOCK_LOCKS: usize = SVC + 6;
+/// Wait ticks of those acquisitions, included in LOCK_WAIT_TICKS.
+pub const CLOCK_WAIT_TICKS: usize = CLOCK_LOCKS + 1;
 
 /// Whether this build keeps the counts.
 pub const ENABLED: bool = cfg!(feature = "counts");
