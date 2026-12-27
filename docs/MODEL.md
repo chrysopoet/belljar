@@ -20,6 +20,9 @@ No goal recorded.
 - `chrysopoet/belljar/cheaper-lock-vdso` A cheaper lock for calls that touch no shared state, then a vDSO for the clocks · ready
   > Progress · The two counts builds in this item attribute 4.6% of calls to the candidate group. Archived belljar-step-6w-profile records aggregate locks (119837 and 120170 medians, 55 runs each) without the split needed to select a clock-heavy consumer. Neither local Ledgerbook archive identified a measured gettid or clock_gettime workload meeting the condition. Keep the existing lock until a consumer supplies one.
 - `chrysopoet/belljar/conformance` Conformance against Linux · blocked · after `chrysopoet/belljar/cheaper-lock-vdso` · question `Q8`
+- `chrysopoet/belljar/cli-test-image-isolation` Isolate images written by concurrent CLI tests · ready
+- `chrysopoet/belljar/ledgerbook-command-drift` Keep archived Ledgerbook claim checks executable · ready
+- `chrysopoet/belljar/reused-page-accounting` Validate host charges when pool blocks return to use · ready
 
 ### Later
 
@@ -37,12 +40,6 @@ No goal recorded.
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
 - `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
-
-### Inbox
-
-- `chrysopoet/belljar/cli-test-image-isolation` Isolate images written by concurrent CLI tests
-- `chrysopoet/belljar/reused-page-accounting` Validate host charges when pool blocks return to use
-- `chrysopoet/belljar/ledgerbook-command-drift` Keep archived Ledgerbook claim checks executable
 
 ## Open questions
 

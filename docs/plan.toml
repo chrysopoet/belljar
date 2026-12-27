@@ -46,6 +46,39 @@ design = '''
 gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
 '''
 
+[[item]]
+id = "chrysopoet/belljar/cli-test-image-isolation"
+horizon = "next"
+title = "Isolate images written by concurrent CLI tests"
+evidence = "On macOS a parallel check failed five CLI tests including a_run_goes_on_from_an_earlier_layer_with_resume_layer reporting a damaged image. RUST_TEST_THREADS=1 check passed. crates/belljar-cli/tests/cli.rs writes tree.img under the same process-wide image directory in image_with_readme.\nOn macOS at 85120c5 a parallel check failed only a_run_with_a_layer_writes_the_layer_file at cli.rs:333 with image_damaged (not a carboy image) on tree.img while the other 25 CLI tests passed.\nDuring the writable clone work on 2026-12-27 the parallel CLI suite failed three tests covering a normal exit, an unsupported call and an invalid executable. The normal exit returned 2 instead of 0. Serial verification passed. The program helper also shares a path across tests using the same ELF name. The exact race was not isolated."
+acceptance = "Concurrent fixture creation and reads produce valid images. The CLI suite passes in parallel and serially on macOS."
+occurrences = 3
+observed = 2026-12-27
+design = '''
+Give each fixture a distinct image path or share one immutable image initialized once. Verify concurrent readers cannot observe a truncated header.
+'''
+
+[[item]]
+id = "chrysopoet/belljar/ledgerbook-command-drift"
+horizon = "next"
+title = "Keep archived Ledgerbook claim checks executable"
+evidence = "At 5abeca8 the deterministic digest check failed on the retired --require-passed flag. With --require-completed all 60 archived runs gave one digest. Ten similar references remain in zyq4, x397, 77cj, a9w2 and z6eg."
+acceptance = "Replay each affected claim against its intended archive with the installed CLI and preserve the original pass condition. Report missing batches separately."
+occurrences = 1
+observed = 2026-12-27
+
+[[item]]
+id = "chrysopoet/belljar/reused-page-accounting"
+horizon = "next"
+title = "Validate host charges when pool blocks return to use"
+evidence = "At e14a882 Ledgerbook batch 20261227T032643-a718 compared 10 ms holds with 8 MiB reserves on the matched Carboy build. Median tree peak was 356.144 MiB with reusable advice and 551.191 MiB with fresh anonymous mappings on release. The ordering against the host reverses."
+acceptance = "A repeatable control shows when a rewritten page is charged again. Document the accounting limits and prevent a release-only change from passing the footprint gate on excluded live bytes."
+occurrences = 1
+observed = 2026-12-27
+design = '''
+Check a released block after a full rewrite and a sparse rewrite. Compare explicit reuse, replacement and the current path with independent charge readings.
+'''
+
 # --------------------------------------------------------------- later
 
 [[item]]
@@ -186,36 +219,3 @@ For the product's positioning, recorded with ledgerbook. Its scope and timing ar
 '''
 
 # ---- inbox
-
-[[item]]
-id = "chrysopoet/belljar/cli-test-image-isolation"
-horizon = "inbox"
-title = "Isolate images written by concurrent CLI tests"
-evidence = "On macOS a parallel check failed five CLI tests including a_run_goes_on_from_an_earlier_layer_with_resume_layer reporting a damaged image. RUST_TEST_THREADS=1 check passed. crates/belljar-cli/tests/cli.rs writes tree.img under the same process-wide image directory in image_with_readme.\nOn macOS at 85120c5 a parallel check failed only a_run_with_a_layer_writes_the_layer_file at cli.rs:333 with image_damaged (not a carboy image) on tree.img while the other 25 CLI tests passed.\nDuring the writable clone work on 2026-12-27 the parallel CLI suite failed three tests covering a normal exit, an unsupported call and an invalid executable. The normal exit returned 2 instead of 0. Serial verification passed. The program helper also shares a path across tests using the same ELF name. The exact race was not isolated."
-acceptance = "Concurrent fixture creation and reads produce valid images. The CLI suite passes in parallel and serially on macOS."
-occurrences = 3
-observed = 2026-12-27
-design = '''
-Give each fixture a distinct image path or share one immutable image initialized once. Verify concurrent readers cannot observe a truncated header.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/reused-page-accounting"
-horizon = "inbox"
-title = "Validate host charges when pool blocks return to use"
-evidence = "At e14a882 Ledgerbook batch 20261227T032643-a718 compared 10 ms holds with 8 MiB reserves on the matched Carboy build. Median tree peak was 356.144 MiB with reusable advice and 551.191 MiB with fresh anonymous mappings on release. The ordering against the host reverses."
-acceptance = "A repeatable control shows when a rewritten page is charged again. Document the accounting limits and prevent a release-only change from passing the footprint gate on excluded live bytes."
-occurrences = 1
-observed = 2026-12-27
-design = '''
-Check a released block after a full rewrite and a sparse rewrite. Compare explicit reuse, replacement and the current path with independent charge readings.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/ledgerbook-command-drift"
-horizon = "inbox"
-title = "Keep archived Ledgerbook claim checks executable"
-evidence = "At 5abeca8 the deterministic digest check failed on the retired --require-passed flag. With --require-completed all 60 archived runs gave one digest. Ten similar references remain in zyq4, x397, 77cj, a9w2 and z6eg."
-acceptance = "Replay each affected claim against its intended archive with the installed CLI and preserve the original pass condition. Report missing batches separately."
-occurrences = 1
-observed = 2026-12-27
