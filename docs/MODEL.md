@@ -39,7 +39,6 @@ No goal recorded.
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
 - `chrysopoet/belljar/clone-idle-cost` A clone after the platform is idle misses the 1 ms gate
 - `chrysopoet/belljar/clone-threads` Snapshots of a world with threads · after `chrysopoet/belljar/clone-idle-cost`
-- `chrysopoet/belljar/clone-layer` Clones that keep their writes to files, in a layer of their own
 - `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
 - `chrysopoet/belljar/deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
 - `chrysopoet/belljar/deterministic-clones` Snapshots and clones of a deterministic world, and a log of boundary calls for replay

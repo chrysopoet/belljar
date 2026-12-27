@@ -193,15 +193,6 @@ A snapshot refuses a world with more than one thread. Keep every thread's regist
 '''
 
 [[item]]
-id = "chrysopoet/belljar/clone-layer"
-horizon = "later"
-title = "Clones that keep their writes to files, in a layer of their own"
-adr = ["chrysopoet/belljar/pn7j"]
-design = '''
-A snapshot and a clone refuse a layer. A clone needs the layer of its world at the snapshot, copied or shared, and a layer of its own over it. Waits for carboy's item `carboy-kept-layers`, a layer kept between sessions that another can go on from.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/snapshot-in-command"
 horizon = "later"
 title = "Snapshots, clones and the deterministic mode in belljar's command"
