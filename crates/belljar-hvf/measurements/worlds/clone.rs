@@ -3,6 +3,7 @@
 //!     clone gate  [--image IMAGE] --mib M --write W [--clones N] [--gap MS]
 //!     clone swarm [--image IMAGE] --mib M --write W --count N [--fresh | --unchecked]
 //!     clone discard [--image IMAGE] --mib M --write W --count N
+//!     clone pool [--prepare 0|1]
 //!     clone child --image IMAGE --snapshot FILE [--checked ID] --input TEXT [--fresh M]
 //!     clone tool  --image IMAGE --snapshot FILE --input TEXT [--fresh] -- PROGRAM ARGS...
 //!
@@ -51,13 +52,24 @@ fn main() {
     };
     // `gate` and `swarm` run `pause`, which reads no file: without `--image` they make a small
     // image of their own, and remove it at the end.
-    let made = flag("--image").is_none() && matches!(mode, "gate" | "idle" | "swarm" | "discard");
+    let made =
+        flag("--image").is_none() && matches!(mode, "gate" | "idle" | "swarm" | "discard" | "pool");
     let image = match flag("--image") {
         Some(path) => std::path::PathBuf::from(path),
         None if made => mac::small_image(),
         None => panic!("--image IMAGE"),
     };
     match mode {
+        "pool" => mac::pool(&image, number("--prepare", 0) == 1),
+        "pool-child" => mac::pool_child(
+            &image,
+            flag("--snapshot").expect("--snapshot"),
+            flag("--checked")
+                .expect("--checked")
+                .parse()
+                .expect("snapshot identity"),
+            number("--prepare", 0) == 1,
+        ),
         "idle" => mac::idle(
             &image,
             number("--gap", 20),
@@ -161,6 +173,108 @@ mod mac {
         static MARKS: std::cell::RefCell<Vec<(&'static str, Instant)>> = std::cell::RefCell::new(Vec::with_capacity(4));
     }
 
+    /// One waiting process per trial. A pipe carries a request only after
+    /// the parent has observed the child's idle footprint.
+    pub fn pool(image: &Path, prepare: bool) {
+        use std::io::Write;
+        let path = snapshot_path("pool");
+        let snap = HvfPlatform::new()
+            .expect("the hypervisor")
+            .snapshot(&pause(image, 64), &path)
+            .expect("keep the world");
+        let mut child = Command::new(std::env::current_exe().expect("this program"))
+            .args(["pool-child", "--image"])
+            .arg(image)
+            .arg("--snapshot")
+            .arg(&path)
+            .args([
+                "--checked",
+                &snap.checked.to_string(),
+                "--prepare",
+                if prepare { "1" } else { "0" },
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start the worker");
+        let mut lines = BufReader::new(child.stdout.take().expect("piped worker output")).lines();
+        assert_eq!(
+            lines
+                .next()
+                .expect("worker ready line")
+                .expect("read readiness"),
+            "waiting"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        let idle = footprint_of(child.id()) as f64 / MIB;
+        let request = Instant::now();
+        child
+            .stdin
+            .take()
+            .expect("piped worker input")
+            .write_all(b" ")
+            .expect("send one byte");
+        let reply = lines.next().expect("worker result").expect("read result");
+        let round_trip = request.elapsed().as_secs_f64() * 1e6;
+        assert!(child.wait().expect("join worker").success());
+        std::fs::remove_file(path).expect("remove snapshot");
+        println!(r#"{{"idle":{idle},"round_trip":{round_trip},{reply}}}"#);
+    }
+
+    pub fn pool_child(image: &Path, snapshot: String, checked: belljar::Checked, prepare: bool) {
+        use std::io::Read;
+        let started = Instant::now();
+        let mut platform = HvfPlatform::new()
+            .expect("the hypervisor")
+            .with_clone_probe(|name| {
+                MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
+            });
+        let made = Instant::now();
+        let world = World::clone_of(snapshot).image(image).checked(checked);
+        MARKS.with_borrow_mut(|marks| marks.reserve(6));
+        let mut request = None;
+        let mut waiting = None;
+        let mut receive = || {
+            let mut input = vec![0];
+            waiting = Some(Instant::now());
+            println!("waiting");
+            std::io::stdin()
+                .read_exact(&mut input)
+                .expect("read one request byte");
+            request = Some(Instant::now());
+            Some(input)
+        };
+        let out = if prepare {
+            platform.run_waiting_clone(&world, receive)
+        } else {
+            platform.run(&world.input(receive().expect("one request")))
+        }
+        .expect("resume clone");
+        let returned = Instant::now();
+        let request = request.expect("request arrived");
+        let mark = |name| {
+            MARKS.with_borrow(|marks| {
+                marks
+                    .iter()
+                    .find(|m| m.0 == name)
+                    .expect("clone phase recorded")
+                    .1
+            })
+        };
+        let us = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64() * 1e6;
+        let vm = us(started, made);
+        let wait = waiting.expect("worker became ready");
+        let validation = us(if prepare { made } else { request }, mark("ready"));
+        let mapping = us(mark("ready"), mark("mapped"));
+        let restore = us(mark("mapped"), mark("restored")) - us(wait, request) * f64::from(prepare);
+        let first = us(request, mark("output"));
+        let total = us(request, returned);
+        let passed = out.status == 0 && out.output == b"read 1\n";
+        println!(
+            r#""vm":{vm},"validation":{validation},"mapping":{mapping},"restore":{restore},"first":{first},"total":{total},"passed":{passed}"#
+        );
+    }
+
     pub fn idle(image: &Path, gap: u64, probe: bool, prepare: bool) {
         let mut platform = HvfPlatform::new().expect("the hypervisor");
         if prepare {
@@ -168,7 +282,9 @@ mod mac {
         }
         if probe {
             platform = platform.with_clone_probe(|name| {
-                MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
+                if name != "output" {
+                    MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
+                }
             });
         }
         let path = snapshot_path("idle");

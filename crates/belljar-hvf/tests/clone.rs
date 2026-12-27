@@ -228,6 +228,85 @@ fn a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file() {
 }
 
 #[test]
+fn waiting_clone_receives_once_after_validation_and_can_abandon_a_request() {
+    let _turn = turn();
+    let dir = scratch("waiting");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().unwrap();
+    let path = dir.join("warm.snapshot");
+    let fresh = pause(&img, &["pause", "1"]);
+    platform.snapshot(&fresh, &path).unwrap();
+    let world = World::clone_of(&path).image(&img);
+    for bad in [
+        fresh,
+        world.clone().input(vec![1]),
+        world.clone().layer(dir.join("unused")),
+        World::clone_of(&path).image(image(&dir, b"other")),
+    ] {
+        assert!(
+            platform
+                .run_waiting_clone(&bad, || panic!("invalid request"))
+                .is_err()
+        );
+    }
+    assert_eq!(
+        platform.run_waiting_clone(&world, || None),
+        Err(Error::Cancelled)
+    );
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        platform.run_waiting_clone(&world, || panic!("receiver lost"))
+    }));
+    assert!(interrupted.is_err());
+    let cancel = belljar::Cancel::new();
+    cancel.cancel();
+    assert_eq!(
+        platform.run_waiting_clone(&world.clone().cancelled_by(&cancel), || panic!("cancelled")),
+        Err(Error::Cancelled)
+    );
+    for input in [b"w 1 r".to_vec(), b"r".to_vec(), Vec::new()] {
+        let expected = platform.run(&world.clone().input(input.clone())).unwrap();
+        let actual = platform.run_waiting_clone(&world, || Some(input)).unwrap();
+        assert_eq!(
+            (actual.status, actual.output),
+            (expected.status, expected.output)
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn waiting_clone_signals_readiness_after_mapping_and_before_guest_output() {
+    thread_local! {
+        static PHASES: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let _turn = turn();
+    let dir = scratch("hand-off");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().unwrap().with_clone_probe(|name| {
+        PHASES.with_borrow_mut(|phases| phases.push(name));
+    });
+    let path = dir.join("warm.snapshot");
+    platform
+        .snapshot(&pause(&img, &["pause", "1"]), &path)
+        .unwrap();
+    let world = World::clone_of(&path).image(img);
+    let out = platform
+        .run_waiting_clone(&world, || {
+            PHASES.with_borrow_mut(|phases| phases.push("request"));
+            Some(vec![b' '])
+        })
+        .unwrap();
+    assert_eq!(out.output, b"read 1\n");
+    PHASES.with_borrow(|phases| {
+        assert_eq!(
+            phases.as_slice(),
+            ["ready", "mapped", "request", "restored", "output", "ended"]
+        );
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn each_clone_wakes_its_own_workers_and_joins_the_sleeper() {
     let _turn = turn();
     let dir = scratch("workers");
