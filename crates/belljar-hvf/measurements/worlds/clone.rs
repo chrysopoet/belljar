@@ -58,7 +58,12 @@ fn main() {
         None => panic!("--image IMAGE"),
     };
     match mode {
-        "idle" => mac::idle(&image, number("--gap", 20), number("--probe", 0) == 1),
+        "idle" => mac::idle(
+            &image,
+            number("--gap", 20),
+            number("--probe", 0) == 1,
+            number("--prepare", 0) == 1,
+        ),
         "gate" => mac::gate(
             &image,
             number("--mib", 64),
@@ -156,8 +161,11 @@ mod mac {
         static MARKS: std::cell::RefCell<Vec<(&'static str, Instant)>> = std::cell::RefCell::new(Vec::with_capacity(4));
     }
 
-    pub fn idle(image: &Path, gap: u64, probe: bool) {
+    pub fn idle(image: &Path, gap: u64, probe: bool, prepare: bool) {
         let mut platform = HvfPlatform::new().expect("the hypervisor");
+        if prepare {
+            platform = platform.with_prepared_clones();
+        }
         if probe {
             platform = platform.with_clone_probe(|name| {
                 MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
@@ -199,6 +207,7 @@ mod mac {
         println!(
             "{{\"total\":{total},\"ready\":{ready},\"map\":{map},\"restore\":{restore},\"run\":{run},\"finish\":{finish},\"passed\":{passed}}}"
         );
+        drop(platform);
         std::fs::remove_file(path).expect("remove the idle snapshot");
     }
 

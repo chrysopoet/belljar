@@ -53,6 +53,49 @@ fn sum(mib: u64, written: u64) -> u64 {
 }
 
 #[test]
+fn prepared_clones_discard_private_writes_and_switch_snapshots_and_worlds() {
+    let _turn = turn();
+    let dir = scratch("prepared");
+    let img = image(&dir, b"hello\n");
+    let mut platform = HvfPlatform::new().unwrap().with_prepared_clones();
+    let path = dir.join("warm");
+    let other = dir.join("other");
+    for (file, size) in [(&path, "2"), (&other, "1")] {
+        platform
+            .snapshot(&pause(&img, &["pause", size]), file)
+            .unwrap();
+    }
+    let clone = |input: &[u8]| World::clone_of(&path).image(&img).input(input.to_vec());
+    for (input, written) in [("w 2 r", 2), ("r", 0), ("w 1 r", 1), ("r", 0)] {
+        let out = platform.run(&clone(input.as_bytes())).unwrap();
+        assert_eq!(
+            text(&out.output),
+            format!("sum={}\nread {}\n", sum(2, written), input.len())
+        );
+    }
+    // Replace the name while the old inode may still be mapped.
+    std::fs::rename(&other, &path).unwrap();
+    let out = platform.run(&clone(b"r")).unwrap();
+    assert_eq!(text(&out.output), format!("sum={}\nread 1\n", sum(1, 0)));
+    let fresh = pause(&img, &["pause", "2"]).input(b"r".to_vec());
+    let out = platform.run(&fresh).unwrap();
+    assert_eq!(
+        text(&out.output),
+        format!("ready 2\nsum={}\nread 1\n", sum(2, 0))
+    );
+    std::fs::write(&other, b"damaged").unwrap();
+    platform.run(&clone(b"r")).unwrap();
+    std::fs::rename(&other, &path).unwrap();
+    assert!(matches!(
+        platform.run(&clone(b"r")),
+        Err(Error::SnapshotDamaged { .. })
+    ));
+    assert_eq!(platform.run(&fresh).unwrap().status, 0);
+    drop(platform);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes() {
     let _turn = turn();
     let dir = scratch("two");
