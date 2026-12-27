@@ -4,6 +4,8 @@
 //!     clone swarm [--image IMAGE] --mib M --write W --count N [--fresh | --unchecked]
 //!     clone discard [--image IMAGE] --mib M --write W --count N
 //!     clone pool [--prepare 0|1|2]
+//!     clone seed --image IMAGE --snapshot FILE
+//!     clone worker --image IMAGE --snapshot FILE --checked ID [--prepare 1]
 //!     clone child --image IMAGE --snapshot FILE [--checked ID] --input TEXT [--fresh M]
 //!     clone tool  --image IMAGE --snapshot FILE --input TEXT [--fresh] -- PROGRAM ARGS...
 //!
@@ -60,6 +62,13 @@ fn main() {
         None => panic!("--image IMAGE"),
     };
     match mode {
+        "seed" => mac::seed(&image, flag("--snapshot").expect("--snapshot")),
+        "worker" => mac::worker(
+            &image,
+            flag("--snapshot").expect("--snapshot"),
+            flag("--checked").expect("--checked").parse().expect("id"),
+            number("--prepare", 0) == 1,
+        ),
         "pool" => mac::pool(&image, number("--prepare", 0)),
         "pool-child" => mac::pool_child(
             &image,
@@ -171,6 +180,53 @@ mod mac {
 
     thread_local! {
         static MARKS: std::cell::RefCell<Vec<(&'static str, Instant)>> = std::cell::RefCell::new(Vec::with_capacity(4));
+    }
+
+    pub fn seed(image: &Path, snapshot: String) {
+        let made = small_image();
+        std::fs::hard_link(&made, image).expect("new image inside scratch");
+        std::fs::remove_file(made).expect("remove original image name");
+        let snap = HvfPlatform::new()
+            .expect("hypervisor")
+            .snapshot(&pause(image, 64), Path::new(&snapshot))
+            .expect("keep the world");
+        println!("{}", snap.checked);
+    }
+
+    // Sample the charge before the guest returns and its dirty pages can be cleared.
+    pub fn worker(image: &Path, snapshot: String, checked: belljar::Checked, prepare: bool) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LIVE: AtomicU64 = AtomicU64::new(0);
+        let mut platform = HvfPlatform::new()
+            .expect("hypervisor")
+            .with_clone_probe(|name| {
+                if name == "output" {
+                    LIVE.store(process_footprint(), Ordering::Relaxed);
+                }
+            });
+        if prepare {
+            platform = platform.with_prepared_clones();
+        }
+        let mut world = World::clone_of(snapshot).image(image).checked(checked);
+        assert_eq!(platform.run(&world).expect("warm clone").status, 0);
+        println!("ready");
+        for line in std::io::stdin().lock().lines() {
+            let dirty: u64 = line.expect("request").parse().expect("MiB");
+            assert!(dirty <= 64);
+            let input = format!("w {dirty} r");
+            let len = input.len();
+            world.input = input.into_bytes();
+            LIVE.store(0, Ordering::Relaxed);
+            let out = platform.run(&world).expect("wake");
+            let live = LIVE.load(Ordering::Relaxed);
+            let text = String::from_utf8(out.output).expect("guest output");
+            assert_eq!(out.status, 0, "{text}");
+            let sum = text
+                .strip_prefix("sum=")
+                .and_then(|s| s.strip_suffix(&format!("\nread {len}\n")))
+                .expect("one reply");
+            println!("{sum} {live}");
+        }
     }
 
     /// One waiting process per trial. A pipe carries a request only after

@@ -1,5 +1,70 @@
 # Worlds
 
+## Fork capacity during local decoding
+
+Use Apple silicon with normal memory pressure and budget ten minutes,
+10 GiB of resident memory and a private scratch directory exported as
+`V`. Use Python 3, the release clone example and the leased versions
+in [fork-frontier.toml](fork-frontier.toml). The experiment needs no
+server. Use a fresh directory for each snapshot and keep it immutable
+while the readers run. From the repository root in a shell with the
+Ledgerbook store selected, run
+
+```sh
+set -eu
+export TMPDIR="$V"
+d=crates/belljar-hvf/measurements/worlds
+cargo build -q --release --offline --locked -p belljar-hvf --example clone
+bin=target/release/examples/clone
+codesign -s - -f --entitlements .cargo/hypervisor.entitlements "$bin"
+CHECKED=$("$bin" seed --image "$V/base.img" --snapshot "$V/parent")
+export CHECKED
+ledgerbook spec run "$d/fork-control.toml"
+```
+
+Check all eight [model-free controls](fork-control.toml) for 80 correct
+replies each. Override the driver's checksum with zero in a disposable
+test process and require it to reject the first reply. Run the
+[pilot](fork-pilot.toml) with the leases below. Check that the four
+workers finish during the 64-token decode with normal pressure. Only
+then repeat the command with `fork-frontier.toml`.
+
+```sh
+cr8st --workspace cr8ops asset run llama-b13580 -- sh -ec '
+    export RT="$CR8ST_ASSET"
+    exec cr8st --workspace cr8ops asset run ornith-1-0-9b-q6_k -- "$@"
+' bench ledgerbook spec run "$d/fork-pilot.toml"
+```
+
+Each process warms one platform from the same 64 MiB snapshot.
+[The driver](frontier.py) waits for an eight-token decode, then issues
+20 waves of four requests. Each request dirties 1 or 8 MiB and checks
+one word on every 4 KiB page. The serial worker handles all four in
+order. Two workers take two rounds and four workers take one. Prepared
+uses four workers with prepared clone mappings. The first response is
+the lower median of 20 first verified replies. The 95th percentile is
+the 76th of all 80 replies, timed from the start of their wave including
+queueing. Charge sums the processes sampled at first guest output in
+each round and takes the maximum. These samples need not be simultaneous.
+They exclude the model, coordinator and snapshot file.
+
+For each write size report the largest tested width meeting all limits
+in five interleaved runs. Require every run to complete, all replies
+correct, pressure level 1 at the checks, per-run p95 at most 20 ms,
+worker charge at most 512 MiB and median 64-token decode time within
+5% of the model alone or faster. Missing or timed-out replies fail the
+run. Include incomplete trials in the decision. A short overlapping
+burst cannot establish sustained throughput or a safe production limit.
+
+Grade a single batch with [frontier.jq](frontier.jq). A missing or
+incomplete cell invalidates the comparison. Inspect each group's
+`passed` value to distinguish rejected widths from a failed comparison.
+
+```sh
+ledgerbook summary --measurement belljar-fork-frontier --batch "$BATCH" --json |
+    jq -f "$d/frontier.jq"
+```
+
 ## Reader, exit and memory controls
 
 Use one idle Apple silicon Mac, one VM at a time and 4 GiB available.
