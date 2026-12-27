@@ -10,6 +10,7 @@
                 handler ran; prints "eintr ok"
      restart    the same with `SA_RESTART`: the read starts again after the handler and gets the
                 byte written later; prints "restart ok"
+     spin       a sibling interrupts a loop that makes no calls
      sleep      a `nanosleep` of 30 s is cut short by a thread's signal, and returns `EINTR` in
                 under 5 s; prints "sleep ok"
      mask       a blocked signal stays pending, `rt_sigpending` shows it, and its handler runs
@@ -183,6 +184,28 @@ static void eintr_case(u64 flags, int restart) {
 static void signaller(struct thread *t) {
     nap(50);
     tgkill(mypid(), t->arg, SIGUSR1);
+}
+
+static void count_signal(int sig) {
+    __asm__ volatile(".arch_extension simd\n movi v31.16b, #0\n msr fpsr, xzr");
+    if (sig == SIGUSR1) runs++;
+}
+
+static void spin_case(void) {
+    if (sigaction(SIGUSR1, (u64)count_signal, SA_RESTART) != 0) xexit(35);
+    threads[2].arg = (u64)mytid();
+    __asm__ volatile(".arch_extension simd\n movi v31.16b, #85\n msr fpsr, %0" :: "r"(1UL));
+    if (spawn(2, signaller) < 0) xexit(36);
+    u64 limit = guest_ticks() + 5 * guest_ticks_per_second();
+    while (!runs) {
+        if (guest_ticks() >= limit) xexit(37);
+    }
+    u64 high, status;
+    __asm__ volatile(".arch_extension simd\n umov %0, v31.d[1]\n mrs %1, fpsr" : "=r"(high), "=r"(status));
+    if (high != 0x5555555555555555UL || status != 1) xexit(39);
+    join(2);
+    if (runs != 1) xexit(38);
+    put("spin ok\n");
 }
 
 static void sleep_case(void) {
@@ -468,6 +491,7 @@ void c_main(i64 argc, char **argv) {
     if (same(c, "handler")) handler_case();
     else if (same(c, "eintr")) eintr_case(0, 0);
     else if (same(c, "restart")) eintr_case(SA_RESTART, 1);
+    else if (same(c, "spin")) spin_case();
     else if (same(c, "sleep")) sleep_case();
     else if (same(c, "mask")) mask_case();
     else if (same(c, "kill")) kill_case();

@@ -140,6 +140,38 @@ fn a_programs_terminal_calls_are_answered_on_the_hosts_terminal() {
 }
 
 #[test]
+fn the_callers_interrupt_reaches_a_loop_without_calls() {
+    let _turn = turn();
+    interrupt_loop(TerminalSignal::Interrupt, 0);
+    interrupt_loop(TerminalSignal::Quit, 128 + 3);
+}
+
+fn interrupt_loop(signal: TerminalSignal, status: i32) {
+    let (master, slave) = pty(24, 80);
+    let seen = reader(master);
+    let signaller = Signaller::new();
+    let cancel = belljar::Cancel::new();
+    let world = World::new(TTY.to_vec())
+        .args(vec![b"/tty".to_vec(), b"spin".to_vec()])
+        .image(image())
+        .streams(streams_of(&slave))
+        .cancelled_by(&cancel)
+        .signalled_by(&signaller);
+    let run = std::thread::spawn(move || {
+        let mut platform = HvfPlatform::new().expect("the platform");
+        platform.run(&world).map(|o| o.status)
+    });
+    wait_for(&seen, "ready");
+    signaller.send(signal);
+    let end = Instant::now() + Duration::from_secs(5);
+    while !run.is_finished() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cancel.cancel();
+    assert_eq!(run.join().unwrap(), Ok(status));
+}
+
+#[test]
 fn signals_the_caller_sends_cut_short_a_wait_on_the_terminal() {
     let _turn = turn();
     let (master, slave) = pty(24, 80);

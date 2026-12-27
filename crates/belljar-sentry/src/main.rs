@@ -2204,17 +2204,31 @@ fn write_result(sentry: &Sentry<'static, GuestMemory>, start: u64, frequency: u6
 /// call, and the answer goes in x0. Gives 0 when answered here, 1 when the host must answer, and
 /// 2 after an `execve`, when the vectors restore every register from the frame.
 #[unsafe(no_mangle)]
-extern "C" fn sentry_svc(frame: *mut u64) -> u64 {
+extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
     // SAFETY: the vectors pass the frame they saved on this thread's stack, 32 words long.
     let f = unsafe { core::slice::from_raw_parts_mut(frame, FRAME_WORDS) };
     let args = [f[0], f[1], f[2], f[3], f[4], f[5]];
     let slot = slot();
-    // `rt_sigreturn` restores every register from the handler's frame.
-    if f[8] == nr::RT_SIGRETURN {
+    // x8 in an interrupted computation is arbitrary. Never dispatch or restart it as a call.
+    let mut forced: Option<Step> = None;
+    if irq != 0 {
+        if !signal_due(slot) {
+            return 2;
+        }
+        let _guard = lock();
+        // SAFETY: under the lock (see `Cell`).
+        let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
+            fault();
+        };
+        note_space();
+        sentry.on_thread(slot);
+        forced = deliver_signal(sentry, f, u64::MAX, 0);
+        if forced.is_none() {
+            return 2;
+        }
+    } else if f[8] == nr::RT_SIGRETURN {
         return sigreturn(f, slot);
     }
-    // A signal that ended the process the call was made in, to be carried out.
-    let mut forced: Option<Step> = None;
     // A call that waits for a pipe is made again after the host's wait.
     loop {
     // The `TTBR0_EL1` a forked child starts with, found under the lock.
@@ -2639,10 +2653,78 @@ fn deliver_signal(sentry: &mut Sentry<'static, GuestMemory>, f: &mut [u64], call
     match sentry.deliver(&mut regs, call, first) {
         Delivery::None => None,
         Delivery::Handled => {
+            save_vectors(sentry, regs.sp);
             write_regs(f, &regs);
             None
         }
         Delivery::Fatal(step) => Some(step),
+    }
+}
+
+// The sentry uses the soft-float ABI. Only these instructions touch the interrupted SIMD state.
+fn save_vectors(sentry: &mut Sentry<'static, GuestMemory>, frame: u64) {
+    use belljar_linux::signal::{FPSIMD_OFFSET, FPSIMD_SIZE};
+    let Some(area) = sentry.memory_mut().bytes_mut(frame + FPSIMD_OFFSET as u64, FPSIMD_SIZE) else {
+        fault();
+    };
+    // SAFETY: the aligned handler frame was just written, and the stores fit its vector record.
+    unsafe {
+        asm!(
+            ".arch_extension simd",
+            "mrs x1, fpsr",
+            "mrs x2, fpcr",
+            "stp w1, w2, [x0, #8]",
+            "stp q0, q1, [x0, #16]",
+            "stp q2, q3, [x0, #48]",
+            "stp q4, q5, [x0, #80]",
+            "stp q6, q7, [x0, #112]",
+            "stp q8, q9, [x0, #144]",
+            "stp q10, q11, [x0, #176]",
+            "stp q12, q13, [x0, #208]",
+            "stp q14, q15, [x0, #240]",
+            "stp q16, q17, [x0, #272]",
+            "stp q18, q19, [x0, #304]",
+            "stp q20, q21, [x0, #336]",
+            "stp q22, q23, [x0, #368]",
+            "stp q24, q25, [x0, #400]",
+            "stp q26, q27, [x0, #432]",
+            "stp q28, q29, [x0, #464]",
+            "stp q30, q31, [x0, #496]",
+            in("x0") area.as_mut_ptr(), out("x1") _, out("x2") _, options(nostack)
+        );
+    }
+}
+
+fn restore_vectors(sentry: &Sentry<'static, GuestMemory>, frame: u64) {
+    use belljar_linux::signal::{FPSIMD_OFFSET, FPSIMD_SIZE};
+    let Some(area) = sentry.memory().bytes(frame + FPSIMD_OFFSET as u64, FPSIMD_SIZE) else {
+        fault();
+    };
+    // SAFETY: sigreturn validated the whole frame. The sentry uses no vector registers.
+    unsafe {
+        asm!(
+            ".arch_extension simd",
+            "ldp w1, w2, [x0, #8]",
+            "msr fpsr, x1",
+            "msr fpcr, x2",
+            "ldp q0, q1, [x0, #16]",
+            "ldp q2, q3, [x0, #48]",
+            "ldp q4, q5, [x0, #80]",
+            "ldp q6, q7, [x0, #112]",
+            "ldp q8, q9, [x0, #144]",
+            "ldp q10, q11, [x0, #176]",
+            "ldp q12, q13, [x0, #208]",
+            "ldp q14, q15, [x0, #240]",
+            "ldp q16, q17, [x0, #272]",
+            "ldp q18, q19, [x0, #304]",
+            "ldp q20, q21, [x0, #336]",
+            "ldp q22, q23, [x0, #368]",
+            "ldp q24, q25, [x0, #400]",
+            "ldp q26, q27, [x0, #432]",
+            "ldp q28, q29, [x0, #464]",
+            "ldp q30, q31, [x0, #496]",
+            in("x0") area.as_ptr(), out("x1") _, out("x2") _, options(nostack)
+        );
     }
 }
 
@@ -2658,9 +2740,11 @@ fn sigreturn(f: &mut [u64], slot: u32) -> u64 {
     note_space();
     sentry.on_thread(slot);
     let mut regs = read_regs(f);
+    let frame = regs.sp;
     if !sentry.sigreturn(&mut regs) {
         fault();
     }
+    restore_vectors(sentry, frame);
     write_regs(f, &regs);
     2
 }
@@ -2709,7 +2793,7 @@ fn exec_start(f: &mut [u64], start: ExecStart) {
             ".inst 0x6f00e41c", ".inst 0x6f00e41d", ".inst 0x6f00e41e", ".inst 0x6f00e41f",
             entry = in(reg) start.entry,
             sp = in(reg) start.sp,
-            spsr = in(reg) 0x3c0u64,
+            spsr = in(reg) 0x340u64,
             options(nostack),
         );
     }

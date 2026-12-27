@@ -5,6 +5,7 @@
               that are set, then sets it raw (no `ICANON`, no `ECHO`), reads it back and prints
               the flags again, reads it with `TCGETS2` and prints "speed N", sets `ECHO` again
               with `TCSETS2` and prints the flags, then "pgrp N" for its foreground group
+     spin     waits for SIGINT without making a call
      signal   with handlers for `SIGINT` and `SIGWINCH` without `SA_RESTART`, prints "ready", then
               reads descriptor 0: a signal makes the read `EINTR`, and it prints "int" or "winch"
               with the window's size then, and reads again until a byte comes, which it prints
@@ -164,6 +165,12 @@ void c_main(i64 argc, char **argv) {
     if (argc < 2) xexit(2);
     if (same(argv[1], "attrs")) attrs();
     else if (same(argv[1], "signal")) signal_case();
+    else if (same(argv[1], "spin")) {
+        struct sa a = {(u64)on_signal, 0, 0, 0};
+        if (sc(SYS_rt_sigaction, SIGINT, (i64)&a, 0, 8, 0, 0) != 0) xexit(40);
+        put("ready\n");
+        while (last != SIGINT) {}
+    }
     else if (same(argv[1], "name")) name();
     else xexit(3);
     xexit(0);

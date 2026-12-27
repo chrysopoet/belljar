@@ -65,6 +65,7 @@ unsafe extern "C" {
     fn hv_vcpu_create(vcpu: *mut u64, exit: *mut *const ExitInfo, config: *mut c_void) -> i32;
     fn hv_vcpu_destroy(vcpu: u64) -> i32;
     fn hv_vcpu_run(vcpu: u64) -> i32;
+    fn hv_vcpu_set_pending_interrupt(vcpu: u64, kind: u32, pending: bool) -> i32;
     fn hv_vcpus_exit(vcpus: *const u64, count: u32) -> i32;
     fn hv_vcpu_get_reg(vcpu: u64, reg: u32, value: *mut u64) -> i32;
     fn hv_vcpu_set_reg(vcpu: u64, reg: u32, value: u64) -> i32;
@@ -3094,7 +3095,7 @@ impl HvfPlatform {
             sys(vcpu, TPIDR_EL1, 0)?;
             sys(vcpu, SP_EL0, sp)?;
             sys(vcpu, ELR_EL1, entry)?;
-            sys(vcpu, SPSR_EL1, 0x3c0)?;
+            sys(vcpu, SPSR_EL1, 0x340)?;
             for r in X0..=X30 {
                 hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, r, 0))?;
             }
@@ -3214,6 +3215,7 @@ impl HvfPlatform {
                 let word = unsafe { &*(word as *const std::sync::atomic::AtomicU64) };
                 word.fetch_or(1 << signal.number(), Ordering::AcqRel);
                 crew.interrupt_all();
+                crew.request_irq(None, stop);
             })
         });
         // The sampler, on a thread of its own until the world ends.
@@ -3382,6 +3384,14 @@ fn finish(shared: &Shared<'_, '_, '_, '_>, left: Result<Leave, Error>) {
 fn stop(vcpus: &[u64]) {
     // SAFETY: the IDs are of vCPUs of this VM; `hv_vcpus_exit` may be called from any thread.
     unsafe { hv_vcpus_exit(vcpus.as_ptr(), vcpus.len() as u32) };
+}
+
+/// Set the virtual IRQ level on the owning thread before guest entry.
+fn set_irq(vcpu: u64, raised: bool) -> Result<(), Error> {
+    // SAFETY: this thread owns the stopped vCPU. HV_INTERRUPT_TYPE_IRQ is zero.
+    hv("hv_vcpu_set_pending_interrupt", unsafe {
+        hv_vcpu_set_pending_interrupt(vcpu, 0, raised)
+    })
 }
 
 /// Reads the SIMD register `q` of `vcpu`.
@@ -3628,6 +3638,8 @@ unsafe fn serve(
     };
     // The vCPU's own writes, remapped in batches.
     let mut batch = TouchedBatch::default();
+    // HVF clears the virtual level on each exit. Reassert it until the vector acknowledges it.
+    let mut irq = false;
     let left = 'run: loop {
         if shared.crew.ending() {
             break Ok(Leave::Stopped);
@@ -3642,6 +3654,10 @@ unsafe fn serve(
         shared.crew.take_turn(slot);
         if shared.crew.ending() {
             break Ok(Leave::Stopped);
+        }
+        irq |= shared.crew.take_irq(slot);
+        if irq {
+            set_irq(vcpu, true)?;
         }
         if let Some(samples) = &shared.samples {
             samples.enter(slot);
@@ -3683,6 +3699,11 @@ unsafe fn serve(
         let reg = |r: u32| unsafe { get(vcpu, r) };
         let imm = info.syndrome & 0xffff;
         match imm {
+            8 => {
+                // Only the EL0 IRQ vector acknowledges the level, even if a run ended in EL1.
+                irq = false;
+                continue;
+            }
             3 => {
                 // The sentry gives a block of the arena back to the host.
                 let fresh = reg(2) == 1;
@@ -3919,6 +3940,7 @@ unsafe fn serve(
                     5 => {
                         // A signal was sent to the thread in this slot: its wait ends.
                         shared.crew.interrupt(reg(1) as u32);
+                        shared.crew.request_irq(Some(reg(1) as u32), stop);
                         0
                     }
                     _ => {

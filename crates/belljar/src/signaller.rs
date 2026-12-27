@@ -38,7 +38,7 @@ struct State {
 
 /// A handle that sends [`TerminalSignal`]s into the world it is given to
 /// ([`crate::World::signalled_by`]): each goes to every process of the world's foreground process
-/// group, at its next system call or as its wait ends. Clones share one state. A signal sent while
+/// group, even during computation. Clones share one state. A signal sent while
 /// no world runs is dropped. `send` takes a lock, so it is not for a signal handler.
 #[derive(Clone, Default)]
 pub struct Signaller {

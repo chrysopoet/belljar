@@ -41,3 +41,8 @@ check = "test crates/belljar-linux/tests/terminal.rs::a_signal_from_outside_goes
 id = "c7"
 text = "A signaller's watcher gets each signal sent until it is dropped, and a signal sent with no watcher is dropped"
 check = "test crates/belljar/src/signaller.rs::a_watcher_gets_each_signal_until_it_is_dropped"
+
+[[claim]]
+id = "c8"
+text = "An interrupt from the caller reaches the foreground program while it computes without calls"
+check = "test crates/belljar-hvf/tests/terminal.rs::the_callers_interrupt_reaches_a_loop_without_calls"

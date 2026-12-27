@@ -1,7 +1,6 @@
 //! Signals: the actions a process sets, the masks and pending signals, `kill`,
 //! `tkill` and `tgkill`, and a handler's frame, built when a call returns and read back by
-//! `rt_sigreturn`. A signal reaches a thread only at a call it makes or while it waits, as nothing
-//! interrupts a program that computes. A thread that waits is told by [`Sentry::interrupt_due`].
+//! `rt_sigreturn`. [`Sentry::interrupt_due`] also names computing threads to interrupt.
 
 use crate::proc::State;
 use crate::{Memory, ProcessExit, Sentry, Step, errno, nr, put_u32, put_u64};
@@ -38,9 +37,12 @@ const SI_TIMER: i32 = -2;
 /// `CLD_EXITED` and `CLD_KILLED`.
 const CLD_EXITED: i32 = 1;
 const CLD_KILLED: i32 = 2;
-/// The bytes a handler's frame takes below the frame record: `siginfo` (128), the context up to its
-/// reserved area (464) and the end record (8), rounded to 16.
-const FRAME_SIZE: u64 = 608;
+/// Linux arm64 places fpsimd_context at the start of sigcontext.__reserved.
+pub const FPSIMD_OFFSET: usize = MCONTEXT + 288;
+/// Header, FPSR and FPCR followed by the 32 128-bit vector registers.
+pub const FPSIMD_SIZE: usize = 16 + 32 * 16;
+/// Allow the end record after the vector state, rounded to 16 bytes.
+const FRAME_SIZE: u64 = (FPSIMD_OFFSET + FPSIMD_SIZE + 16) as u64;
 /// `mov x8, #139` and `svc #0`: `rt_sigreturn`, the kernel's own return from a handler.
 const SIGRETURN_CODE: [u32; 2] = [0xd280_1168, 0xd400_0001];
 const UC: usize = 128;
@@ -676,7 +678,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return true;
         }
         if let Some(s) = target
-            && self.waiting & (1 << s) != 0
+            && (s != self.threads.slot() || self.waiting & (1 << s) != 0)
         {
             self.interrupts |= 1 << s;
             self.active = true;
@@ -779,7 +781,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let _ = self.generate(parent, None, SIGCHLD, info);
     }
 
-    /// The next thread slot whose wait must be cut short, after a call.
+    /// The next thread whose wait or computation must be interrupted.
     #[inline]
     pub fn interrupt_due(&mut self) -> Option<u32> {
         if self.interrupts == 0 {
@@ -963,6 +965,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         put_u64(out, MCONTEXT + 256, regs.sp);
         put_u64(out, MCONTEXT + 264, regs.pc);
         put_u64(out, MCONTEXT + 272, regs.pstate);
+        put_u32(out, FPSIMD_OFFSET, 0x4650_8001);
+        put_u32(out, FPSIMD_OFFSET + 4, FPSIMD_SIZE as u32);
         // The frame record, for a backtrace through the handler.
         let at = (record - frame) as usize;
         put_u64(out, at, regs.x[29]);
