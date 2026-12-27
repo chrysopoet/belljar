@@ -118,14 +118,6 @@ A signal from outside (ADR hku3), or from another thread (ADR srkc), reaches a t
 '''
 
 [[item]]
-id = "chrysopoet/belljar/gate-all-in-ledgerbook"
-horizon = "later"
-title = "Move gate-all's status check from `build.sh` to ledgerbook"
-design = '''
-The host cells print no run JSON, so `equals` needs the host path changed first.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/enforced-protections"
 horizon = "later"
 title = "Protections enforced, a thread's guard page among them"
