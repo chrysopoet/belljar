@@ -297,6 +297,65 @@ fn a_signal_ends_a_forked_process_with_a_thread_again_and_again() {
 }
 
 #[test]
+fn a_late_start_confirmation_cannot_stop_a_different_process() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let first = fork(&mut s, GLIBC_FORK, 0, 0);
+    s.thread_starting(first.slot);
+    // The host can run the child before its creator gets the start reply.
+    s.on_thread(first.slot);
+    assert!(matches!(
+        s.syscall(nr::EXIT_GROUP, [0; 6]),
+        Step::ExitProcess(_)
+    ));
+    s.on_thread(0);
+    let second = fork(&mut s, GLIBC_FORK, 0, 0);
+    s.thread_starting(second.slot);
+    let Step::Stop(mask) = s.syscall(nr::KILL, [second.tid as u64, 9, 0, 0, 0, 0]) else {
+        panic!("stop the second child");
+    };
+    assert_eq!(s.thread_started(first.slot), 0);
+    assert_eq!(s.free_slots(mask), mask);
+    assert_eq!(s.thread_started(second.slot), mask);
+    assert_eq!(s.free_slots(mask), 0);
+    assert_eq!(wait4(&mut s, first.tid, 0, 0), Step::Return(first.tid));
+    assert_eq!(wait4(&mut s, second.tid, 0, 0), Step::Return(second.tid));
+    assert_eq!(fork(&mut s, GLIBC_FORK, 0, 0).slot, first.slot);
+}
+
+#[test]
+fn a_fork_reply_cannot_clear_a_spinning_threads_start() {
+    let mut rig = Rig::new();
+    let mut s = rig.sentry();
+    let first = fork(&mut s, GLIBC_FORK, 0, 0);
+    s.thread_starting(first.slot);
+    let second = fork(&mut s, GLIBC_FORK, 0, 0);
+    s.on_thread(first.slot);
+    assert!(matches!(
+        s.syscall(nr::EXIT_GROUP, [0; 6]),
+        Step::ExitProcess(_)
+    ));
+    s.on_thread(second.slot);
+    let flags = belljar_linux::thread::THREAD_FLAGS;
+    let Step::Start(spin) = s.syscall(nr::CLONE, [flags, STACK.0 + 0x4000, 0, 0, 0, 0]) else {
+        panic!("start a spinning thread");
+    };
+    s.thread_starting(spin.slot);
+    assert_eq!(s.thread_started(spin.slot), 0);
+    let Step::ExitProcess(exit) = s.syscall(nr::EXIT_GROUP, [0; 6]) else {
+        panic!("stop the spinning thread");
+    };
+    s.on_thread(0);
+    // A stale stop here could reach the next occupant after free_slots.
+    assert_eq!(s.thread_started(first.slot), 0);
+    assert!(matches!(wait4(&mut s, second.tid, 0, 0), Step::Block(_)));
+    assert_ne!(spin.slot, first.slot);
+    assert_eq!(s.free_slots(exit.stop), 0);
+    assert!(s.wake_due().is_some());
+    assert_eq!(wait4(&mut s, second.tid, 0, 0), Step::Return(second.tid));
+}
+
+#[test]
 fn a_process_ended_while_its_thread_is_being_started_ends_when_that_thread_has_stopped() {
     let mut rig = Rig::new();
     let mut s = rig.sentry();
@@ -387,7 +446,9 @@ fn a_thread_the_host_cannot_start_in_an_ended_process_lets_the_process_end() {
         panic!("the kill should stop the child's threads");
     };
     assert_eq!(s.free_slots(mask), 1 << t.slot);
+    assert!(matches!(wait4(&mut s, c.tid, 0, 0), Step::Block(_)));
     s.thread_failed(t.slot);
+    assert!(s.wake_due().is_some());
     assert_eq!(wait4(&mut s, c.tid, 0, 0), Step::Return(c.tid));
     assert_eq!(s.threads(), 1);
 }
