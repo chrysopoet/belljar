@@ -136,15 +136,6 @@ Starting a program outside the world is a crossing of the boundary port (ADR nz4
 '''
 
 [[item]]
-id = "chrysopoet/belljar/refusals-in-the-core"
-horizon = "later"
-title = "What a platform refuses before a world runs, decided once in the core"
-adr = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/zyq4"]
-design = '''
-The refusals that run no program (a cancel before the run, a missing image, a layer file that exists, a clone of a missing snapshot or with a layer, a world with a layer kept) are decided in `HvfPlatform` and again in the scripted platform, and every new adapter would decide them a third time. One function of the core that checks a world and gives its refusal, called by every platform before it starts, keeps the rule in one place; `check_refusals` stays as the contract that every platform calls it. Measure nothing: it moves no hot path.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/process-pool"
 horizon = "later"
 title = "A pool of kept processes, with the read set read ahead"

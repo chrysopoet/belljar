@@ -33,7 +33,6 @@ No goal recorded.
 - `chrysopoet/belljar/host-sandbox` The host process confined by the system's own sandbox
 - `chrysopoet/belljar/fuzz-and-fault-tests` Fuzz tests of the sentry's input, and fault injection of the platform
 - `chrysopoet/belljar/boundary-program` A boundary crossing for a program outside the world
-- `chrysopoet/belljar/refusals-in-the-core` What a platform refuses before a world runs, decided once in the core
 - `chrysopoet/belljar/process-pool` A pool of kept processes, with the read set read ahead
 - `chrysopoet/belljar/fork-latency` A fork of a running world in microseconds, with the work of the fork done lazily · after `chrysopoet/belljar/process-pool`
 - `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
