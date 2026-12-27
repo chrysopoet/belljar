@@ -160,9 +160,12 @@ fn a_layer_over_an_image_and_its_base_goes_on_in_the_next_world() {
     let _turn = turn();
     let dir = scratch("layer");
     let (image, base) = image_on_base(&dir);
+    let original_base = std::fs::read(&base).expect("base before write");
+    let original_image = std::fs::read(&image).expect("image before write");
     let layer = dir.join("run.layer");
     let mut platform = HvfPlatform::new().expect("the platform");
     let wrote = World::new(belljar_testkit::WRITE_TREE.to_vec())
+        .args(vec![b"write_tree".to_vec(), b"/data/big.bin".to_vec()])
         .image(&image)
         .base(&base)
         .layer(&layer);
@@ -174,16 +177,35 @@ fn a_layer_over_an_image_and_its_base_goes_on_in_the_next_world() {
             .args(vec![b"cat".to_vec(), path.as_bytes().to_vec()])
             .image(&image)
             .base(&base)
-            .resume_layer(&layer)
     };
     let out = platform
-        .run(&cat("/out/greeting.txt"))
+        .run(&cat("/out/greeting.txt").resume_layer(&layer))
         .expect("the world goes on from the layer");
     assert_eq!(out.output, b"hello, layer\nagain\n");
     let out = platform
-        .run(&cat("/data/big.bin"))
+        .run(&cat("/data/big.bin").resume_layer(&layer))
         .expect("the world goes on from the layer");
-    assert!(out.output == big(), "the base's file under the layer");
+    let mut patched = big();
+    patched[..5].copy_from_slice(b"PATCH");
+    assert!(out.output == patched, "only the first five bytes changed");
+    let readme = platform
+        .run(&cat("/README.md").resume_layer(&layer))
+        .expect("changed image file");
+    assert_eq!(readme.output, b"HELLO");
+
+    // Keep the first layer alive while a sibling starts from the same immutable pair.
+    let sibling = dir.join("sibling.layer");
+    let clean = platform
+        .run(&cat("/data/big.bin").layer(&sibling))
+        .expect("new layer");
+    assert_eq!(clean.status, 0);
+    assert!(clean.output == big(), "the original base file");
+    let clean = platform
+        .run(&cat("/README.md").resume_layer(&sibling))
+        .expect("sibling reads the delta");
+    assert_eq!(clean.output, b"changed\n");
+    assert!(std::fs::read(&base).expect("base after write") == original_base);
+    assert!(std::fs::read(&image).expect("image after write") == original_image);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
