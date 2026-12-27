@@ -248,6 +248,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("read_tree", READ_TREE),
     ("cat", CAT),
     ("exit_status", EXIT_STATUS),
+    ("replay", REPLAY),
     ("unknown_call", UNKNOWN_CALL),
     ("fault", FAULT),
     ("bench_calls", BENCH_CALLS),
