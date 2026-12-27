@@ -1,0 +1,31 @@
+# One 64 MiB snapshot, up to four workers. Normal macOS pressure only.
+# Budget 10 GiB and 10 minutes. No server or network.
+spec = 1
+measurement = "belljar-fork-pilot"
+group = "{cell}"
+repeat = 1
+order = "interleaved"
+timeout = "45s"
+observe = [
+  {name="first_us", pointer="/first_us", unit="us", better="lower"},
+  {name="p95_us", pointer="/p95_us", unit="us", better="lower"},
+  {name="charge_mib", pointer="/charge_mib", unit="MiB", better="lower"},
+  {name="pressure", pointer="/pressure", unit="level", equals=1},
+  {name="replies", pointer="/replies", unit="count"},
+  {name="failures", pointer="/failures", unit="count", equals=0},
+  {name="decode_ns", pointer="/decode_ns", unit="ns", better="lower"},
+]
+[conditions]
+item = "chrysopoet/belljar/fork-frontier"
+deadline_us = "20000"
+worker_budget_mib = "512"
+slowdown_limit = "5 percent median"
+model = "Ornith 1.0 9B Q6_K 262715ef"
+runtime = "b13580 702bcf3b"
+[conditions_from]
+driver = ["git","hash-object","crates/belljar-hvf/measurements/worlds/frontier.py"]
+worker = ["git","hash-object","crates/belljar-hvf/measurements/worlds/clone.rs"]
+
+[[cell]]
+name = "four-8"
+command = ["python3","crates/belljar-hvf/measurements/worlds/frontier.py","four","8"]

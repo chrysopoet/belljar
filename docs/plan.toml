@@ -52,6 +52,8 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 id = "chrysopoet/belljar/fork-frontier"
 horizon = "later"
 title = "Measure useful fork capacity while a coding model is resident"
+adr = ["chrysopoet/belljar/pn7j"]
+category = "experiment"
 design = '''
 For matched warm parents on macOS, vary clone count and dirty pages. Record first useful response, p95, charged memory, wake failure and model slowdown. Compare serial execution and available alternatives. Bound the largest count meeting the same deadline and pressure limits.
 '''
