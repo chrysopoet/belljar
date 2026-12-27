@@ -46,18 +46,6 @@ design = '''
 gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
 '''
 
-[[item]]
-id = "chrysopoet/belljar/reused-page-accounting"
-horizon = "next"
-title = "Validate host charges when pool blocks return to use"
-evidence = "At e14a882 Ledgerbook batch 20261227T032643-a718 compared 10 ms holds with 8 MiB reserves on the matched Carboy build. Median tree peak was 356.144 MiB with reusable advice and 551.191 MiB with fresh anonymous mappings on release. The ordering against the host reverses."
-acceptance = "A repeatable control shows when a rewritten page is charged again. Document the accounting limits and prevent a release-only change from passing the footprint gate on excluded live bytes."
-occurrences = 1
-observed = 2026-12-27
-design = '''
-Check a released block after a full rewrite and a sparse rewrite. Compare explicit reuse, replacement and the current path with independent charge readings.
-'''
-
 # --------------------------------------------------------------- later
 
 [[item]]
