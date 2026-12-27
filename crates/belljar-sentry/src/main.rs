@@ -223,17 +223,25 @@ static ALARM_TICKS: AtomicU64 = AtomicU64::new(u64::MAX);
 
 struct Guard(u64);
 
-/// Takes the lock, or nothing when the caller is the world's only thread.
-fn lock() -> Option<Guard> {
-    if THREADS_LIVE.load(Ordering::Acquire) <= 1 {
-        return None;
-    }
-    let t0 = counts::now();
+/// A leaf in the instrumented build so the link register names the waiting call site.
+#[cfg_attr(feature = "counts", inline(never))]
+#[cfg_attr(not(feature = "counts"), inline(always))]
+fn acquire() {
     while LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
         while LOCK.load(Ordering::Relaxed) {
             core::hint::spin_loop();
         }
     }
+}
+
+/// Takes the lock, or nothing when the caller is the world's only thread.
+#[cfg_attr(feature = "counts", inline(always))]
+fn lock() -> Option<Guard> {
+    if THREADS_LIVE.load(Ordering::Acquire) <= 1 {
+        return None;
+    }
+    let t0 = counts::now();
+    acquire();
     let t1 = counts::now();
     counts::add(counts::LOCKS, 1);
     counts::add(counts::LOCK_WAIT_TICKS, t1.wrapping_sub(t0));
@@ -741,6 +749,10 @@ fn mark_sparse(block: u64) {
     unsafe { core::ptr::write_volatile(sparse, core::ptr::read_volatile(sparse) | 1 << (block % 64)) };
 }
 
+// Only the holder sets this diagnostic while dispatching a call.
+#[cfg(feature = "counts")]
+static DISPATCH: AtomicU64 = AtomicU64::new(u64::MAX);
+
 /// Makes the block of `va`, which is backed, one the calling space may write. A block
 /// no `fork` shares is as it was. A shared block is read-only in each space that maps it: the
 /// last space to write it takes it over, and any other gets a copy in a block of its own.
@@ -770,6 +782,18 @@ fn make_writable(va: u64) -> Option<()> {
     let taken = pool().take_for(Origin::Copy)?;
     let copy = u64::from(taken.block);
     mark_dirty(copy);
+    #[cfg(feature = "counts")]
+    counts::add(counts::LOCKED_COPY + match DISPATCH.load(Ordering::Relaxed) {
+        nr::READ | nr::READV | nr::PREAD64 => 0,
+        nr::FSTAT | nr::NEWFSTATAT | nr::STATX => 1,
+        nr::CLOCK_GETTIME | nr::GETTIMEOFDAY => 2,
+        nr::GETRANDOM => 3,
+        nr::CLONE | nr::CLONE3 => 4,
+        nr::EXECVE | nr::EXECVEAT => 5,
+        nr::MMAP | nr::MUNMAP | nr::BRK => 6,
+        nr::WAIT4 | nr::WAITID => 7,
+        _ => 8,
+    }, 1);
     copy_block(block, copy);
     name_copy(e, va, desc, copy);
     free_block(block as u32);
@@ -1235,15 +1259,22 @@ fn copy_file_page(pe: u64, va: u64, block: u64) -> Option<()> {
     let _t = counts::span(counts::PAGE_COPY_TICKS);
     let desc = read_entry(pe);
     let to = PHYSMAP + block * BLOCK + (va % BLOCK) / PAGE * PAGE;
+    let start = counts::now();
     // SAFETY: the image's page is mapped at its own guest address, read-only, for the whole run;
     // the block's page is the slot's, under the file's page, and no entry names it.
     unsafe { core::ptr::copy_nonoverlapping((desc & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) };
+    let copied = counts::now();
     sync_code_range(to, PAGE as usize);
+    let synced = counts::now();
     write_entry(pe, 0);
     forget_page(va);
     write_entry(pe, (POOL_BASE + block * BLOCK + (va % BLOCK) / PAGE * PAGE) | PAGE_ATTRS);
     // SAFETY: the walker sees the new entry after this.
     unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    let end = counts::now();
+    counts::add(counts::PAGE_DATA_TICKS, copied.wrapping_sub(start));
+    counts::add(counts::PAGE_SYNC_TICKS, synced.wrapping_sub(copied));
+    counts::add(counts::PAGE_REMAP_TICKS, end.wrapping_sub(synced));
     Some(())
 }
 
@@ -1402,8 +1433,60 @@ fn map_image_pages(addr: u64, image_addr: u64, len: u64) -> Option<()> {
     Some(())
 }
 
+/// The child's only thread is still starting. Its original entry stays read-only
+/// during the copy. The ID word is written before the host starts the child.
+struct ChildCopy {
+    addr: u64,
+    tid: u32,
+    source: u64,
+    copy: u64,
+    desc: u64,
+}
+
+impl ChildCopy {
+    fn abandon(self) {
+        PINS[self.source as usize].fetch_sub(1, Ordering::Release);
+        free_block(self.copy as u32);
+    }
+
+    #[inline(never)]
+    fn finish(self, child: u32, space: u64) {
+        counts::add(counts::BLOCK_COPIES_OUTSIDE, 1);
+        copy_block(self.source, self.copy);
+        // A vCPU dropping the source may be waiting with the lock held.
+        PINS[self.source as usize].fetch_sub(1, Ordering::Release);
+        let _guard = lock();
+        // SAFETY: the sentry is borrowed anew under the lock after the copy.
+        let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
+            free_block(self.copy as u32);
+            return;
+        };
+        let id = (space >> ASID_SHIFT) as u32;
+        if sentry.thread_ending(child) || sentry.memory().ttbr_of(id) != space {
+            free_block(self.copy as u32);
+            return;
+        }
+        let parent = (ttbr0() >> ASID_SHIFT) as u32;
+        let mem = sentry.memory_mut();
+        mem.enter_space(id);
+        // No other thread runs in this space yet. Recheck before publishing anyway.
+        if let Some(e) = entry(self.addr, false).filter(|&e| read_entry(e as u64) == self.desc) {
+            name_copy(e, self.addr, self.desc, self.copy);
+            free_block(self.source as u32);
+        } else {
+            counts::add(counts::BLOCK_COPIES_DROPPED, 1);
+            free_block(self.copy as u32);
+        }
+        if let Some(out) = mem.bytes_mut(self.addr, 4) {
+            out.copy_from_slice(&self.tid.to_le_bytes());
+        }
+        mem.enter_space(parent);
+    }
+}
+
 /// The guest's memory, as the addresses the host maps for it.
 struct GuestMemory {
+    child_copy: Option<ChildCopy>,
     image_len: u64,
     /// The block `execve` stages in, in the physmap, or 0.
     stage: u64,
@@ -1451,6 +1534,20 @@ impl GuestMemory {
 }
 
 impl Memory for GuestMemory {
+    fn defer_child_tid(&mut self, addr: u64, tid: u32) -> bool {
+        if !deferred(slot()).holds || !in_program(addr, 4) || addr % BLOCK > BLOCK - 4 {
+            return false;
+        }
+        let Some(e) = entry(addr, false) else { return false };
+        let old = read_entry(e as u64);
+        if old & 0b11 != BLOCK_DESC || old & COW == 0 {
+            return false;
+        }
+        let Writing::Copy { source, copy, desc, .. } = writable_fault(addr) else { return false };
+        self.child_copy = Some(ChildCopy { addr, tid, source, copy, desc });
+        true
+    }
+
     fn align_large_mappings(&self) -> bool {
         compact_build()
     }
@@ -2115,7 +2212,7 @@ extern "C" fn sentry_start() {
     // every space shares, and nothing else lies in it. It is zeroes when first backed, which is
     // `Processes::NEW`, and the sentry alone touches it from here on.
     unsafe {
-        let mem = GuestMemory { image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
+        let mem = GuestMemory { child_copy: None, image_len: len, stage: 0, spaces: first_space(), records: false, watches: false };
         let table = &mut *(PROCESSES_VA as *mut Processes);
         // Written into its place, and the layer given there, so the start's stack holds one
         // sentry while it is made.
@@ -2233,6 +2330,7 @@ extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
     loop {
     // The `TTBR0_EL1` a forked child starts with, found under the lock.
     let mut child_space = 0u64;
+    let mut child_copy = None;
     // What the host carries out after the lock is let go: a thread to start, a wait, a sleep.
     let later = {
         let _guard = lock();
@@ -2253,7 +2351,12 @@ extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
             Step::ExitThread(ThreadExit { status: 0, clear_tid: 0 })
         } else {
             sentry.at(clock_ticks());
-            sentry.syscall(f[8], args)
+            #[cfg(feature = "counts")]
+            DISPATCH.store(f[8], Ordering::Relaxed);
+            let answer = sentry.syscall(f[8], args);
+            #[cfg(feature = "counts")]
+            DISPATCH.store(u64::MAX, Ordering::Relaxed);
+            answer
         };
         // The layer asks for a spill: the host writes those pages to the layer's file
         // and maps them back, and the same call is made again, which nothing has changed yet.
@@ -2283,6 +2386,9 @@ extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
         }
         match step {
             Step::Start(t) if back_as(stack_base(t.slot), STACK_ATTRS).is_none() => {
+                if let Some(copy) = sentry.memory_mut().child_copy.take() {
+                    copy.abandon();
+                }
                 // No pool block for the thread's sentry stack: the slot is free again.
                 sentry.thread_failed(t.slot);
                 count_threads(sentry);
@@ -2307,6 +2413,7 @@ extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
                 sentry.thread_starting(t.slot);
                 if let Some(id) = t.space {
                     child_space = sentry.memory().ttbr_of(id);
+                    child_copy = sentry.memory_mut().child_copy.take();
                 }
                 let copy = (CLONE_FRAMES + u64::from(t.slot) * (FRAME_WORDS as u64 * 8)) as *mut u64;
                 // SAFETY: the slot's frame lies in the sentry's block, below the tables.
@@ -2348,6 +2455,9 @@ extern "C" fn sentry_svc(frame: *mut u64, irq: u64) -> u64 {
             other => other,
         }
     };
+    if let (Step::Start(t), Some(copy)) = (&later, child_copy) {
+        copy.finish(t.slot, child_space);
+    }
     // A wait that the world's next timer cuts short is asked again, and the call then finds the
     // timer's signal.
     if let Step::Block(w) = later {

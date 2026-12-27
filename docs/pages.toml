@@ -1202,7 +1202,7 @@ body = """
     - **From the program:** a permission fault on a write is handled by `sentry_abort`. If the other spaces have let go of the block (`Pool::is_shared` is false) the entry is made writable. Otherwise a block is taken, the 2 MiB copied through the pool's mapping, the copy cleaned for code, the entry made invalid, its TLB entries removed, and the new entry written (break before make). The old block loses a holder.
     - **From the sentry:** `bytes_mut`, a read into program memory and `zero` make the blocks writable first. A shared block zeroed whole is let go of and not copied. A forwarded `getrandom`, which the host answers by writing, has its buffer made writable at the sentry's check.
     - **From the host:** `layout::translate` reads a block with `COW` set and refuses to write one, so no host write reaches a shared block.
-32. **A fault's copy is made after the sentry's lock,** when the vCPU holds the lock (more than one thread is alive). Under the lock the sentry takes the copy's block and pins the source (the pins of the zeroing after the lock, [ADR 2qux](2026-12-10-105108-2qux-guest-memory.md)). It reads the entry, when the source last became free (`Pool::freed_at`), and the world's count of `fork`s. Then it lets the lock go and copies. A write the sentry itself makes still copies under the lock, as does a fault with one thread alive.
+32. **A fault's copy is made after the sentry's lock,** when the vCPU holds the lock (more than one thread is alive). Under the lock the sentry takes the copy's block and pins the source (the pins of the zeroing after the lock, [ADR 2qux](2026-12-10-105108-2qux-guest-memory.md)). It reads the entry, when the source last became free (`Pool::freed_at`), and the world's count of `fork`s. Then it lets the lock go and copies. A child-only ID write can also copy outside the lock before launch (ADR q5ty). Other sentry writes and single-threaded faults copy synchronously.
     - The source cannot change while it is copied: freeing a block, letting go of a share and sharing it for a `fork` all wait for its pins. The pin is dropped before the lock is taken again, because a vCPU that frees the source waits for the pin while it holds the lock.
     - With the lock taken again, the copy is named and the source let go only if the entry still reads as it did, `freed_at` of the source is unchanged, and no `fork` was made. Otherwise the copy goes back to the pool and the write runs again. A thread whose process ended meanwhile gives the copy back and ends.
     - A counts build counts every copy (`block_copies`, `block_copy_ticks`), those made after the lock (`block_copies_outside`) and those that went back (`block_copies_dropped`).
@@ -2833,6 +2833,66 @@ The build comparison cannot rule out small regressions.
 Eight blocks bound the extra residency checks to 16 MiB. The two workloads
 support this setting on one machine. They do not establish an optimum for
 other access patterns. See the [reproduction steps](../../crates/belljar-hvf/measurements/worlds/README.md).
+"""
+
+[["docs/adr/2026-12-27-203051-q5ty-copy-a-forked-child-id-block-before-launch-outside-the-sentr.md"]]
+heading = """
+# ADR chrysopoet/belljar/q5ty: Copy a forked child ID block before launch outside the sentry lock
+"""
+body = """
+
+"""
+
+[["docs/adr/2026-12-27-203051-q5ty-copy-a-forked-child-id-block-before-launch-outside-the-sentr.md"]]
+heading = """
+## Context
+"""
+body = """
+
+The child ID write may copy a whole shared 2 MiB block. The child has no
+running thread yet, so the copy can finish before the host starts it.
+An ordinary read into live memory or pipe transfer has no such boundary.
+
+"""
+
+[["docs/adr/2026-12-27-203051-q5ty-copy-a-forked-child-id-block-before-launch-outside-the-sentr.md"]]
+heading = """
+## Decision
+"""
+body = """
+
+For a fork with only the child ID write, reserve a private block and pin
+the shared source under the lock when the four bytes lie in one shared
+block. Copy outside the lock after marking the child as starting. Release
+the pin before taking the lock again because freeing a block waits for pins.
+Check the child, address space and original entry again, install the copy
+in the child, write its ID and restore the parent space before launch.
+On a failed stack allocation discard both the pin and the reservation.
+Other memory adapters and calls with a parent ID write stay synchronous.
+
+"""
+
+[["docs/adr/2026-12-27-203051-q5ty-copy-a-forked-child-id-block-before-launch-outside-the-sentr.md"]]
+heading = """
+## Consequences
+"""
+body = """
+
+On Apple silicon, five instrumented Carboy builds in Ledgerbook batch
+`20261227T202403-44f5` attributed 61.8 to 70.7 percent of sampled
+acquisitions to system call dispatch. In `20261227T202535-0077` the median
+build copied 21882 file pages. Translation replacement took 193686 ticks,
+data copy 91347 and cache synchronization 80186. The translation phase
+includes barriers and invalidation. These readings cannot isolate the
+cost of a single instruction or explain a historical change by themselves.
+
+In `20261227T202938-0e97` all 20 interleaved builds passed. The median
+number of synchronous clone copies fell from 24 to zero, lock wait ticks
+from 3085736.5 to 2900522 (p = 0.015). Hold time (p = 0.579) and wall time
+(1607.922 to 1614.512 ms, p = 0.165) had overlapping ranges. This supports
+the narrow split on this workload. Keep pipe copies, general mutable buffers
+and partial zeroes under their existing rules until their lifetimes are proved.
+See the [profile procedure](../../crates/belljar-hvf/measurements/worlds/README.md).
 """
 
 [["docs/adr/README.md"]]

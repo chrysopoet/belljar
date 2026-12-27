@@ -575,6 +575,7 @@ static void stress_thread(struct thread *t) {
         i64 pid = fork();
         if (pid < 0) { stress_bad = 1; return; }
         if (pid == 0) {
+            if (ctid != sc(SYS_gettid, 0, 0, 0, 0, 0, 0)) xexit(74);
             sc(SYS_execve, (i64)self, (i64)argv, (i64)e, 0, 0, 0);
             xexit(71);
         }
@@ -585,6 +586,7 @@ static void stress_thread(struct thread *t) {
 
 static void stress_case(u64 nthreads, u64 rounds, u64 spin) {
     if (nthreads == 0 || nthreads > 16) xexit(170);
+    ctid = 77;
     stress_rounds = rounds;
     stress_spin = spin;
     for (u64 i = 1; i < nthreads; i++) {
@@ -594,6 +596,7 @@ static void stress_case(u64 nthreads, u64 rounds, u64 spin) {
     threads[0].arg = 0;
     stress_thread(&threads[0]);
     for (u64 i = 1; i < nthreads; i++) join((int)i);
+    if (ctid != 77) xexit(75);
     if (stress_bad) {
         put("stress failed: "); put_u64((u64)stress_bad); put("\n");
         xexit(172);

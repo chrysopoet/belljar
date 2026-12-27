@@ -60,8 +60,11 @@ For matched warm parents on macOS, vary clone count and dirty pages. Record firs
 id = "chrysopoet/belljar/lock-waits"
 horizon = "later"
 title = "Profile what still waits for the lock, then split it further"
+adr = ["chrysopoet/belljar/q5ty"]
 design = '''
 The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).
+
+2026-12-27. ADR q5ty and batches 20261227T202403-44f5, 20261227T202535-0077 and 20261227T202938-0e97. System calls dominated acquisition samples. Translation replacement cost more than cache synchronization. Moving child ID copies outside the lock reduced median wait ticks by 6 percent with no detectable wall-time gain. Establish safe lifetimes for other bytes_mut, pipe and partial-zero writes.
 '''
 
 [[item]]

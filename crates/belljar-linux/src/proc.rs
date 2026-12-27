@@ -419,7 +419,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // is written in the parent's, after the copy, so the child does not see it.
         if flags & CLONE_CHILD_SETTID != 0 {
             self.mem.enter_space(id);
-            if let Some(out) = self.mem.bytes_mut(ctid, 4) {
+            if (flags & CLONE_PARENT_SETTID != 0 || !self.mem.defer_child_tid(ctid, tid as u32))
+                && let Some(out) = self.mem.bytes_mut(ctid, 4)
+            {
                 out.copy_from_slice(&(tid as u32).to_le_bytes());
             }
             self.mem.enter_space(parent_id);

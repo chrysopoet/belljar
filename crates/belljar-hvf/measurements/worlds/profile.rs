@@ -1,7 +1,7 @@
 //! Runs a program in a world with the sampler on, and writes the profile and the
 //! sentry's link map into a folder, for the organisation's `pcprofile` tool to name each function.
 //!
-//!     profile --out DIR --image IMAGE [--layer PATH] [--every-us N] -- PROGRAM [ARGS...]
+//!     profile --out DIR --image IMAGE [--shared PATH]... [--layer PATH] [--lock-callers yes] [--every-us N] -- PROGRAM [ARGS...]
 //!
 //! `DIR/samples.json` holds `every_ns`, `rounds`, the program's `status`, and `samples`: each
 //! program counter (`pc`, a number), its exception level (`el`: 0 the program, 1 the sentry) and
@@ -22,13 +22,14 @@ fn main() {
     use belljar::{Platform, World};
     use std::fmt::Write as _;
 
-    const USAGE: &str =
-        "usage: profile --out DIR --image IMAGE [--layer PATH] [--every-us N] -- PROGRAM [ARGS...]";
+    const USAGE: &str = "usage: profile --out DIR --image IMAGE [--shared PATH]... [--layer PATH] [--lock-callers yes] [--every-us N] -- PROGRAM [ARGS...]";
     let fail = |message: &str| -> ! {
         eprintln!("profile: {message}");
         std::process::exit(2);
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut shared = Vec::new();
+    let mut callers = false;
     let (mut out, mut image, mut layer, mut every_us) = (None, None, None, 100u64);
     let mut i = 0;
     while i < args.len() && args[i] != "--" {
@@ -36,6 +37,8 @@ fn main() {
         match args[i].as_str() {
             "--out" => out = Some(std::path::PathBuf::from(value)),
             "--image" => image = Some(value),
+            "--shared" => shared.push(value),
+            "--lock-callers" if value == "yes" => callers = true,
             "--layer" => layer = Some(value),
             "--every-us" => {
                 every_us = value
@@ -63,7 +66,23 @@ fn main() {
     let mut platform = belljar_hvf::HvfPlatform::new()
         .unwrap_or_else(|e| fail(&e.to_string()))
         .with_samples(every);
+    if callers {
+        let leaf = belljar_hvf::SENTRY_MAP
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.split_whitespace();
+                let start = u64::from_str_radix(fields.next()?, 16).ok()?;
+                let size = u64::from_str_radix(fields.nth(1)?, 16).ok()?;
+                (fields.last()? == "belljar_sentry::acquire" && size > 0)
+                    .then_some(start..start.checked_add(size)?)
+            })
+            .unwrap_or_else(|| fail("the lock leaf requires a counts build"));
+        platform = platform.with_sample_callers(leaf);
+    }
     let mut world = World::new(program).image(image).args(argv);
+    for path in shared {
+        world = world.shared(path);
+    }
     if let Some(layer) = layer {
         world = world.layer(layer);
     }
