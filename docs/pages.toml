@@ -613,7 +613,7 @@ A cargo build must not lose memory to a thread's first touch: the build gate's r
 Freed memory leaves the VM in 2 MiB blocks, when it stays free. The pool (`belljar_linux::Pool`) holds the give-back.
 
 - **A freed block stays warm until it has stayed free.** The sentry keeps freed blocks for its own allocations, and gives back only those above a **warm reserve of 64 MiB for each world** (the owner's choice), after the block has stayed **free for 250 ms**. A block not in use is never given back. A world's memory is all given back when it ends ([ADR jup3](2026-12-10-105750-jup3-world-resets-a-kept-platform.md)).
-- **The host gives the block back.** It unmaps the block from the VM, marks its pages `MADV_FREE_REUSABLE`, and maps them again, which brings its footprint to 0, and the next use faults in fresh pages. The contents may remain until the system takes the pages, so a block given back is handed out marked as needing zeroing, as Linux requires of fresh memory, and a freed block that is mapped again reads as zero.
+- **The host gives the block back.** After unmapping the block from the VM, the ordinary path uses `MADV_FREE_REUSABLE` and remaps it. Contents can persist. The pool must clear the block before use. Writing it again need not restore its footprint charge. The compact path replaces the block with fresh anonymous memory and skips clearing only after host confirmation. See the [page control](../../crates/belljar-hvf/measurements/worlds/README.md#charges-after-a-block-is-released).
 - The reserve is an adapter setting passed in the control block, and the sentry's rules are the same on every platform.
 
 The check for a block to give back runs after each call that returns a value. A flag is set when a block became free and clear when none waits, so a call that frees nothing costs one flag test, not a scan.
@@ -2628,6 +2628,8 @@ heading = """
 body = """
 
 Compare the same toolchain, inputs and outputs on the host and in the guest. Use cold release builds of the vendored Carboy tree with the same Rust version and Cargo settings on both native targets. Check all seven release libraries and run the same consumer assertions against the results separately. Compare the median elapsed time and the median of whole process tree peaks in the build groups. Keep the compact layer and guest allocator settings explicit. A new compact layer trades capacity for smaller tables and earlier spill. The guest aligns anonymous mappings of at least one MiB when possible and gives up free blocks without delay. Only a fresh replacement confirmed by the host lets a reused block skip clearing. Existing layers retain their capacity and resume with the ordinary memory policy.
+
+Qualify the memory policy before comparing peaks. Require full and sparse rewrites to count the live pages within the tolerance in the [host control](../../crates/belljar-hvf/measurements/worlds/README.md#charges-after-a-block-is-released). Match the policy to the tested build. The compact comparison uses fresh replacement. A release-only build fails this control on the measured host and cannot claim lower memory from its reported peak. Repeat the control when changing the policy or host.
 
 """
 
