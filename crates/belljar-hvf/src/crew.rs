@@ -72,6 +72,8 @@ pub trait Poke: Send + Sync {
 /// The turns of a deterministic world.
 #[derive(Default)]
 struct Turns {
+    /// Completed guest steps in the current turn.
+    steps: u32,
     /// The thread whose turn it is.
     holder: Option<u32>,
     /// The threads made ready, oldest first.
@@ -137,6 +139,7 @@ impl Turns {
         if self.holder.is_some() {
             return;
         }
+        self.steps = 0;
         if let Some(slot) = self.ready.pop_front() {
             self.holder = Some(slot);
             return;
@@ -232,6 +235,30 @@ impl<E> Crew<E> {
 
     pub(crate) fn turn_time(&self) -> Option<u64> {
         self.lock().turns.as_ref().map(|t| t.now_ns)
+    }
+
+    pub(crate) fn contended(&self, slot: u32) -> bool {
+        self.lock()
+            .turns
+            .as_ref()
+            .is_some_and(|t| t.holder == Some(slot) && !t.ready.is_empty())
+    }
+
+    /// Rotate only at a user instruction boundary. A ready sibling goes before the
+    /// current thread, and the virtual clock does not advance.
+    pub(crate) fn stepped(&self, slot: u32, quantum: u32) {
+        let mut s = self.lock();
+        let Some(t) = s.turns.as_mut() else { return };
+        if t.holder != Some(slot) {
+            return;
+        }
+        t.steps += 1;
+        if t.steps == quantum {
+            t.holder = None;
+            t.ready(slot);
+            t.hand_on();
+            self.cond.notify_all();
+        }
     }
 
     /// Waits for the turn of the thread in `slot`, when the world takes turns. Returns at once

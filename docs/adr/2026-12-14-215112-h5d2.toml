@@ -32,6 +32,11 @@ text = "Replay supplies a recorded socket response without calling the live port
 check = "test crates/belljar-hvf/tests/boundary.rs::replay_checks_the_request_and_never_opens_a_live_connection"
 
 [[claim]]
+id = "c9"
+text = "A spinning guest lets its sibling run after a repeatable number of iterations that increases with the instruction quantum."
+check = "test crates/belljar-hvf/tests/deterministic.rs::fixed_instruction_turns_repeat_and_release_a_sibling_without_calls"
+
+[[claim]]
 id = "c6"
 text = "The platform passes the contract, a deterministic world that gives the same output twice included"
 check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"

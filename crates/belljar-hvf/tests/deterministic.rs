@@ -47,6 +47,55 @@ fn seconds(text: &str) -> f64 {
 }
 
 #[test]
+fn fixed_instruction_turns_repeat_and_release_a_sibling_without_calls() {
+    let _turn = turn();
+    let img = image("spin");
+    let world = World::new(belljar_testkit::DETERMINISM.to_vec())
+        .image(&img)
+        .args(vec![b"determinism".to_vec(), b"spin".to_vec()])
+        .deterministic(1);
+    let count = |steps: u32| {
+        let mut platform = HvfPlatform::new()
+            .unwrap()
+            .with_instruction_quantum(steps.try_into().unwrap());
+        let mut counts = Vec::new();
+        for _ in 0..3 {
+            let cancel = belljar::Cancel::new();
+            let later = cancel.clone();
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            let guard = std::thread::spawn(move || {
+                if wait
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .is_err()
+                {
+                    later.cancel();
+                }
+            });
+            let out = platform.run(&world.clone().cancelled_by(&cancel));
+            let _ = done.send(());
+            guard.join().unwrap();
+            let out = out.unwrap();
+            assert_eq!(out.status, 0);
+            let text = String::from_utf8(out.output).unwrap();
+            counts.push(
+                text.trim()
+                    .strip_prefix("spin=")
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap(),
+            );
+        }
+        assert!(counts[0] > 0);
+        assert!(
+            counts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{counts:?}"
+        );
+        counts[0]
+    };
+    assert!(count(512) > count(256));
+}
+
+#[test]
 fn the_same_deterministic_world_gives_the_same_output_and_another_seed_other_random_bytes() {
     let _turn = turn();
     let img = image("same");

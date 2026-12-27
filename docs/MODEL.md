@@ -37,7 +37,6 @@ No goal recorded.
 - `chrysopoet/belljar/more-processes` More than 64 processes in a world
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
 - `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
-- `chrysopoet/belljar/deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
 - `chrysopoet/belljar/kvm-windows-platforms` The KVM and Windows platforms
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
@@ -88,7 +87,7 @@ No goal recorded.
 - [`chrysopoet/belljar/pn7j` Clones of a running world: a world kept at its read of standard input in a file of extents, and clones that map it privately](adr/2026-12-14-213252-pn7j-clones-of-a-running-world-a-world-kept-at-its-read-of-standa.md#decision)
   > 1. **A world reads its standard input from the caller.** `World::input` holds its bytes, and the end of file follows them. A read of descriptor 0 is forwarded to the host, at most `INPUT_READ` (64 KiB) at a time, and the host answers it…
 - [`chrysopoet/belljar/h5d2` A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values](adr/2026-12-14-215112-h5d2-a-deterministic-mode-one-thread-at-a-time-in-a-fixed-order-a.md#decision)
-  > 1. **`World::deterministic(seed)` makes a world deterministic.** It is a mode, on demand, because it costs the threads' parallelism. 2. **Its threads take turns.** One thread runs at a time. It gives the turn on only where it waits, sleeps…
+  > 1. **`World::deterministic(seed)` makes a world deterministic.** It is a mode, on demand, because it costs the threads' parallelism. 2. **Its threads take turns.** One thread runs at a time. By default it hands over when it waits, sleeps or…
 - [`chrysopoet/belljar/nz4h` A boundary port: every crossing of a world goes to the caller's port, which refuses by default](adr/2026-12-15-002347-nz4h-a-boundary-port-every-crossing-of-a-world-goes-to-the-caller.md#decision)
   > - **Every crossing goes to a `Boundary` port the caller gives,** `World::boundary(port)`. A crossing is a stream connection a program makes: its `connect`, with the address as `Crossing::Connect { address }`, an `Address::Inet { ip, port }`…
 - [`chrysopoet/belljar/hf8d` The first program's start: its environment, its working folder, and standard streams the caller gives](adr/2026-12-15-013631-hf8d-the-first-program-s-start-its-environment-its-working-folder.md#decision)

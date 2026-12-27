@@ -56,7 +56,22 @@ static void worker(struct thread *t) {
     }
 }
 
+static void release_spinner(struct thread *t) {
+    (void)t;
+    shared = 1;
+}
+
 void c_main(i64 argc, char **argv) {
+    if (argc > 1 && argv[1][0] == 's') {
+        if (spawn(1, release_spinner) < 0) xexit(91);
+        u64 turns = 0;
+        while (!shared) turns++;
+        join(1);
+        put("spin=");
+        put_u64(turns);
+        put("\n");
+        xexit(0);
+    }
     if (argc > 1 && argv[1][0] == 'c') {
         u64 v;
         __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
