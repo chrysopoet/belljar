@@ -769,6 +769,7 @@ pub struct HvfPlatform {
     /// The free memory a world keeps mapped, in bytes (see [`WARM_RESERVE`]).
     warm_reserve: u64,
     compact_build: bool,
+    scoped_read: Option<Vec<u8>>,
     /// The images this platform has checked, by identity. A world whose
     /// image is listed here maps it without checking it again.
     checked: Vec<ImagesKey>,
@@ -1005,6 +1006,7 @@ impl HvfPlatform {
                 caps,
                 warm_reserve: WARM_RESERVE,
                 compact_build: false,
+                scoped_read: None,
                 checked: Vec::new(),
                 image: None,
                 snapshots: Vec::new(),
@@ -1044,6 +1046,36 @@ impl Drop for HvfPlatform {
 }
 
 impl HvfPlatform {
+    /// Run a trusted static executable with one workspace read and captured output.
+    /// The caller checks the executable against its launch grant. No time or
+    /// randomness isolation is promised. Never retry a refusal unrestricted.
+    pub fn read_step(&mut self, world: &World, path: &[u8]) -> Result<Outcome, Error> {
+        if world.clone_of.is_some()
+            || world.program_at.is_some()
+            || world.layer.is_some()
+            || world.streams.is_some()
+            || world.signals.is_some()
+            || world.boundary.is_open()
+            || world.dir.is_some()
+            || !world.input.is_empty()
+            || !world.read_only.is_empty()
+            || path.len() > belljar_linux::read_only::MAX - 2
+            || !path.starts_with(b"/work/")
+            || path.contains(&0)
+            || path[1..]
+                .split(|&b| b == b'/')
+                .any(|p| p.is_empty() || p == b"." || p == b"..")
+        {
+            return Err(Error::Host {
+                call: "unsupported read scope",
+            });
+        }
+        self.scoped_read = Some(path.to_vec());
+        let result = self.run(world);
+        self.scoped_read = None;
+        result
+    }
+
     /// Run once with wait attribution. The caller still enforces the limit.
     pub fn observe_run(
         &mut self,
@@ -1498,6 +1530,21 @@ impl HvfPlatform {
                 elf::load(&world.program, &[PROGRAM, PROGRAM_LOW], |path| {
                     interpreter_in(&image, path)
                 })?;
+            if let Some(path) = &self.scoped_read {
+                let refused = || Error::Host {
+                    call: "unsealed read target",
+                };
+                let mut entry = image.root().map_err(|_| refused())?;
+                for part in path[1..].split(|&b| b == b'/') {
+                    entry = image
+                        .find_child(&entry, part)
+                        .map_err(|_| refused())?
+                        .ok_or_else(refused)?;
+                }
+                if interp.is_some() || entry.kind() != carboy::Kind::File {
+                    return Err(refused());
+                }
+            }
             if let Some(dir) = &world.dir
                 && !is_folder_in(&image, dir)
             {
@@ -1800,7 +1847,13 @@ impl HvfPlatform {
 
         // The paths that take no write, in the sentry's own memory.
         let at = (READ_ONLY - REGION_BASE) as usize;
-        read_only_list(world, &mut block[at..at + belljar_linux::read_only::MAX])?;
+        if let Some(path) = &self.scoped_read {
+            block[at] = belljar_linux::read_only::SINGLE_READ;
+            block[at + 1..at + 1 + path.len()].copy_from_slice(path);
+            block[at + 1 + path.len()] = 0;
+        } else {
+            read_only_list(world, &mut block[at..at + belljar_linux::read_only::MAX])?;
+        }
 
         // The ring's flag: 1 on, 0 off. The control block holds it at its own offset.
         let flag = (belljar_ring::CONTROL_RING_ON - REGION_BASE) as usize;

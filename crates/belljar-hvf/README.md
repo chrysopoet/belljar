@@ -1,5 +1,28 @@
 # belljar-hvf
 
+## One scoped read
+
+For Ampoule's `Action::Read`, the trusted host checks the policy revision,
+the exact pinned static Linux executable and the immutable image. Pass
+the authorized absolute `/work/...` path to `HvfPlatform::read_step`.
+Use an ordinary fresh world with captured output, empty stdin and no
+extra ports. Refuse an unsupported grant. Never retry unrestricted.
+
+The sentry receives a tagged path in the protected read-only list area.
+Only that regular file may be opened, by exact absolute path, read-only.
+There are no symlink components. A private fork inherits the same check
+and opened descriptors. It may read them, close them, write to captured
+output, wait for a child or exit. Additional Linux calls including other
+open forms, exec, shared memory, sockets and descriptor duplication
+are refused. This excludes dynamically linked tools and libc startup
+sequences that need additional calls. Layers and snapshots are unsupported.
+
+Clock and entropy syscalls are refused. Direct counter reads, startup
+random bytes and timing through execution itself are outside this check.
+Reject requests for an absence of time or entropy. The signed fixture
+in `tests/effects.rs` checks the same reader with two different grants,
+a private child and a subsequent ordinary run.
+
 On Apple silicon, `observe_run` and `observe_snapshot` return the result and
 a host monotonic timeline for one operation, even on cancellation. Supply
 the remaining parent budget and enforce the deadline through the usual

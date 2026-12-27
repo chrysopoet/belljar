@@ -1208,12 +1208,34 @@ impl<'a, M: Memory> Sentry<'a, M> {
         &self.mem
     }
 
+    // The host checked the exact path component by component in the immutable image.
+    // Only private forks are admitted. No other thread can change a pathname
+    // between this comparison and the open. No call can import another descriptor.
+    fn scoped_call(&self, call: u64, args: [u64; 6]) -> bool {
+        match call {
+            nr::EXIT | nr::EXIT_GROUP | nr::WAIT4 | nr::CLOSE => true,
+            nr::CLONE => args[0] == 17, // SIGCHLD alone, no shared address space
+            nr::READ => args[0] >= 3,
+            nr::WRITE => matches!(args[0], 1 | 2),
+            nr::OPENAT if args[0] == flags::AT_FDCWD && args[2] == 0 => {
+                let path = &self.read_only[1..];
+                path.iter().position(|&b| b == 0).is_some_and(|end| {
+                    end > 0 && self.path(args[1]).is_ok_and(|name| name == &path[..end])
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Answers one system call from the program. A call that would wait while a signal is due
     /// for the thread is `EINTR` instead.
     pub fn syscall(&mut self, nr: u64, mut args: [u64; 6]) -> Step {
         // A descriptor is an `int`: Linux reads the low 32 bits, and a C library may leave the
         // upper 32 of the register zero, so `AT_FDCWD` (-100) can arrive as 0xffffff9c.
         truncate_int_args(nr, &mut args);
+        if self.read_only.first() == Some(&read_only::SINGLE_READ) && !self.scoped_call(nr, args) {
+            return Step::Return(-errno::EACCES);
+        }
         // A timer whose time has come, and a signal from outside, signal before the call is
         // answered.
         self.fire_alarms();

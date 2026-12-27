@@ -333,15 +333,6 @@ Profile representative calls before changing locks or mappings. Compare concurre
 '''
 
 [[item]]
-id = "chrysopoet/belljar/guest-effects"
-horizon = "later"
-title = "Enforce scoped grants at the guest call boundary"
-acceptance = "Paired fixtures permit the scoped operation and deny its out-of-scope twin without side effects. Children inherit no extra rights and the next world sees no previous grant."
-design = '''
-Helios priority 2 of 6. Consume ampoule/effect-grants in the sentry for existing Linux binaries. Map alternate call paths, inherited descriptors, child processes and reset state to the same checks. Document which clock and entropy sources can be mediated and reject unsupported guarantees.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/world-temporaries"
 horizon = "later"
 title = "Release temporary build and verification data at world reset"
