@@ -298,10 +298,10 @@ Helios priority 4 of 6. Profile temporary allocations during compilation and ver
 id = "chrysopoet/belljar/cli-test-image-isolation"
 horizon = "inbox"
 title = "Isolate images written by concurrent CLI tests"
-evidence = "On macOS a parallel check failed five CLI tests including a_run_goes_on_from_an_earlier_layer_with_resume_layer reporting a damaged image. RUST_TEST_THREADS=1 check passed. crates/belljar-cli/tests/cli.rs writes tree.img under the same process-wide image directory in image_with_readme.\nOn macOS at 85120c5 a parallel check failed only a_run_with_a_layer_writes_the_layer_file at cli.rs:333 with image_damaged (not a carboy image) on tree.img while the other 25 CLI tests passed."
+evidence = "On macOS a parallel check failed five CLI tests including a_run_goes_on_from_an_earlier_layer_with_resume_layer reporting a damaged image. RUST_TEST_THREADS=1 check passed. crates/belljar-cli/tests/cli.rs writes tree.img under the same process-wide image directory in image_with_readme.\nOn macOS at 85120c5 a parallel check failed only a_run_with_a_layer_writes_the_layer_file at cli.rs:333 with image_damaged (not a carboy image) on tree.img while the other 25 CLI tests passed.\nDuring the writable clone work on 2026-12-27 the parallel CLI suite failed three tests covering a normal exit, an unsupported call and an invalid executable. The normal exit returned 2 instead of 0. Serial verification passed. The program helper also shares a path across tests using the same ELF name. The exact race was not isolated."
 acceptance = "Concurrent fixture creation and reads produce valid images. The CLI suite passes in parallel and serially on macOS."
-occurrences = 2
-observed = 2026-12-23
+occurrences = 3
+observed = 2026-12-27
 design = '''
 Give each fixture a distinct image path or share one immutable image initialized once. Verify concurrent readers cannot observe a truncated header.
 '''
