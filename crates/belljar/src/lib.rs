@@ -43,6 +43,7 @@
 #![warn(missing_docs)]
 
 pub mod boundary;
+pub mod call;
 mod checked;
 pub mod streams;
 

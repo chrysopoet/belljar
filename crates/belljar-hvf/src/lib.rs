@@ -21,6 +21,8 @@
 #![warn(missing_docs)]
 
 pub mod batch;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod call;
 pub mod crew;
 pub mod elf;
 pub mod layout;

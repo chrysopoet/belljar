@@ -66,7 +66,10 @@ fn a_caller_ends_a_run_at_its_own_time_limit() {
     let world = World::new(belljar_testkit::FOREVER.to_vec())
         .image(&image)
         .cancelled_by(&limit);
-    assert_eq!(platform.run(&world), Err(Error::Cancelled));
+    use belljar::call::{Stop, Trigger};
+    let error = platform.run(&world).unwrap_err();
+    assert_eq!(error, Error::Cancelled);
+    assert_eq!(Stop::error(&error, Trigger::Deadline), Stop::Timeout);
     timer.join().expect("the timer");
 }
 
@@ -90,6 +93,8 @@ fn a_caller_keeps_a_running_world_and_starts_clones_of_it() {
         .snapshot(&warm, &dir.join("warm.snapshot"))
         .expect("the world is kept");
     assert_eq!(snapshot.output, b"ready 4\n");
+    use belljar::call::Stop;
+    assert_eq!(Stop::paused(&snapshot), Stop::Input);
     for k in 1..=3u8 {
         let input = format!("w {k} t").into_bytes();
         let out = platform

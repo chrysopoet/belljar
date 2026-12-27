@@ -98,13 +98,10 @@ fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
     let img = image(&dir);
     let layer = dir.join("run.layer");
     let mut platform = HvfPlatform::new().expect("the hypervisor");
-    let out = platform
-        .run(
-            &World::new(belljar_testkit::WRITE_TREE.to_vec())
-                .image(&img)
-                .layer(&layer),
-        )
-        .expect("the world runs");
+    let world = World::new(belljar_testkit::WRITE_TREE.to_vec())
+        .image(&img)
+        .layer(&layer);
+    let out = platform.run(&world).expect("the world runs");
     let text = String::from_utf8_lossy(&out.output);
     assert_eq!(out.status, 0, "{text}");
     assert!(!text.contains("FAIL"), "{text}");
@@ -129,6 +126,24 @@ fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
     let image = mapped.image();
     let e = image.find(b"README.md").unwrap().unwrap();
     assert_eq!(image.content(&e).unwrap(), b"hello\n");
+    let files = belljar_hvf::call::files(&world, &out).unwrap();
+    assert_eq!(files.stop(), belljar::call::Stop::Exit(0));
+    assert_eq!(files.reads(), out.reads);
+    assert_eq!(files.writes(), Some(6));
+    assert!(files.complete_for(Some(image.digest())));
+    assert!(!files.complete_for(None));
+    let mut truncated = out.clone();
+    truncated.reads.incomplete = true;
+    let partial = belljar_hvf::call::files(&world, &truncated).unwrap();
+    assert!(!partial.complete_for(Some(image.digest())));
+    let mut changed = carboy_testkit::FakeTree::new();
+    changed.file(b"README.md", b"other\n");
+    let path = dir.join("refreshed.img");
+    std::fs::write(&path, carboy_testkit::image_of(&changed, 2)).unwrap();
+    let fresh = carboy_fs::MappedImage::open(&path).unwrap();
+    fresh.image().verify().unwrap();
+    assert!(!files.complete_for(Some(fresh.image().digest())));
+    assert!(belljar_hvf::call::files(&world.resume_layer(&layer), &out).is_none());
 }
 
 #[test]

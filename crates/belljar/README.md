@@ -1,5 +1,19 @@
 # belljar (core)
 
+Use `call::Stop` with the actual outcome, input snapshot or platform error.
+Only the cancelling owner can supply a deadline, enforced quota or closed
+wait graph. A closed graph requires all workers to depend indefinitely on
+another worker in the set. Leave the cause unknown for external or timed
+wakes. The platform does not discover those dependencies automatically.
+
+On Apple silicon, pass the same world's immutable standalone image, exclusive
+fresh layer and result to `belljar_hvf::call::files` before releasing them.
+It counts net changed paths once, including deletions, and reports the run's
+read and miss counts. An error, pause or missing layer has no such report.
+Check `complete_for` with the verified host image digest after every refresh.
+An incomplete read set or a changed revision invalidates the report for that
+image. Counts alone cannot prove that a particular file was untouched.
+
 What a world is, what a run returns, and the platform port that runs one. No adapter: `belljar-hvf` implements the port.
 
 - `World`: a program, its arguments, an optional image, an optional layer path where its writes are kept (`layer`, a new file; or `resume_layer`, an earlier run's layer over the same image that the world goes on writing, refused as `Error::LayerRefused` when it is not one; [ADR rncn](../../docs/adr/2026-12-10-165922-rncn-layer.md)), an optional `Cancel` (`cancelled_by`), the bytes of its standard input (`input`, then end of file), whether it is deterministic, with a seed (`deterministic(seed)`: the same world gives the same output every time; [ADR h5d2](../../docs/adr/2026-12-14-215112-h5d2-a-deterministic-mode-one-thread-at-a-time-in-a-fixed-order-a.md)), and, for a clone, the snapshot it starts from (`World::clone_of(path)`; [ADR pn7j](../../docs/adr/2026-12-14-213252-pn7j-clones-of-a-running-world-a-world-kept-at-its-read-of-standa.md)).
