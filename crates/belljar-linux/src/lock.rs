@@ -10,7 +10,7 @@ use crate::{Memory, PIPES, Sentry, Slot, Step, Wait, Wake, errno};
 /// The most locks a world holds at once.
 pub const LOCKS: usize = 128;
 /// The wait word a lock waits on: after the processes' words, before the poll word.
-pub(crate) const LOCK_WORD: usize = PIPES + MAX_PROCS;
+pub const LOCK_WORD: usize = PIPES + MAX_PROCS;
 
 /// The last byte a lock can cover: Linux's `OFFSET_MAX`, which a length of 0 locks to.
 const OFFSET_MAX: u64 = i64::MAX as u64;

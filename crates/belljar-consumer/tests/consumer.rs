@@ -66,7 +66,19 @@ fn a_caller_ends_a_run_at_its_own_time_limit() {
     let world = World::new(belljar_testkit::FOREVER.to_vec())
         .image(&image)
         .cancelled_by(&limit);
-    assert_eq!(platform.run(&world), Err(Error::Cancelled));
+    use belljar::call::{Stop, Trigger};
+    let (result, report) = platform.observe_run(&world, 1, std::time::Duration::from_millis(200));
+    let error = result.unwrap_err();
+    assert_eq!(report.operation, 1);
+    assert_eq!(report.covered + report.other, report.elapsed);
+    assert_eq!(
+        report.overrun,
+        report
+            .elapsed
+            .saturating_sub(std::time::Duration::from_millis(200))
+    );
+    assert_eq!(error, Error::Cancelled);
+    assert_eq!(Stop::error(&error, Trigger::Deadline), Stop::Timeout);
     timer.join().expect("the timer");
 }
 
@@ -86,10 +98,22 @@ fn a_caller_keeps_a_running_world_and_starts_clones_of_it() {
     let warm = World::new(belljar_testkit::PAUSE.to_vec())
         .image(&image)
         .args(vec![b"pause".to_vec(), b"4".to_vec()]);
-    let snapshot = platform
-        .snapshot(&warm, &dir.join("warm.snapshot"))
-        .expect("the world is kept");
+    let (result, report) = platform.observe_snapshot(
+        &warm,
+        &dir.join("warm.snapshot"),
+        2,
+        std::time::Duration::MAX,
+    );
+    let snapshot = result.expect("the world is kept");
+    assert!(
+        report
+            .intervals
+            .iter()
+            .any(|i| i.cause == belljar_hvf::waits::Cause::Input)
+    );
     assert_eq!(snapshot.output, b"ready 4\n");
+    use belljar::call::Stop;
+    assert_eq!(Stop::paused(&snapshot), Stop::Input);
     for k in 1..=3u8 {
         let input = format!("w {k} t").into_bytes();
         let out = platform

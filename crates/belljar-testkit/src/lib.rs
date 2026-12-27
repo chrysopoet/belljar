@@ -25,6 +25,9 @@ pub const STDIO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/stdio.elf"));
 /// A terminal the caller gives (ADR hku3): `attrs`, `signal` (listed in `programs/tty.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const TTY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tty.elf"));
+/// Seeded, unprivileged Linux comparison across fresh and reset worlds.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const REPLAY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/replay.elf"));
 /// Writes one line, and ends with status 42.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const EXIT_STATUS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exit_status.elf"));
@@ -330,43 +333,10 @@ impl ScriptedPlatform {
     }
 }
 
-/// What every platform refuses before a world runs ([`check_refusals`]), so a scripted answer
-/// never stands in for one: a cancel before the run, a clone with a layer or of a missing
-/// snapshot, a missing image, and a layer file that exists.
-fn refusal(world: &World) -> Option<Error> {
-    if world.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
-        return Some(Error::Cancelled);
-    }
-    if let Some(snapshot) = &world.clone_of {
-        if world.layer.is_some() {
-            return Some(Error::SnapshotRefused {
-                reason: "a clone keeps no layer",
-            });
-        }
-        if !snapshot.is_file() {
-            return Some(Error::SnapshotUnreadable {
-                path: snapshot.clone(),
-            });
-        }
-    }
-    if let Some(image) = world.image.as_ref().filter(|i| !i.is_file()) {
-        return Some(Error::ImageUnreadable {
-            path: image.clone(),
-        });
-    }
-    world
-        .layer
-        .as_ref()
-        .filter(|l| l.exists())
-        .map(|l| Error::LayerExists { path: l.clone() })
-}
-
 impl Platform for ScriptedPlatform {
     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
         self.runs.push(world.clone());
-        if let Some(refused) = refusal(world) {
-            return Err(refused);
-        }
+        belljar::preflight(world, belljar::Operation::Run)?;
         self.answers.pop_front().unwrap_or(Err(Error::Host {
             call: "no scripted answer",
         }))
@@ -374,14 +344,7 @@ impl Platform for ScriptedPlatform {
 
     fn snapshot(&mut self, world: &World, path: &std::path::Path) -> Result<Snapshot, Error> {
         self.snapshots.push((world.clone(), path.to_path_buf()));
-        if world.layer.is_some() {
-            return Err(Error::SnapshotRefused {
-                reason: "a world with a layer",
-            });
-        }
-        if let Some(refused) = refusal(world) {
-            return Err(refused);
-        }
+        belljar::preflight(world, belljar::Operation::Snapshot { ring: false })?;
         self.snapshot_answers
             .pop_front()
             .unwrap_or(Err(Error::Host {
@@ -399,6 +362,10 @@ impl Platform for ScriptedPlatform {
 /// that runs them.
 pub fn check_refusals(platform: &mut dyn Platform, program: &[u8], image: &std::path::Path) {
     let world = || World::new(program.to_vec()).image(image);
+    assert_eq!(
+        platform.run(&World::new(program.to_vec())),
+        Err(Error::Host { call: "no image" })
+    );
     let temp = |name: &str| {
         std::env::temp_dir().join(format!(
             "belljar-contract-refusal-{}-{name}",
@@ -437,6 +404,10 @@ pub fn check_refusals(platform: &mut dyn Platform, program: &[u8], image: &std::
     assert_eq!(kept, b"keep me", "and left as it was");
 
     let missing = temp("missing.snapshot");
+    assert!(matches!(
+        platform.run(&World::clone_of(&missing).image(image).deterministic(1)),
+        Err(Error::SnapshotRefused { .. })
+    ));
     assert!(
         matches!(
             platform.run(&World::clone_of(&missing).image(image)),
@@ -647,6 +618,22 @@ mod tests {
         let mut platform = ScriptedPlatform::new();
         check_refusals(&mut platform, b"a program", &image);
         let _ = std::fs::remove_file(&image);
+    }
+
+    #[test]
+    fn a_scripted_resume_can_use_an_existing_layer_but_a_fresh_run_cannot() {
+        let input = image("resume-base");
+        let saved = image("resume-layer");
+        let mut platform = ScriptedPlatform::new().then(ScriptedPlatform::ok(7, b"out"));
+        let world = World::new(b"p".to_vec()).image(&input);
+        assert!(matches!(
+            platform.run(&world.clone().layer(&saved)),
+            Err(Error::LayerExists { .. })
+        ));
+        let out = platform.run(&world.resume_layer(&saved)).unwrap();
+        assert_eq!(out.status, 7);
+        std::fs::remove_file(input).unwrap();
+        std::fs::remove_file(saved).unwrap();
     }
 
     #[test]

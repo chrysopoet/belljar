@@ -49,27 +49,9 @@ gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux
 # --------------------------------------------------------------- later
 
 [[item]]
-id = "chrysopoet/belljar/call-outcome"
-horizon = "later"
-title = "Explain why a tool stopped and what it observed"
-design = '''
-Distinguish blocked input, deadlock, quota, exit and timeout. Report reads, misses and writes per call. Check file events after host refresh and never treat a truncated read set as complete.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/wait-attribution"
-horizon = "later"
-title = "Identify where a bounded operation waited inside the world"
-after = ["chrysopoet/belljar/call-outcome"]
-design = '''
-Exercise an input wait, lock wait, slow successful read and timeout on a pinned fixture. Attribute intervals to the originating operation, preserving unknown causes. Reconcile elapsed time with parent limits and expose no file data. Avoid counting nested waits twice.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/fork-frontier"
 horizon = "later"
 title = "Measure useful fork capacity while a coding model is resident"
-after = ["chrysopoet/belljar/call-outcome"]
 design = '''
 For matched warm parents on macOS, vary clone count and dirty pages. Record first useful response, p95, charged memory, wake failure and model slowdown. Compare serial execution and available alternatives. Bound the largest count meeting the same deadline and pressure limits.
 '''
@@ -151,15 +133,6 @@ title = "A boundary crossing for a program outside the world"
 adr = ["chrysopoet/belljar/nz4h"]
 design = '''
 Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/refusals-in-the-core"
-horizon = "later"
-title = "What a platform refuses before a world runs, decided once in the core"
-adr = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/zyq4"]
-design = '''
-The refusals that run no program (a cancel before the run, a missing image, a layer file that exists, a clone of a missing snapshot or with a layer, a world with a layer kept) are decided in `HvfPlatform` and again in the scripted platform, and every new adapter would decide them a third time. One function of the core that checks a world and gives its refusal, called by every platform before it starts, keeps the rule in one place; `check_refusals` stays as the contract that every platform calls it. Measure nothing: it moves no hot path.
 '''
 
 [[item]]
@@ -357,15 +330,6 @@ title = "Attribute gate time to exits, contention and image reads"
 after = ["chrysopoet/belljar/walk-gate"]
 design = '''
 Profile representative calls before changing locks or mappings. Compare concurrent readers, host exits and remapped image pages. Include HVF zero-fill and pool reuse regressions.
-'''
-
-[[item]]
-id = "chrysopoet/belljar/linux-replay"
-horizon = "later"
-title = "Compare seeded Linux calls with fresh and reset Belljar worlds"
-acceptance = "Replay a failing seed twice. Catch a changed errno and a stale file after reset, accept documented timing variation and report unsupported calls separately."
-design = '''
-Helios priority 1 of 6. Build small unprivileged arm64 fixtures independently of the external suites in belljar/conformance. Replay identical seeds on reference Linux and Apple silicon Belljar. Compare returns, errno, files, descriptors, process state, mappings, signals, clocks, synchronization and policy denials. Specify allowed differences for unstable IDs and timing. Save minimized failures.
 '''
 
 [[item]]

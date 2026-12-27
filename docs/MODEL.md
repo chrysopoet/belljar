@@ -23,9 +23,7 @@ No goal recorded.
 
 ### Later
 
-- `chrysopoet/belljar/call-outcome` Explain why a tool stopped and what it observed
-- `chrysopoet/belljar/wait-attribution` Identify where a bounded operation waited inside the world · after `chrysopoet/belljar/call-outcome`
-- `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident · after `chrysopoet/belljar/call-outcome`
+- `chrysopoet/belljar/fork-frontier` Measure useful fork capacity while a coding model is resident
 - `chrysopoet/belljar/fork-stress-hang` The fork stress test with spinning threads hangs now and then under load
 - `chrysopoet/belljar/small-world-start` A small world's start is 33 µs slower since the sentry clears blocks by `mincore`
 - `chrysopoet/belljar/lock-waits` Profile what still waits for the lock, then split it further · after `chrysopoet/belljar/small-world-start`
@@ -35,7 +33,6 @@ No goal recorded.
 - `chrysopoet/belljar/host-sandbox` The host process confined by the system's own sandbox
 - `chrysopoet/belljar/fuzz-and-fault-tests` Fuzz tests of the sentry's input, and fault injection of the platform
 - `chrysopoet/belljar/boundary-program` A boundary crossing for a program outside the world
-- `chrysopoet/belljar/refusals-in-the-core` What a platform refuses before a world runs, decided once in the core
 - `chrysopoet/belljar/process-pool` A pool of kept processes, with the read set read ahead
 - `chrysopoet/belljar/fork-latency` A fork of a running world in microseconds, with the work of the fork done lazily · after `chrysopoet/belljar/process-pool`
 - `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
@@ -56,7 +53,6 @@ No goal recorded.
 - `chrysopoet/belljar/sigtimedwait` rt_sigtimedwait, for glibc's SIGEV_THREAD timers
 - `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls · after `chrysopoet/belljar/clone-threads`
 - `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
-- `chrysopoet/belljar/linux-replay` Compare seeded Linux calls with fresh and reset Belljar worlds
 - `chrysopoet/belljar/guest-effects` Enforce scoped grants at the guest call boundary
 - `chrysopoet/belljar/world-temporaries` Release temporary build and verification data at world reset
 

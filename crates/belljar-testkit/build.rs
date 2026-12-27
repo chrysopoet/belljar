@@ -13,6 +13,7 @@ use std::process::Command;
 /// The programs, by name. Each is built to `OUT_DIR/<name>.elf`.
 const PROGRAMS: &[&str] = &[
     "read_tree",
+    "replay",
     "cat",
     "link",
     "stdio",

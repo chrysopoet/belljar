@@ -83,7 +83,7 @@ pub use heap::Heap;
 pub use inotify::{INOTIFY_AREA, INOTIFY_INSTANCES, INOTIFY_QUEUE, INOTIFY_WATCHES};
 use layer::Flow;
 pub use layer::{LayerZone, MAX_WRITE, layer_errno};
-pub use lock::LOCKS;
+pub use lock::{LOCK_WORD, LOCKS};
 pub use pipe::{PIPE_BUF, PIPE_SIZE, PIPES, PIPES_PER_BLOCK};
 pub use pool::{Pool, Release, Taken};
 pub use proc::{MAX_PROCS, Processes, WAIT_WORDS};

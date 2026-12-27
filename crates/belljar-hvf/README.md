@@ -1,5 +1,19 @@
 # belljar-hvf
 
+On Apple silicon, `observe_run` and `observe_snapshot` return the result and
+a host monotonic timeline for one operation, even on cancellation. Supply
+the remaining parent budget and enforce the deadline through the usual
+cancel handle. Overrun is part of elapsed time. The report counts the union
+of handler intervals once across workers. Time outside those intervals
+includes startup, execution and cleanup. Another worker may be doing useful
+work while one waits.
+
+The trace records offsets and handler kinds only. A link or file lock
+handler can return immediately. Input covers capture when a snapshot pauses,
+excluding time until a future clone. Unidentified wait words stay unknown.
+After 4096 completed intervals the trace reports truncation and the union
+is a lower bound. Ordinary runs collect no intervals.
+
 On Apple silicon run `cargo test-remap` from the repository root after
 `cargo test --workspace` finishes. The separate invocation selects only the
 physical footprint probe and its control. The ordinary suite checks the full
