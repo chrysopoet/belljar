@@ -11,6 +11,13 @@ The `belljar` command: an adapter over the core and `belljar-hvf`. It parses arg
 
 ## Layer lifecycle
 
+For small builds, replace `--layer PATH` with `--compact-layer PATH`. The new
+layer holds 8192 entries, 8192 extents, 1 MiB of paths and 256 MiB of data.
+It spills above 4 MiB. The guest aligns large anonymous mappings when space
+permits and returns unused blocks without a warm reserve. A larger project
+can run out of layer space sooner. Resume with `--resume-layer PATH` as usual.
+This keeps the file's capacity and restores the normal memory policy.
+
 On macOS with Apple silicon, use the signed executable and the `demo` directory from the [quick start](../../README.md#use). Run these commands from the repository root.
 
 ```sh

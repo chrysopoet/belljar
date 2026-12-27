@@ -66,6 +66,11 @@ impl HvfPlatform {
     pub fn new() -> Result<HvfPlatform, belljar::Error> {
         Err(belljar::Error::NoPlatform)
     }
+
+    /// Matches the supported platform's opt-in build setting.
+    pub fn with_compact_build(self) -> Self {
+        self
+    }
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

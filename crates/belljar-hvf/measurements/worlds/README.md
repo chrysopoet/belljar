@@ -36,3 +36,21 @@ This does not prove behavioral equivalence between Linux and macOS binaries.
 Each build starts with an empty target directory. Wall time includes cleanup.
 The first live block peak excludes free warm blocks. A span can contain several
 adjacent mappings, and a 2 MiB block can contain untouched pages.
+
+## Small build comparison
+
+Follow steps 1–3 above with the root digest in `compact.toml`. Copy the
+signed uninstrumented binary to `$V/profile`. Run
+`ledgerbook spec run crates/belljar-hvf/measurements/worlds/compact.toml`.
+Allow 45 seconds per run, 48 builds including warmups, with no competing builds.
+First check that `sh crates/belljar-hvf/measurements/worlds/compact.sh host bad`
+fails and that the host and compact consumer controls both pass.
+
+Compare host-build and compact-build for elapsed time and peak footprint of
+the whole process tree. Single-process RSS excludes host compiler children.
+The host uses macOS defaults. The Linux guest uses the allocator settings in
+`compact.sh` and a new compact layer. Both use the same Cargo defaults.
+The consumer groups compile a test against the freshly built libraries and
+exercise packing, reading and tracking a read. They check observable behavior
+on the two native targets. They cannot establish binary identity or cover
+every API.

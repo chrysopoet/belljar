@@ -477,7 +477,13 @@ impl Heap {
             return self.take_at(mem, addr, len, flags & map::FIXED != 0);
         }
         let span = page_span(len).ok_or(errno::ENOMEM)?;
-        let at = self.find(span).ok_or(errno::ENOMEM)?;
+        let mut at = self.find(span).ok_or(errno::ENOMEM)?;
+        if mem.align_large_mappings() && span >= BLOCK && self.count + 1 < MAX_SPANS {
+            let aligned = at / BLOCK * BLOCK;
+            if aligned >= self.lo.max(self.brk_end()) && !self.in_use(aligned, at + span) {
+                at = aligned;
+            }
+        }
         mem.zero(at, span as usize).ok_or(errno::ENOMEM)?;
         self.insert(at, at + span)?;
         Ok(at)
@@ -721,12 +727,17 @@ mod tests {
 
     /// A memory over a vector, which records what is released.
     struct Mem {
+        align: bool,
         base: u64,
         bytes: Vec<u8>,
         released: Vec<(u64, u64)>,
     }
 
     impl Memory for Mem {
+        fn align_large_mappings(&self) -> bool {
+            self.align
+        }
+
         fn bytes(&self, addr: u64, len: usize) -> Option<&[u8]> {
             let at = addr.checked_sub(self.base)? as usize;
             self.bytes.get(at..at.checked_add(len)?)
@@ -747,6 +758,7 @@ mod tests {
     fn arena() -> (Heap, Mem) {
         let heap = Heap::new(BASE, BASE + SIZE).expect("aligned arena");
         let mem = Mem {
+            align: false,
             base: BASE,
             bytes: std::vec![0xAB; SIZE as usize],
             released: Vec::new(),
@@ -756,6 +768,22 @@ mod tests {
 
     fn anon() -> u64 {
         map::PRIVATE | map::ANONYMOUS
+    }
+
+    #[test]
+    fn compact_alignment_keeps_the_highest_gap_when_rounding_would_overlap() {
+        let (mut heap, mut mem) = arena();
+        mem.align = true;
+        let top = BASE + SIZE;
+        let len = BLOCK + PAGE;
+        let aligned = top - 2 * BLOCK;
+        assert_eq!(heap.mmap(&mut mem, 0, len, 3, anon()), Ok(aligned));
+        assert_eq!(heap.munmap(&mut mem, aligned, len), 0);
+        let fixed = anon() | map::FIXED;
+        assert_eq!(heap.mmap(&mut mem, aligned, PAGE, 3, fixed), Ok(aligned));
+        mem.bytes_mut(aligned, 1).unwrap()[0] = 7;
+        assert_eq!(heap.mmap(&mut mem, 0, len, 3, anon()), Ok(top - len));
+        assert_eq!(mem.bytes(aligned, 1).unwrap(), &[7]);
     }
 
     #[test]
@@ -1067,6 +1095,7 @@ mod tests {
             .with_stack(lo + 2 * SIZE, lo + 2 * SIZE + BLOCK)
             .unwrap();
         let mut mem = Mem {
+            align: false,
             base: BASE,
             bytes: std::vec![0; (3 * SIZE + BLOCK) as usize],
             released: Vec::new(),

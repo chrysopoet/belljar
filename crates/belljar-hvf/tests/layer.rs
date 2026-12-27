@@ -65,6 +65,33 @@ fn changes(layer: &Path, image: &Path) -> Vec<(String, String)> {
 }
 
 #[test]
+fn compact_layers_clear_reused_blocks_and_resume_with_original_files() {
+    let _turn = turn();
+    let dir = scratch("compact");
+    let img = image(&dir);
+    let mut platform = HvfPlatform::new().unwrap().with_compact_build();
+    let heap = World::new(belljar_testkit::HEAP_RELEASE.to_vec())
+        .args(vec![b"release".to_vec(), b"0".to_vec()])
+        .image(&img)
+        .layer(dir.join("heap.layer"));
+    assert_eq!(platform.run(&heap).unwrap().status, 0);
+    let layer = dir.join("writer.layer");
+    let write = World::new(belljar_testkit::WRITE_TREE.to_vec())
+        .image(&img)
+        .layer(&layer);
+    assert_eq!(platform.run(&write).unwrap().status, 0);
+    let read = World::new(belljar_testkit::CAT.to_vec())
+        .args(vec![b"cat".to_vec(), b"out/greeting.txt".to_vec()])
+        .image(&img)
+        .resume_layer(&layer);
+    let result = platform.run(&read).unwrap();
+    assert_eq!(result.status, 0);
+    assert_eq!(result.output, b"hello, layer\nagain\n");
+    drop(platform);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
     let _turn = turn();
     let dir = scratch("tree");

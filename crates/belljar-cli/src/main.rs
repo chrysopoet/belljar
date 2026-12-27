@@ -16,7 +16,7 @@ unless the run writes a layer.
 
 Usage:
   belljar preflight [--json] [-- PROGRAM]
-  belljar run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --resume-layer PATH] [--json | --json-details] -- PROGRAM [ARGS...]
+  belljar run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH | --resume-layer PATH] [--json | --json-details] -- PROGRAM [ARGS...]
   belljar schema
   belljar --help | --version
 
@@ -35,6 +35,8 @@ Usage:
           --layer PATH: the program's writes go to a new carboy layer file at PATH, over the image,
           written when the program ends; a failed run leaves no file. Without it every write is
           refused (EROFS).
+          --compact-layer PATH creates a smaller build layer with 8192 entries and extents,
+              1 MiB of paths, 256 MiB of data, a 4 MiB spill threshold and no warm reserve.
           --resume-layer PATH: the run goes on from the layer file an earlier run wrote at PATH
           over the same image, and adds its writes to it; a failed run leaves it as it was.
   schema  prints the JSON Schema of the --json output and of the errors.
@@ -383,6 +385,13 @@ fn run_json(outcome: &Outcome) -> String {
     out
 }
 
+#[derive(Clone, Copy)]
+enum LayerMode {
+    New,
+    Compact,
+    Resume,
+}
+
 /// What the command was asked to do.
 enum Request {
     Preflight {
@@ -395,8 +404,7 @@ enum Request {
         /// The shared images, in the image's order.
         shared: Vec<String>,
         layer: Option<String>,
-        /// Whether `layer` is an earlier run's, to go on from.
-        resume: bool,
+        mode: LayerMode,
         format: Format,
         program: String,
         args: Vec<String>,
@@ -450,7 +458,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut base = None;
     let mut shared = Vec::new();
     let mut layer = None;
-    let mut resume = false;
+    let mut mode = LayerMode::New;
     let mut format = Format::Raw;
     let mut i = 0;
     while i < args.len() {
@@ -479,10 +487,10 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                         .clone(),
                 );
             }
-            flag @ ("--layer" | "--resume-layer") => {
+            flag @ ("--layer" | "--compact-layer" | "--resume-layer") => {
                 if layer.is_some() {
                     return Err(Usage(
-                        "run takes one of --layer and --resume-layer, once".into(),
+                        "choose one of --layer, --compact-layer and --resume-layer".into(),
                     ));
                 }
                 i += 1;
@@ -491,7 +499,11 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                         .ok_or(Usage(format!("{flag} needs a path")))?
                         .clone(),
                 );
-                resume = flag == "--resume-layer";
+                mode = match flag {
+                    "--compact-layer" => LayerMode::Compact,
+                    "--resume-layer" => LayerMode::Resume,
+                    _ => LayerMode::New,
+                };
             }
             "--json" if format != Format::Details => format = Format::Json,
             "--json-details" if format != Format::Json => format = Format::Details,
@@ -521,7 +533,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
         base,
         shared,
         layer,
-        resume,
+        mode,
         format,
         program,
         args: args[i + 1..].to_vec(),
@@ -546,13 +558,13 @@ fn main() -> ExitCode {
             base,
             shared,
             layer,
-            resume,
+            mode,
             format,
             program,
             args,
         }) => run(
             (&image, base.as_deref(), &shared),
-            layer.as_deref().map(|l| (l, resume)),
+            layer.as_deref().map(|l| (l, mode)),
             format,
             &program,
             args,
@@ -611,11 +623,10 @@ fn preflight(program: Option<&str>, json: bool, host: Result<(), Error>) -> Exit
     }
 }
 
-/// Runs the program over the image and its base, if given; `layer` is the layer's path and
-/// whether it is an earlier run's to go on from.
+/// Run over the selected image, base and optional layer.
 fn run(
     (image, base, shared): (&str, Option<&str>, &[String]),
-    layer: Option<(&str, bool)>,
+    layer: Option<(&str, LayerMode)>,
     format: Format,
     program_path: &str,
     args: Vec<String>,
@@ -660,11 +671,12 @@ fn run(
         world = world.shared(path);
     }
     world = match layer {
-        Some((path, true)) => world.resume_layer(path),
-        Some((path, false)) => world.layer(path),
+        Some((path, LayerMode::Resume)) => world.resume_layer(path),
+        Some((path, _)) => world.layer(path),
         None => world,
     };
     let mut platform = match HvfPlatform::new() {
+        Ok(p) if matches!(layer, Some((_, LayerMode::Compact))) => p.with_compact_build(),
         Ok(p) => p,
         Err(e) => return fail(e),
     };
@@ -747,6 +759,22 @@ mod ctrl_c {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_layer_is_an_explicit_new_layer_only() {
+        let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert!(matches!(
+            parse_run(&args("--image i --compact-layer l -- tool")),
+            Ok(Request::Run {
+                mode: LayerMode::Compact,
+                ..
+            })
+        ));
+        for flag in ["--layer", "--compact-layer", "--resume-layer"] {
+            let line = format!("--image i --compact-layer l {flag} other -- tool");
+            assert!(parse_run(&args(&line)).is_err());
+        }
+    }
 
     #[test]
     fn preflight_reports_host_failures_before_reading_any_guest() {
