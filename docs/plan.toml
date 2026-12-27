@@ -174,20 +174,9 @@ Packing the whole project folder into each world's image costs time and space in
 '''
 
 [[item]]
-id = "chrysopoet/belljar/clone-idle-cost"
-horizon = "later"
-title = "A clone after the platform is idle misses the 1 ms gate"
-adr = ["chrysopoet/belljar/pn7j", "chrysopoet/belljar/mujc"]
-category = "experiment"
-design = '''
-A clone of 64 MiB meets the gate on a platform in use, but after 20 ms idle it takes longer than 1 ms (`belljar-clone-gate`, group gap-20ms). A fresh world's start shows part of that cost, and the rest is not explained. Profile the idle case (the VM's mappings made again, the pages the host dropped, the vCPU's start), then decide by a new ADR. Gate: the gap-20ms group within 1 ms.
-'''
-
-[[item]]
 id = "chrysopoet/belljar/clone-threads"
 horizon = "later"
 title = "Snapshots of a world with threads"
-after = ["chrysopoet/belljar/clone-idle-cost"]
 adr = ["chrysopoet/belljar/pn7j"]
 design = '''
 A snapshot refuses a world with more than one thread. Keep every thread's registers and its wait, and start each again in the clone, so a program with a thread pool (a toolchain, a server) can be kept warm.
