@@ -1,0 +1,10 @@
+commit = "9af4419da431931ee04c1d0da14e121805522701"
+date = 2026-12-27
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::pathname_streams_keep_their_names_and_exchange_bytes"
+verdict = "pass"
+
+[[result]]
+check = "test crates/belljar-linux/tests/layer.rs::a_listener_wakes_epoll_and_drops_queued_ends_on_last_close"
+verdict = "pass"

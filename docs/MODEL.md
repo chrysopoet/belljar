@@ -47,7 +47,6 @@ No goal recorded.
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
 - `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
-- `chrysopoet/belljar/named-unix-sockets` Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path
 - `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls · after `chrysopoet/belljar/clone-threads`
 - `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
 - `chrysopoet/belljar/world-temporaries` Release temporary build and verification data at world reset
