@@ -51,6 +51,7 @@ No goal recorded.
 
 - `chrysopoet/belljar/cli-test-image-isolation` Isolate images written by concurrent CLI tests
 - `chrysopoet/belljar/reused-page-accounting` Validate host charges when pool blocks return to use
+- `chrysopoet/belljar/ledgerbook-command-drift` Keep archived Ledgerbook claim checks executable
 
 ## Open questions
 

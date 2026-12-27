@@ -182,6 +182,32 @@ fn a_world_with_no_port_makes_no_socket() {
 }
 
 #[test]
+fn replay_checks_the_request_and_never_opens_a_live_connection() {
+    let _turn = turn();
+    let mut platform = HvfPlatform::new().unwrap();
+    let port = to_echo(&echo_server("record.sock"));
+    let world = World::new(belljar_testkit::LINK.to_vec())
+        .image(image())
+        .args(vec![b"link".to_vec(), b"echo".to_vec(), b"7000".to_vec()])
+        .boundary(port.clone());
+    let (observed, log) = platform.record_boundary(&world).unwrap();
+    assert_eq!(observed.output, b"answer:pong:ping\n");
+    for _ in 0..2 {
+        let out = platform.replay_boundary(&world, &log).unwrap();
+        assert_eq!((out.status, &out.output), (0, &observed.output));
+    }
+    let mut changed = world.clone();
+    changed.args[2] = b"7001".to_vec();
+    assert!(platform.replay_boundary(&changed, &log).is_err());
+    changed.args[1] = b"refused".to_vec();
+    changed.args[2] = b"7000".to_vec();
+    assert!(platform.replay_boundary(&changed, &log).is_err());
+    assert_eq!(port.seen.lock().unwrap().len(), 1);
+    assert_eq!(platform.run(&world).unwrap().output, observed.output);
+    assert_eq!(port.seen.lock().unwrap().len(), 2);
+}
+
+#[test]
 fn a_connection_the_port_allows_is_carried_both_ways() {
     let _turn = turn();
     let port = to_echo(&echo_server("echo-inet.sock"));

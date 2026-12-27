@@ -23,8 +23,13 @@ check = "test crates/belljar-hvf/tests/deterministic.rs::a_deterministic_world_i
 
 [[claim]]
 id = "c5"
-text = "A deterministic world refuses a read of the counter register with a guest fault and is not kept; the next world reads the counter again"
-check = "test crates/belljar-hvf/tests/deterministic.rs::a_deterministic_world_refuses_a_read_of_the_counter_register_and_is_not_kept"
+text = "A deterministic clone preserves clock, generator, ordered sleepers and counter traps. The next ordinary world reads the counter again."
+check = "test crates/belljar-hvf/tests/deterministic.rs::deterministic_clones_preserve_clock_entropy_turns_and_counter_traps"
+
+[[claim]]
+id = "c8"
+text = "Replay supplies a recorded socket response without calling the live port and refuses a changed or incomplete request sequence."
+check = "test crates/belljar-hvf/tests/boundary.rs::replay_checks_the_request_and_never_opens_a_live_connection"
 
 [[claim]]
 id = "c6"
@@ -34,4 +39,4 @@ check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_co
 [[claim]]
 id = "c7"
 text = "Done: the same run twice gives the same output digest. Python 3.13 with threads, random numbers, a string hash, os.urandom, a uuid4 and the clocks gives one output digest in every deterministic run"
-check = "command ledgerbook summary --measurement belljar-deterministic --group deterministic --observation output_sha256 --require-passed --require-one-value output_sha256"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-deterministic --group deterministic --observation output_sha256 --require-completed --require-one-value output_sha256"

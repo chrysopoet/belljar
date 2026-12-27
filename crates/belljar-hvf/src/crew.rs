@@ -220,6 +220,17 @@ impl<E> Crew<E> {
         self.lock().turns = Some(Turns::default());
     }
 
+    pub(crate) fn restore_time(&self, now_ns: u64) {
+        self.lock().turns = Some(Turns {
+            now_ns,
+            ..Turns::default()
+        });
+    }
+
+    pub(crate) fn turn_time(&self) -> Option<u64> {
+        self.lock().turns.as_ref().map(|t| t.now_ns)
+    }
+
     /// Waits for the turn of the thread in `slot`, when the world takes turns. Returns at once
     /// otherwise, and when the world is ending or the thread was stopped: a stopped thread runs
     /// without the turn, to the place where it leaves.
@@ -252,7 +263,7 @@ impl<E> Crew<E> {
         self.signalled.fetch_and(!bit(slot), Ordering::AcqRel);
         s.running.push((slot, vcpu));
         // The thread that started it waits for this join, so the order is the starter's.
-        if let Some(turns) = s.turns.as_mut() {
+        if let Some(turns) = s.turns.as_mut().filter(|t| t.blocked & bit(slot) == 0) {
             turns.ready(slot);
             turns.hand_on();
         }
@@ -451,7 +462,12 @@ impl<E> Crew<E> {
     pub(crate) fn freeze(&self, reader: u32) -> Option<Vec<Parked>> {
         let mut s = self.lock();
         if s.end.is_some()
-            || s.turns.is_some()
+            || s.turns.as_ref().is_some_and(|t| {
+                t.holder != Some(reader)
+                    || !t.ready.is_empty()
+                    || t.timed_out != 0
+                    || s.waiters.iter().any(|w| t.blocked & bit(w.slot) == 0)
+            })
             || s.running.len() != s.waiters.len() + 1
             || s.running.iter().any(|&(slot, _)| {
                 slot != reader
@@ -471,11 +487,20 @@ impl<E> Crew<E> {
                 slot: w.slot,
                 addr: w.addr,
                 mask: w.bitset,
-                remaining: w.deadline.map_or(u64::MAX, |d| {
-                    d.saturating_duration_since(now)
-                        .as_nanos()
-                        .min(u128::from(u64::MAX - 1)) as u64
-                }),
+                remaining: if let Some(t) = &s.turns {
+                    t.timed
+                        .iter()
+                        .find(|entry| entry.2 == w.slot)
+                        .map_or(u64::MAX, |entry| {
+                            entry.0.saturating_sub(t.now_ns).min(u64::MAX - 1)
+                        })
+                } else {
+                    w.deadline.map_or(u64::MAX, |d| {
+                        d.saturating_duration_since(now)
+                            .as_nanos()
+                            .min(u128::from(u64::MAX - 1)) as u64
+                    })
+                },
             })
             .collect();
         s.end = Some(Ok(0));
@@ -488,6 +513,12 @@ impl<E> Crew<E> {
     /// word was compared at the original wait, so it must not be compared again.
     pub(crate) fn enqueue_saved(&self, parked: Parked) {
         let mut s = self.lock();
+        if let Some(turns) = s.turns.as_mut() {
+            turns.block(
+                parked.slot,
+                (parked.remaining != u64::MAX).then_some(parked.remaining),
+            );
+        }
         let id = s.next_id;
         s.next_id += 1;
         s.waiters.push(Waiter {

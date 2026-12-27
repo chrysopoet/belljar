@@ -44,6 +44,11 @@ pub mod footprint;
 mod links;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod journal;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use journal::BoundaryLog;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod qos;

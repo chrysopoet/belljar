@@ -15,10 +15,10 @@ pub const WORKERS: u64 = 3;
 const KIND: [u8; 7] = *b"BJSNAP\0";
 /// The version of the state's layout. A host that reads the state or the sentry's block in
 /// another way raises it.
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 /// The system registers a state keeps, in this order.
 pub const SYS: usize = 7;
-const LEN: usize = 8 + 32 + 32 + 8 * 7 + 4 + 4 + 31 * 8 + 4 * 8 + SYS * 8 + 32 * 16;
+const LEN: usize = 8 + 32 + 32 + 8 * 7 + 4 + 4 + 31 * 8 + 4 * 8 + SYS * 8 + 32 * 16 + 24;
 
 /// A thread stopped inside a guest wait. Zero mask denotes sleep.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +100,9 @@ pub struct State {
     /// The machine's counter when the world waited, which the guest reads as its own: a clone
     /// is refused on a machine whose counter is behind it, as after a restart.
     pub counter: u64,
+    /// Generator position and scheduler clock at the read. The guest clock
+    /// itself lives in the saved sentry block.
+    pub deterministic: Option<(u64, u64)>,
     /// The thread slot of the thread that waited.
     pub slot: u32,
     /// `x0` to `x30` at the forwarded read.
@@ -150,6 +153,10 @@ impl State {
         for q in &self.simd {
             out.extend_from_slice(q);
         }
+        let (position, now) = self.deterministic.unwrap_or_default();
+        for value in [u64::from(self.deterministic.is_some()), position, now] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
         out
     }
 
@@ -190,6 +197,12 @@ impl State {
         let (pc, cpsr, fpcr, fpsr) = (word(), word(), word(), word());
         let sys: [u64; SYS] = std::array::from_fn(|_| word());
         let simd: [[u8; 16]; 32] = std::array::from_fn(|_| take(16).try_into().expect("16 bytes"));
+        let mut word = || u64::from_le_bytes(take(8).try_into().expect("8 bytes"));
+        let deterministic = match (word(), word(), word()) {
+            (0, 0, 0) => None,
+            (1, position, now) => Some((position, now)),
+            _ => return None,
+        };
         Some(State {
             image_digest,
             sentry_digest,
@@ -200,6 +213,7 @@ impl State {
             sctlr,
             warm_reserve,
             counter,
+            deterministic,
             slot,
             regs,
             pc,
@@ -290,6 +304,7 @@ mod tests {
             sctlr: 0x30d0_1805,
             warm_reserve: 64 << 20,
             counter: 123_456_789,
+            deterministic: Some((0, 17)),
             slot: 2,
             regs: std::array::from_fn(|i| i as u64 * 3),
             pc: 0x4000_1234,

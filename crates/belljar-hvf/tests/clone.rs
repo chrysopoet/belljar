@@ -340,7 +340,7 @@ fn warm_calls_match_fresh_calls_and_preserve_the_parent_limits() {
         assert_eq!(text(&cold.output), format!("ready 1\n{expected}"));
         assert_eq!(text(&warm.output), expected);
     }
-    // Deterministic worlds still require a fresh run.
+    // Check the virtual clock against the same events from program start.
     let timed = platform
         .run(&fresh.deterministic(1).input(b"v".to_vec()))
         .unwrap();

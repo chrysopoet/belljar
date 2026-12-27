@@ -536,7 +536,7 @@ fn send_all(fd: RawFd, bytes: &[u8], socket: bool) -> i64 {
 }
 
 /// The bytes of the program's `iovec` table at `iov`, `count` long, at most 1 MiB of them.
-fn gather(iov: u64, count: u64, mem: &dyn ProgramMemory) -> Option<Vec<u8>> {
+pub(crate) fn gather(iov: u64, count: u64, mem: &dyn ProgramMemory) -> Option<Vec<u8>> {
     if count > 1024 {
         return None;
     }

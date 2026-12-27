@@ -71,6 +71,24 @@ static void events(int exact) {
     put("ready pending joined\n");
 }
 
+/* Equal deadlines expose a change to the order in which waits were saved. */
+static void seeded_worker(struct thread *t) {
+    i64 delay[2] = {0, 100000000};
+    if (sc(SYS_nanosleep, (i64)delay, 0, 0, 0, 0, 0)) xexit(31);
+    put(t == threads ? "first\n" : "second\n");
+}
+
+static void sample(void) {
+    u64 random;
+    i64 ts[2];
+    if (sc(278 /* getrandom */, (i64)&random, 8, 0, 0, 0, 0) != 8) xexit(32);
+    if (sc(113 /* clock_gettime */, 1, (i64)ts, 0, 0, 0, 0)) xexit(33);
+    put_u64(random);
+    put(" ");
+    put_u64(ts[1]);
+    put("\n");
+}
+
 static unsigned char *mem;
 static u64 size;
 
@@ -92,6 +110,13 @@ void c_main(i64 argc, char **argv) {
     mem = (unsigned char *)xmmap(size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
     if ((i64)mem <= 0) xexit(1);
     fill(size, 1);
+    int seeded = argc > 2 && argv[2][0] == 's';
+    if (seeded) {
+        sample();
+        if (spawn(0, seeded_worker) <= 0 || spawn(1, seeded_worker) <= 0) xexit(34);
+        i64 delay[2] = {0, 1000000};
+        if (sc(SYS_nanosleep, (i64)delay, 0, 0, 0, 0, 0)) xexit(35);
+    }
     /* Keep a writable descriptor and its offset across the wait. */
     i64 file = -1;
     if (argc > 2 && argv[2][0] == 'l') {
@@ -120,6 +145,12 @@ void c_main(i64 argc, char **argv) {
         got += (u64)n;
     }
     input[got] = 0;
+    if (seeded) {
+        sample();
+        join(0);
+        join(1);
+        sample();
+    }
     if (pool) {
         __atomic_store_n(&gate, (int)got, __ATOMIC_RELEASE);
         if (futex(&gate, FUTEX_WAKE, 2) != 2) xexit(13);
