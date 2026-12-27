@@ -135,6 +135,46 @@ fn run(args: &[&str], port: Option<ToEcho>) -> String {
 }
 
 #[test]
+fn a_delayed_answer_attributes_the_link_wait_to_just_one_operation() {
+    use std::time::Duration;
+    let _turn = turn();
+    let path = scratch().join("delayed.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        assert_eq!(line, "ping\n");
+        std::thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"pong:ping\n").unwrap();
+    });
+    let mut platform = HvfPlatform::new().unwrap();
+    let world = World::new(belljar_testkit::LINK.to_vec())
+        .image(image())
+        .args(vec![b"link".to_vec(), b"echo".to_vec(), b"7000".to_vec()])
+        .boundary(to_echo(&path));
+    let (result, report) = platform.observe_run(&world, 22, Duration::MAX);
+    let out = result.unwrap();
+    server.join().unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(out.status, 0);
+    assert_eq!(out.output, b"answer:pong:ping\n");
+    assert_eq!(report.operation, 22);
+    assert_eq!(report.covered + report.other, report.elapsed);
+    assert!(
+        report
+            .intervals
+            .iter()
+            .any(|i| i.cause == belljar_hvf::waits::Cause::Link)
+    );
+    let next = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(image());
+    let (result, report) = platform.observe_run(&next, 23, Duration::MAX);
+    result.unwrap();
+    assert_eq!(report.operation, 23);
+    assert!(report.intervals.is_empty());
+}
+
+#[test]
 fn a_world_with_no_port_makes_no_socket() {
     let _turn = turn();
     assert_eq!(run(&["socket", "2"], None).trim(), r#"{"result":-13}"#);

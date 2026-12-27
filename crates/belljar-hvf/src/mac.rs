@@ -2,6 +2,7 @@
 //! one world per run. A run maps the sentry and the program in a fresh region, maps the image
 //! read-only from its file, and steps the vCPU until the program ends.
 
+use crate::waits::{Cause, Report, Trace};
 use std::arch::asm;
 use std::ffi::c_void;
 use std::fs::File;
@@ -789,6 +790,7 @@ pub struct HvfPlatform {
     ring: bool,
     /// What the last world's responder did, if the ring was on.
     last_ring: Option<crate::ring::Stats>,
+    waits: Option<Trace>,
     /// Called with the process's footprint at each step of a boundary write: `before-read`,
     /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
     probe: Option<fn(&'static str, u64)>,
@@ -1012,6 +1014,7 @@ impl HvfPlatform {
                 ring: false,
                 last_ring: None,
                 probe: None,
+                waits: None,
                 sample_every: None,
                 last_profile: None,
                 clearing: None,
@@ -1037,6 +1040,45 @@ impl Drop for HvfPlatform {
             hv_vcpu_destroy(self.vcpu);
             hv_vm_destroy();
         }
+    }
+}
+
+impl HvfPlatform {
+    /// Run once with wait attribution. The caller still enforces the limit.
+    pub fn observe_run(
+        &mut self,
+        world: &World,
+        operation: u64,
+        limit: std::time::Duration,
+    ) -> (Result<Outcome, Error>, Report) {
+        self.waits = Some(Trace::new());
+        let result = self.run(world);
+        (
+            result,
+            self.waits
+                .take()
+                .expect("active trace")
+                .finish(operation, limit),
+        )
+    }
+
+    /// Observe through snapshot creation, excluding time kept in storage.
+    pub fn observe_snapshot(
+        &mut self,
+        world: &World,
+        path: &Path,
+        operation: u64,
+        limit: std::time::Duration,
+    ) -> (Result<Snapshot, Error>, Report) {
+        self.waits = Some(Trace::new());
+        let result = self.snapshot(world, path);
+        (
+            result,
+            self.waits
+                .take()
+                .expect("active trace")
+                .finish(operation, limit),
+        )
     }
 }
 
@@ -2732,6 +2774,7 @@ impl HvfPlatform {
             crew: Arc::default(),
             remap: self.remap,
             probe: self.probe,
+            waits: self.waits.as_ref(),
             samples: self.sample_every.map(|_| Arc::default()),
             sctlr: self.sctlr,
             exits: AtomicU64::new(0),
@@ -2861,6 +2904,7 @@ impl Drop for JobEnd {
 
 /// What the host threads of one world share.
 struct Shared<'w, 'l, 'a, 'b> {
+    waits: Option<&'w Trace>,
     spares: &'w Spares<Vcpu>,
     jobs: std::sync::Arc<Jobs>,
     region: &'w Region,
@@ -3283,6 +3327,7 @@ unsafe fn serve(
                 let image = shared.image();
                 let args = [reg(1), reg(2), reg(3), reg(4), reg(5)];
                 let answer: i64 = if reg(0) == belljar_linux::link::op::WAIT {
+                    let _interval = shared.waits.map(|t| t.enter(Cause::Link));
                     let watched = shared.links.watched(args[0], args[1]);
                     let timeout = match args[4] {
                         u64::MAX => None,
@@ -3339,6 +3384,14 @@ unsafe fn serve(
                         };
                         let addr = reg(1);
                         let key = futex_key(addr, ttbr0);
+                        let _interval = shared.waits.map(|t| {
+                            let lock = layout::WAIT_WORDS + 4 * belljar_linux::LOCK_WORD as u64;
+                            t.enter(if addr == lock {
+                                Cause::Lock
+                            } else {
+                                Cause::Unknown
+                            })
+                        });
                         match shared.crew.wait(
                             slot,
                             key,
@@ -3519,6 +3572,7 @@ unsafe fn serve(
                 // into a buffer it backed.
                 let mut input = shared.input.lock().expect("the input lock");
                 if input.pause && input.at >= input.bytes.len() {
+                    let _interval = shared.waits.map(|t| t.enter(Cause::Input));
                     drop(input);
                     // The world is kept here, where the thread waits: only it may be running,
                     // as the other threads' places are on host threads a snapshot does not hold.

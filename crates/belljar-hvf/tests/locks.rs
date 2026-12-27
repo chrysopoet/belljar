@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use belljar::{Platform, World};
+use belljar::World;
 use belljar_hvf::HvfPlatform;
 use belljar_testkit::LOCKS;
 
@@ -43,7 +43,18 @@ fn run(case: &str) -> (i32, String) {
         .layer(dir.join("run.layer"))
         .args(argv);
     let mut platform = HvfPlatform::new().expect("the platform");
-    let out = platform.run(&world).expect("the world runs");
+    let (result, report) = platform.observe_run(&world, 8, std::time::Duration::MAX);
+    let out = result.expect("the world runs");
+    if case == "flock" {
+        assert!(
+            report
+                .intervals
+                .iter()
+                .any(|i| i.cause == belljar_hvf::waits::Cause::Lock)
+        );
+    }
+    assert_eq!(report.operation, 8);
+    assert_eq!(report.covered + report.other, report.elapsed);
     drop(platform);
     let _ = std::fs::remove_dir_all(&dir);
     (

@@ -29,6 +29,8 @@ pub mod layout;
 pub mod sample;
 pub mod snapshot;
 pub mod spares;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod waits;
 
 /// The sentry's link map, as `ld.lld` wrote it when it linked the sentry this crate runs: each
 /// function's address and size, for naming the program counters of a [`sample::Profile`]
