@@ -37,8 +37,7 @@ No goal recorded.
 - `chrysopoet/belljar/fork-memory-of-a-pack` The memory a fork adds for the userland it reads
 - `chrysopoet/belljar/more-processes` More than 64 processes in a world
 - `chrysopoet/belljar/base-image-and-delta` A world's project folder as a delta over a shared base, not a whole image
-- `chrysopoet/belljar/clone-idle-cost` A clone after the platform is idle misses the 1 ms gate
-- `chrysopoet/belljar/clone-threads` Snapshots of a world with threads · after `chrysopoet/belljar/clone-idle-cost`
+- `chrysopoet/belljar/clone-threads` Snapshots of a world with threads
 - `chrysopoet/belljar/snapshot-in-command` Snapshots, clones and the deterministic mode in belljar's command
 - `chrysopoet/belljar/deterministic-preemption` A thread that spins never gives up its turn in the deterministic mode
 - `chrysopoet/belljar/deterministic-clones` Snapshots and clones of a deterministic world, and a log of boundary calls for replay
@@ -113,3 +112,5 @@ No goal recorded.
   > Compare the same toolchain, inputs and outputs on the host and in the guest. Use cold release builds of the vendored Carboy tree with the same Rust version and Cargo settings on both native targets. Check all seven release libraries and run…
 - [`chrysopoet/belljar/em46` Pathname Unix streams within a world](adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md#decision)
   > - In a world with a writable layer, `bind` creates an `S_IFSOCK` node under the usual path and write rules. A listener owns its node number until the last close. Unlink removes the directory entry. Rebinding makes a new node. A stale node…
+- [`chrysopoet/belljar/mujc` Prepare clean mappings between repeated clones of a stable snapshot](adr/2026-12-27-164237-mujc-prepare-clean-mappings-between-repeated-clones-of-a-stable-s.md#decision)
+  > Use `HvfPlatform::with_prepared_clones()` when a caller expects repeated read-only clones of one immutable snapshot. The caller must keep the file immutable while the platform lives. After a successful clone the clearing thread discards all…

@@ -51,13 +51,19 @@ fn main() {
     };
     // `gate` and `swarm` run `pause`, which reads no file: without `--image` they make a small
     // image of their own, and remove it at the end.
-    let made = flag("--image").is_none() && matches!(mode, "gate" | "swarm" | "discard");
+    let made = flag("--image").is_none() && matches!(mode, "gate" | "idle" | "swarm" | "discard");
     let image = match flag("--image") {
         Some(path) => std::path::PathBuf::from(path),
         None if made => mac::small_image(),
         None => panic!("--image IMAGE"),
     };
     match mode {
+        "idle" => mac::idle(
+            &image,
+            number("--gap", 20),
+            number("--probe", 0) == 1,
+            number("--prepare", 0) == 1,
+        ),
         "gate" => mac::gate(
             &image,
             number("--mib", 64),
@@ -101,7 +107,7 @@ fn main() {
                 &program,
             )
         }
-        other => panic!("unknown mode {other:?}: gate, swarm, child or tool"),
+        other => panic!("unknown mode {other:?}: gate, idle, swarm, child or tool"),
     }
     if made {
         let _ = std::fs::remove_file(&image);
@@ -149,6 +155,60 @@ mod mac {
             .and_then(|o| String::from_utf8(o.stdout).ok())
             .and_then(|s| s.split_whitespace().nth(1).map(str::to_string))
             .unwrap_or_else(|| "0".into())
+    }
+
+    thread_local! {
+        static MARKS: std::cell::RefCell<Vec<(&'static str, Instant)>> = std::cell::RefCell::new(Vec::with_capacity(4));
+    }
+
+    pub fn idle(image: &Path, gap: u64, probe: bool, prepare: bool) {
+        let mut platform = HvfPlatform::new().expect("the hypervisor");
+        if prepare {
+            platform = platform.with_prepared_clones();
+        }
+        if probe {
+            platform = platform.with_clone_probe(|name| {
+                MARKS.with_borrow_mut(|marks| marks.push((name, Instant::now())));
+            });
+        }
+        let path = snapshot_path("idle");
+        platform
+            .snapshot(&pause(image, 64), &path)
+            .expect("keep the 64 MiB world");
+        let clone = || World::clone_of(&path).image(image);
+        let first = platform.run(&clone()).expect("prime the clone");
+        let mut passed = first.status == 0 && first.output == b"read 0\n";
+        let mut samples: [Vec<f64>; 6] = std::array::from_fn(|_| Vec::with_capacity(101));
+        for _ in 0..101 {
+            MARKS.with_borrow_mut(Vec::clear);
+            std::thread::sleep(Duration::from_millis(gap));
+            let start = Instant::now();
+            let out = platform.run(&clone()).expect("resume the idle clone");
+            let end = Instant::now();
+            passed &= out.status == 0 && out.output == b"read 0\n";
+            samples[0].push((end - start).as_secs_f64() * 1e6);
+            if probe {
+                MARKS.with_borrow(|marks| {
+                    let mut last = start;
+                    assert_eq!(marks.len(), 4);
+                    for (i, name) in ["ready", "mapped", "restored", "ended"].iter().enumerate() {
+                        assert_eq!(marks[i].0, *name);
+                        samples[i + 1].push((marks[i].1 - last).as_secs_f64() * 1e6);
+                        last = marks[i].1;
+                    }
+                    samples[5].push((end - last).as_secs_f64() * 1e6);
+                });
+            }
+        }
+        let [total, ready, map, restore, run, finish] = samples.map(|mut times| {
+            times.sort_by(f64::total_cmp);
+            times.get(50).copied().unwrap_or_default()
+        });
+        println!(
+            "{{\"total\":{total},\"ready\":{ready},\"map\":{map},\"restore\":{restore},\"run\":{run},\"finish\":{finish},\"passed\":{passed}}}"
+        );
+        drop(platform);
+        std::fs::remove_file(path).expect("remove the idle snapshot");
     }
 
     pub fn gate(image: &Path, mib: u64, write: u64, clones: u64, gap: u64) {

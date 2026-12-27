@@ -502,6 +502,8 @@ struct Region {
     /// The ranges a clone maps privately from its snapshot's file, by guest address and length:
     /// the clear replaces them with fresh memory instead of zeroing them.
     from_file: Vec<(u64, u64)>,
+    /// Only a complete, pristine set of private mappings has a key.
+    prepared: Option<Checked>,
 }
 
 impl Region {
@@ -527,6 +529,7 @@ impl Region {
             block,
             pool,
             from_file: Vec::new(),
+            prepared: None,
         })
     }
 
@@ -796,6 +799,8 @@ pub struct HvfPlatform {
     /// Called with the process's footprint at each step of a boundary write: `before-read`,
     /// `read` (after the copy, before the remap) and `remapped`. A measurement's probe.
     probe: Option<fn(&'static str, u64)>,
+    clone_probe: Option<fn(&'static str)>,
+    prepare_clones: bool,
     /// The interval of the sampler, when a profile is asked for.
     sample_every: Option<std::time::Duration>,
     /// What the last world's sampler saw.
@@ -1017,6 +1022,8 @@ impl HvfPlatform {
                 ring: false,
                 last_ring: None,
                 probe: None,
+                clone_probe: None,
+                prepare_clones: false,
                 waits: None,
                 sample_every: None,
                 last_profile: None,
@@ -1280,7 +1287,7 @@ impl HvfPlatform {
         &mut self,
         path: &Path,
         told: Option<Checked>,
-    ) -> Result<(ExtentFile, State), Error> {
+    ) -> Result<(ExtentFile, State, Checked), Error> {
         let unreadable = || Error::SnapshotUnreadable {
             path: path.to_path_buf(),
         };
@@ -1319,7 +1326,7 @@ impl HvfPlatform {
             },
             snapshot::Unread::Damaged => damaged("the state is not one".into()),
         })?;
-        Ok((file, state))
+        Ok((file, state, key.checked()))
     }
 
     /// Runs a clone of the snapshot at `path`: its memory mapped privately from the file, its
@@ -1332,7 +1339,7 @@ impl HvfPlatform {
             .ok_or(Error::Host { call: "no image" })?;
         let checked = self.check_image(image_path, world.base.as_deref(), &world.shared)?;
         let len = checked.span();
-        let (snap, state) = self.open_snapshot(path, world.checked)?;
+        let (snap, state, identity) = self.open_snapshot(path, world.checked)?;
         if state.sentry_digest != sentry_digest() {
             return Err(Error::SnapshotOutdated {
                 what: "another sentry made it",
@@ -1398,11 +1405,17 @@ impl HvfPlatform {
         })?;
         let host_image = layer_image(world, image_path)?;
         let view = host_image.as_ref().map(|m| m.image());
-        let mut region = self.take_region()?;
+        let prepare = self.prepare_clones && saved.is_none();
+        let mut region = self.take_region(prepare.then_some(identity))?;
+        if let Some(mark) = self.clone_probe {
+            mark("ready");
+        }
         let mut layer = None;
         let ran = (|| {
-            for r in ranges {
-                region.map_from_file(snap.file(), r.ipa, r.len, r.offset)?;
+            if region.prepared.take().is_none() {
+                for r in &ranges {
+                    region.map_from_file(snap.file(), r.ipa, r.len, r.offset)?;
+                }
             }
             let at = (CONTROL - REGION_BASE) as usize + 64;
             let base = if saved.is_some() { LAYER_BASE } else { 0 };
@@ -1425,8 +1438,20 @@ impl HvfPlatform {
                 let _ = std::fs::remove_file(path);
             }
         }
-        // The clear replaces what came from the file, and zeroes what the clone used besides.
-        self.clearing = Some(crate::qos::spawn_alike(move || clear(region)));
+        // Never reuse a running world's private pages. Clear first, then prepare a
+        // fresh mapping of the same open file while the caller is between calls.
+        self.clearing = Some(if prepare && ran.is_ok() {
+            crate::qos::spawn_alike(move || {
+                let mut region = clear(region)?;
+                for r in ranges {
+                    region.map_from_file(snap.file(), r.ipa, r.len, r.offset)?;
+                }
+                region.prepared = Some(identity);
+                Ok(region)
+            })
+        } else {
+            crate::qos::spawn_alike(move || clear(region))
+        });
         ran
     }
 
@@ -1438,6 +1463,9 @@ impl HvfPlatform {
         state: &State,
     ) -> Result<Outcome, Error> {
         let vcpu = self.vcpu;
+        if let Some(mark) = self.clone_probe {
+            mark("mapped");
+        }
         // SAFETY: this platform's vCPU, on its own thread; nothing runs.
         unsafe { restore(vcpu, state, self.sctlr) }?;
         let mut input = Input {
@@ -1461,6 +1489,9 @@ impl HvfPlatform {
         )?;
         // SAFETY: as above.
         hv("hv_vcpu_set_reg", unsafe { hv_vcpu_set_reg(vcpu, X0, n) })?;
+        if let Some(mark) = self.clone_probe {
+            mark("restored");
+        }
         let ended = self.run_threads(
             region,
             layer.as_deref_mut(),
@@ -1469,6 +1500,9 @@ impl HvfPlatform {
             state.slot,
             Mode::default(),
         )?;
+        if let Some(mark) = self.clone_probe {
+            mark("ended");
+        }
         if let Some(layer) = layer {
             layer.flush()?;
         }
@@ -1604,7 +1638,7 @@ impl HvfPlatform {
         let host_image = layer_image(world, image_path)?;
         let image_view = host_image.as_ref().map(|m| m.image());
         // The region first: it waits for the last world's clear, so nothing else runs meanwhile.
-        let mut region = self.take_region()?;
+        let mut region = self.take_region(None)?;
         if let (Some(probe), Some(_)) = (self.probe, &world.layer) {
             probe("before-layer", crate::footprint::process_footprint());
         }
@@ -1678,11 +1712,17 @@ impl HvfPlatform {
         }
     }
 
-    /// The region a world runs in: the kept one, zeroed, after the last world's clear has ended,
-    /// or a new one mapped in the VM where none is kept.
-    fn take_region(&mut self) -> Result<Region, Error> {
+    /// A zeroed region, or fresh mappings of exactly the file this clone checked.
+    fn take_region(&mut self, next: Option<Checked>) -> Result<Region, Error> {
         self.wait_clear()?;
-        if let Some(region) = self.region.take() {
+        if let Some(mut region) = self.region.take() {
+            if region.prepared.is_some() && region.prepared != next {
+                region.prepared = None;
+                if let Err(error) = region.unmap_files() {
+                    unmap_region(self.pool_len as usize);
+                    return Err(error);
+                }
+            }
             return Ok(region);
         }
         Region::new(self.pool_len)
@@ -2852,6 +2892,23 @@ impl HvfPlatform {
         self
     }
 
+    /// Marks clone phases on the caller's thread for measurements. The marks follow
+    /// validation and region acquisition, mapping, register and input restoration,
+    /// and guest execution. A failed clone may stop before the last mark.
+    pub fn with_clone_probe(mut self, probe: fn(&'static str)) -> HvfPlatform {
+        self.clone_probe = Some(probe);
+        self
+    }
+
+    /// Prepare clean private mappings after successful read-only clones. Use for
+    /// repeated clones of a stable snapshot. Keep the file immutable for the
+    /// lifetime of the platform. A different file or fresh world discards the
+    /// preparation. Every call still checks the snapshot and image.
+    pub fn with_prepared_clones(mut self) -> HvfPlatform {
+        self.prepare_clones = true;
+        self
+    }
+
     /// Sets the registers of a world's start: the sentry's entry, which starts the program at
     /// `entry` with its stack at `sp`.
     unsafe fn start_registers(
@@ -3946,6 +4003,7 @@ mod clear_tests {
             block: Mapping::anonymous(REGION_SIZE as usize).expect("a block"),
             pool: Mapping::anonymous(4 * BLOCK as usize).expect("a pool"),
             from_file: Vec::new(),
+            prepared: None,
         };
         region.block.bytes_mut().fill(0xAA);
         let dirty = (DIRTY - REGION_BASE) as usize;
