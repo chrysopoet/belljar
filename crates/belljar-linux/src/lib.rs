@@ -75,6 +75,7 @@ mod socket;
 pub mod terminal;
 pub mod thread;
 mod timer;
+mod unix;
 use core::sync::atomic::{AtomicU64, Ordering};
 pub use device::Device;
 pub use event::{EPOLL_ENTRIES, EPOLL_SETS, EVENTFDS};
@@ -387,6 +388,14 @@ pub mod nr {
     pub const SOCKET: u64 = 198;
     /// `socketpair(domain, type, protocol, sv)`.
     pub const SOCKETPAIR: u64 = 199;
+    /// Bind a local stream to a path.
+    pub const BIND: u64 = 200;
+    /// Set the pending connection limit.
+    pub const LISTEN: u64 = 201;
+    /// Accept the next pending stream.
+    pub const ACCEPT: u64 = 202;
+    /// Accept with descriptor and status flags.
+    pub const ACCEPT4: u64 = 242;
     /// `connect(fd, addr, len)`.
     pub const CONNECT: u64 = 203;
     /// `setsockopt(fd, level, name, value, len)`.
@@ -818,6 +827,8 @@ enum Slot {
     },
     /// One end of a pair of connected sockets, which is two pipes, one for each direction.
     Socket {
+        /// Local address record, absent for socketpair.
+        local: Option<u8>,
         /// The pipe this end reads.
         rx: u16,
         /// The pipe this end writes.
@@ -831,7 +842,7 @@ enum Slot {
     Epoll(u8),
     /// An inotify instance, by its index.
     Inotify(u8),
-    /// A socket whose connection leaves the world, carried by the host (ADR nz4h).
+    /// A host link (ADR nz4h) or a local stream before connection (ADR em46).
     Link {
         /// The link's number, below [`link::LINKS`].
         id: u8,
@@ -867,6 +878,7 @@ pub struct Sentry<'a, M: Memory> {
     inotify: inotify::Inotify,
     /// The sockets whose connections leave the world.
     links: link::Links,
+    unix: &'a mut [unix::Endpoint; link::LINKS],
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -951,6 +963,11 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::FCHDIR,
     nr::RECVFROM,
     nr::SENDTO,
+    nr::BIND,
+    nr::LISTEN,
+    nr::ACCEPT,
+    nr::ACCEPT4,
+    nr::CONNECT,
     nr::GETSOCKNAME,
     nr::GETPEERNAME,
     nr::GETSOCKOPT,
@@ -1063,6 +1080,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             locks,
             descs,
             pipes,
+            unix,
         } = table;
         let pipes = pipe::Pipes::new(pipes);
         sigs[0] = signal::Signals::NEW;
@@ -1081,6 +1099,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             events: event::Events::new(),
             inotify: inotify::Inotify::new(),
             links: link::Links::new(),
+            unix,
             root,
             heap: Heap::EMPTY,
             now: 0,

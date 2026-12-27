@@ -260,7 +260,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         self.pipe_end_closed(usize::from(pipe), true);
                     }
                 }
-                Slot::Socket { rx, tx, shut } => self.socket_closed(rx, tx, shut),
+                Slot::Socket {
+                    rx,
+                    tx,
+                    shut,
+                    local,
+                } => {
+                    self.socket_closed(rx, tx, shut);
+                    if let Some(id) = local {
+                        self.release_local(id);
+                    }
+                }
                 Slot::Inotify(i) => self.inotify_closed(i),
                 Slot::Link { id, .. } => self.link_closed(id),
                 _ => {}
@@ -345,6 +355,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::RECVFROM
             | nr::SENDTO
             | nr::CONNECT
+            | nr::BIND
+            | nr::LISTEN
+            | nr::ACCEPT
+            | nr::ACCEPT4
             | nr::SETSOCKOPT
             | nr::GETSOCKNAME
             | nr::GETPEERNAME
@@ -371,7 +385,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                         let nonblock = desc.nonblock;
                         self.on_pipe(usize::from(pipe), (read, write), nonblock, nr, a)
                     }
-                    Slot::Socket { rx, tx, shut } => {
+                    Slot::Socket { rx, tx, shut, .. } => {
                         let nonblock = desc.nonblock;
                         self.on_socket(d, (usize::from(rx), usize::from(tx), shut), nonblock, nr, a)
                     }

@@ -2,8 +2,8 @@
 //! `AF_INET6` or `AF_UNIX` makes a link: a descriptor whose connection the host carries over a
 //! stream the caller's boundary port gave. The sentry keeps the descriptor and its state; the host
 //! does each read, write and readiness check on the host's stream, never waiting, and the sentry
-//! waits on the host as it waits for a pipe. A world with no port of its caller's makes no link:
-//! `socket` stays `EACCES`.
+//! waits on the host as it waits for a pipe. External links require a port. A local
+//! Unix stream starts here and connects through the layer (ADR em46).
 
 use crate::fd::{O_CLOEXEC, O_NONBLOCK};
 use crate::{Memory, Sentry, Slot, Step, errno};
@@ -96,8 +96,8 @@ const EPROTONOSUPPORT: i64 = 93;
 /// The links: which are in use, and each one's change counter, which moves when a read or a
 /// write finds nothing to do, so an edge-triggered epoll entry reports the link again.
 pub(crate) struct Links {
-    used: u64,
-    seq: [u32; LINKS],
+    pub(crate) used: u64,
+    pub(crate) seq: [u32; LINKS],
     /// The links a waiting `poll` asked about, to read and to write, while it is answered.
     interest: core::cell::Cell<(u64, u64)>,
 }
@@ -117,9 +117,9 @@ fn bit(id: u8) -> u64 {
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// `socket`: a link, when the world has a port; `EACCES` when it has none, as before ports.
+    /// External streams require a port. A layer also supports local Unix streams.
     pub(crate) fn link_socket(&mut self, domain: u64, kind: u64, protocol: u64) -> i64 {
-        if !self.mem.boundary_open() {
+        if !self.mem.boundary_open() && !(domain == AF_UNIX && self.layer.is_some()) {
             return -errno::EACCES;
         }
         if !matches!(domain, AF_UNIX | AF_INET | AF_INET6) {
@@ -149,6 +149,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return -errno::EMFILE;
         };
         self.links.used |= bit(id);
+        self.unix[id as usize] = crate::unix::Endpoint::EMPTY;
         self.links.seq[usize::from(id)] = 0;
         if kind & O_NONBLOCK != 0
             && let Some(desc) = self.desc_index(fd as u64).and_then(|d| self.desc_at_mut(d))
@@ -183,12 +184,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     shut: 0,
                 };
                 self.links.used |= bit(n);
+                self.unix[n as usize] = crate::unix::Endpoint::EMPTY;
             }
         }
     }
 
     /// The last descriptor of link `id` closed: the host closes its stream.
     pub(crate) fn link_closed(&mut self, id: u8) {
+        if self.unix[id as usize].bound() {
+            self.release_local(id);
+            return;
+        }
         self.mem.host_link(op::CLOSE, [u64::from(id), 0, 0, 0, 0]);
         self.links.used &= !bit(id);
     }
@@ -322,6 +328,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let host = |s: &Self, call, args: [u64; 5]| s.mem.host_link(call, args);
         let ident = u64::from(id);
         let socket = !matches!(domain, NOT_A_SOCKET | TERMINAL);
+        if u64::from(domain) == AF_UNIX
+            && !connected
+            && self.layer.is_some()
+            && let Some(step) = self.local_call(id, d, nonblock, nr, a)
+        {
+            return Some(step);
+        }
         let mode = match domain {
             TERMINAL => TERMINAL_MODE,
             _ if socket => SOCKET_MODE,

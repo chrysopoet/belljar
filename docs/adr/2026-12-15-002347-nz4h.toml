@@ -8,7 +8,7 @@ check = "test crates/belljar/tests/boundary.rs::closed_refuses_every_crossing_wi
 
 [[claim]]
 id = "c2"
-text = "A world with no port makes no socket: socket is EACCES, as before ports"
+text = "A sealed world with no port refuses socket with EACCES"
 check = "test crates/belljar-hvf/tests/boundary.rs::a_world_with_no_port_makes_no_socket"
 
 [[claim]]
@@ -18,7 +18,7 @@ check = "test crates/belljar-hvf/tests/boundary.rs::a_connection_the_port_allows
 
 [[claim]]
 id = "c4"
-text = "A connection to a Unix socket path is a crossing the port decides and carries"
+text = "A connection to an external Unix socket path is a crossing the port decides and carries"
 check = "test crates/belljar-hvf/tests/boundary.rs::a_unix_socket_path_is_a_crossing_too"
 
 [[claim]]

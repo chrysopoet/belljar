@@ -73,7 +73,7 @@ check = "test crates/belljar-linux/tests/pipes.rs::a_socket_pair_carries_bytes_b
 
 [[claim]]
 id = "c15"
-text = "socketpair checks its domain, type and flags, and socket is refused with EACCES"
+text = "socketpair checks its arguments and a sealed world without a port refuses socket"
 check = "test crates/belljar-linux/tests/pipes.rs::socketpair_checks_its_arguments_and_gives_its_flags"
 
 [[claim]]
@@ -93,7 +93,7 @@ check = "test crates/belljar-linux/tests/pipes.rs::a_socket_refuses_what_it_does
 
 [[claim]]
 id = "c19"
-text = "A socket has a socket stat, no name, and is not seekable"
+text = "A socketpair end has a socket stat, no name, and is not seekable"
 check = "test crates/belljar-linux/tests/pipes.rs::a_socket_has_a_socket_stat_no_name_and_is_not_seekable"
 
 [[claim]]

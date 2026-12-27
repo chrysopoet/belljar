@@ -1032,6 +1032,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
         Ok(0)
     }
 
+    /// Bind creates a socket node. Its number follows renames and differs on rebind.
+    pub(crate) fn bind_node(&mut self, raw: &[u8]) -> Result<carboy::Number, Flow> {
+        let mut path = PathBuf::root();
+        let found = self.lookup_raw_in_layer(flags::AT_FDCWD, raw, false, &mut path)?;
+        if found.stat.is_some() {
+            return Err(Flow::Err(98)); // EADDRINUSE
+        }
+        let p = path.as_bytes();
+        let now = self.clock_ns();
+        let perm = 0o777 & !self.umask;
+        self.change(p, |l| l.make_socket(p, perm, now))?;
+        let st = self.view()?.stat(p).map_err(layer_errno)?;
+        self.notify(p, st.number, false, IN_CREATE, 0, 0);
+        Ok(st.number)
+    }
+
     pub(crate) fn l_unlinkat(&mut self, dirfd: u64, addr: u64, at_flags: u64) -> Result<i64, Flow> {
         let mut path = PathBuf::root();
         let found = self.lookup_in_layer(dirfd, addr, false, &mut path)?;

@@ -47,7 +47,6 @@ No goal recorded.
 - `chrysopoet/belljar/platform-reference-implementation` A reference implementation of the Platform port, for the part of the contract that runs programs
 - `chrysopoet/belljar/machine-definition-document` The machine definition as a document, and belljar's fingerprint · question `Q2`
 - `chrysopoet/belljar/alternative-comparison` A measured comparison with the closest alternative
-- `chrysopoet/belljar/named-unix-sockets` Named AF_UNIX stream sockets inside a world: bind, listen, accept4, connect to a path
 - `chrysopoet/belljar/warm-worker` Compare warm process forks and virtual time with fresh calls · after `chrysopoet/belljar/clone-threads`
 - `chrysopoet/belljar/gate-costs` Attribute gate time to exits, contention and image reads · after `chrysopoet/belljar/walk-gate`
 - `chrysopoet/belljar/world-temporaries` Release temporary build and verification data at world reset
@@ -113,3 +112,5 @@ No goal recorded.
   > - **A world has a priority, `World::priority`,** one of `Priority::Normal` (the default), `Priority::Utility` and `Priority::Background`. A clone takes it as a fresh world does: `World::clone_of(path).priority(Priority::Background)`. - **A…
 - [`chrysopoet/belljar/zpgg` Reduce build time and memory use on matched workloads](adr/2026-12-24-201728-zpgg-reduce-build-time-and-memory-use-on-matched-workloads.md#decision)
   > Compare the same toolchain, inputs and outputs on the host and in the guest. Use cold release builds of the vendored Carboy tree with the same Rust version and Cargo settings on both native targets. Check all seven release libraries and run…
+- [`chrysopoet/belljar/em46` Pathname Unix streams within a world](adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md#decision)
+  > - In a world with a writable layer, `bind` creates an `S_IFSOCK` node under the usual path and write rules. A listener owns its node number until the last close. Unlink removes the directory entry. Rebinding makes a new node. A stale node…

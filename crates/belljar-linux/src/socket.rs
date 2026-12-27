@@ -2,7 +2,7 @@
 //! `SOCK_SEQPACKET`. Each direction is a pipe, so a socket reads, writes, waits, is
 //! polled and ends as a pipe does: a read of a pair whose peer closed is 0, a write to it is
 //! `EPIPE` after `SIGPIPE`. What is not a pipe's is here: the creation, `recvfrom` and `sendto`
-//! of a connected socket, its stat and its (empty) name.
+//! of a connected socket, its stat and its name. Local streams share the data path.
 //!
 //! Message boundaries of `SOCK_SEQPACKET` are not kept: both types carry a stream of bytes.
 
@@ -73,6 +73,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let mut fds = [0i32; 2];
         for (i, (rx, tx)) in ends.into_iter().enumerate() {
             let Ok(fd) = self.install(Slot::Socket {
+                local: None,
                 rx: rx as u16,
                 tx: tx as u16,
                 shut: 0,
@@ -149,7 +150,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     a[3] & MSG_NOSIGNAL == 0,
                 )
             }
-            nr::GETSOCKNAME | nr::GETPEERNAME => Step::Return(self.unnamed(a[1], a[2])),
+            nr::BIND | nr::LISTEN | nr::ACCEPT | nr::ACCEPT4 => Step::Return(-errno::EINVAL),
+            nr::CONNECT => Step::Return(-errno::EISCONN),
+            nr::GETSOCKNAME | nr::GETPEERNAME => {
+                let Some(Slot::Socket {
+                    local: Some(id), ..
+                }) = self.desc_at(d).map(|d| d.slot)
+                else {
+                    return Some(Step::Return(self.unnamed(a[1], a[2])));
+                };
+                Step::Return(self.local_name(id, nr == nr::GETPEERNAME, a[1], a[2]))
+            }
             nr::GETSOCKOPT => Step::Return(self.getsockopt(a[1], a[2], a[3], a[4])),
             _ => return self.on_fifo(nr, a, self.pipes_waiting(rx), SOCKET_MODE),
         })
@@ -174,7 +185,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             2 => SHUT_READ | SHUT_WRITE,
             _ => return -errno::EINVAL,
         };
-        let Some(Slot::Socket { rx, tx, shut }) = self.desc_at(d).map(|desc| desc.slot) else {
+        let Some(Slot::Socket {
+            rx,
+            tx,
+            shut,
+            local,
+        }) = self.desc_at(d).map(|desc| desc.slot)
+        else {
             return -errno::EBADF;
         };
         let new = close & !shut;
@@ -186,6 +203,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         if let Some(desc) = self.desc_at_mut(d) {
             desc.slot = Slot::Socket {
+                local,
                 rx,
                 tx,
                 shut: shut | close,

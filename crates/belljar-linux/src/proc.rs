@@ -143,6 +143,7 @@ pub struct Processes {
     pub(crate) descs: [crate::fd::Desc; FDS],
     /// The world's pipes.
     pub(crate) pipes: [crate::pipe::Pipe; crate::PIPES],
+    pub(crate) unix: [crate::unix::Endpoint; crate::link::LINKS],
 }
 
 impl Processes {
@@ -153,6 +154,7 @@ impl Processes {
         locks: crate::lock::Table::NEW,
         descs: [crate::fd::Desc::FREE; FDS],
         pipes: [crate::pipe::Pipe::FREE; crate::PIPES],
+        unix: [crate::unix::Endpoint::EMPTY; crate::link::LINKS],
     };
 }
 
