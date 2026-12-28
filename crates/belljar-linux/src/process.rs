@@ -151,9 +151,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             },
             nr::SCHED_GETAFFINITY => self.affinity(a[1], a[2]),
             nr::PRCTL => self.prctl(a[0], a[1], a[2]),
-            nr::CLOCK_GETTIME => self.clock_gettime(a[0], a[1]),
             nr::CLOCK_GETRES => self.clock_getres(a[0], a[1]),
-            nr::GETTIMEOFDAY => self.gettimeofday(a[0], a[1]),
             nr::GETCWD => self.getcwd(a[0], a[1]),
             nr::CHDIR => self.chdir(a[0]),
             nr::FCHDIR => self.fchdir(a[0]),
@@ -402,7 +400,6 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// The clock `id` now, in nanoseconds: the wall clock for the real-time clocks, the time since
     /// the run's start for the others. `None` for a clock Linux does not have.
     pub(crate) fn clock_of(&self, id: u64) -> Option<i64> {
-        let since_start = self.clock_ns().saturating_sub(self.clock.epoch_ns);
         match id {
             CLOCK_REALTIME | CLOCK_REALTIME_COARSE | CLOCK_TAI => Some(self.clock_ns()),
             CLOCK_MONOTONIC
@@ -410,7 +407,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | CLOCK_THREAD_CPUTIME_ID
             | CLOCK_MONOTONIC_RAW
             | CLOCK_MONOTONIC_COARSE
-            | CLOCK_BOOTTIME => Some(since_start),
+            | CLOCK_BOOTTIME => Some(self.clock_ns().saturating_sub(self.clock.epoch_ns)),
             _ => None,
         }
     }
@@ -428,7 +425,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `clock_gettime`, from the guest counter.
-    fn clock_gettime(&mut self, id: u64, at: u64) -> i64 {
+    pub(super) fn clock_gettime(&mut self, id: u64, at: u64) -> i64 {
         match self.clock_of(id) {
             Some(ns) => self.write_time(at, ns, false),
             None => -errno::EINVAL,
@@ -448,7 +445,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `gettimeofday`: the wall clock in microseconds. A time zone, if asked for, is UTC.
-    fn gettimeofday(&mut self, tv: u64, tz: u64) -> i64 {
+    pub(super) fn gettimeofday(&mut self, tv: u64, tz: u64) -> i64 {
         if tv != 0 {
             let now = self.clock_ns();
             let r = self.write_time(tv, now, true);

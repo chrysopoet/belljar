@@ -1293,6 +1293,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // answered.
         self.fire_alarms();
         self.take_outside();
+        // Keep clock reads under the same memory and signal checks while
+        // skipping the file, socket and thread dispatchers.
+        if nr == nr::CLOCK_GETTIME {
+            return Step::Return(self.clock_gettime(args[0], args[1]));
+        }
+        if nr == nr::GETTIMEOFDAY {
+            return Step::Return(self.gettimeofday(args[0], args[1]));
+        }
         // Every descriptor closes the same way. An immutable image file can also go
         // straight to read_file. Streams, devices and writable worlds still dispatch below.
         if nr == nr::CLOSE {

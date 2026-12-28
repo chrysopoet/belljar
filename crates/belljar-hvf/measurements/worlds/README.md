@@ -43,6 +43,31 @@ ledgerbook spec run "$w/clock-work.toml"
 ledgerbook summary --measurement belljar-clock-work --batch last --require-completed
 ```
 
+### Timing protected clock reads
+
+Use the same packs, world and timer test. Build the baseline at
+`bcfed92` and the candidate separately with
+`cargo build --offline --locked --release -p belljar-cli` without counts.
+Copy each binary as above to `$V/base` and `$V/work` respectively and
+sign both with the hypervisor entitlements. On a 24 MHz host run
+
+```sh
+if sh "$w/clock-work.sh" unknown work; then exit 1; fi
+sh "$w/clock-work.sh" monotonic work
+sh "$w/clock-work.sh" go-timers base
+ledgerbook spec check "$w/clock-time.toml"
+ledgerbook spec run "$w/clock-time.toml"
+ledgerbook summary --measurement belljar-clock-time --batch last --require-completed
+```
+
+Batch `20261228T000440-7319` completed 15 interleaved pairs per program.
+Median guest ticks for 250,000 Python monotonic reads including startup
+fell from 1,408,947 to 1,383,032. The Go timer test went from 66,097
+to 63,057 and gofmt from 254,835 to 250,242. All ranges overlapped.
+The timer median moved the other way in pilot `20261228T000411-7c14`.
+These runs establish no general Go speedup. Clock writes still need
+the lock in multithreaded guests.
+
 ## Charges after a block is released
 
 On Apple silicon with macOS 27.2.1, batch `20261227T224908-5609` touched

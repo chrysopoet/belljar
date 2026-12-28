@@ -272,8 +272,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// The world's wall clock now, in nanoseconds since the Unix epoch.
     pub(crate) fn clock_ns(&self) -> i64 {
         let clock = self.clock;
-        let ticks = self.now.saturating_sub(clock.start) as u128;
-        let ns = ticks * 1_000_000_000 / u128::from(clock.frequency.max(1));
+        let ticks = self.now.saturating_sub(clock.start);
+        // At 24 MHz a tick is exactly 125/3 ns. Keep ordinary reads in one
+        // register and round only once, as in the wide conversion below.
+        if clock.frequency == 24_000_000 {
+            if let Some(n) = ticks.checked_mul(125) {
+                return clock.epoch_ns.saturating_add((n / 3) as i64);
+            }
+        }
+        let ns = u128::from(ticks) * 1_000_000_000 / u128::from(clock.frequency.max(1));
         clock
             .epoch_ns
             .saturating_add(ns.min(i64::MAX as u128) as i64)

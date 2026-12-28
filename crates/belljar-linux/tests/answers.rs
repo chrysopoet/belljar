@@ -965,6 +965,30 @@ fn the_process_leads_its_group_and_session() {
 /// `sysinfo` reports the world's time, its memory and its threads; coreutils `sort` sizes its
 /// buffer from it.
 #[test]
+fn clock_reads_match_wide_conversion_across_the_fast_path_boundary() {
+    let limit = u64::MAX / 125;
+    for frequency in [0, 24_000_000, 25_000_000] {
+        let mut rig = Rig::new();
+        let ts = rig.area(16);
+        let mut s = rig.sentry().with_clock(belljar_linux::Clock {
+            epoch_ns: -1,
+            start: 1,
+            frequency,
+        });
+        for now in [0, 1, 2, 3, 4, limit, limit + 1, limit + 2, u64::MAX] {
+            s.at(now);
+            let ns =
+                u128::from(now.saturating_sub(1)) * 1_000_000_000 / u128::from(frequency.max(1));
+            let expected = ns.min(i64::MAX as u128) as i64 - 1;
+            assert_eq!(ret(&mut s, nr::CLOCK_GETTIME, [0, ts, 0, 0, 0, 0]), 0);
+            let out = at(&s, ts, 16);
+            assert_eq!(u64_at(&out, 0) as i64, expected.div_euclid(1_000_000_000));
+            assert_eq!(u64_at(&out, 8) as i64, expected.rem_euclid(1_000_000_000));
+        }
+    }
+}
+
+#[test]
 fn sysinfo_reports_the_worlds_memory_time_and_threads() {
     let mut rig = Rig::new();
     let info = rig.put(&[0xAB; 120]);

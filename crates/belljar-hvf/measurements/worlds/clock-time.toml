@@ -1,0 +1,22 @@
+# Compare two signed release builds on a 24 MHz host, offline, 2 GiB and five minutes.
+spec = 1
+measurement = "belljar-clock-time"
+group = "{workload}-{binary}"
+command = ["sh", "crates/belljar-hvf/measurements/worlds/clock-work.sh", "{workload}", "{binary}"]
+repeat = 15
+order = "interleaved"
+timeout = "30s"
+observe = [{name="elapsed", pointer="/ticks", unit="ticks"}]
+[grid]
+workload = ["monotonic", "go-timers", "gofmt"]
+binary = ["base", "work"]
+[conditions]
+item = "chrysopoet/belljar/cheaper-lock-vdso"
+root = "33d2a2546b84e10b553c3888619c3ba0195f913d2732950fe0ed735e0cdd0c88"
+go_pack = "4b861704745dfeef29285421609d71d5f730cc180021d4a522a43398f162866e"
+[conditions_from]
+go = ["go", "version"]
+driver = ["git", "hash-object", "crates/belljar-hvf/measurements/worlds/clock-work.sh"]
+base = ["sh", "-c", 'git hash-object "$V/base"']
+work = ["sh", "-c", 'git hash-object "$V/work"']
+timers = ["sh", "-c", 'git hash-object "$V/timers"']
