@@ -1,0 +1,47 @@
+# ADR 0015: the cheapest exact reset of guest memory, zeroing warm mapped host memory. Release
+# build; each cell is the median over 1000 zeroings of each size. Run from repos/belljar/src.
+spec = 1
+measurement = "belljar-step-4b2-zero-cost"
+group = "zero"
+setup = ["sh", "-c", "cd ./repos/belljar/src && cargo build --release --quiet -p belljar-hvf --example zero_cost"]
+command = [
+  "target/release/examples/zero_cost",
+  "--runs", "1000",
+]
+repeat = 5
+warmup = 1
+timeout = "120s"
+
+[[observe]]
+name = "zero_4k_ns"
+pointer = "/zero_4k_ns"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "zero_16k_ns"
+pointer = "/zero_16k_ns"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "zero_256k_ns"
+pointer = "/zero_256k_ns"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "zero_1m_ns"
+pointer = "/zero_1m_ns"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "zero_2m_ns"
+pointer = "/zero_2m_ns"
+unit = "ns"
+better = "lower"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"

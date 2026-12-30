@@ -1,0 +1,35 @@
+# carboy ADR 0006 (step 2): a full snapshot (pack) of the trees refresh-spec.toml refreshes, to compare a refresh
+# with; and the pack of ws-flat against ws-100000, the walk and read split by file.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/step-2/pack-spec.toml
+spec = 1
+measurement = "carboy-step-2-pack"
+group = "{cell}"
+command = ["target/release/examples/measure", "pack", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-step-2/pack-out/out.img"]
+cleanup = ["rm", "-f", "/tmp/carboy-step-2/pack-out/out.img"]
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh && measurements/carboy/spike-0b/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && mkdir -p /tmp/carboy-step-2/pack-out"]
+timeout = "20m"
+repeat = 10
+warmup = 1
+order = "cells"
+observe = [
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "entries", pointer = "/entries", unit = "count", better = "none" },
+  { name = "image_bytes", pointer = "/image_bytes", unit = "bytes", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure, image format version 2, carboy-walk with getattrlistbulk (carboy ADR 0006)"
+cache = "warm"
+
+[[cell]]
+name = "pack-100k"
+command = ["target/release/examples/measure", "pack", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-step-2/pack-out/out.img"]
+
+[[cell]]
+name = "pack-flat"
+command = ["target/release/examples/measure", "pack", "/tmp/carboy-spike-0b/ws-flat", "/tmp/carboy-step-2/pack-out/out.img"]
+
+[[cell]]
+name = "pack-1m"
+command = ["target/release/examples/measure", "pack", "/tmp/ampoule-0056/ws-1000000", "/tmp/carboy-step-2/pack-out/out.img"]

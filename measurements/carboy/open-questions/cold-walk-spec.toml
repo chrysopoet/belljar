@@ -1,0 +1,47 @@
+# carboy ADR 0004, open question on cold metadata: purge empties the cache of file data but keeps a
+# folder's metadata, so the cold runs of earlier ADRs were cold in data only. Here the tree and its
+# image are on a disk image that is detached and attached again before each run (remount), so
+# nothing of it is cached; the purge cells run on the same volume, attached, and the warm cells after a
+# warm-up run. The internal cells are the same refresh of ws-100000 on the internal SSD, purged or warm. Measured: a refresh by walk of the unchanged tree, through its line on the same volume.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/open-questions/cold-walk-spec.toml
+spec = 1
+measurement = "carboy-oq-cold-walk"
+group = "{cell}"
+setup = ["sh", "-c", "rm -rf /tmp/carboy-oq/walk-internal && target/release/examples/measure refresh /tmp/ampoule-0056/ws-100000 /tmp/carboy-oq/walk-internal >/dev/null && sleep 3 && measurements/ampoule/adr-0056/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && measurements/carboy/open-questions/make-trees.sh && measurements/carboy/open-questions/remount.sh"]
+timeout = "5m"
+repeat = 5
+order = "interleaved"
+observe = [
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "made", pointer = "/made", unit = "count", better = "none" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure"
+tree = "ws-100000 on an APFS sparse disk image, /tmp/carboy-oq/cold"
+
+[[cell]]
+name = "walk-remount"
+prepare = ["measurements/carboy/open-questions/remount.sh"]
+command = ["target/release/examples/measure", "refresh", "/tmp/carboy-oq/cold/ws-100000", "/tmp/carboy-oq/cold/line"]
+
+[[cell]]
+name = "walk-purge"
+prepare = ["sudo", "-n", "/usr/sbin/purge"]
+command = ["target/release/examples/measure", "refresh", "/tmp/carboy-oq/cold/ws-100000", "/tmp/carboy-oq/cold/line"]
+
+[[cell]]
+name = "walk-warm"
+prepare = ["target/release/examples/measure", "refresh", "/tmp/carboy-oq/cold/ws-100000", "/tmp/carboy-oq/cold/line"]
+command = ["target/release/examples/measure", "refresh", "/tmp/carboy-oq/cold/ws-100000", "/tmp/carboy-oq/cold/line"]
+
+[[cell]]
+name = "walk-internal-purge"
+prepare = ["sudo", "-n", "/usr/sbin/purge"]
+command = ["target/release/examples/measure", "refresh", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-oq/walk-internal"]
+
+[[cell]]
+name = "walk-internal-warm"
+prepare = ["target/release/examples/measure", "refresh", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-oq/walk-internal"]
+command = ["target/release/examples/measure", "refresh", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-oq/walk-internal"]

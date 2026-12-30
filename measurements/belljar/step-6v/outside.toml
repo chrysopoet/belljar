@@ -1,0 +1,29 @@
+# belljar ADR 0080: how much of the zeroing a call asks for is done after the sentry's lock is let
+# go, in carboy's cold build in a world, with the checkout's counts build that setup.sh made. The
+# count is new in ADR 0080, so belljar's last commit cannot be a cell here (profile.toml has both).
+#   ledgerbook spec run measurements/belljar/step-6v/outside.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-6v-outside"
+setup = ["measurements/belljar/step-6v/setup.sh"]
+prepare = ["measurements/belljar/step-6b/prepare.sh", "carboy"]
+command = ["/tmp/belljar-6v/work-counts/release/belljar", "run", "--json", "--image", "/tmp/belljar-gate/root.img", "--layer", "/tmp/belljar-0046/world.layer", "--", "/tmp/belljar-gate/root/usr/bin/dash", "-c", "export HOME=/root PATH=/usr/local/rustup/toolchains/1.100.1-aarch64-unknown-linux-gnu/bin:/usr/local/bin:/usr/bin:/bin CARGO_HOME=/usr/local/cargo CARGO_TARGET_DIR=/tmp/target; cd /work/carboy; exec cargo build --release --offline --quiet"]
+repeat = 3
+warmup = 1
+timeout = "10m"
+output = "one"
+observe = [
+  { name = "program_status", pointer = "/status", unit = "status", better = "none" },
+  { name = "range_zero_bytes", pointer = "/counts/range_zero_bytes", unit = "bytes", better = "lower" },
+  { name = "zero_outside_bytes", pointer = "/counts/zero_outside_bytes", unit = "bytes", better = "higher" },
+  { name = "lock_hold_ticks", pointer = "/counts/lock_hold_ticks", unit = "ticks", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+world = "cargo 1.100.1, Linux aarch64, gcc 14 and ld, a root copied from the Linux container (a stand-in for packs), belljar release with a layer, signed once, --features counts"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+
+[digests]
+image = "/tmp/belljar-gate/root.img"

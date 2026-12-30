@@ -1,0 +1,35 @@
+# belljar ADR 0023 (step 4c): the whole read of ws-100000 in one world, sealed and with a layer.
+# With a layer every path is resolved through it, so this is what the layer adds to a read that
+# writes nothing; `layer-written` creates one file first, so its reads go through a layer that
+# holds a change, as a build's do. 24 MHz ticks; step 4a's gate is a median of at most 480,000 ticks (20 ms), sealed.
+#   ledgerbook spec run measurements/belljar/step-4c/walk-layer.toml
+spec = 1
+measurement = "belljar-step-4c-walk"
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && mkdir -p /tmp/belljar-4c && target/release/examples/measure pack /tmp/ampoule-0056/ws-100000 /tmp/belljar-4c/ws-100000.img >/dev/null && cd ./repos/belljar/src && cargo build --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-4c/programs"]
+repeat = 10
+warmup = 1
+timeout = "60s"
+observe = [
+  { name = "walk_ticks", pointer = "/elapsed_ticks", unit = "ticks", better = "lower" },
+]
+
+[[cell]]
+name = "sealed"
+command = [".cargo/sign-and-run.sh", "target/debug/belljar", "run", "--json", "--image", "/tmp/belljar-4c/ws-100000.img", "--", "/tmp/belljar-4c/programs/read_tree.elf", "1"]
+
+[[cell]]
+name = "layer"
+command = [".cargo/sign-and-run.sh", "target/debug/belljar", "run", "--json", "--image", "/tmp/belljar-4c/ws-100000.img", "--layer", "/tmp/belljar-4c/run.layer", "--", "/tmp/belljar-4c/programs/read_tree.elf", "1"]
+
+[[cell]]
+name = "layer-written"
+command = [".cargo/sign-and-run.sh", "target/debug/belljar", "run", "--json", "--image", "/tmp/belljar-4c/ws-100000.img", "--layer", "/tmp/belljar-4c/run.layer", "--", "/tmp/belljar-4c/programs/read_tree.elf", "1", "0", "w"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+image = "ws-100000 (101,002 entries), packed by carboy's measure example in setup"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+carboy_commit = ["git", "-C", "./repos/carboy/src", "describe", "--always", "--dirty"]
+

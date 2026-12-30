@@ -1,0 +1,41 @@
+# ADR 0010, gate: a freed 2 MiB block is given back, and the footprint falls back to within 1 MiB of
+# the world's start. The program maps 16 MiB, touches it, frees it, keeps running for 400 ms (past
+# the 250 ms hold), and checks that a new mapping reads as zero. The reserve is 0, so the give-back
+# runs; the default reserve of 64 MiB keeps a world's memory warm (ADR 0010, decision 4).
+spec = 1
+measurement = "belljar-step-4b1-giveback"
+group = "guest-memory"
+setup = ["sh", "-c", "cargo build --quiet --manifest-path Cargo.toml -p belljar-testkit -p belljar-hvf --example memory && mkdir -p /tmp/belljar-4b1 && cp $(find target/debug/build/belljar-testkit -name 'heap*.elf') /tmp/belljar-4b1/"]
+command = [
+  ".cargo/sign-and-run.sh",
+  "target/debug/examples/memory",
+  "--image", "/tmp/belljar-4a/ws-100000.img",
+  "--reserve", "0",
+  "--", "/tmp/belljar-4b1/heap_release.elf", "400",
+]
+repeat = 5
+warmup = 1
+timeout = "60s"
+
+[[observe]]
+name = "added_tail_bytes"
+pointer = "/added_tail"
+unit = "bytes"
+better = "lower"
+
+[[observe]]
+name = "added_peak_bytes"
+pointer = "/added_peak"
+unit = "bytes"
+better = "none"
+
+[[observe]]
+name = "status"
+pointer = "/status"
+unit = "count"
+better = "lower"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+reserve = "0 bytes"
+hold = "250 ms, the program keeps running 400 ms"

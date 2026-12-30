@@ -1,0 +1,26 @@
+# carboy ADR 0010, criterion of decision 5: a checkpoint's bytes per row, with the folder index it
+# copies, for a layer of N small files in folders of 100; and its time.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/adr-0010/checkpoint-spec.toml
+spec = 1
+measurement = "carboy-0010-checkpoint"
+group = "rows-{files}"
+setup = ["sh", "-c", "cargo build --release --quiet --example measure --manifest-path Cargo.toml"]
+command = ["target/release/examples/measure", "checkpoint", "--files", "{files}"]
+timeout = "5m"
+repeat = 5
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "checkpoint_ms", pointer = "/checkpoint_ms", unit = "ms", better = "lower" },
+  { name = "rewind_ms", pointer = "/rewind_ms", unit = "ms", better = "lower" },
+  { name = "checkpoint_bytes", pointer = "/checkpoint_bytes", unit = "bytes", better = "lower" },
+  { name = "bytes_per_row", pointer = "/bytes_per_row", unit = "bytes", better = "lower" },
+  { name = "rows", pointer = "/rows", unit = "count", better = "none" },
+]
+
+[grid]
+files = [10000, 100000]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure checkpoint, layer format version 2"

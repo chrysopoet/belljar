@@ -1,0 +1,42 @@
+# belljar ADR 0009: the cost of each kind of call the sentry answers, in the guest's own ticks
+# (24 MHz) for 100,000 operations each, and the guest CPU's speed on plain arithmetic
+# (compute_100m, 100,000,000 steps) as a check that the machine was not slowed meanwhile.
+# Run from belljar's checkout:
+#   ledgerbook spec run measurements/belljar/step-4a/calls.toml
+spec = 1
+measurement = "belljar-step-4a-calls"
+group = "open-path"
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && mkdir -p /tmp/belljar-4a && target/release/examples/measure pack /tmp/ampoule-0056/ws-100000 /tmp/belljar-4a/ws-100000.img >/dev/null && cd ./repos/belljar/src && cargo build --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-4a/programs"]
+command = [
+  ".cargo/sign-and-run.sh",
+  "target/debug/belljar",
+  "run", "--image", "/tmp/belljar-4a/ws-100000.img",
+  "--", "/tmp/belljar-4a/programs/bench_calls.elf",
+]
+repeat = 10
+warmup = 1
+timeout = "60s"
+observe = [
+  { name = "compute_100m", pointer = "/compute_100m", unit = "ticks", better = "lower" },
+  { name = "null_call", pointer = "/null_call", unit = "ticks", better = "lower" },
+  { name = "open_close_in_folder", pointer = "/open_close_in_folder", unit = "ticks", better = "lower" },
+  { name = "open_close_folder", pointer = "/open_close_folder", unit = "ticks", better = "lower" },
+  { name = "open_close_two_names", pointer = "/open_close_two_names", unit = "ticks", better = "lower" },
+  { name = "open_missing", pointer = "/open_missing", unit = "ticks", better = "lower" },
+  { name = "list_100_x1000", pointer = "/list_100_x1000", unit = "ticks", better = "lower" },
+  { name = "read_and_seek", pointer = "/read_and_seek", unit = "ticks", better = "lower" },
+  { name = "fstat", pointer = "/fstat", unit = "ticks", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+image = "ws-100000 (101,002 entries), packed by carboy's measure example in setup"
+unit = "ticks of 24 MHz for 100,000 operations; ns per operation = ticks / 2.4"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+carboy_commit = ["git", "-C", "./repos/carboy/src", "describe", "--always", "--dirty"]
+
+[digests]
+image = "/tmp/belljar-4a/ws-100000.img"
+program = "/tmp/belljar-4a/programs/bench_calls.elf"

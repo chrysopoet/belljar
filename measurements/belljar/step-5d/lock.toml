@@ -1,0 +1,24 @@
+# belljar ADR 0030: a call the sentry answers, with one thread (one) and with a second thread alive
+# and waiting on a futex (two), in the same world: the guest counter (24 MHz) over 200,000 calls of
+# getpid. Release build of the command.
+#   ledgerbook spec run measurements/belljar/step-5d/lock.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5d-lock"
+group = "after"
+setup = ["sh", "-c", "cd ./repos/belljar/src && cargo build --release --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-5d/after-programs"]
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --image /tmp/belljar-4a/ws-100000.img -- /tmp/belljar-5d/after-programs/threads.elf calls 200000 2>/dev/null"]
+repeat = 10
+warmup = 1
+timeout = "120s"
+observe = [
+  { name = "one", pointer = "/one", unit = "ticks", better = "lower" },
+  { name = "two", pointer = "/two", unit = "ticks", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+frequency = "24 MHz guest counter"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

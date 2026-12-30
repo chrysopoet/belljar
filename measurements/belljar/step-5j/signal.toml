@@ -1,0 +1,24 @@
+# belljar ADR 0039: the cost of a signal to oneself with a handler, from `tgkill` to the handler's
+# return through `rt_sigreturn`: 2,000 rounds in one world, in the guest's ticks (24 MHz).
+#   ledgerbook spec run measurements/belljar/step-5j/signal.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5j-signal"
+setup = ["measurements/belljar/step-5j/setup.sh"]
+repeat = 10
+warmup = 1
+timeout = "60s"
+observe = [
+  { name = "signal_2000", pointer = "/signal", unit = "ticks", better = "lower" },
+]
+
+[[cell]]
+name = "signal-round"
+command = [".cargo/sign-and-run.sh", "target/release/belljar", "run", "--image", "/tmp/belljar-0039/fork.img", "--", "/tmp/belljar-0039/after-programs/signals.elf", "bench", "2000"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+rounds = "2,000 signals to oneself per run"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

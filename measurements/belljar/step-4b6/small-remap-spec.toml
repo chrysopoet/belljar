@@ -1,0 +1,30 @@
+# ADR 0019, decision 1 gate: after a boundary write of 56 MiB, the footprint is within 1 MiB of its
+# level before the host read. The control (`--no-remap`) keeps the host's second charge.
+spec = 1
+measurement = "belljar-step-4b6-small-write"
+group = "remap-on-small"
+setup = ["sh", "-c", "cd ./repos/belljar/src && cargo build --release --quiet -p belljar-hvf --example remap"]
+command = [
+  ".cargo/sign-and-run.sh",
+  "target/release/examples/remap",
+  "--small",
+]
+repeat = 5
+warmup = 1
+timeout = "120s"
+
+[[observe]]
+name = "read_added_bytes"
+pointer = "/read_added_bytes"
+unit = "bytes"
+better = "none"
+
+[[observe]]
+name = "after_added_bytes"
+pointer = "/after_added_bytes"
+unit = "bytes"
+better = "lower"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+remap = "on, 4 KiB writes"

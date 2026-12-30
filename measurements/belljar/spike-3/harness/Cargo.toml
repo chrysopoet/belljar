@@ -1,0 +1,11 @@
+[package]
+name = "belljar-spike-3"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "belljar ADR 0006 (step 3 of ADR 0001): the machine definition on Hypervisor.framework (4 KiB pages, masked ID registers)"
+build = "build.rs"
+
+[[bin]]
+name = "spike-3"
+path = "src/main.rs"

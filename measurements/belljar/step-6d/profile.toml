@@ -1,0 +1,25 @@
+# belljar ADR 0052: what holds the sentry's lock during carboy's cold build in a world, counted by a
+# temporary patch (profile.patch, on belljar with ADR 0052), as main maps files and as ADR 0052 does.
+# The profile binary is built by hand: apply profile.patch to belljar with ADR 0052, build release,
+# copy target/release/belljar to /tmp/belljar-prof/belljar and sign it with .cargo/hypervisor.entitlements.
+#   ledgerbook spec run measurements/belljar/step-6d/profile.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-6d-profile"
+command = ["measurements/belljar/step-6d/profile.sh", "{mapping}"]
+repeat = 5
+warmup = 1
+order = "interleaved"
+timeout = "10m"
+output = "one"
+group = "{mapping}"
+
+[grid]
+mapping = ["main", "after"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "belljar ADR 0052 with profile.patch, release; main: the host sets the switch that maps as main does"
+ticks = "the guest's counter, 24 MHz"
+
+[digests]
+image = "/tmp/belljar-gate/root.img"

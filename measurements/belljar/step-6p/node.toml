@@ -1,0 +1,42 @@
+# belljar ADR 0069: commands at once from Node (child_process.exec, each through the shell), in a
+# world from step 6h's Node root, against the same root as a Docker image (Docker Desktop's Linux
+# VM, kept running). Before ADR 0069 a world ran 20 at once and the 21st was ENFILE; 63 is now the
+# most, as the 64th needs a 65th process (EAGAIN). 20 is measured too, for step 6k's figure. The
+# time is the whole command's. Release build, signed once in setup.
+#   ledgerbook spec run measurements/belljar/step-6p/node.toml
+spec = 1
+measurement = "belljar-step-6p-node"
+setup = ["measurements/belljar/step-6p/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "60s"
+output = "none"
+
+[[cell]]
+name = "world_exec20"
+command = ["target/release/belljar", "run", "--image", "/tmp/belljar-6h/node.img", "--", "/tmp/potion-cs-mnt/node-root-6h/usr/bin/node", "-e", "const {{exec}}=require('child_process'); let d=0; for (let i=0;i<20;i++) exec('echo '+i,(e,o)=>{{ if(e||o.trim()!=String(i)) process.exit(1); if(++d==20) console.log('ok'); }});"]
+
+[[cell]]
+name = "docker_exec20"
+command = ["docker", "run", "--rm", "belljar-node-6h:52d5ebba", "/usr/bin/node", "-e", "const {{exec}}=require('child_process'); let d=0; for (let i=0;i<20;i++) exec('echo '+i,(e,o)=>{{ if(e||o.trim()!=String(i)) process.exit(1); if(++d==20) console.log('ok'); }});"]
+
+[[cell]]
+name = "world_exec63"
+command = ["target/release/belljar", "run", "--image", "/tmp/belljar-6h/node.img", "--", "/tmp/potion-cs-mnt/node-root-6h/usr/bin/node", "-e", "const {{exec}}=require('child_process'); let d=0; for (let i=0;i<63;i++) exec('echo '+i,(e,o)=>{{ if(e||o.trim()!=String(i)) process.exit(1); if(++d==63) console.log('ok'); }});"]
+
+[[cell]]
+name = "docker_exec63"
+command = ["docker", "run", "--rm", "belljar-node-6h:52d5ebba", "/usr/bin/node", "-e", "const {{exec}}=require('child_process'); let d=0; for (let i=0;i<63;i++) exec('echo '+i,(e,o)=>{{ if(e||o.trim()!=String(i)) process.exit(1); if(++d==63) console.log('ok'); }});"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+node = "nodejs-26 26.15.0-r0 (Wolfi), root digest 52d5ebba...e0cc"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+docker = ["docker", "version", "--format", "{{.Server.Version}}"]
+
+[digests]
+image = "/tmp/belljar-6h/node.img"

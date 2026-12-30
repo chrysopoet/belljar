@@ -1,0 +1,52 @@
+# belljar ADR 0006 (step 3 of ADR 0001): which ID-register masks the hypervisor allows, checked from inside the guest, with a 4 KiB
+# granule. One cell per row; each run is one `spike-3 probe --row ROW`, in its own VM, under the sentry.
+# Run from belljar's checkout, after `cargo build --release` and the entitlement signing in the folder's README:
+#   ledgerbook spec run $CHRYSOPOET/measurements/belljar/spike-3/probe-spec.toml
+spec = 1
+measurement = "belljar-spike-3-idregs"
+command = ["measurements/belljar/spike-3/target/release/spike-3", "probe", "--row", "{row}"]
+timeout = "1m"
+repeat = 3
+group = "{row}"
+
+[grid]
+row = ["baseline", "atomics", "crc32", "aes", "sha2", "sve", "sve-claim", "sme"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/spike-3: a C guest that reads its six ID registers through the sentry (EL1), a host that sets one row's masks before the first instruction, 4 MiB of guest memory, 4 KiB granule"
+
+[[observe]]
+name = "allowed"
+pointer = "/allowed"
+kind = "flag"
+
+[[observe]]
+name = "granule_4k"
+pointer = "/granule_4k"
+kind = "flag"
+
+[[observe]]
+name = "guest_pfr0"
+pointer = "/guest_pfr0"
+kind = "text"
+
+[[observe]]
+name = "guest_pfr1"
+pointer = "/guest_pfr1"
+kind = "text"
+
+[[observe]]
+name = "guest_isar0"
+pointer = "/guest_isar0"
+kind = "text"
+
+[[observe]]
+name = "guest_mmfr0"
+pointer = "/guest_mmfr0"
+kind = "text"
+
+[[observe]]
+name = "sets"
+pointer = "/sets"
+kind = "text"

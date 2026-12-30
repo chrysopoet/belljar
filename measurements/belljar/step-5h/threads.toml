@@ -1,0 +1,31 @@
+# belljar ADR 0036: a thread's start and join as the guest counts it: the testkit's
+# `threads create 1000` in one world of the command (1,000 starts and joins in turn; ticks of a
+# 24 MHz clock for all). Before (83a645c) and after kept vCPUs. Release builds, interleaved.
+#   ledgerbook spec run measurements/belljar/step-5h/threads.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5h-threads"
+setup = ["measurements/belljar/step-5h/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "60s"
+observe = [
+  { name = "create_ticks", pointer = "/ticks", unit = "ticks", better = "lower" },
+]
+
+[[cell]]
+name = "before"
+command = ["sh", "-c", ".cargo/sign-and-run.sh /tmp/belljar-0036/b/src/target/release/belljar run --image /tmp/belljar-4a/ws-100000.img -- /tmp/belljar-0036/before-programs/threads.elf create 1000 2>/dev/null"]
+
+[[cell]]
+name = "after"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --image /tmp/belljar-4a/ws-100000.img -- /tmp/belljar-0036/after-programs/threads.elf create 1000 2>/dev/null"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+before = "belljar 83a645c"
+build = "release"
+frequency = "24 MHz guest counter"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

@@ -1,0 +1,40 @@
+# belljar ADR 0006, open question 1: what the VM's stage-2 granule costs a first write to new guest memory, in time
+# and in the footprint macOS charges. The host maps 64 MiB of fresh memory; the guest writes one byte every 4 KiB
+# (dense, as a program filling memory) or every 16 KiB (one write per host page), with the default stage 2
+# (16 KiB), HV_IPA_GRANULE_4KB or HV_IPA_GRANULE_16KB. Each run is one `spike-3 touch`, in its own VM, and prints
+# the run's time and the process's ri_lifetime_max_phys_footprint (exact, not sampled).
+# Run from belljar's checkout:  ledgerbook spec run $CHRYSOPOET/measurements/belljar/spike-3/touch-spec.toml
+spec = 1
+measurement = "belljar-spike-3-touch"
+command = ["measurements/belljar/spike-3/target/release/spike-3", "touch", "--ipa", "{ipa}", "--stride", "{stride}"]
+timeout = "1m"
+repeat = 10
+warmup = 1
+order = "interleaved"
+group = "ipa-{ipa}-stride-{stride}"
+
+[grid]
+ipa = ["default", "4k", "16k"]
+stride = ["4k", "16k"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/spike-3: guest/touch.c over 64 MiB at IPA 0x80000000, 4 KiB guest tables (2 MiB blocks)"
+
+[[observe]]
+name = "ns_per_16k"
+pointer = "/ns_per_16k"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "ns_per_write"
+pointer = "/ns_per_write"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "self_peak_footprint"
+pointer = "/self_peak_footprint"
+unit = "MiB"
+better = "lower"

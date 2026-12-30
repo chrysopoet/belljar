@@ -1,0 +1,35 @@
+# carboy ADR 0009 (step 5): the time and bytes of a checkpoint of a layer, and of a rewind to it, against the size of
+# the layer's index: 1,000, 10,000 and 100,000 small files written in folders of 100.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/step-5/checkpoint-spec.toml
+spec = 1
+measurement = "carboy-step-5-checkpoint"
+group = "{cell}"
+setup = ["cargo", "build", "--release", "--quiet", "--example", "measure", "--manifest-path", "Cargo.toml"]
+command = ["target/release/examples/measure", "checkpoint", "--files", "1000"]
+timeout = "5m"
+repeat = 10
+warmup = 1
+order = "cells"
+observe = [
+  { name = "checkpoint_ms", pointer = "/checkpoint_ms", unit = "ms", better = "lower" },
+  { name = "rewind_ms", pointer = "/rewind_ms", unit = "ms", better = "lower" },
+  { name = "checkpoint_bytes", pointer = "/checkpoint_bytes", unit = "bytes", better = "lower" },
+  { name = "index_bytes", pointer = "/index_bytes", unit = "bytes", better = "none" },
+  { name = "rows", pointer = "/rows", unit = "count", better = "none" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure checkpoint, layer format version 1 (carboy ADRs 0008 and 0009)"
+cache = "warm"
+
+[[cell]]
+name = "rows-1k"
+
+[[cell]]
+name = "rows-10k"
+command = ["target/release/examples/measure", "checkpoint", "--files", "10000"]
+
+[[cell]]
+name = "rows-100k"
+command = ["target/release/examples/measure", "checkpoint", "--files", "100000"]

@@ -1,0 +1,33 @@
+# ADR 0016 and 0017, decision 4 as built: a world's start on one kept platform with the region kept
+# and cleared on a background thread. gap-ms 2: the time between worlds, outside the timing
+# (0: each start waits for the last clear; 2: the clear has ended). Release build, the smallest
+# program (exit 42), ws-100000 image. Run from repos/belljar/src so the store is its own.
+spec = 1
+measurement = "belljar-step-4b3-final-start"
+group = "gap-ms-2"
+setup = ["sh", "-c", "cd ./repos/belljar/src && cargo build --release --quiet -p belljar-hvf --example start && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/start 2>/dev/null"]
+command = [
+  ".cargo/sign-and-run.sh",
+  "target/release/examples/start",
+  "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img", "--gap-ms", "2",
+]
+repeat = 5
+warmup = 1
+timeout = "300s"
+
+[[observe]]
+name = "median_ns"
+pointer = "/median_ns"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "idle_footprint_bytes"
+pointer = "/idle_footprint_bytes"
+unit = "bytes"
+better = "lower"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+image = "ws-100000 (carboy, 100,000 files), packed by carboy's measure example, ADR 0012"

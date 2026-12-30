@@ -1,0 +1,30 @@
+# belljar ADR 0006: the start of a world that runs nothing, three ways: spike 3's exit-only guest (`spike-3 start`),
+# gvx running `true` in alpine:3.20, and ampoule's microVM running `true` with its default policy. Each run is one
+# whole start and stop. The setup pulls nothing and times nothing; the image is pulled by the warm-up run.
+# Run from belljar's checkout (the microVM's policy is the workspace's):
+#   ledgerbook spec run $CHRYSOPOET/measurements/belljar/spike-3/start-compare-spec.toml
+spec = 1
+measurement = "belljar-start-compare"
+group = "{cell}"
+setup = ["sh", "-c", "test -x /tmp/gvx-bin/rungvx && test -x measurements/belljar/spike-3/target/release/spike-3 && test -x $AMPOULE_ROOT/target/release/ampoule && mkdir -p /tmp/belljar-gvx/ws && ($AMPOULE_ROOT/target/release/ampoule policy init --init </dev/null >/dev/null 2>&1; true) && cp \"$($AMPOULE_ROOT/target/release/ampoule policy path </dev/null | cut -d' ' -f1)\" /tmp/belljar-gvx/policy.toml"]
+timeout = "2m"
+repeat = 10
+warmup = 1
+order = "interleaved"
+output = "none"
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "a world that runs nothing: spike 3's exit-only guest, gvx `true` in alpine:3.20, ampoule's microVM `true`"
+
+[[cell]]
+name = "spike3-exit"
+command = ["measurements/belljar/spike-3/target/release/spike-3", "start"]
+
+[[cell]]
+name = "gvx-true"
+command = ["/tmp/gvx-bin/rungvx", "run", "alpine:3.20", "true"]
+
+[[cell]]
+name = "microvm-true"
+command = ["$AMPOULE_ROOT/target/release/ampoule", "vm", "run", "--workspace", "/tmp/belljar-gvx/ws", "--init", "--policy", "/tmp/belljar-gvx/policy.toml", "--", "true"]

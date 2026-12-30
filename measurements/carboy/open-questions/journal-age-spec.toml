@@ -1,0 +1,70 @@
+# carboy ADR 0007, open question on how long FSEvents keeps history: a replay from event 0, the
+# oldest token there can be, over a root holding a folder whose last change (the newest change time
+# of the folder and its entries) is some days old. covered: the hint names the folder, so the history
+# reaches back that far; missed: it does not. The Mac was set up on 2026-11-19, so no change on this
+# volume is older than about 21 days; the app's folder was last changed before that, and was copied in.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/open-questions/journal-age-spec.toml
+spec = 1
+measurement = "carboy-oq-journal-age"
+group = "{cell}"
+setup = ["sh", "-c", "cargo build --release --quiet --example measure --manifest-path Cargo.toml"]
+timeout = "10m"
+repeat = 2
+order = "cells"
+observe = [
+  { name = "age_days", pointer = "/age_days", unit = "days", better = "none" },
+  { name = "replay_ms", pointer = "/replay_ms", unit = "ms", better = "lower" },
+  { name = "covered", pointer = "/covered", kind = "flag" },
+  { name = "folders", pointer = "/folders", unit = "count", better = "none" },
+  { name = "verdict", pointer = "/verdict", kind = "text" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure journal-age, carboy-fsevents"
+volume = "the Mac's Data volume, set up 2026-11-19"
+
+[[cell]]
+name = "now"
+prepare = ["sh", "-c", "mkdir -p /tmp/carboy-oq/age/now && touch /tmp/carboy-oq/age/now/file && sleep 2"]
+command = ["target/release/examples/measure", "journal-age", "/tmp/carboy-oq/age", "/tmp/carboy-oq/age/now"]
+
+[[cell]]
+name = "days-1"
+command = ["target/release/examples/measure", "journal-age", "$FIXTURE_REPO/tools", "$FIXTURE_REPO/tools/local"]
+
+[[cell]]
+name = "days-2"
+command = ["target/release/examples/measure", "journal-age", "$HOME/Documents", "$HOME/dev"]
+
+[[cell]]
+name = "days-3"
+command = ["target/release/examples/measure", "journal-age", "$FIXTURE_REPO/tools", "$FIXTURE_REPO/tools/models"]
+
+[[cell]]
+name = "days-5"
+command = ["target/release/examples/measure", "journal-age", "./repos/recipebook/src/crates", "./repos/recipebook/src/crates/recipebook"]
+
+[[cell]]
+name = "days-6"
+command = ["target/release/examples/measure", "journal-age", "$FIXTURE_REPO/tools", "$FIXTURE_REPO/tools/ledgerbook"]
+
+[[cell]]
+name = "days-7"
+command = ["target/release/examples/measure", "journal-age", "$FIXTURE_REPO/crates/core", "$FIXTURE_REPO/crates/core/cr8-secrets"]
+
+[[cell]]
+name = "days-8"
+command = ["target/release/examples/measure", "journal-age", "$FIXTURE_REPO/tools", "$FIXTURE_REPO/tools/adr"]
+
+[[cell]]
+name = "days-18"
+command = ["target/release/examples/measure", "journal-age", "$FIXTURE_REPO/crates/core/cr8-threads", "$FIXTURE_REPO/crates/core/cr8-threads/tests"]
+
+[[cell]]
+name = "days-20"
+command = ["target/release/examples/measure", "journal-age", "$FIXTURE_APP_SUPPORT", "$FIXTURE_APP_SUPPORT/prettier"]
+
+[[cell]]
+name = "before-setup"
+command = ["target/release/examples/measure", "journal-age", "/Applications/Pages Creator Studio.app", "/Applications/Pages Creator Studio.app/Contents"]

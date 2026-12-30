@@ -40,3 +40,18 @@ For an image that names both, pass `--base base.img --shared root.img --shared p
 
 Tests: `tests/cli.rs`. Those that need no hypervisor (help, version, usage, the schema and its snapshot, a closed output) run on every system; a run is macOS on Apple silicon, and the binary is signed first.
 - The `counts` feature ([ADR zyq4](../../docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md)) prints the sentry's counts as `counts` in `run --json`, an object from each name to its value. The schema describes the object as optional; a normal build prints none.
+
+## Confine the host reader on macOS
+
+For a sealed read-only run, the [reader packager](tools/sandbox-reader.zsh) signs a copy of the release CLI with App Sandbox and Hypervisor, adding two [read-only path exceptions](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/AppSandboxTemporaryExceptionEntitlements.html) for the image and guest program. Run from a trusted checkout on Apple silicon with `jq` in `/usr/bin`, using a private directory and stable input files.
+
+```sh
+cargo build --locked --release -p belljar-cli --bin belljar
+reader=$(zsh -f crates/belljar-cli/tools/sandbox-reader.zsh "$demo/project.img" \
+    "$demo/programs/cat.elf" "$demo/Reader.app") || exit 1
+codesign --verify --strict "$demo/Reader.app" || exit 1
+codesign -d --entitlements - "$reader"
+"$reader" run --json --image "$demo/project.img" -- "$demo/programs/cat.elf" hello.txt
+```
+
+Run the [reader check](tests/sandbox-reader.zsh) with `zsh -f crates/belljar-cli/tests/sandbox-reader.zsh "$demo"` to verify the allowed read and three refusals on disposable inputs.

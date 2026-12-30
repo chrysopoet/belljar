@@ -7,7 +7,7 @@ Inspect a solution with `cr8ctl model show adr:ID`. Revise its Decision section 
 
 [Full plan](plan.toml) · Gate ticks show historical evidence.
 
-**incubating** · ADR records converted to the area layout; claims only where an existing test covers them
+**public** · Public v0.1.0 release under MIT OR Apache-2.0.
 
 ## Goals
 
@@ -105,3 +105,7 @@ No goal recorded.
   > 1. **Consolidate `carboy` crates inside `belljar` under ADR `kftc` naming:** - `belljar-image` (formerly `carboy`): `no_std` snapshot image format, reader, path resolution, read set, diff, extents, and layers; `std` feature for building…
 - [`chrysopoet/belljar/trbk` Harden belljar with fuzz targets, enforced page protections, default App Sandbox runner, and a threat model](adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md#decision)
   > 1. **Continuous fuzz targets and deterministic seeded property suites**: - Add standard libFuzzer/`cargo-fuzz` targets under `fuzz/fuzz_targets/` covering all four untrusted surfaces: - `fuzz_syscall_decoding` (`belljar-linux`…
+
+## Reference
+
+- [threat-model.md](<threat-model.md>)

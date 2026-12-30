@@ -1,0 +1,50 @@
+# carboy ADR 0004, second sitting: stable entry numbers over a line of refreshes. Each git commit of a repository's
+# first-parent history, oldest first, is one refresh of its tracked files; the build churn is a ledgerbook copy
+# after its first build and after each of ten rebuilds (churn.sh).
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/spike-0b/renumber-spec.toml
+spec = 1
+measurement = "carboy-spike-0b-renumber"
+group = "{cell}"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path $CHRYSOPOET_TOOLS/fsworkload/Cargo.toml && cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/Cargo.toml && measurements/carboy/spike-0b/churn.sh"]
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "renumber", "--git", "$FIXTURE_GIT_REPO"]
+timeout = "20m"
+repeat = 1
+warmup = 0
+order = "cells"
+observe = [
+  { name = "steps", pointer = "/steps", unit = "count", better = "none" },
+  { name = "first_live", pointer = "/first_live", unit = "count", better = "none" },
+  { name = "final_live", pointer = "/final_live", unit = "count", better = "none" },
+  { name = "final_highest", pointer = "/final_highest", unit = "count", better = "none" },
+  { name = "final_ratio", pointer = "/final_ratio", unit = "ratio", better = "lower" },
+  { name = "max_ratio", pointer = "/max_ratio", unit = "ratio", better = "lower" },
+  { name = "kept", pointer = "/kept", unit = "count", better = "none" },
+  { name = "added", pointer = "/added", unit = "count", better = "none" },
+  { name = "removed", pointer = "/removed", unit = "count", better = "none" },
+  { name = "restarts_2x", pointer = "/restarts_2x", unit = "count", better = "lower" },
+  { name = "renumbered_2x", pointer = "/renumbered_2x", unit = "count", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "tools/fsworkload renumber"
+
+[[cell]]
+name = "git-libkrun"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "renumber", "--git", "$FIXTURE_GIT_REPO"]
+
+[[cell]]
+name = "git-cr8"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "renumber", "--git", "$FIXTURE_REPO"]
+
+[[cell]]
+name = "git-ampoule"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "renumber", "--git", "measurements/carboy/spike-0b/../../../repos/ampoule/src"]
+
+[[cell]]
+name = "git-chrysopoet"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "renumber", "--git", "measurements/carboy/spike-0b/../../.."]
+
+[[cell]]
+name = "build-churn"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "renumber", "--snapshots", "/tmp/carboy-spike-0b/churn/snap-01.txt", "/tmp/carboy-spike-0b/churn/snap-02.txt", "/tmp/carboy-spike-0b/churn/snap-03.txt", "/tmp/carboy-spike-0b/churn/snap-04.txt", "/tmp/carboy-spike-0b/churn/snap-05.txt", "/tmp/carboy-spike-0b/churn/snap-06.txt", "/tmp/carboy-spike-0b/churn/snap-07.txt", "/tmp/carboy-spike-0b/churn/snap-08.txt", "/tmp/carboy-spike-0b/churn/snap-09.txt", "/tmp/carboy-spike-0b/churn/snap-10.txt", "/tmp/carboy-spike-0b/churn/snap-11.txt"]

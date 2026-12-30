@@ -1,0 +1,41 @@
+# belljar ADR 0023 (step 4c) and ADR 0004's step-4 gate: eight worlds reading one image add under
+# 1 MiB each for it. Each copy is its own process (Hypervisor.framework allows one VM a process),
+# all reading the same 64 MiB image file, started together; each prints the footprint its measured
+# world added. One copy is the control.
+# Run from belljar's checkout, so the runs go to its workspace:
+#   ledgerbook spec run measurements/belljar/step-4c/eight-worlds.toml
+spec = 1
+measurement = "belljar-step-4c-eight-worlds"
+setup = ["sh", "-c", "mkdir -p /tmp/belljar-4c/big && for i in $(seq -w 0 63); do [ -f /tmp/belljar-4c/big/chunk$i.bin ] || dd if=/dev/urandom of=/tmp/belljar-4c/big/chunk$i.bin bs=1048576 count=1 2>/dev/null; done && cargo build --release --quiet --example measure --manifest-path Cargo.toml && target/release/examples/measure pack /tmp/belljar-4c/big /tmp/belljar-4c/big.img >/dev/null && cargo build --quiet --manifest-path Cargo.toml -p belljar-hvf --example footprint && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/debug/examples/footprint"]
+# Signed once in setup: eight copies signing one file at once would race.
+command = [
+  "target/debug/examples/footprint",
+  "--image", "/tmp/belljar-4c/big.img",
+]
+group = "copies-{copies}"
+repeat = 5
+timeout = "120s"
+
+[grid]
+copies = [1, 8]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+image = "64 files of 1 MiB of random bytes, packed by carboy's measure example in setup"
+
+[[observe]]
+name = "added_bytes"
+pointer = "/added_bytes"
+unit = "bytes"
+better = "lower"
+
+[[observe]]
+name = "image_bytes"
+pointer = "/image_bytes"
+unit = "bytes"
+better = "none"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+carboy_commit = ["git", "-C", "./repos/carboy/src", "describe", "--always", "--dirty"]
+

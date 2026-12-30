@@ -1,0 +1,33 @@
+# belljar ADR 0036: what thread starts across worlds cost the process. thread_starts runs 10 worlds
+# on one platform after a first, each starting and joining 1,000 threads in turn, and prints the
+# growth of the footprint over them and the host time per start. Before: a vCPU made and destroyed
+# for each thread (83a645c, a worktree). After: kept vCPUs. Release builds, interleaved.
+#   ledgerbook spec run measurements/belljar/step-5h/starts.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5h-starts"
+setup = ["measurements/belljar/step-5h/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+observe = [
+  { name = "grown_bytes", pointer = "/grown_bytes", unit = "bytes", better = "lower" },
+  { name = "ns_per_start", pointer = "/ns_per_start", unit = "ns", better = "lower" },
+]
+
+[[cell]]
+name = "before"
+command = [".cargo/sign-and-run.sh", "/tmp/belljar-0036/b/src/target/release/examples/thread_starts", "1000", "10"]
+
+[[cell]]
+name = "after"
+command = [".cargo/sign-and-run.sh", "target/release/examples/thread_starts", "1000", "10"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+before = "belljar 83a645c"
+build = "release"
+starts = "10 worlds of 1,000"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

@@ -1,0 +1,99 @@
+# carboy ADR 0004, second sitting: the walk and read split by folder (the first sitting's walker, idle threads
+# spinning) against split by file (chunks of 256 files, idle threads waiting), on four trees.
+# Cells in order, the 1,000,000-file tree last: a walk of it empties the caches for the cells after it.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/spike-0b/walk-split-spec.toml
+spec = 1
+measurement = "carboy-spike-0b-walk-split"
+group = "{cell}"
+setup = ["sh", "-c", "measurements/carboy/spike-0b/../../ampoule/adr-0056/make-trees.sh && cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/../spike-0/Cargo.toml && cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/Cargo.toml && measurements/carboy/spike-0b/make-trees.sh"]
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "15", "--read", "/tmp/ampoule-0056/ws-100000"]
+timeout = "10m"
+repeat = 5
+warmup = 1
+order = "cells"
+observe = [
+  { name = "walk_ms", pointer = "/walk_ms", unit = "ms", better = "lower" },
+  { name = "files", pointer = "/files", unit = "count", better = "none" },
+  { name = "bytes", pointer = "/bytes", unit = "bytes", better = "none" },
+  { name = "meta", pointer = "/meta", kind = "text" },
+  { name = "content", pointer = "/content", kind = "text" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/carboy/spike-0b"
+listing = "getattrlistbulk"
+cache = "warm"
+
+[[cell]]
+name = "folder-1-100k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "1", "--read", "/tmp/ampoule-0056/ws-100000"]
+
+[[cell]]
+name = "folder-15-100k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "15", "--read", "/tmp/ampoule-0056/ws-100000"]
+
+[[cell]]
+name = "file-1-100k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "1", "--read", "/tmp/ampoule-0056/ws-100000"]
+
+[[cell]]
+name = "file-15-100k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "15", "--read", "/tmp/ampoule-0056/ws-100000"]
+
+[[cell]]
+name = "file-15-noread-100k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "15", "/tmp/ampoule-0056/ws-100000"]
+
+[[cell]]
+name = "folder-1-flat"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "1", "--read", "/tmp/carboy-spike-0b/ws-flat"]
+
+[[cell]]
+name = "folder-15-flat"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "15", "--read", "/tmp/carboy-spike-0b/ws-flat"]
+
+[[cell]]
+name = "file-1-flat"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "1", "--read", "/tmp/carboy-spike-0b/ws-flat"]
+
+[[cell]]
+name = "file-15-flat"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "15", "--read", "/tmp/carboy-spike-0b/ws-flat"]
+
+[[cell]]
+name = "folder-1-4k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "1", "--read", "/tmp/carboy-spike-0b/ws-4k"]
+
+[[cell]]
+name = "folder-15-4k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "15", "--read", "/tmp/carboy-spike-0b/ws-4k"]
+
+[[cell]]
+name = "file-1-4k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "1", "--read", "/tmp/carboy-spike-0b/ws-4k"]
+
+[[cell]]
+name = "file-15-4k"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "15", "--read", "/tmp/carboy-spike-0b/ws-4k"]
+
+[[cell]]
+name = "folder-1-1M"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "1", "--read", "/tmp/ampoule-0056/ws-1000000"]
+
+[[cell]]
+name = "folder-15-1M"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "folder", "--threads", "15", "--read", "/tmp/ampoule-0056/ws-1000000"]
+
+[[cell]]
+name = "file-1-1M"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "1", "--read", "/tmp/ampoule-0056/ws-1000000"]
+
+[[cell]]
+name = "file-15-1M"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "15", "--read", "/tmp/ampoule-0056/ws-1000000"]
+
+[[cell]]
+name = "file-15-noread-1M"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "walk", "--list", "bulk", "--split", "file", "--threads", "15", "/tmp/ampoule-0056/ws-1000000"]
+

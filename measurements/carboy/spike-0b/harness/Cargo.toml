@@ -1,0 +1,19 @@
+[package]
+name = "carboy-spike-0b"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "carboy ADR 0004: which changes make the read and the pack faster"
+
+[[bin]]
+name = "spike-0b"
+path = "src/main.rs"
+
+[dependencies]
+carboy-spike-0 = { path = "../../spike-0/harness" }
+memmap2 = "0.9.12"
+sha2 = "0.10.9"
+siphasher = "1.0.4"
+
+[profile.release]
+debug = false

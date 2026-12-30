@@ -1,0 +1,32 @@
+# belljar ADR 0033: the whole read of ws-100000 in one world (ADR 0009 gate: a median of at most
+# 20 ms, 480,000 ticks), before descriptions (f0f8dff, a worktree) and after them. Release builds.
+#   ledgerbook spec run measurements/belljar/step-5f/walk-release.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5f-walk-release"
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh >/dev/null && cargo build --release --quiet --example measure --manifest-path Cargo.toml && mkdir -p /tmp/belljar-4a && (test -f /tmp/belljar-4a/ws-100000.img || target/release/examples/measure pack /tmp/ampoule-0056/ws-100000 /tmp/belljar-4a/ws-100000.img >/dev/null) && mkdir -p /tmp/belljar-5f/b && ln -sfn ./repos/carboy /tmp/belljar-5f/carboy && (test -d /tmp/belljar-5f/b/src || git -C ./repos/belljar/src worktree add --detach /tmp/belljar-5f/b/src f0f8dff >/dev/null 2>&1) && cd /tmp/belljar-5f/b/src && cargo build --release --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-5f/before-programs && cd ./repos/belljar/src && cargo build --release --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-5f/after-programs"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "60s"
+observe = [
+  { name = "walk_ticks", pointer = "/elapsed_ticks", unit = "ticks", better = "lower" },
+]
+
+[[cell]]
+name = "before"
+command = [".cargo/sign-and-run.sh", "/tmp/belljar-5f/b/src/target/release/belljar", "run", "--json", "--image", "/tmp/belljar-4a/ws-100000.img", "--", "/tmp/belljar-5f/before-programs/read_tree.elf", "1"]
+
+[[cell]]
+name = "after"
+command = [".cargo/sign-and-run.sh", "target/release/belljar", "run", "--json", "--image", "/tmp/belljar-4a/ws-100000.img", "--", "/tmp/belljar-5f/after-programs/read_tree.elf", "1"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+image = "ws-100000 (101,002 entries), packed by carboy's measure example (measurements/belljar/step-4a)"
+before = "belljar f0f8dff"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+
+[digests]
+image = "/tmp/belljar-4a/ws-100000.img"

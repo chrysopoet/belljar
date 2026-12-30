@@ -1,0 +1,32 @@
+# carboy ADR 0004, open question on why the host's read is not linear at 1,000,000 files: the
+# host's read (read_dir, open, read, close) of trees of 100,000 to 1,000,000 files of 64 bytes, warm,
+# against the image's read by path of the same trees. macOS keeps at most kern.maxvnodes vnodes
+# (263,168 here): a tree with more files than that cannot stay in the vnode cache between reads.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/open-questions/host-scale-spec.toml
+spec = 1
+measurement = "carboy-oq-host-scale"
+group = "{how}-{files}"
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh && measurements/carboy/spike-0b/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && measurements/carboy/open-questions/make-trees.sh"]
+command = ["sh", "-c", "if [ {how} = host ]; then t=/tmp/ampoule-0056/ws-{files}; [ -d $t ] || t=/tmp/carboy-oq/ws-{files}; exec target/release/examples/measure host $t; else exec target/release/examples/measure read --by path --threads 1 /tmp/carboy-oq/img/ws-{files}.img; fi"]
+timeout = "10m"
+repeat = 3
+warmup = 1
+order = "cells"
+observe = [
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "per_file_ns", pointer = "/per_file_ns", unit = "ns", better = "lower" },
+  { name = "files", pointer = "/files", unit = "count", better = "none" },
+]
+
+[grid]
+how = ["host", "image"]
+files = [100000, 200000, 400000, 1000000]
+
+[conditions_from]
+maxvnodes = ["sysctl", "-n", "kern.maxvnodes"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure host, and read --by path --threads 1"
+trees = "N files of 64 bytes, 100 to a folder"
+cache = "warm: one warm-up run, cells in order"

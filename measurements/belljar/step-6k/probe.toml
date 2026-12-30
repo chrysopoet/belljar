@@ -1,0 +1,24 @@
+# Built by hand: the after's code with MAX_PROCS 16 and the process table inside the sentry (ADR 0064's
+# first build), its start example copied to /tmp/belljar-6k/start16 and signed. Kept as the record
+# of the probe; the code it ran is not kept.
+# belljar ADR 0064, a probe: is a world's start slower because the sentry's state is larger? The
+# after's code with MAX_PROCS 16 and with 64, against the before (e4ffd51). Release, interleaved.
+spec = 1
+measurement = "belljar-step-6k-start-probe"
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+observe = [ { name = "median_ns", pointer = "/median_ns", unit = "ns", better = "lower" } ]
+[[cell]]
+name = "before"
+command = ["/tmp/belljar-6k/b/src/target/release/examples/start", "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img"]
+[[cell]]
+name = "after16"
+command = ["/tmp/belljar-6k/start16", "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img"]
+[[cell]]
+name = "after64"
+command = ["target/release/examples/start", "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img"]
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"

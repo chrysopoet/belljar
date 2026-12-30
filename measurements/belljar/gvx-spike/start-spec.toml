@@ -1,0 +1,30 @@
+# belljar ADR 0005 (step 2 of ADR 0001), first sitting: gvx against ampoule's microVM, start cost. Recorded only, not adopted.
+# gvx is built from github.com/gfire-sigs/gvx (v0.38.10002026120701), ad hoc signed with its entitlements.plist.
+# Run from belljar's checkout, so the runs go to its workspace:
+#   ledgerbook spec run $CHRYSOPOET/measurements/belljar/gvx-spike/start-spec.toml
+spec = 1
+measurement = "belljar-gvx-start"
+group = "{cell}"
+setup = ["sh", "-c", "test -x /tmp/gvx-bin/rungvx && test -x $AMPOULE_ROOT/target/release/ampoule && mkdir -p /tmp/belljar-gvx/ws && ($AMPOULE_ROOT/target/release/ampoule policy init --init </dev/null >/dev/null 2>&1; true) && cp \"$($AMPOULE_ROOT/target/release/ampoule policy path </dev/null | cut -d' ' -f1)\" /tmp/belljar-gvx/policy.toml"]
+command = ["/tmp/gvx-bin/rungvx", "run", "alpine:3.20", "true"]
+timeout = "2m"
+repeat = 10
+warmup = 1
+order = "interleaved"
+output = "none"
+
+[conditions_from]
+microvm_build = ["git", "-C", "./repos/ampoule/src", "rev-parse", "--short", "HEAD"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "run `true` in alpine:3.20: gvx (Seatbelt lockdown, HVF platform) against ampoule's microVM (libkrun)"
+
+[[cell]]
+name = "gvx"
+
+[[cell]]
+name = "microvm"
+command = ["$AMPOULE_ROOT/target/release/ampoule", "vm", "run", "--workspace", "/tmp/belljar-gvx/ws", "--init", "--policy", "/tmp/belljar-gvx/policy.toml", "--", "true"]
+[cell.conditions]
+microvm = "libkrun microVM with a guest kernel, the default policy: 2048 MiB, 7 vCPU"

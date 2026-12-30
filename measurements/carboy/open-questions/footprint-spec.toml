@@ -1,0 +1,39 @@
+# carboy ADR 0004, open question on the footprint of a table built in a process: spike 0b's read of
+# the 1,000,000-file image with the table built at start (hash4-sip-tag) or mapped from its file
+# (hash4-mapped), one process. footprint_mib is what the program reads of its own phys_footprint at
+# its end, as the second sitting did; probes: the count of probe lengths after the read, which
+# allocates a vector as long as the table, is on or off (SPIKE0B_NO_PROBES).
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/open-questions/footprint-spec.toml
+spec = 1
+measurement = "carboy-oq-footprint"
+group = "{cell}"
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh && cargo build --release --quiet --manifest-path measurements/carboy/spike-0/Cargo.toml && cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/Cargo.toml && mkdir -p /tmp/carboy-oq/spike && ([ -f /tmp/carboy-oq/spike/1000k.img ] || measurements/carboy/spike-0/target/release/spike-0 pack /tmp/ampoule-0056/ws-1000000 /tmp/carboy-oq/spike/1000k.img >/dev/null) && ([ -f /tmp/carboy-oq/spike/1000k.img.sipidx ] || measurements/carboy/spike-0b/target/release/spike-0b index --image /tmp/carboy-oq/spike/1000k.img >/dev/null)"]
+timeout = "5m"
+repeat = 5
+warmup = 3
+order = "interleaved"
+observe = [
+  { name = "footprint_mib", pointer = "/footprint_mib", unit = "MiB", better = "lower" },
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "index_ms", pointer = "/index_ms", unit = "ms", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/carboy/spike-0b read"
+tree = "1000k: 1,000,000 files of 64 bytes in 10,000 folders; the table has 2^21 slots of 8 bytes, 16 MiB"
+cache = "warm"
+
+[[cell]]
+name = "built-probes"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "read", "--variant", "hash4-sip-tag", "--image", "/tmp/carboy-oq/spike/1000k.img"]
+
+[[cell]]
+name = "built-no-probes"
+env = { SPIKE0B_NO_PROBES = "1" }
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "read", "--variant", "hash4-sip-tag", "--image", "/tmp/carboy-oq/spike/1000k.img"]
+
+[[cell]]
+name = "mapped-no-probes"
+env = { SPIKE0B_NO_PROBES = "1" }
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "read", "--variant", "hash4-mapped", "--image", "/tmp/carboy-oq/spike/1000k.img"]

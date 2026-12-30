@@ -1,0 +1,24 @@
+# belljar tuning 1: each way a system call reaches the host, timed in the guest; and whether Hypervisor.framework
+# takes an hvc whose x0 looks like an SMCCC function ID (it did if smccc_seen_by_host is below 3).
+spec = 1
+measurement = "belljar-tuning-1-calls"
+group = "calls"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path measurements/belljar/tuning-1/Cargo.toml && codesign -s - -f --entitlements measurements/belljar/tuning-1/entitlements.plist measurements/belljar/tuning-1/target/release/tuning-1 2>/dev/null"]
+command = ["measurements/belljar/tuning-1/target/release/tuning-1", "calls", "100000"]
+timeout = "1m"
+repeat = 10
+warmup = 1
+observe = [
+  { name = "getpid_ns", pointer = "/getpid_ns", unit = "ns", better = "lower" },
+  { name = "hvc_regs_ns", pointer = "/hvc_regs_ns", unit = "ns", better = "lower" },
+  { name = "hvc_mailbox_ns", pointer = "/hvc_mailbox_ns", unit = "ns", better = "lower" },
+  { name = "hvc_null_ns", pointer = "/hvc_null_ns", unit = "ns", better = "lower" },
+  { name = "ring_ns", pointer = "/ring_ns", unit = "ns", better = "lower" },
+  { name = "ring_wrong", pointer = "/ring_wrong", unit = "count", better = "lower" },
+  { name = "smccc_seen_by_host", pointer = "/smccc_seen_by_host", unit = "count", better = "none" },
+  { name = "smccc_null_return", pointer = "/smccc_null_return", unit = "count", better = "none" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/tuning-1: spike 1's layout, one vCPU, extra regions mapped as each probe says"

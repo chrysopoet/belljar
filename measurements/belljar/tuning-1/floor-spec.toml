@@ -1,0 +1,19 @@
+# belljar tuning 1: the floor of a system call in the guest. An svc that the sentry answers with eret at its
+# vector, with nothing saved and nothing checked, against the same loop with no call, and getpid in the same run.
+spec = 1
+measurement = "belljar-tuning-1-floor"
+group = "floor"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path measurements/belljar/tuning-1/Cargo.toml && codesign -s - -f --entitlements measurements/belljar/tuning-1/entitlements.plist measurements/belljar/tuning-1/target/release/tuning-1 2>/dev/null"]
+command = ["measurements/belljar/tuning-1/target/release/tuning-1", "floor", "1000000"]
+timeout = "1m"
+repeat = 10
+warmup = 1
+observe = [
+  { name = "loop_ns", pointer = "/loop_ns", unit = "ns", better = "lower" },
+  { name = "floor_ns", pointer = "/floor_ns", unit = "ns", better = "lower" },
+  { name = "getpid_ns", pointer = "/getpid_ns", unit = "ns", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/tuning-1: spike 1's layout, one vCPU, extra regions mapped as each probe says"

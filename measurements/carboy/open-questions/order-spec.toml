@@ -1,0 +1,29 @@
+# carboy ADR 0005, open question on the layout of the data: what the order of the data costs a cold
+# read. Each image is read once by path, one thread, after purge: in its own order, folder by folder
+# as the data lies (inorder), or every file in a random order fixed by a seed (shuffled). all_ms
+# includes opening and the metadata.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/open-questions/order-spec.toml
+spec = 1
+measurement = "carboy-oq-order"
+group = "{layout}-{tree}"
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh && measurements/carboy/spike-0b/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && measurements/carboy/open-questions/make-trees.sh"]
+prepare = ["sudo", "-n", "/usr/sbin/purge"]
+command = ["sh", "-c", "if [ {layout} = shuffled ]; then exec target/release/examples/measure read --order shuffled /tmp/carboy-oq/img/{tree}.img; else exec target/release/examples/measure read --by path --threads 1 /tmp/carboy-oq/img/{tree}.img; fi"]
+timeout = "5m"
+repeat = 5
+order = "interleaved"
+observe = [
+  { name = "all_ms", pointer = "/all_ms", unit = "ms", better = "lower" },
+  { name = "first_ms", pointer = "/first_ms", unit = "ms", better = "lower" },
+  { name = "checksum", pointer = "/checksum", kind = "text" },
+]
+
+[grid]
+layout = ["inorder", "shuffled"]
+tree = ["ws-100000", "ws-4k"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure read"
+trees = "ws-100000: 100,000 files of 64 bytes; ws-4k: 100,000 files of 4 KiB; 100 to a folder"
+cache = "cold, purge before each run"

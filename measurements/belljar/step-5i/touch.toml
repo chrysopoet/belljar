@@ -1,0 +1,31 @@
+# belljar ADR 0038: what the first write of a child costs in a block its parent shares. The
+# testkit's `fork touch MIB`: a parent touches MIB MiB, forks, and the child writes one byte in
+# each 2 MiB block, which copies the block. Ticks of a 24 MHz clock for all the blocks, and their
+# number. Release build.
+#   ledgerbook spec run measurements/belljar/step-5i/touch.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5i-touch"
+setup = ["measurements/belljar/step-5i/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+observe = [
+  { name = "touch", pointer = "/touch", unit = "ticks", better = "lower" },
+  { name = "blocks", pointer = "/blocks", unit = "blocks", better = "higher" },
+]
+
+[grid]
+mib = ["16", "64", "256"]
+
+[[cell]]
+name = "touch"
+command = ["sh", "-c", "cd /tmp/belljar-0038/root && .cargo/sign-and-run.sh target/release/belljar run --image /tmp/belljar-0038/fork.img -- bin/fork touch {mib} 2>/dev/null"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+frequency = "24 MHz"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

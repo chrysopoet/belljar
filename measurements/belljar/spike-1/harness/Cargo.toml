@@ -1,0 +1,11 @@
+[package]
+name = "belljar-spike-1"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "belljar ADR 0002: a sentry at the guest's kernel privilege on Hypervisor.framework"
+build = "build.rs"
+
+[[bin]]
+name = "spike-1"
+path = "src/main.rs"

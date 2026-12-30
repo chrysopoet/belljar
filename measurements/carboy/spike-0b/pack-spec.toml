@@ -1,0 +1,70 @@
+# carboy ADR 0004, second sitting: a pack with a SHA-256 for each file, a Merkle root, a stored path index and the
+# number tables, written and synced; by tree, with and without 16 KiB alignment of files of 16 KiB or more.
+# Cells in order, the 1,000,000-file tree last.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/spike-0b/pack-spec.toml
+spec = 1
+measurement = "carboy-spike-0b-pack"
+group = "{cell}"
+setup = ["sh", "-c", "measurements/carboy/spike-0b/../../ampoule/adr-0056/make-trees.sh && cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/../spike-0/Cargo.toml && cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/Cargo.toml && measurements/carboy/spike-0b/make-trees.sh && mkdir -p /tmp/carboy-spike-0b/pack-out"]
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-spike-0b/pack-out/out.img"]
+cleanup = ["rm", "-f", "/tmp/carboy-spike-0b/pack-out/out.img"]
+timeout = "10m"
+repeat = 5
+warmup = 1
+order = "cells"
+observe = [
+  { name = "pack_ms", pointer = "/pack_ms", unit = "ms", better = "lower" },
+  { name = "list_ms", pointer = "/list_ms", unit = "ms", better = "lower" },
+  { name = "read_ms", pointer = "/read_ms", unit = "ms", better = "lower" },
+  { name = "sort_ms", pointer = "/sort_ms", unit = "ms", better = "lower" },
+  { name = "merkle_ms", pointer = "/merkle_ms", unit = "ms", better = "lower" },
+  { name = "index_ms", pointer = "/index_ms", unit = "ms", better = "lower" },
+  { name = "write_ms", pointer = "/write_ms", unit = "ms", better = "lower" },
+  { name = "sync_ms", pointer = "/sync_ms", unit = "ms", better = "lower" },
+  { name = "image_bytes", pointer = "/image_bytes", unit = "bytes", better = "lower" },
+  { name = "padding_bytes", pointer = "/padding_bytes", unit = "bytes", better = "lower" },
+  { name = "entries", pointer = "/entries", unit = "count", better = "none" },
+  { name = "root", pointer = "/root", kind = "text" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/carboy/spike-0b pack: SHA-256, Merkle root, tagged SipHash index, number tables, 16 KiB data boundary"
+cache = "warm"
+
+[[cell]]
+name = "100k-t1"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "1", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "100k-t15"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "flat-t15"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "/tmp/carboy-spike-0b/ws-flat", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "4k-t15"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "/tmp/carboy-spike-0b/ws-4k", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "64k-t15"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "/tmp/carboy-spike-0b/ws-64k", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "64k-t15-align"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "--align", "/tmp/carboy-spike-0b/ws-64k", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "1m-t15"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "/tmp/carboy-spike-0b/ws-1m", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "1m-t15-align"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "--align", "/tmp/carboy-spike-0b/ws-1m", "/tmp/carboy-spike-0b/pack-out/out.img"]
+
+[[cell]]
+name = "1M-t15"
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "pack", "--threads", "15", "/tmp/ampoule-0056/ws-1000000", "/tmp/carboy-spike-0b/pack-out/out.img"]
+

@@ -1,0 +1,198 @@
+diff --git a/crates/belljar-hvf/src/lib.rs b/crates/belljar-hvf/src/lib.rs
+index 80da76c..49b8052 100644
+--- a/crates/belljar-hvf/src/lib.rs
++++ b/crates/belljar-hvf/src/lib.rs
+@@ -29,7 +29,7 @@ pub mod footprint;
+ #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+ mod mac;
+ #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+-pub use mac::{HvfPlatform, WARM_RESERVE};
++pub use mac::{HvfPlatform, PHASES, WARM_RESERVE};
+ 
+ /// The platform on systems without Hypervisor.framework: it runs no world.
+ #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+diff --git a/crates/belljar-hvf/src/mac.rs b/crates/belljar-hvf/src/mac.rs
+index a17efd4..48a80f5 100644
+--- a/crates/belljar-hvf/src/mac.rs
++++ b/crates/belljar-hvf/src/mac.rs
+@@ -62,6 +62,17 @@ pub const WARM_RESERVE: u64 = 64 << 20;
+ const STACK_RESERVE: u64 = 1 << 20;
+ const BLOCK: u64 = 2 << 20;
+ 
++pub static PHASES: std::sync::Mutex<Vec<(&'static str, u64)>> = std::sync::Mutex::new(Vec::new());
++macro_rules! ph {
++    ($t:ident, $name:expr) => {{
++        let now = std::time::Instant::now();
++        PHASES.lock().unwrap().push(($name, now.duration_since($t).as_nanos() as u64));
++        let $t = now;
++        $t
++    }};
++}
++
++
+ const PROT_READ: i32 = 1;
+ const PROT_WRITE: i32 = 2;
+ const MAP_PRIVATE: i32 = 2;
+@@ -192,6 +203,9 @@ pub struct HvfPlatform {
+     checked: Vec<ImageKey>,
+     /// The image the VM maps now, kept while the next world uses the same one (ADR 0013, decision 4).
+     image: Option<KeptImage>,
++    /// SCRATCH: a region kept mapped in the VM between worlds, zeroed after each (BELLJAR_REUSE).
++    spare: Option<Mapping>,
++    kept_file: Option<(std::path::PathBuf, File)>,
+ }
+ 
+ /// An image mapped in the VM, with the identity it was checked under.
+@@ -253,13 +267,25 @@ impl HvfPlatform {
+                 warm_reserve: WARM_RESERVE,
+                 checked: Vec::new(),
+                 image: None,
++                spare: None,
++                kept_file: None,
+             })
+         }
+     }
+ }
+ 
++impl HvfPlatform {
++    fn drop_spare(&mut self) {
++        if let Some(r) = self.spare.take() {
++            // SAFETY: the VM maps the spare region, and no world runs now.
++            unsafe { hv_vm_unmap(REGION_BASE, r.len) };
++        }
++    }
++}
++
+ impl Drop for HvfPlatform {
+     fn drop(&mut self) {
++        self.drop_spare();
+         // SAFETY: the vCPU and the VM were created by `new`, and no run is in progress.
+         unsafe {
+             hv_vcpu_destroy(self.vcpu);
+@@ -270,16 +296,25 @@ impl Drop for HvfPlatform {
+ 
+ impl Platform for HvfPlatform {
+     fn run(&mut self, world: &World) -> Result<Outcome, Error> {
++        let t0 = std::time::Instant::now();
+         let image_path = world
+             .image
+             .as_deref()
+             .ok_or(Error::Host { call: "no image" })?;
+-        let file = File::open(image_path).map_err(|_| Error::ImageUnreadable {
+-            path: image_path.to_path_buf(),
+-        })?;
++        // SCRATCH (BELLJAR_KEEPFILE): reuse the open file of the previous world, fstat only.
++        let keep = std::env::var_os("BELLJAR_KEEPFILE").is_some();
++        let file = match (keep, self.kept_file.take()) {
++            (true, Some((p, f))) if p == image_path => f,
++            _ => File::open(image_path).map_err(|_| Error::ImageUnreadable {
++                path: image_path.to_path_buf(),
++            })?,
++        };
+         let meta = file.metadata().map_err(|_| Error::ImageUnreadable {
+             path: image_path.to_path_buf(),
+         })?;
++        if keep {
++            self.kept_file = Some((image_path.to_path_buf(), file.try_clone().map_err(|_| Error::ImageUnreadable { path: image_path.to_path_buf() })?));
++        }
+         let len = meta.len();
+         if len > layout::IMAGE_MAX {
+             return Err(Error::ImageTooLarge { len });
+@@ -309,21 +344,44 @@ impl Platform for HvfPlatform {
+             }
+             self.checked.push(key);
+         }
++        let mut t = ph!(t0, "open_check");
+         let program = elf::parse(&world.program, PROGRAM)?;
++        t = ph!(t, "elf_parse");
+         self.keep_image(&file, key, len)?;
++        t = ph!(t, "keep_image");
+         // A fresh region for each world: its memory is zero when the world starts, so no world
+         // reads what another wrote (ADR 0014, which amends ADR 0013's reset).
+-        let mut region = Mapping::anonymous(REGION_SIZE as usize)?;
+-        // SAFETY: the region is unmapped from the VM below, before it is dropped, on every path.
+-        unsafe {
+-            hv(
+-                "hv_vm_map",
+-                hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
+-            )?;
++        let reuse = std::env::var_os("BELLJAR_REUSE").is_some();
++        let (mut region, mapped) = match (reuse, self.spare.take()) {
++            (true, Some(r)) => (r, true),
++            _ => (Mapping::anonymous(REGION_SIZE as usize)?, false),
++        };
++        t = ph!(t, "mmap_region");
++        if !mapped {
++            // SAFETY: the region is unmapped from the VM below, before it is dropped, on every path.
++            unsafe {
++                hv(
++                    "hv_vm_map",
++                    hv_vm_map(region.ptr.cast(), REGION_BASE, region.len, HV_MEMORY_RWX),
++                )?;
++            }
+         }
++        t = ph!(t, "hv_vm_map_region");
+         let outcome = self.run_world(&mut region, world, &program, len);
++        t = ph!(t, "run_world");
++        if reuse {
++            // SCRATCH: clear the whole region for the next world, and keep it mapped.
++            region.bytes_mut().fill(0);
++            std::hint::black_box(&region);
++            ph!(t, "zero_background");
++            self.spare = Some(region);
++            return outcome;
++        }
+         // SAFETY: the VM maps the region, and nothing runs now.
+         unsafe { hv_vm_unmap(REGION_BASE, region.len) };
++        t = ph!(t, "hv_vm_unmap");
++        drop(region);
++        ph!(t, "munmap_region");
+         outcome
+     }
+ }
+@@ -359,6 +417,7 @@ impl HvfPlatform {
+         program: &elf::Program,
+         len: u64,
+     ) -> Result<Outcome, Error> {
++        let tl = std::time::Instant::now();
+         let sp = load_region(
+             region.bytes_mut(),
+             &world.program,
+@@ -366,6 +425,7 @@ impl HvfPlatform {
+             &world.args,
+             len,
+         )?;
++        ph!(tl, "load_region");
+         // The heap: from the program's segments, on a 2 MiB boundary, to the stack's reserve (ADR 0010).
+         let loaded = program
+             .segments
+@@ -387,9 +447,13 @@ impl HvfPlatform {
+                 .concat(),
+         );
+ 
++        let ts = std::time::Instant::now();
+         // SAFETY: the VM maps the region and the image, both kept by this platform.
+         let ended = self.step(program.entry, sp, region)?;
++        ph!(ts, "step_vcpu");
++        let tr = std::time::Instant::now();
+         let record = read_result(region.bytes())?;
++        ph!(tr, "read_result");
+         Ok(Outcome {
+             status: ended.status,
+             output: ended.output,
+@@ -542,6 +606,7 @@ impl HvfPlatform {
+     /// Sets the registers of a run, then steps the vCPU until the program ends.
+     fn step(&mut self, entry: u64, sp: u64, region: &Mapping) -> Result<Ended, Error> {
+         let vcpu = self.vcpu;
++        let tset = std::time::Instant::now();
+         // SAFETY: the vCPU belongs to this platform and this thread; the registers are set before
+         // the run, and the exit information is read after each run returns.
+         unsafe {
+@@ -562,6 +627,7 @@ impl HvfPlatform {
+             hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, PC, SENTRY_START))?;
+             hv("hv_vcpu_set_reg", hv_vcpu_set_reg(vcpu, CPSR, 0x3c5))?;
+ 
++            ph!(tset, "vcpu_regs");
+             let mut output = Vec::new();
+             let mut exits = 0u64;
+             loop {

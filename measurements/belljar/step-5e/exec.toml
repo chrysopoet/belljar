@@ -1,0 +1,55 @@
+# belljar ADR 0032: what an execve costs in a world. elapsed_ticks is the guest counter (24 MHz)
+# from the sentry's start to the world's end, so the host's load of the first program is not in it.
+#   chain_0, chain_1000: the static test program `exec chain N` replaces itself N times, from an
+#     image of a real folder where it has mode 0755, at the path the command gives as argv[0], by
+#     which it replaces itself; (chain_1000 - chain_0) / 1000 is one execve of a static program.
+#     status 0 in every run shows no execve was refused.
+#   bash_true, bash_cat, cat: potion's userland pack 2026.12.10. bash -c true runs a builtin and
+#     replaces itself with nothing; bash -c 'cat F' replaces itself with coreutils cat, a glibc
+#     program, through its interpreter; cat F is that cat as the first program. bash_cat - bash_true
+#     - cat is the sentry's execve of a dynamically linked program, its interpreter included.
+# Release build of the command, interleaved.
+#   ledgerbook spec run measurements/belljar/step-5e/exec.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5e-exec"
+group = "after"
+setup = ["sh", "-c", "set -e; B=./repos/belljar/src; cd $B && cargo build --release --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-5e/programs && rm -rf /tmp/belljar-5e/tree && mkdir -p /tmp/belljar-5e/tree/tmp/belljar-5e/programs && cp /tmp/belljar-5e/programs/exec.elf /tmp/belljar-5e/tree/tmp/belljar-5e/programs/exec.elf && chmod 755 /tmp/belljar-5e/tree/tmp/belljar-5e/programs/exec.elf && cargo run --quiet --manifest-path $B/../../carboy/src/Cargo.toml --example measure -- pack /tmp/belljar-5e/tree /tmp/belljar-5e/exec.img > /dev/null && mkdir -p /tmp/belljar-5e/bin && cp /tmp/potion-step-4/out1/usr/bin/bash /tmp/potion-step-4/out1/usr/bin/coreutils /tmp/belljar-5e/bin/"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "60s"
+observe = [
+  { name = "elapsed_ticks", pointer = "/elapsed_ticks", unit = "ticks", better = "lower" },
+  { name = "status", pointer = "/status", unit = "count", better = "lower" },
+]
+
+[[cell]]
+name = "chain_0"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --json --image /tmp/belljar-5e/exec.img -- /tmp/belljar-5e/programs/exec.elf chain 0"]
+
+[[cell]]
+name = "chain_1000"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --json --image /tmp/belljar-5e/exec.img -- /tmp/belljar-5e/programs/exec.elf chain 1000"]
+
+[[cell]]
+name = "bash_true"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --json --image /tmp/potion-step-4/store/5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637.img -- /tmp/belljar-5e/bin/bash -c true"]
+
+[[cell]]
+name = "bash_cat"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --json --image /tmp/potion-step-4/store/5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637.img -- /tmp/belljar-5e/bin/bash -c 'cat /etc/os-release'"]
+
+[[cell]]
+name = "cat"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --json --image /tmp/potion-step-4/store/5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637.img -- /tmp/belljar-5e/bin/coreutils --coreutils-prog=cat /etc/os-release"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+frequency = "24 MHz guest counter"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+
+[digests]
+userland = "/tmp/potion-step-4/store/5f0dcd90272ccf652ef339490cf9de2e9506d40f2c72b2ce72a3753e2ad55637.img"

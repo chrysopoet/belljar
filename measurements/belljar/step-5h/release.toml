@@ -1,0 +1,26 @@
+# belljar ADR 0036: what the clear after a world gives back. clear_release runs a world that
+# touches MIB MiB and prints the footprint's growth right after it and once its clear has ended.
+# The clear zeroes the blocks from the host, then marks them MADV_FREE_REUSABLE while the VM still
+# maps them; another project reports that such advice on mapped memory frees nothing. Release.
+#   ledgerbook spec run measurements/belljar/step-5h/release.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5h-release"
+setup = ["sh", "-c", "cd ./repos/belljar/src && cargo build --release --quiet -p belljar-hvf --example clear_release"]
+repeat = 10
+warmup = 1
+timeout = "60s"
+command = [".cargo/sign-and-run.sh", "target/release/examples/clear_release", "{mib}"]
+observe = [
+  { name = "after_world_bytes", pointer = "/after_world_bytes", unit = "bytes", better = "lower" },
+  { name = "after_clear_bytes", pointer = "/after_clear_bytes", unit = "bytes", better = "lower" },
+]
+
+[grid]
+mib = ["256", "1024"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

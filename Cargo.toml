@@ -16,7 +16,16 @@ members = [
 ]
 # The guest's sentry is built for aarch64-unknown-none by belljar-hvf's build script, not by the workspace.
 # The libFuzzer crate is run with cargo-fuzz on a nightly toolchain, not by the default workspace build.
-exclude = ["crates/belljar-sentry", "fuzz"]
+exclude = [
+    "crates/belljar-sentry",
+    "fuzz",
+    "measurements/belljar/spike-1/harness",
+    "measurements/belljar/spike-3/harness",
+    "measurements/belljar/tuning-1/harness",
+    "measurements/belljar/step-6w/copybench",
+    "measurements/carboy/spike-0/harness",
+    "measurements/carboy/spike-0b/harness",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,17 +36,17 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/chrysopoet/belljar"
 
 [workspace.dependencies]
-belljar = { path = "crates/belljar" }
+belljar = { version = "0.1.0", path = "crates/belljar" }
 # The image core is no_std and allocates nothing; the guest uses it with default-features off.
-belljar-image = { path = "crates/belljar-image", default-features = false }
-belljar-layer = { path = "crates/belljar-layer" }
-belljar-erofs = { path = "crates/belljar-erofs" }
-belljar-fsevents = { path = "crates/belljar-fsevents" }
-belljar-linux = { path = "crates/belljar-linux" }
-belljar-ring = { path = "crates/belljar-ring" }
-belljar-testkit = { path = "crates/belljar-testkit" }
-belljar-hvf = { path = "crates/belljar-hvf" }
-belljar-runner = { path = "crates/belljar-runner" }
+belljar-image = { version = "0.1.0", path = "crates/belljar-image", default-features = false }
+belljar-layer = { version = "0.1.0", path = "crates/belljar-layer" }
+belljar-erofs = { version = "0.1.0", path = "crates/belljar-erofs" }
+belljar-fsevents = { version = "0.1.0", path = "crates/belljar-fsevents" }
+belljar-linux = { version = "0.1.0", path = "crates/belljar-linux" }
+belljar-ring = { version = "0.1.0", path = "crates/belljar-ring" }
+belljar-testkit = { version = "0.1.0", path = "crates/belljar-testkit" }
+belljar-hvf = { version = "0.1.0", path = "crates/belljar-hvf" }
+belljar-runner = { version = "0.1.0", path = "crates/belljar-runner" }
 # SHA-256 of each file, Merkle trees, and the sentry's digest.
 sha2 = { version = "0.10.9", default-features = false }
 # Mapping an image or layer file on macOS, Linux and Windows.

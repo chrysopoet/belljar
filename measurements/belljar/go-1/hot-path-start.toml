@@ -1,0 +1,24 @@
+# belljar ADR x397: the hot-path check of the loop of 2026-12-14d (the first block's guard pages, the shared-mapping test on every call): step-6w's start spec, with head built from main, so head is before and work is after.
+#   ledgerbook spec run measurements/belljar/go-1/hot-path-start.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-go-1-hot-path-start"
+setup = ["measurements/belljar/step-6w/start-setup.sh", "main"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+observe = [
+  { name = "median_ns", pointer = "/median_ns", unit = "ns", better = "lower" },
+  { name = "first_ns", pointer = "/first_ns", unit = "ns", better = "lower" },
+]
+[[cell]]
+name = "head"
+command = ["/tmp/belljar-6w/head-ex/release/examples/start", "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img"]
+[[cell]]
+name = "work"
+command = ["/tmp/belljar-6w/work-ex/release/examples/start", "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img"]
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

@@ -1,0 +1,29 @@
+# belljar tuning 1: the second charge when the host touches guest pages after the guest has. The guest writes
+# 64 MiB, one byte per 16 KiB page; the host then reads a byte of each page (host-read), writes one (host-write),
+# or preads a 64 MiB file into the range (host-pread), as a boundary call would; with -remap, it then maps the
+# range onto itself (ampoule ADR 0071); remap alone remaps with no touch. The guest then reads each page.
+spec = 1
+measurement = "belljar-tuning-1-charge"
+group = "{free}"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path measurements/belljar/tuning-1/Cargo.toml && codesign -s - -f --entitlements measurements/belljar/tuning-1/entitlements.plist measurements/belljar/tuning-1/target/release/tuning-1 2>/dev/null"]
+command = ["measurements/belljar/tuning-1/target/release/tuning-1", "touch", "anon", "16384", "64", "{free}", "read"]
+timeout = "1m"
+repeat = 10
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "free_us", pointer = "/free_us", unit = "us", better = "lower" },
+  { name = "remap_us", pointer = "/remap_us", unit = "us", better = "lower" },
+  { name = "after_read_ns", pointer = "/after_free_read_ns", unit = "ns", better = "lower" },
+  { name = "fp_touched_mib", pointer = "/fp_touched_mib", unit = "MiB", better = "lower" },
+  { name = "fp_after_host_mib", pointer = "/fp_freed_mib", unit = "MiB", better = "lower" },
+  { name = "fp_end_mib", pointer = "/fp_retouched_mib", unit = "MiB", better = "lower" },
+  { name = "host_sees_writes", pointer = "/host_sees_writes", kind = "flag" },
+]
+
+[grid]
+free = ["none", "host-read", "host-write", "host-pread", "remap", "host-read-remap", "host-write-remap", "host-pread-remap"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/tuning-1: spike 1's layout, one vCPU, extra regions mapped as each probe says"

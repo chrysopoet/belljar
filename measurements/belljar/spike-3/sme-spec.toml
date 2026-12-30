@@ -1,0 +1,32 @@
+# belljar ADR 0006, the SME check: the host's ID_AA64PFR1_EL1 SME field, and CPACR_EL1 as set and read back, with
+# SVE and SME access enabled or not. No program runs; each run is one `spike-3 sme`, in its own VM. Run from
+# belljar's checkout, after `cargo build --release` and the entitlement signing in this folder's README:
+#   ledgerbook spec run $CHRYSOPOET/measurements/belljar/spike-3/sme-spec.toml
+spec = 1
+measurement = "belljar-spike-3-sme"
+command = ["measurements/belljar/spike-3/target/release/spike-3", "sme", "--enable", "{enable}"]
+timeout = "1m"
+repeat = 3
+group = "enable-{enable}"
+
+[grid]
+enable = ["no", "yes"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/spike-3: the host's view of ID_AA64PFR1_EL1 and CPACR_EL1 on one vCPU, before any program runs"
+
+[[observe]]
+name = "sme_field"
+pointer = "/sme_field"
+kind = "text"
+
+[[observe]]
+name = "max_svl"
+pointer = "/max_svl"
+kind = "text"
+
+[[observe]]
+name = "cpacr_stuck"
+pointer = "/cpacr_stuck"
+kind = "flag"

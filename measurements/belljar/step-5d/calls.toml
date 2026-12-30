@@ -1,0 +1,35 @@
+# belljar ADR 0030: the cost of a call the sentry answers, before threads (0e29408, a worktree) and
+# after: the sentry now takes a lock for each call and saves all 31 registers. null_call is the
+# guest counter over 100,000 calls of close() on a descriptor that is not open (24 MHz). Release
+# builds of the command, interleaved.
+#   ledgerbook spec run measurements/belljar/step-5d/calls.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5d-calls"
+setup = ["sh", "-c", "mkdir -p /tmp/belljar-5d/b && ln -sfn ./repos/carboy /tmp/belljar-5d/carboy && (test -d /tmp/belljar-5d/b/src || git -C ./repos/belljar/src worktree add --detach /tmp/belljar-5d/b/src 0e29408 >/dev/null 2>&1) && cd /tmp/belljar-5d/b/src && cargo build --release --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-5d/before-programs && cd ./repos/belljar/src && cargo build --release --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-5d/after-programs"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+observe = [
+  { name = "null_call", pointer = "/null_call", unit = "ticks", better = "lower" },
+]
+
+[[cell]]
+name = "before"
+command = ["sh", "-c", ".cargo/sign-and-run.sh /tmp/belljar-5d/b/src/target/release/belljar run --image /tmp/belljar-4a/ws-100000.img -- /tmp/belljar-5d/before-programs/bench_calls.elf 2>/dev/null"]
+
+[[cell]]
+name = "after"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --image /tmp/belljar-4a/ws-100000.img -- /tmp/belljar-5d/after-programs/bench_calls.elf 2>/dev/null"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+before = "belljar 0e29408"
+frequency = "24 MHz guest counter"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+
+[digests]
+image = "/tmp/belljar-4a/ws-100000.img"
