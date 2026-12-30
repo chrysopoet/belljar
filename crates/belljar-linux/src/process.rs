@@ -92,6 +92,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::SHUTDOWN
             | nr::RECVFROM
             | nr::SENDTO
+            | nr::RECVMSG
+            | nr::SENDMSG
             | nr::CONNECT
             | nr::BIND
             | nr::LISTEN
@@ -144,7 +146,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             // and its process holds no capability (`capget`), so a mount is refused as Linux
             // refuses one without `CAP_SYS_ADMIN`. apk mounts `/proc` under the root it installs
             // into, and goes on without it.
-            nr::MOUNT | nr::UMOUNT2 => -errno::EPERM,
+            nr::MOUNT | nr::UMOUNT2 | nr::SETHOSTNAME | nr::SETDOMAINNAME | nr::UNSHARE => {
+                -errno::EPERM
+            }
             nr::IOCTL => match a[1] {
                 TCGETS | TIOCGWINSZ => -ENOTTY,
                 _ => -ENOTTY,

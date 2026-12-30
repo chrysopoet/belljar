@@ -23,6 +23,7 @@ struct CopyRequest {
     place: Option<(u64, bool)>,
     named: bool,
     prot_bits: u64,
+    no_write: bool,
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
@@ -44,16 +45,44 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let fixed = flags & (map::FIXED | map::FIXED_NOREPLACE) != 0;
         let shared_write = flags & map::SHARED != 0 && prot_bits & prot::WRITE != 0;
-        let (number, source) = match self.slot(fd)? {
+        let (number, source, writable) = match self.slot(fd)? {
             // A file opened to read alone, as every file of a sealed world is, cannot be written
             // through a shared mapping.
             Slot::File { .. } | Slot::Node { write: false, .. } if shared_write => {
                 return Err(errno::EACCES);
             }
-            Slot::File { number, .. } => (number, Source::Image(self.image_bytes(number)?)),
+            Slot::Device {
+                device: crate::device::Device::Zero,
+                write,
+            } => {
+                if shared_write && !write {
+                    return Err(errno::EACCES);
+                }
+                if fixed && self.in_image(addr, len) {
+                    return Err(errno::ENOSYS);
+                }
+                let place = fixed.then_some((addr, flags & map::FIXED != 0));
+                let at = match place {
+                    Some((at, replace)) => self.heap.take_at(&mut self.mem, at, len, replace)?,
+                    None => self.heap.mmap(
+                        &mut self.mem,
+                        0,
+                        len,
+                        prot::READ | prot::WRITE,
+                        map::PRIVATE | map::ANONYMOUS,
+                    )?,
+                };
+                let span = crate::heap::page_span(len).ok_or(errno::ENOMEM)?;
+                let no_write = flags & map::SHARED != 0 && !write;
+                self.heap
+                    .set_span_prot_flags(at, span, prot_bits, no_write)?;
+                self.mem.protect(at, span, prot_bits).ok_or(errno::ENOMEM)?;
+                return Ok(at);
+            }
+            Slot::File { number, .. } => (number, Source::Image(self.image_bytes(number)?), false),
             Slot::Node { folder: true, .. }
             | Slot::Folder { .. }
-            | Slot::Device(_)
+            | Slot::Device { .. }
             | Slot::Proc { .. }
             | Slot::Stream(_)
             | Slot::Pipe { .. }
@@ -65,15 +94,20 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 return Err(errno::ENODEV);
             }
             Slot::Node { read: false, .. } => return Err(errno::EACCES),
-            Slot::Node { number, image, .. } => match image && self.changes == 0 {
-                true => (number, Source::Image(self.image_bytes(number)?)),
+            Slot::Node {
+                number,
+                image,
+                write,
+                ..
+            } => match image && self.changes == 0 {
+                true => (number, Source::Image(self.image_bytes(number)?), write),
                 // The layer has changes, but maybe none to this file.
                 false => {
                     let mut path = crate::layer::PathBuf::root();
                     self.node(fd, &mut path)?;
                     match self.find_image_bytes_at(path.as_bytes())? {
-                        Some(data) => (number, Source::Image(data)),
-                        None => (number, Source::Layer),
+                        Some(data) => (number, Source::Image(data), write),
+                        None => (number, Source::Layer, write),
                     }
                 }
             },
@@ -108,6 +142,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 place,
                 named: !shared_write,
                 prot_bits,
+                no_write: flags & map::SHARED != 0 && !writable,
             },
         )?;
         if shared_write {
@@ -165,6 +200,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             place,
             named,
             prot_bits,
+            no_write,
         } = req;
         let addr = match place {
             Some((at, replace)) => self.heap.take_at(&mut self.mem, at, len, replace)?,
@@ -190,7 +226,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     ok
                 } =>
             {
-                self.heap.set_span_prot(addr, span, prot_bits)?;
+                self.heap
+                    .set_span_prot_flags(addr, span, prot_bits, no_write)?;
                 self.mem
                     .protect(addr, span, prot_bits)
                     .ok_or(errno::ENOMEM)?;
@@ -235,7 +272,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if prot_bits & prot::EXEC != 0 {
             self.mem.sync_code(addr, len as usize);
         }
-        self.heap.set_span_prot(addr, span, prot_bits)?;
+        self.heap
+            .set_span_prot_flags(addr, span, prot_bits, no_write)?;
         self.mem
             .protect(addr, span, prot_bits)
             .ok_or(errno::ENOMEM)?;

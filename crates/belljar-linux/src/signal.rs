@@ -37,6 +37,9 @@ const SI_TIMER: i32 = -2;
 /// `CLD_EXITED` and `CLD_KILLED`.
 const CLD_EXITED: i32 = 1;
 const CLD_KILLED: i32 = 2;
+/// `SEGV_MAPERR` and `SEGV_ACCERR`: fault codes in `siginfo.si_code` for synchronous `SIGSEGV`.
+const SEGV_MAPERR: i32 = 1;
+const SEGV_ACCERR: i32 = 2;
 /// Linux arm64 places fpsimd_context at the start of sigcontext.__reserved.
 pub const FPSIMD_OFFSET: usize = MCONTEXT + 288;
 /// Header, FPSR and FPCR followed by the 32 128-bit vector registers.
@@ -898,11 +901,36 @@ impl<'a, M: Memory> Sentry<'a, M> {
             if action.handler == SIG_DFL {
                 return Delivery::Fatal(self.end_for_signal(sig, 0));
             }
-            return match self.push_frame(regs, sig, action, call, orig_x0) {
+            return match self.push_frame(regs, sig, action, call, orig_x0, 0) {
                 true => Delivery::Handled,
                 false => Delivery::Fatal(self.end_for_signal(SIGSEGV, 0)),
             };
         }
+    }
+
+    /// Delivers a synchronous `SIGSEGV` for a hardware memory fault at `far` when the current
+    /// process has installed a non-default, non-ignored, unmasked handler for `SIGSEGV`.
+    /// Returns `true` when `regs` were rewritten to enter the handler, or `false` to leave the
+    /// fault unhandled.
+    pub fn deliver_sigsegv(&mut self, regs: &mut Regs, far: u64, accerr: bool) -> bool {
+        let me = self.procs.cur;
+        let action = self.sigs[me].actions[SIGSEGV as usize - 1];
+        if action.handler == SIG_DFL || action.handler == SIG_IGN {
+            return false;
+        }
+        let Some(t) = self.threads.sig_now() else {
+            return false;
+        };
+        if t.mask & bit(SIGSEGV) != 0 {
+            return false;
+        }
+        self.sigs[me].info[SIGSEGV as usize - 1] = Info {
+            code: if accerr { SEGV_ACCERR } else { SEGV_MAPERR },
+            pid: far as u32 as i32,
+            extra: (far >> 32) as u32 as i32,
+            value: 0,
+        };
+        self.push_frame(regs, SIGSEGV, action, 0, 0, far)
     }
 
     /// Writes the frame of a handler for `sig` below the program's stack, and points `regs` at the
@@ -914,6 +942,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         action: Action,
         call: u64,
         orig_x0: u64,
+        fault_addr: u64,
     ) -> bool {
         // A call cut short restarts after the handler when it asked to (`SA_RESTART`).
         if regs.x[0] as i64 == -errno::EINTR && action.flags & SA_RESTART != 0 && restartable(call)
@@ -960,6 +989,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         );
         put_u64(out, UC + 32, alt_size);
         put_u64(out, UC + 40, old_mask);
+        put_u64(out, MCONTEXT, fault_addr);
         for (i, x) in regs.x.iter().enumerate() {
             put_u64(out, MCONTEXT + 8 + i * 8, *x);
         }

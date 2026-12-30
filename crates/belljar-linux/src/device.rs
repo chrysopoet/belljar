@@ -110,7 +110,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 let d = self.desc_index(a[0])?;
                 match self.desc_at(d) {
                     Some(crate::fd::Desc {
-                        slot: Slot::Device(device),
+                        slot: Slot::Device { device, .. },
                         ..
                     }) => Some(self.on_device(device, nr, a)),
                     Some(crate::fd::Desc {
@@ -128,7 +128,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if oflags & flags::DIRECTORY != 0 {
             return -errno::ENOTDIR;
         }
-        match self.install(Slot::Device(device)) {
+        let write = matches!(oflags & 3, 1 | 2);
+        match self.install(Slot::Device { device, write }) {
             Ok(fd) => fd as i64,
             Err(e) => -e,
         }

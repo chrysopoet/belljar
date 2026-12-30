@@ -220,7 +220,8 @@ pub(crate) fn open_node(kind: Kind, number: belljar_image::Number) -> Option<Res
 /// `openat`'s flags this module reads, beyond those in `flags`.
 mod open {
     pub const EXCL: u64 = 0o200;
-    pub const NOFOLLOW: u64 = 0o400000;
+    /// `O_NOFOLLOW` on aarch64 (`asm/fcntl.h`, differs from x86_64's `0o400000`).
+    pub const NOFOLLOW: u64 = 0o100000;
 }
 
 /// `AT_REMOVEDIR` for `unlinkat`.
@@ -380,8 +381,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Slot::Node {
                 path, folder: true, ..
             } => self.slot_path(dirfd, path, out),
-            Slot::Node { .. } => Err(errno::ENOTDIR),
-            _ => Err(errno::EBADF),
+            _ => Err(errno::ENOTDIR),
         }
     }
 
@@ -417,7 +417,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if raw.is_empty() {
             return Err(errno::ENOENT);
         }
-        self.base_path(dirfd, out)?;
+        // Linux ignores `dirfd` when `raw` is absolute.
+        if raw.starts_with(b"/") {
+            out.clear();
+        } else {
+            self.base_path(dirfd, out)?;
+        }
         let view = self.view()?;
         resolve_path(
             &view,
@@ -435,7 +440,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     pub(crate) fn l_open_image(&mut self, dirfd: u64, addr: u64, oflags: u64) -> Result<i64, Flow> {
         let result = (|| -> Result<(usize, Slot), Flow> {
             let path = self.path(addr)?;
-            let from = self.base(dirfd)?;
+            let from = self.base_for(dirfd, path)?;
             let last = if oflags & open::NOFOLLOW != 0 {
                 belljar_image::Last::NoFollow
             } else {
@@ -909,6 +914,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let mut listed = Ok(());
         if more {
             listed = view.list(path.as_bytes(), &mut |name, st| {
+                if name.starts_with(UNLINKED_PREFIX) {
+                    return;
+                }
                 emit(name, u64::from(st.number), st.kind, i);
                 i += 1;
             });
@@ -927,6 +935,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Writes `struct stat` for a layer's `stat` at `buf`.
     pub(crate) fn write_layer_stat(&mut self, st: &Stat, buf: u64) -> i64 {
+        self.write_layer_stat_nlink(st, buf, 1)
+    }
+
+    fn write_layer_stat_nlink(&mut self, st: &Stat, buf: u64, nlink: u32) -> i64 {
         let Some(out) = self.mem.bytes_mut(buf, STAT_SIZE) else {
             return -errno::EFAULT;
         };
@@ -934,7 +946,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         put_u64(out, 0, 1);
         put_u64(out, 8, u64::from(st.number));
         put_u32(out, 16, kind_bits(st.kind) | (st.mode & 0o7777));
-        put_u32(out, 20, 1);
+        put_u32(out, 20, nlink);
         put_u64(out, 48, st.size);
         put_u32(out, 56, 4096);
         put_u64(out, 64, st.size.div_ceil(512));
@@ -958,7 +970,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(st) => st,
             Err(e) => return -e,
         };
-        self.write_layer_stat(&st, buf)
+        let nlink = if is_unlinked_path(path.as_bytes()) {
+            0
+        } else {
+            1
+        };
+        self.write_layer_stat_nlink(&st, buf, nlink)
     }
 
     pub(crate) fn l_newfstatat(&mut self, dirfd: u64, addr: u64, buf: u64, at_flags: u64) -> i64 {
@@ -1061,6 +1078,26 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     pub(crate) fn l_unlinkat(&mut self, dirfd: u64, addr: u64, at_flags: u64) -> Result<i64, Flow> {
+        if at_flags & !AT_REMOVEDIR != 0 {
+            return Err(Flow::Err(errno::EINVAL));
+        }
+        if at_flags & AT_REMOVEDIR != 0 {
+            let raw = self.path(addr)?;
+            let trimmed = match raw.iter().rposition(|&b| b != b'/') {
+                Some(end) => &raw[..=end],
+                None => raw,
+            };
+            let base = match trimmed.iter().rposition(|&b| b == b'/') {
+                Some(slash) => &trimmed[slash + 1..],
+                None => trimmed,
+            };
+            if base == b"." {
+                return Err(Flow::Err(errno::EINVAL));
+            }
+            if base == b".." {
+                return Err(Flow::Err(errno::ENOTEMPTY));
+            }
+        }
         let mut path = PathBuf::root();
         let found = self.lookup_in_layer(dirfd, addr, false, &mut path)?;
         let st = found.stat.ok_or(Flow::Err(errno::ENOENT))?;
@@ -1076,9 +1113,112 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(Flow::Err(errno::EISDIR));
         }
         let p = path.as_bytes();
-        self.change(p, |l| l.remove(p))?;
+        if !folder && self.has_open_node(st.number) {
+            let mut orphan = PathBuf::root();
+            self.orphan_path(st.number, &mut orphan);
+            let dst = orphan.as_bytes();
+            self.change(p, |l| l.rename(p, dst))?;
+            self.move_open_paths(p, dst, &st);
+        } else {
+            self.change(p, |l| l.remove(p))?;
+        }
         self.notify(p, st.number, folder, IN_DELETE, IN_DELETE_SELF, 0);
         Ok(0)
+    }
+
+    fn has_open_node(&self, target: u32) -> bool {
+        self.descs.iter().any(|desc| {
+            desc.refs > 0
+                && matches!(
+                    desc.slot,
+                    Slot::Node {
+                        number,
+                        folder: false,
+                        ..
+                    } if number == target
+                )
+        })
+    }
+
+    fn orphan_path(&self, number: u32, out: &mut PathBuf) {
+        let use_tmp = self
+            .view()
+            .ok()
+            .and_then(|v| v.stat(b"tmp").ok())
+            .is_some_and(|st| st.kind == Kind::Folder)
+            && !crate::read_only::covers(self.read_only, b"tmp");
+        if use_tmp {
+            let _ = out.push(b"tmp");
+        }
+        let mut name = [0u8; 64];
+        let mut n = UNLINKED_PREFIX.len();
+        name[..n].copy_from_slice(UNLINKED_PREFIX);
+        n += write_hex_u64(&mut name[n..], u64::from(number));
+        name[n] = b'-';
+        n += 1;
+        n += write_hex_u64(&mut name[n..], self.changes);
+        let _ = out.push(&name[..n]);
+    }
+
+    /// Removes the hidden backing file of an unlinked open node once its last description closes.
+    pub(crate) fn release_unlinked_node(&mut self, d: usize, path_len: u16, number: u32) {
+        if self.has_open_node(number) {
+            return;
+        }
+        let mut copy = [0u8; PATH_MAX];
+        let len = usize::from(path_len).min(PATH_MAX);
+        {
+            let Some(zone) = self.layer.as_ref() else {
+                return;
+            };
+            let (paths, _) = zone.paths.as_chunks::<PATH_MAX>();
+            let Some(buf) = paths.get(d) else {
+                return;
+            };
+            if !is_unlinked_path(&buf[..len]) {
+                return;
+            }
+            copy[..len].copy_from_slice(&buf[..len]);
+        }
+        let _ = self.change(&copy[..len], |l| l.remove(&copy[..len]));
+    }
+
+    /// Removes any hidden unlinked-file entries still held by open descriptors before world exit.
+    pub(crate) fn cleanup_unlinked(&mut self) {
+        if self.layer.is_none() {
+            return;
+        }
+        let mut copy = [0u8; PATH_MAX];
+        for d in 0..self.descs.len() {
+            let Slot::Node {
+                path,
+                folder: false,
+                ..
+            } = self.descs[d].slot
+            else {
+                continue;
+            };
+            if self.descs[d].refs == 0 {
+                continue;
+            }
+            let len = usize::from(path).min(PATH_MAX);
+            let is_orphan = {
+                let Some(zone) = self.layer.as_ref() else {
+                    break;
+                };
+                let (paths, _) = zone.paths.as_chunks::<PATH_MAX>();
+                match paths.get(d) {
+                    Some(buf) if is_unlinked_path(&buf[..len]) => {
+                        copy[..len].copy_from_slice(&buf[..len]);
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if is_orphan {
+                let _ = self.change(&copy[..len], |l| l.remove(&copy[..len]));
+            }
+        }
     }
 
     pub(crate) fn l_renameat2(
@@ -1204,6 +1344,25 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         out.copy_from_slice(&target[..n]);
         n as i64
+    }
+
+    pub(crate) fn l_truncate(&mut self, addr: u64, len: u64) -> Result<i64, Flow> {
+        if (len as i64) < 0 {
+            return Err(Flow::Err(errno::EINVAL));
+        }
+        let mut path = PathBuf::root();
+        let found = self.lookup_in_layer(flags::AT_FDCWD, addr, true, &mut path)?;
+        let st = found.stat.ok_or(Flow::Err(errno::ENOENT))?;
+        match st.kind {
+            Kind::Folder => return Err(Flow::Err(errno::EISDIR)),
+            Kind::File => {}
+            _ => return Err(Flow::Err(errno::EINVAL)),
+        }
+        let now = self.clock_ns();
+        let p = path.as_bytes();
+        self.change(p, |l| l.truncate(p, len, now))?;
+        self.notify_path(p, IN_MODIFY, IN_MODIFY);
+        Ok(0)
     }
 
     pub(crate) fn l_ftruncate(&mut self, fd: u64, len: u64) -> Result<i64, Flow> {
@@ -1574,4 +1733,33 @@ fn owner_kept(uid: u64, gid: u64) -> Result<i64, Flow> {
     } else {
         Err(Flow::Err(errno::EPERM))
     }
+}
+
+/// Hidden prefix used to keep an unlinked regular file alive while open descriptors reference it.
+const UNLINKED_PREFIX: &[u8] = b".belljar-unlinked-";
+
+fn is_unlinked_path(path: &[u8]) -> bool {
+    let base = match path.iter().rposition(|&b| b == b'/') {
+        Some(slash) => &path[slash + 1..],
+        None => path,
+    };
+    base.starts_with(UNLINKED_PREFIX)
+}
+
+fn write_hex_u64(dst: &mut [u8], mut val: u64) -> usize {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut tmp = [0u8; 16];
+    let mut n = 0;
+    loop {
+        tmp[n] = HEX[(val & 0xf) as usize];
+        n += 1;
+        val >>= 4;
+        if val == 0 {
+            break;
+        }
+    }
+    for i in 0..n {
+        dst[i] = tmp[n - 1 - i];
+    }
+    n
 }

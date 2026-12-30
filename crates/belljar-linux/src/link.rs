@@ -98,6 +98,8 @@ const EPROTONOSUPPORT: i64 = 93;
 pub(crate) struct Links {
     pub(crate) used: u64,
     pub(crate) seq: [u32; LINKS],
+    pub(crate) next_port: u16,
+    pub(crate) peer_used: [u64; crate::unix::LOCAL_PEERS / 64],
     /// The links a waiting `poll` asked about, to read and to write, while it is answered.
     interest: core::cell::Cell<(u64, u64)>,
 }
@@ -107,6 +109,8 @@ impl Links {
         Links {
             used: 0,
             seq: [0; LINKS],
+            next_port: 0,
+            peer_used: [0; crate::unix::LOCAL_PEERS / 64],
             interest: core::cell::Cell::new((0, 0)),
         }
     }
@@ -117,9 +121,10 @@ fn bit(id: u8) -> u64 {
 }
 
 impl<'a, M: Memory> Sentry<'a, M> {
-    /// External streams require a port. A layer also supports local Unix streams.
+    /// External streams require a port. A writable world (with a layer) also supports local Unix
+    /// streams and in-guest loopback TCP (`AF_INET`/`AF_INET6`) without a boundary port.
     pub(crate) fn link_socket(&mut self, domain: u64, kind: u64, protocol: u64) -> i64 {
-        if !self.mem.boundary_open() && !(domain == AF_UNIX && self.layer.is_some()) {
+        if !self.mem.boundary_open() && self.layer.is_none() {
             return -errno::EACCES;
         }
         if !matches!(domain, AF_UNIX | AF_INET | AF_INET6) {
@@ -149,7 +154,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return -errno::EMFILE;
         };
         self.links.used |= bit(id);
-        self.unix[id as usize] = crate::unix::Endpoint::EMPTY;
+        self.unix[id as usize] = crate::unix::Endpoint::for_domain(domain as u8);
         self.links.seq[usize::from(id)] = 0;
         if kind & O_NONBLOCK != 0
             && let Some(desc) = self.desc_index(fd as u64).and_then(|d| self.desc_at_mut(d))
@@ -189,14 +194,16 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    /// The last descriptor of link `id` closed: the host closes its stream.
+    /// The last descriptor of link `id` closed: local endpoints release their pipes; host streams
+    /// ask the host to close.
     pub(crate) fn link_closed(&mut self, id: u8) {
-        if self.unix[id as usize].bound() {
+        if self.unix[id as usize].bound() || !self.mem.boundary_open() {
             self.release_local(id);
             return;
         }
         self.mem.host_link(op::CLOSE, [u64::from(id), 0, 0, 0, 0]);
         self.links.used &= !bit(id);
+        self.unix[id as usize] = crate::unix::Endpoint::EMPTY;
     }
 
     /// `connect` on description `d`, link `id` of `domain`.
@@ -330,10 +337,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let host = |s: &Self, call, args: [u64; 5]| s.mem.host_link(call, args);
         let ident = u64::from(id);
         let socket = !matches!(domain, NOT_A_SOCKET | TERMINAL);
-        if u64::from(domain) == AF_UNIX
+        let local_family = (u64::from(domain) == AF_UNIX && self.layer.is_some())
+            || matches!(u64::from(domain), AF_INET | AF_INET6);
+        if local_family
             && !connected
-            && self.layer.is_some()
-            && let Some(step) = self.local_call(id, d, nonblock, nr, a)
+            && let Some(step) = self.local_call(id, domain, d, nonblock, nr, a)
         {
             return Some(step);
         }
@@ -362,6 +370,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::CONNECT
             | nr::RECVFROM
             | nr::SENDTO
+            | nr::RECVMSG
+            | nr::SENDMSG
             | nr::SHUTDOWN
             | nr::GETPEERNAME
             | nr::GETSOCKNAME
@@ -376,7 +386,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
             _ if !connected
                 && matches!(
                     nr,
-                    nr::READ | nr::WRITE | nr::WRITEV | nr::RECVFROM | nr::SENDTO
+                    nr::READ
+                        | nr::WRITE
+                        | nr::WRITEV
+                        | nr::RECVFROM
+                        | nr::SENDTO
+                        | nr::RECVMSG
+                        | nr::SENDMSG
                 ) =>
             {
                 -ENOTCONN
@@ -426,6 +442,94 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     nr::WRITEV => self.iov_total(a[1], a[2]),
                     _ => a[2],
                 };
+                if sent >= 0 && (sent as u64) < asked {
+                    self.link_edge(id);
+                }
+                sent
+            }
+            nr::RECVMSG => {
+                let flags = a[2];
+                let hdr = match self.read_msghdr(a[1]) {
+                    Ok(h) => h,
+                    Err(e) => return Some(Step::Return(-e)),
+                };
+                if hdr.iovlen > crate::pipe::UIO_MAXIOV {
+                    return Some(Step::Return(-errno::EINVAL));
+                }
+                if shut & SHUT_READ != 0 {
+                    return Some(Step::Return(match self.finish_recvmsg(a[1], hdr) {
+                        Ok(()) => 0,
+                        Err(e) => -e,
+                    }));
+                }
+                // Find the first non-empty iovec to receive into.
+                let mut target = None;
+                for i in 0..hdr.iovlen {
+                    let Some(entry) = self.mem.bytes(hdr.iov + i * 16, 16) else {
+                        return Some(Step::Return(-errno::EFAULT));
+                    };
+                    let base = u64::from_le_bytes(entry[0..8].try_into().unwrap_or_default());
+                    let len = u64::from_le_bytes(entry[8..16].try_into().unwrap_or_default());
+                    if len > 0 {
+                        target = Some((base, len));
+                        break;
+                    }
+                }
+                let Some((base, len)) = target else {
+                    return Some(Step::Return(match self.finish_recvmsg(a[1], hdr) {
+                        Ok(()) => 0,
+                        Err(e) => -e,
+                    }));
+                };
+                let got = host(self, op::RECV, [ident, base, len, flags & MSG_PEEK, 0]);
+                if got == -errno::EAGAIN {
+                    self.link_edge(id);
+                    if nonblock || flags & MSG_DONTWAIT != 0 {
+                        return Some(Step::Return(-errno::EAGAIN));
+                    }
+                    return Some(self.link_block(id, false));
+                }
+                if got >= 0 {
+                    if (got as u64) < len {
+                        self.link_edge(id);
+                    }
+                    if let Err(e) = self.finish_recvmsg(a[1], hdr) {
+                        return Some(Step::Return(-e));
+                    }
+                }
+                got
+            }
+            nr::SENDMSG => {
+                let flags = a[2];
+                let hdr = match self.read_msghdr(a[1]) {
+                    Ok(h) => h,
+                    Err(e) => return Some(Step::Return(-e)),
+                };
+                if hdr.controllen != 0 {
+                    return Some(Step::Return(-errno::ENOTSUP));
+                }
+                if hdr.namelen != 0 {
+                    return Some(Step::Return(-EISCONN));
+                }
+                if hdr.iovlen > crate::pipe::UIO_MAXIOV {
+                    return Some(Step::Return(-errno::EINVAL));
+                }
+                let signal = flags & MSG_NOSIGNAL == 0;
+                if shut & SHUT_WRITE != 0 {
+                    return Some(self.link_broken(signal));
+                }
+                let sent = host(self, op::WRITEV, [ident, hdr.iov, hdr.iovlen, 0, 0]);
+                if sent == -errno::EAGAIN {
+                    self.link_edge(id);
+                    if nonblock || flags & MSG_DONTWAIT != 0 {
+                        return Some(Step::Return(-errno::EAGAIN));
+                    }
+                    return Some(self.link_block(id, true));
+                }
+                if sent == -EPIPE {
+                    return Some(self.link_broken(signal));
+                }
+                let asked = self.iov_total(hdr.iov, hdr.iovlen);
                 if sent >= 0 && (sent as u64) < asked {
                     self.link_edge(id);
                 }

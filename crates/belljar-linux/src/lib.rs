@@ -192,6 +192,8 @@ pub mod nr {
     pub const SYMLINKAT: u64 = 36;
     /// `renameat`.
     pub const RENAMEAT: u64 = 38;
+    /// `truncate(path, length)`.
+    pub const TRUNCATE: u64 = 45;
     /// `ftruncate`.
     pub const FTRUNCATE: u64 = 46;
     /// `msync(addr, len, flags)`.
@@ -206,6 +208,8 @@ pub mod nr {
     pub const PREAD64: u64 = 67;
     /// `pwrite64`.
     pub const PWRITE64: u64 = 68;
+    /// `preadv(fd, iov, iovcnt, offset)`.
+    pub const PREADV: u64 = 69;
     /// `pwritev(fd, iov, iovcnt, offset)`.
     pub const PWRITEV: u64 = 70;
     /// `readlinkat`.
@@ -262,6 +266,8 @@ pub mod nr {
     pub const SET_TID_ADDRESS: u64 = 96;
     /// `set_robust_list(head, len)`.
     pub const SET_ROBUST_LIST: u64 = 99;
+    /// `unshare(flags)`.
+    pub const UNSHARE: u64 = 97;
     /// `sched_getaffinity(pid, len, mask)`.
     pub const SCHED_GETAFFINITY: u64 = 123;
     /// `sigaltstack(ss, old_ss)`.
@@ -304,6 +310,10 @@ pub mod nr {
     pub const RT_SIGPROCMASK: u64 = 135;
     /// `uname(buf)`.
     pub const UNAME: u64 = 160;
+    /// `sethostname(name, len)`.
+    pub const SETHOSTNAME: u64 = 161;
+    /// `setdomainname(name, len)`.
+    pub const SETDOMAINNAME: u64 = 162;
     /// `getpid()`.
     pub const GETPID: u64 = 172;
     /// `getppid()`.
@@ -330,6 +340,8 @@ pub mod nr {
     pub const READV: u64 = 65;
     /// `preadv2(fd, iov, iovcnt, offset, offset_high, flags)`: answered as `readv` at an offset.
     pub const PREADV2: u64 = 286;
+    /// `pwritev2(fd, iov, iovcnt, offset, offset_high, flags)`: answered as `writev` or `pwritev`.
+    pub const PWRITEV2: u64 = 287;
     /// `writev(fd, iov, iovcnt)`: to a standard output stream, answered by the host.
     pub const WRITEV: u64 = 66;
     /// `exit(status)`: the one thread's end, which is the process's.
@@ -408,6 +420,10 @@ pub mod nr {
     pub const SENDTO: u64 = 206;
     /// `recvfrom(fd, buf, len, flags, addr, addrlen)`.
     pub const RECVFROM: u64 = 207;
+    /// `sendmsg(fd, msg, flags)`.
+    pub const SENDMSG: u64 = 211;
+    /// `recvmsg(fd, msg, flags)`.
+    pub const RECVMSG: u64 = 212;
     /// `fadvise64(fd, offset, len, advice)`.
     pub const FADVISE64: u64 = 223;
     /// `statx(dirfd, path, flags, mask, buf)`.
@@ -514,7 +530,8 @@ mod flags {
     pub const CREAT: u64 = 0o100;
     pub const TRUNC: u64 = 0o1000;
     pub const APPEND: u64 = 0o2000;
-    pub const DIRECTORY: u64 = 0o200000;
+    /// `O_DIRECTORY` on aarch64 (`asm/fcntl.h`, differs from x86_64's `0o200000`).
+    pub const DIRECTORY: u64 = 0o40000;
     /// `AT_FDCWD`, as the program passes it: -100 as a 64-bit value.
     pub const AT_FDCWD: u64 = (-100i64) as u64;
     /// `AT_SYMLINK_NOFOLLOW` for `newfstatat`.
@@ -831,7 +848,10 @@ enum Slot {
         offset: u64,
     },
     /// A device the program opened by name.
-    Device(Device),
+    Device {
+        device: Device,
+        write: bool,
+    },
     /// A file of `/proc` the sentry makes, and the offset of the next read.
     Proc {
         /// Which file.
@@ -906,6 +926,7 @@ pub struct Sentry<'a, M: Memory> {
     /// The sockets whose connections leave the world.
     links: link::Links,
     unix: &'a mut [unix::Endpoint; link::LINKS],
+    peers: &'a mut [unix::Peer; unix::LOCAL_PEERS],
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -968,10 +989,12 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::PSELECT6,
     nr::CLOSE,
     nr::PREADV2,
+    nr::PWRITEV2,
     nr::READ,
     nr::WRITE,
     nr::WRITEV,
     nr::PREAD64,
+    nr::PREADV,
     nr::PWRITE64,
     nr::PWRITEV,
     nr::LSEEK,
@@ -990,6 +1013,8 @@ const INT_FIRST: [u64; 7] = bits(&[
     nr::FCHDIR,
     nr::RECVFROM,
     nr::SENDTO,
+    nr::RECVMSG,
+    nr::SENDMSG,
     nr::BIND,
     nr::LISTEN,
     nr::ACCEPT,
@@ -1046,6 +1071,9 @@ const INT_OTHER: [u64; 7] = bits(&[
 /// The flags of `preadv2` that only hint at how a read is done: `RWF_HIPRI`, `DSYNC`, `SYNC`,
 /// `NOWAIT` and `APPEND`.
 const RWF_READ_HINTS: u64 = 0x1f;
+/// The flags of `pwritev2` that only hint at how a write is done: `RWF_HIPRI`, `DSYNC`, `SYNC`,
+/// and `NOWAIT` (`RWF_APPEND` changes write semantics and is refused with `ENOTSUP`).
+const RWF_WRITE_HINTS: u64 = 0x0f;
 
 /// A set of call numbers, one bit each.
 const fn bits(list: &[u64]) -> [u64; 7] {
@@ -1130,6 +1158,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             descs,
             pipes,
             unix,
+            peers,
         } = table;
         let pipes = pipe::Pipes::new(pipes);
         sigs[0] = signal::Signals::NEW;
@@ -1150,6 +1179,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             inotify: inotify::Inotify::new(),
             links: link::Links::new(),
             unix,
+            peers,
             root,
             heap: Heap::EMPTY,
             now: 0,
@@ -1352,7 +1382,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         // every kind of descriptor answers it as it answers `read`.
         // `preadv2` is the same at an offset, or at the file's position when the offset is -1; the
         // flags are hints for a read, so a known one changes nothing and an unknown one is refused.
-        let nr = if nr == nr::READV || nr == nr::PREADV2 {
+        let nr = if nr == nr::READV || nr == nr::PREADV || nr == nr::PREADV2 {
             if nr == nr::PREADV2 && args[5] & !RWF_READ_HINTS != 0 {
                 return Step::Return(-errno::ENOTSUP);
             }
@@ -1361,7 +1391,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Ok(Some((base, len))) => {
                     args[1] = base;
                     args[2] = len;
-                    if nr == nr::PREADV2 && at as i64 != -1 {
+                    if nr == nr::PREADV || (nr == nr::PREADV2 && at as i64 != -1) {
                         nr::PREAD64
                     } else {
                         nr::READ
@@ -1369,6 +1399,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 Ok(None) => return Step::Return(0),
                 Err(e) => return Step::Return(-e),
+            }
+        } else if nr == nr::PWRITEV2 {
+            if args[5] & !RWF_WRITE_HINTS != 0 {
+                return Step::Return(-errno::ENOTSUP);
+            }
+            if args[3] as i64 == -1 {
+                nr::WRITEV
+            } else {
+                nr::PWRITEV
             }
         } else {
             nr
@@ -1445,6 +1484,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Step::Forward { nr, args } = step else {
             return step;
         };
+        if nr == nr::EXIT_GROUP {
+            self.cleanup_unlinked();
+        }
         let ok = match nr {
             nr::WRITE => self.buffer(args[1], args[2]),
             nr::READ => self.buffer_mut(args[1], args[2]),
@@ -1550,6 +1592,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::SYMLINKAT
             | nr::RENAMEAT
             | nr::RENAMEAT2
+            | nr::TRUNCATE
             | nr::FTRUNCATE
             | nr::FCHMOD
             | nr::FCHMODAT
@@ -1655,6 +1698,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::RENAMEAT => self.l_renameat2(a[0], a[1], a[2], a[3], 0),
             nr::RENAMEAT2 => self.l_renameat2(a[0], a[1], a[2], a[3], a[4]),
             nr::SYMLINKAT => self.l_symlinkat(a[0], a[1], a[2]),
+            nr::TRUNCATE => self.l_truncate(a[0], a[1]),
             nr::FTRUNCATE => self.l_ftruncate(a[0], a[1]),
             nr::FCHMOD => self.l_fchmod(a[0], a[1]),
             nr::FCHMODAT => self.l_fchmodat(a[0], a[1], a[2]),
@@ -1844,7 +1888,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             } if self.changes == 0 => Ok(number),
             Slot::File { .. }
             | Slot::Node { .. }
-            | Slot::Device(_)
+            | Slot::Device { .. }
             | Slot::Proc { .. }
             | Slot::Stream(_)
             | Slot::Pipe { .. }
@@ -1854,6 +1898,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Epoll(_)
             | Slot::Inotify(_) => Err(errno::ENOTDIR),
         }
+    }
+
+    /// The folder `dirfd` names for `path`: Linux ignores `dirfd` when `path` is absolute.
+    pub(crate) fn base_for(&self, dirfd: u64, path: &[u8]) -> Result<Number, i64> {
+        if path.starts_with(b"/") {
+            return Ok(self.root);
+        }
+        self.base(dirfd)
     }
 
     /// The entry a number names, borrowed from the image.
@@ -1891,7 +1943,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let result = (|| -> Result<usize, Flow> {
             let len = self.path_len(path_addr)?;
             let path = self.mem.bytes(path_addr, len).ok_or(errno::EFAULT)?;
-            let from = self.base(dirfd)?;
+            let from = self.base_for(dirfd, path)?;
             let listed = self.listing.as_mut().and_then(|l| l.candidate(from));
             let found = if let Some(entry) = listed.filter(|e| e.name() == path) {
                 self.reads.record(Access::Lookup, entry.number());
@@ -2034,7 +2086,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let result = (|| -> Result<&'a [u8], i64> {
             let path = self.path(path_addr)?;
-            let from = self.base(dirfd)?;
+            let from = self.base_for(dirfd, path)?;
             let entry = self.lookup(from, path, Last::NoFollow)?;
             if entry.kind() != Kind::Symlink {
                 return Err(errno::EINVAL);
@@ -2198,7 +2250,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Ok(Slot::Node { .. }) => return -errno::EBADF,
             // A device's, a stream's and a pipe's stat are their own calls'; this is not reached.
             Ok(
-                Slot::Device(_)
+                Slot::Device { .. }
                 | Slot::Proc { .. }
                 | Slot::Stream(_)
                 | Slot::Pipe { .. }
@@ -2229,7 +2281,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         let result = (|| -> Result<Entry<'a>, i64> {
             let path = self.path(path_addr)?;
-            let from = self.base(dirfd)?;
+            let from = self.base_for(dirfd, path)?;
             let entry = self.lookup(from, path, last)?;
             self.reads.record(Access::Stat, entry.number());
             Ok(entry)
@@ -2253,7 +2305,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         };
         let result = (|| -> Result<(Kind, u32), i64> {
             let path = self.path(path_addr)?;
-            let from = self.base(dirfd)?;
+            let from = self.base_for(dirfd, path)?;
             let entry = self.lookup(from, path, last)?;
             self.reads.record(Access::Stat, entry.number());
             Ok((entry.kind(), entry.mode()))
@@ -2328,7 +2380,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 pub(crate) fn access_mode(slot: &Slot) -> u64 {
     match *slot {
         Slot::File { .. } | Slot::Proc { .. } => 0,
-        Slot::Device(_) => 2,
+        Slot::Device { .. } => 2,
         Slot::Folder { .. } => flags::DIRECTORY,
         Slot::Stream(n) => u64::from(n != 0),
         Slot::Pipe { read, write, .. } => match (read, write) {

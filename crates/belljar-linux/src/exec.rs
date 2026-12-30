@@ -421,7 +421,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(errno::ENOENT);
         }
         if self.layer.is_none() || self.changes == 0 {
-            let from = self.base(dirfd)?;
+            let from = self.base_for(dirfd, raw)?;
             let entry = self.lookup(from, raw, Last::Follow)?;
             if entry.kind() != Kind::File || entry.mode() & 0o111 == 0 {
                 return Err(errno::EACCES);

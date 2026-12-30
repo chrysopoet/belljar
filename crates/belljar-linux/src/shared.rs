@@ -77,29 +77,52 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         let whole = (0, u64::MAX);
         let (range, forget) = match nr {
-            nr::MUNMAP => ((a[0], a[0].saturating_add(a[1])), true),
-            nr::MMAP
-                if a[3] & (crate::heap::map::FIXED | crate::heap::map::FIXED_NOREPLACE) != 0 =>
-            {
-                ((a[0], a[0].saturating_add(a[1])), true)
+            nr::MUNMAP => {
+                if !a[0].is_multiple_of(PAGE) || a[1] == 0 {
+                    return None;
+                }
+                let span = crate::heap::page_span(a[1])?;
+                ((a[0], a[0].saturating_add(span)), true)
             }
-            nr::MSYNC => ((a[0], a[0].saturating_add(a[1])), false),
+            nr::MMAP if a[3] & crate::heap::map::FIXED != 0 => {
+                if !a[0].is_multiple_of(PAGE) || a[1] == 0 {
+                    return None;
+                }
+                let span = crate::heap::page_span(a[1])?;
+                ((a[0], a[0].saturating_add(span)), true)
+            }
+            nr::MSYNC => {
+                if !a[0].is_multiple_of(PAGE) {
+                    return Some(Step::Return(-errno::EINVAL));
+                }
+                let Some(span) = crate::heap::page_span(a[1]) else {
+                    return Some(Step::Return(-errno::ENOMEM));
+                };
+                ((a[0], a[0].saturating_add(span)), false)
+            }
             // The whole space, before its memory goes; the entries go with it.
             nr::EXECVE | nr::EXECVEAT | nr::EXIT_GROUP if self.space_alone() => (whole, false),
             nr::EXIT if self.space_alone() && self.process_threads() <= 1 => (whole, false),
             // A mapping that moves would leave its entry behind.
-            nr::MREMAP if self.shared_meets(a[0], a[0].saturating_add(a[1])) => {
+            nr::MREMAP
+                if self.shared_meets(
+                    a[0],
+                    a[0].saturating_add(crate::heap::page_span(a[1]).unwrap_or(a[1])),
+                ) =>
+            {
                 return Some(Step::Return(-errno::ENOSYS));
             }
             _ => return None,
         };
+        let exiting = matches!(nr, nr::EXIT_GROUP | nr::EXIT);
         if let Err(flow) = self.write_back(range, forget) {
-            return Some(match flow {
-                Flow::Spill { first, count } => Step::Spill { first, count },
-                Flow::Err(e) => Step::Return(-e),
+            return match flow {
+                Flow::Spill { first, count } => Some(Step::Spill { first, count }),
+                Flow::Err(_) | Flow::Fifo(_) if exiting => None,
+                Flow::Err(e) => Some(Step::Return(-e)),
                 // A write-back opens nothing.
-                Flow::Fifo(_) => Step::Return(-errno::EIO),
-            });
+                Flow::Fifo(_) => Some(Step::Return(-errno::EIO)),
+            };
         }
         match nr {
             nr::MSYNC if !a[0].is_multiple_of(PAGE) => Some(Step::Return(-errno::EINVAL)),
@@ -173,11 +196,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
         } else {
             self.desc_path(usize::from(m.desc), len, &mut path)?;
         }
-        let size = self
-            .view()?
-            .stat(path.as_bytes())
-            .map_err(crate::layer::layer_errno)?
-            .size;
+        let size = match self.view()?.stat(path.as_bytes()) {
+            Ok(st) => st.size,
+            Err(e) if matches!(crate::layer::layer_errno(e), errno::ENOENT | errno::ENOTDIR) => {
+                return Ok(());
+            }
+            Err(e) => return Err(Flow::Err(crate::layer::layer_errno(e))),
+        };
         let file_end = m.addr + size.saturating_sub(m.offset);
         let (mut at, end) = (from, to.min(file_end));
         let now = self.clock_ns();

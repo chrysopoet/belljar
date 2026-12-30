@@ -144,6 +144,7 @@ pub struct Processes {
     /// The world's pipes.
     pub(crate) pipes: [crate::pipe::Pipe; crate::PIPES],
     pub(crate) unix: [crate::unix::Endpoint; crate::link::LINKS],
+    pub(crate) peers: [crate::unix::Peer; crate::unix::LOCAL_PEERS],
 }
 
 impl Processes {
@@ -155,6 +156,7 @@ impl Processes {
         descs: [crate::fd::Desc::FREE; FDS],
         pipes: [crate::pipe::Pipe::FREE; crate::PIPES],
         unix: [crate::unix::Endpoint::EMPTY; crate::link::LINKS],
+        peers: [crate::unix::Peer::EMPTY; crate::unix::LOCAL_PEERS],
     };
 }
 

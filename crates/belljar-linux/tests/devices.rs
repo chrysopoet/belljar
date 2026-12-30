@@ -106,7 +106,7 @@ fn listed(
     path: u64,
     buf: u64,
 ) -> Vec<(Vec<u8>, u8)> {
-    let fd = ret(s, nr::OPENAT, [AT_FDCWD, path, 0o200000, 0, 0, 0]);
+    let fd = ret(s, nr::OPENAT, [AT_FDCWD, path, 0o40000, 0, 0, 0]);
     assert!(fd >= 0, "{fd}");
     let n = ret(s, nr::GETDENTS64, [fd as u64, buf, 4096, 0, 0, 0]);
     assert!(n > 0, "{n}");
@@ -201,7 +201,7 @@ fn mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device() {
     );
     fifo_joins_its_pipe(&mut s, fifo, fifo, buf);
     assert_eq!(
-        ret(&mut s, nr::OPENAT, [AT_FDCWD, fifo, 0o200000, 0, 0, 0]),
+        ret(&mut s, nr::OPENAT, [AT_FDCWD, fifo, 0o40000, 0, 0, 0]),
         -errno::ENOTDIR
     );
     // A node is renamed, changes mode and is removed as a file is.
