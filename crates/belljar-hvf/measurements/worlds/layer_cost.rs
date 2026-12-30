@@ -35,10 +35,10 @@ mod measure {
             .map_or(80, |v| v.parse().expect("MIB"));
         let dir = std::env::temp_dir().join(format!("belljar-layer-cost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch");
-        let mut tree = carboy_testkit::FakeTree::new();
+        let mut tree = belljar_testkit::image::FakeTree::new();
         tree.file(b"README.md", b"hello\n");
         let image = dir.join("tree.img");
-        std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("image");
+        std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("image");
         let mut platform = HvfPlatform::new()
             .expect("the hypervisor")
             .with_footprint_probe(probe);

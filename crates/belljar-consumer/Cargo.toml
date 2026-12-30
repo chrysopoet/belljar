@@ -4,11 +4,16 @@ description = "A consumer of belljar's libraries: tests that use only the librar
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = false
 license.workspace = true
+repository.workspace = true
 
 [dev-dependencies]
 belljar = { workspace = true }
 belljar-hvf = { workspace = true }
 belljar-testkit = { workspace = true }
-carboy-testkit = { workspace = true }
+belljar-image = { workspace = true, features = ["std"] }
+belljar-layer = { workspace = true }
+belljar-erofs = { workspace = true }
+belljar-fsevents = { workspace = true }
+belljar-runner = { workspace = true }

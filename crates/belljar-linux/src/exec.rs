@@ -8,7 +8,7 @@
 //! old address space goes back, the new program's segments are copied in, and the stack's image
 //! is copied to the top of the stack.
 
-use carboy::{Access, Kind, Last, layer::LayerView};
+use belljar_image::{Access, Kind, Last, layer::LayerView};
 
 use crate::elf;
 use crate::layer::{LayerZone, PathBuf, layer_errno};
@@ -69,7 +69,7 @@ impl Exe<'_> {
 
 /// Reads `out.len()` bytes or fewer of `exe` from `at`; gives the count read.
 fn read_exe(
-    image: &carboy::Image<'_>,
+    image: &belljar_image::Image<'_>,
     layer: Option<&LayerZone<'_>>,
     exe: Exe<'_>,
     path: &[u8],

@@ -3,8 +3,8 @@
 
 use belljar::{Platform, World};
 use belljar_hvf::HvfPlatform;
+use belljar_testkit::image::{FakeTree, MemSink};
 use belljar_testkit::{CAT, SCOPED};
-use carboy_testkit::{FakeTree, MemSink};
 
 #[test]
 fn one_reader_and_its_child_cannot_widen_or_reuse_a_grant() {
@@ -14,7 +14,7 @@ fn one_reader_and_its_child_cannot_widen_or_reuse_a_grant() {
     tree.file(b"work/other", b"other");
     tree.symlink(b"work/link", b"other");
     let sink = MemSink::new();
-    carboy::build::snapshot_with(&tree, &sink, 1).unwrap();
+    belljar_image::build::snapshot_with(&tree, &sink, 1).unwrap();
     let image = sink.into_bytes();
     std::fs::write(&path, &image).unwrap();
     let mut vm = HvfPlatform::new().unwrap();

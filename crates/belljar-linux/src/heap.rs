@@ -176,7 +176,7 @@ impl Heap {
     /// The same address space with the program's loaded segments in `[floor, base)`:
     /// `mprotect` and `munmap` there answer 0 and change nothing.
     pub fn with_floor(mut self, floor: u64) -> Option<Heap> {
-        if floor > self.base || floor % PAGE != 0 {
+        if floor > self.base || !floor.is_multiple_of(PAGE) {
             return None;
         }
         self.floor = floor;
@@ -185,7 +185,7 @@ impl Heap {
 
     /// The same address space with the stack at `[start, end)`, which is always mapped.
     pub fn with_stack(mut self, start: u64, end: u64) -> Option<Heap> {
-        if start >= end || start % PAGE != 0 || end % PAGE != 0 {
+        if start >= end || !start.is_multiple_of(PAGE) || !end.is_multiple_of(PAGE) {
             return None;
         }
         self.stack = Span { start, end };
@@ -203,7 +203,7 @@ impl Heap {
     pub fn with_other_range(mut self, other: (u64, u64)) -> Option<Heap> {
         let current = (self.floor, self.brk_limit);
         let apart = other.1 <= current.0 || current.1 <= other.0;
-        let aligned = other.0 % PAGE == 0 && other.1 % PAGE == 0;
+        let aligned = other.0.is_multiple_of(PAGE) && other.1.is_multiple_of(PAGE);
         let small = other.1 <= u64::from(u32::MAX) && current.1 <= u64::from(u32::MAX);
         if other.0 >= other.1 || !aligned || !small || other.1 > self.lo || !apart {
             return None;
@@ -498,7 +498,7 @@ impl Heap {
         len: u64,
         replace: bool,
     ) -> Result<u64, i64> {
-        if addr % PAGE != 0 || len == 0 {
+        if !addr.is_multiple_of(PAGE) || len == 0 {
             return Err(errno::EINVAL);
         }
         let span = page_span(len).ok_or(errno::ENOMEM)?;
@@ -517,7 +517,7 @@ impl Heap {
 
     /// `munmap`: the range is no longer mapped, and blocks nothing maps go back to the memory.
     pub fn munmap(&mut self, mem: &mut impl Memory, addr: u64, len: u64) -> i64 {
-        if addr % PAGE != 0 || len == 0 {
+        if !addr.is_multiple_of(PAGE) || len == 0 {
             return -errno::EINVAL;
         }
         let span = page_span(len).unwrap_or(u64::MAX);
@@ -550,7 +550,7 @@ impl Heap {
         flags: u64,
     ) -> Result<u64, i64> {
         if flags & !(remap::MAYMOVE | remap::FIXED | remap::DONTUNMAP) != 0
-            || addr % PAGE != 0
+            || !addr.is_multiple_of(PAGE)
             || new_len == 0
         {
             return Err(errno::EINVAL);
@@ -615,7 +615,7 @@ impl Heap {
 
     /// `mprotect`: every protection is accepted on mapped memory and none is enforced.
     pub fn mprotect(&self, addr: u64, len: u64, prot_bits: u64) -> i64 {
-        if addr % PAGE != 0 {
+        if !addr.is_multiple_of(PAGE) {
             return -errno::EINVAL;
         }
         let span = page_span(len).unwrap_or(u64::MAX);
@@ -632,7 +632,7 @@ impl Heap {
     /// `madvise`: `DONTNEED` and `FREE` leave the range mapped and reading as zero: its whole
     /// blocks go back to the memory, and the pages at its edges are zeroed.
     pub fn madvise(&mut self, mem: &mut impl Memory, addr: u64, len: u64, advice_nr: u64) -> i64 {
-        if addr % PAGE != 0 {
+        if !addr.is_multiple_of(PAGE) {
             return -errno::EINVAL;
         }
         match advice_nr {

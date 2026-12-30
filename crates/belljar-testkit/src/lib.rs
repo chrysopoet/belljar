@@ -7,6 +7,9 @@
 
 #![warn(missing_docs)]
 
+/// Fakes, generators and contracts for `belljar-image` and `belljar-layer`.
+pub mod image;
+
 /// Reads every file under the working directory, the whole of each, and prints the file count,
 /// the bytes and a checksum: `files=N bytes=N sum=N`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

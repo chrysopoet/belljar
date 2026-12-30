@@ -301,7 +301,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if flags & !0xff != CLONE_VM | CLONE_VFORK || (exit_signal != SIGCHLD && exit_signal != 0) {
             return Step::Return(-errno::ENOSYS);
         }
-        if stack % 16 != 0 {
+        if !stack.is_multiple_of(16) {
             return Step::Return(-errno::EINVAL);
         }
         let Some(child) = self.procs.procs.iter().position(|p| p.state == State::Free) else {
@@ -362,7 +362,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if flags & !0xff & !FORK_OPTIONS != 0 || (exit_signal != SIGCHLD && exit_signal != 0) {
             return Step::Return(-errno::ENOSYS);
         }
-        if stack % 16 != 0 {
+        if !stack.is_multiple_of(16) {
             return Step::Return(-errno::EINVAL);
         }
         let Some(child) = self.procs.procs.iter().position(|p| p.state == State::Free) else {

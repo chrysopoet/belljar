@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use belljar::{Error, Platform, World};
 use belljar_hvf::HvfPlatform;
-use carboy::layer::{Change, LayerView};
+use belljar_image::layer::{Change, LayerView};
 
 static TURN: Mutex<()> = Mutex::new(());
 static SEEN: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
@@ -31,16 +31,16 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn image(dir: &Path) -> PathBuf {
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
     let path = dir.join("tree.img");
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 
 fn changes(layer: &Path, image: &Path) -> Vec<(String, String)> {
-    let bytes = carboy_fs::read_layer_file(layer).expect("the layer file");
-    let mapped = carboy_fs::MappedImage::open(image).expect("the image");
+    let bytes = belljar_layer::read_layer_file(layer).expect("the layer file");
+    let mapped = belljar_layer::MappedImage::open(image).expect("the image");
     let img = mapped.image();
     let view = LayerView::open(&bytes, &img).expect("a layer over the image");
     view.verify().expect("a whole layer");
@@ -122,7 +122,7 @@ fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
         ]
     );
     // The image the world wrote over is unchanged.
-    let mapped = carboy_fs::MappedImage::open(&img).unwrap();
+    let mapped = belljar_layer::MappedImage::open(&img).unwrap();
     let image = mapped.image();
     let e = image.find(b"README.md").unwrap().unwrap();
     assert_eq!(image.content(&e).unwrap(), b"hello\n");
@@ -136,11 +136,11 @@ fn a_program_writes_a_tree_and_the_layer_file_holds_it() {
     truncated.reads.incomplete = true;
     let partial = belljar_hvf::call::files(&world, &truncated).unwrap();
     assert!(!partial.complete_for(Some(image.digest())));
-    let mut changed = carboy_testkit::FakeTree::new();
+    let mut changed = belljar_testkit::image::FakeTree::new();
     changed.file(b"README.md", b"other\n");
     let path = dir.join("refreshed.img");
-    std::fs::write(&path, carboy_testkit::image_of(&changed, 2)).unwrap();
-    let fresh = carboy_fs::MappedImage::open(&path).unwrap();
+    std::fs::write(&path, belljar_testkit::image::image_of(&changed, 2)).unwrap();
+    let fresh = belljar_layer::MappedImage::open(&path).unwrap();
     fresh.image().verify().unwrap();
     assert!(!files.complete_for(Some(fresh.image().digest())));
     assert!(belljar_hvf::call::files(&world.resume_layer(&layer), &out).is_none());
@@ -329,8 +329,8 @@ fn a_write_past_the_budget_spills_and_the_spilled_pages_cost_no_memory() {
 }
 
 fn changes_sizes(layer: &Path, image: &Path) -> Vec<(String, u64)> {
-    let bytes = carboy_fs::read_layer_file(layer).expect("the layer file");
-    let mapped = carboy_fs::MappedImage::open(image).expect("the image");
+    let bytes = belljar_layer::read_layer_file(layer).expect("the layer file");
+    let mapped = belljar_layer::MappedImage::open(image).expect("the image");
     let img = mapped.image();
     let view = LayerView::open(&bytes, &img).expect("a layer over the image");
     view.verify().expect("a whole layer");
@@ -461,7 +461,7 @@ fn a_world_goes_on_from_an_earlier_runs_layer() {
     assert!(failed.is_err(), "{failed:?}");
     assert!(layer.exists(), "the earlier layer stays");
     assert_eq!(paths(&layer), want, "as it was before the run that failed");
-    let header = carboy::PAGE as usize;
+    let header = belljar_image::PAGE as usize;
     assert_eq!(&std::fs::read(&layer).unwrap()[..header], &kept[..header]);
     let read = platform
         .run(&cat("out/greeting.txt"))
@@ -501,10 +501,10 @@ fn a_layer_to_go_on_from_is_refused_unless_it_is_over_the_image() {
     // A layer over another image.
     let other_dir = dir.join("other");
     std::fs::create_dir_all(&other_dir).unwrap();
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"OTHER.md", b"other\n");
     let other = other_dir.join("tree.img");
-    std::fs::write(&other, carboy_testkit::image_of(&tree, 1)).unwrap();
+    std::fs::write(&other, belljar_testkit::image::image_of(&tree, 1)).unwrap();
     let theirs = dir.join("theirs.layer");
     let out = platform
         .run(

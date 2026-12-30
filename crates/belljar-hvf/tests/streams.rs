@@ -25,10 +25,10 @@ fn image() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bj-streams-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let path = dir.join("tree.img");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"work/notes.txt", b"notes\n");
     tree.file(b"README.md", b"hello\n");
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 
@@ -184,7 +184,7 @@ fn programs() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bj-programs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let path = dir.join("programs.img");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"bin/args", ARGS).set_mode(b"bin/args", 0o755);
     tree.symlink(b"bin/link", b"args");
     tree.file(b"work/run.sh", b"#!/bin/args  -x \necho\n")
@@ -198,7 +198,7 @@ fn programs() -> PathBuf {
             .set_mode(name.as_bytes(), 0o755);
     }
     tree.file(b"work/plain", ARGS);
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 

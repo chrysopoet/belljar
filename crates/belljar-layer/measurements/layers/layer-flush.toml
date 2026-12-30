@@ -1,0 +1,34 @@
+# A layer file's flush (ADR k7qa), on the capacity a process VM gives a world's layer (131,072
+# rows, 4 MiB of paths, 65,536 extents, 32,768 data pages) and on four times that, after writing
+# `files` files of 1,000 bytes. `how` is `synced` (the flush a crash leaves whole) or `unsynced`
+# (the flush that leaves the sync to its caller). A run whose file does not read back as a whole
+# layer of generation 1 exits 3 and does not pass.
+# Run from carboy's checkout:  ledgerbook spec run crates/carboy-fs/measurements/layers/layer-flush.toml
+spec = 1
+measurement = "carboy-layer-flush"
+group = "{how}-{files}-x{scale}"
+setup = ["cargo", "build", "--release", "--quiet", "--example", "measure", "-p", "carboy-fs"]
+command = ["target/release/examples/measure", "layer-flush", "--files", "{files}", "--scale", "{scale}", "--how", "{how}"]
+timeout = "1m"
+repeat = 15
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "flush_ms", pointer = "/flush_ms", unit = "ms", better = "lower" },
+  { name = "read_back", pointer = "/read_back", kind = "flag" },
+]
+
+[grid]
+how = ["synced", "unsynced"]
+files = ["0", "1000", "10000"]
+scale = ["1", "4"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2"
+program = "carboy-fs example measure: layer-flush, one thread, the layer in a Vec"
+cache = "warm: the image and the layer's file are written by the same run"
+machine_load = "not quiet: other sessions build and test on the machine"
+
+[conditions_from]
+carboy_commit = ["git", "describe", "--always", "--dirty"]
+uptime_at_start = ["uptime"]

@@ -22,7 +22,7 @@ fn field<'t>(text: &'t str, name: &str) -> &'t str {
 fn mapping_and_reading_give_the_same_bytes() {
     let dir = std::env::temp_dir().join(format!("belljar-filemap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.folder(b"d");
     for (name, len) in [
         ("d/a.bin", 40_000usize),
@@ -34,7 +34,7 @@ fn mapping_and_reading_give_the_same_bytes() {
     }
     tree.file(b"d/small.txt", b"a small file, copied");
     let image = dir.join("tree.img");
-    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("the image");
+    std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("the image");
     let mut platform = HvfPlatform::new().expect("the hypervisor");
     let mut seen = Vec::new();
     for mode in ["map", "read"] {

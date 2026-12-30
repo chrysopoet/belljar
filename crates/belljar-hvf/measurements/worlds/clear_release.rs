@@ -21,9 +21,9 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("belljar-clear-release-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let image = dir.join("tree.img");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
-    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     let mut platform = belljar_hvf::HvfPlatform::new().expect("the hypervisor");
     let small = World::new(belljar_testkit::EXIT_STATUS.to_vec()).image(&image);
     platform.run(&small).expect("the first world");

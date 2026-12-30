@@ -1,7 +1,7 @@
 //! Recover call observations from an exclusive fresh layer and its immutable image.
 use belljar::{Outcome, World, call::Files};
-use carboy::layer::LayerView;
-use carboy_fs::{MappedImage, read_layer_file};
+use belljar_image::layer::LayerView;
+use belljar_layer::{MappedImage, read_layer_file};
 
 /// Inspect before releasing the call's files. A resumed layer could include
 /// earlier writes. Composed images and clones also need separate accounting.

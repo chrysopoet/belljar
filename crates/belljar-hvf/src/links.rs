@@ -542,7 +542,7 @@ pub(crate) fn gather(iov: u64, count: u64, mem: &dyn ProgramMemory) -> Option<Ve
     }
     let table = mem.read(iov, count * 16)?;
     let mut out = Vec::new();
-    for entry in table.chunks_exact(16) {
+    for entry in table.as_chunks::<16>().0 {
         let base = u64::from_le_bytes(entry[..8].try_into().ok()?);
         let len = u64::from_le_bytes(entry[8..].try_into().ok()?);
         let take = len.min((1 << 20) - out.len() as u64);

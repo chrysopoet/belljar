@@ -24,7 +24,7 @@ use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memo
 use belljar_linux::counts;
 use belljar_linux::pool::Origin;
 use belljar_ring::{self as ring, Words};
-use carboy::{Image, ReadSet, DEFAULT_MISSES, MAX_SHARED};
+use belljar_image::{Image, ReadSet, DEFAULT_MISSES, MAX_SHARED};
 
 global_asm!(include_str!("vectors.S"));
 // The sentry's own memcpy, 64 bytes a step.

@@ -29,7 +29,7 @@
 //!
 //! ```
 //! # use belljar_linux::{Processes, Sentry, Step, Memory};
-//! # fn demo(image: carboy::Image<'_>, mem: impl Memory, reads: carboy::ReadSet<'_>) {
+//! # fn demo(image: belljar_image::Image<'_>, mem: impl Memory, reads: belljar_image::ReadSet<'_>) {
 //! let mut table = Box::new(Processes::NEW);
 //! let mut sentry = Sentry::new(image, mem, reads, &mut table);
 //! match sentry.syscall(56 /* openat */, [u64::MAX - 99, 0, 0, 0, 0, 0]) {
@@ -45,7 +45,7 @@
 #![cfg_attr(not(test), no_std)]
 #![warn(missing_docs)]
 
-use carboy::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
+use belljar_image::{Access, Entry, Image, Kind, Last, Number, ReadSet, Stop};
 
 pub mod caps;
 pub mod counts;
@@ -1077,7 +1077,7 @@ pub struct Clock {
 struct Listing<'a> {
     folder: Number,
     prefix: &'a [u8],
-    children: carboy::Children<'a>,
+    children: belljar_image::Children<'a>,
     skip: usize,
 }
 
@@ -1092,7 +1092,7 @@ impl<'a> Listing<'a> {
         } else {
             entry.path().strip_prefix(self.prefix)?.strip_prefix(b"/")?
         };
-        (entry.kind() == Kind::File && carboy::valid_name(name)).then_some(entry)
+        (entry.kind() == Kind::File && belljar_image::valid_name(name)).then_some(entry)
     }
 }
 
@@ -1345,18 +1345,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
         // The calls about the process, its standard streams and its devices are the same in every
         // world.
-        if proc::is_proc_call(nr) {
-            if let Some(step) = self.proc_call(nr, args) {
-                return step;
-            }
+        if proc::is_proc_call(nr)
+            && let Some(step) = self.proc_call(nr, args)
+        {
+            return step;
         }
         if let Some(step) = self.thread_call(nr, args) {
             return step;
         }
-        if signal::is_signal_call(nr) {
-            if let Some(step) = self.signal_call(nr, args) {
-                return step;
-            }
+        if signal::is_signal_call(nr)
+            && let Some(step) = self.signal_call(nr, args)
+        {
+            return step;
         }
         if let Some(step) = self.timer_call(nr, args) {
             return step;
@@ -1453,10 +1453,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Answers a call about the image or the layer: every call but the process's and the devices'.
     fn syscall_on_slot(&mut self, nr: u64, args: [u64; 6]) -> Step {
-        if self.layer.is_some() {
-            if let Some(step) = self.layer_call(nr, args) {
-                return step;
-            }
+        if self.layer.is_some()
+            && let Some(step) = self.layer_call(nr, args)
+        {
+            return step;
         }
         let value = match nr {
             nr::FCNTL if lock::is_lock_command(args[1]) => {
@@ -1502,7 +1502,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::MINCORE => self.mincore(args[0], args[1], args[2]),
             // With no shared mapping of a file there is nothing to write: `shared_before` answers
             // when there is one.
-            nr::MSYNC if args[0] % heap::PAGE != 0 => -errno::EINVAL,
+            nr::MSYNC if !args[0].is_multiple_of(heap::PAGE) => -errno::EINVAL,
             nr::MSYNC if !self.heap.covers(args[0], args[1].max(1)) => -errno::ENOMEM,
             nr::MSYNC => 0,
             nr::NEWFSTATAT => self.newfstatat(args[0], args[1], args[2], args[3]),
@@ -1672,7 +1672,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// `munmap`, `mprotect` to read-only and `madvise` on the image's range: the image's pages do
     /// not change, so there is nothing to do but check the address.
     fn image_range_call(&self, addr: u64) -> i64 {
-        if addr % heap::PAGE != 0 {
+        if !addr.is_multiple_of(heap::PAGE) {
             -errno::EINVAL
         } else {
             0
@@ -1688,7 +1688,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// with a page that is not mapped is `ENOMEM`, an address off a page `EINVAL`, and a `vec`
     /// the program cannot write `EFAULT`, as on Linux.
     fn mincore(&mut self, addr: u64, len: u64, vec: u64) -> i64 {
-        if addr % heap::PAGE != 0 {
+        if !addr.is_multiple_of(heap::PAGE) {
             return -errno::EINVAL;
         }
         let Some(span) = heap::page_span(len) else {
@@ -1757,7 +1757,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return Err(errno::ENOENT);
         }
         // The path is the program's, borrowed for this call; the entry found is the image's.
-        match carboy::resolve(&self.image, from, path, last, Some(&self.reads)) {
+        match belljar_image::resolve(&self.image, from, path, last, Some(&self.reads)) {
             Ok(entry) => Ok(entry),
             Err(Stop::NotFound { .. }) => Err(errno::ENOENT),
             // `..` at the root stays at the root, as on Linux: resolved again by name.
@@ -1849,7 +1849,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         dirfd: u64,
         path_addr: u64,
         open_flags: u64,
-    ) -> Result<i64, carboy::Number> {
+    ) -> Result<i64, belljar_image::Number> {
         if open_flags & (flags::CREAT | flags::TRUNC | flags::APPEND) != 0 {
             return Ok(-errno::EROFS);
         }

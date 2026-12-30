@@ -39,17 +39,16 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "belljar"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "belljar-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "belljar",
  "belljar-hvf",
+ "belljar-image",
  "belljar-testkit",
- "carboy",
- "carboy-testkit",
  "jsonschema",
  "libc",
  "serde_json",
@@ -57,46 +56,101 @@ dependencies = [
 
 [[package]]
 name = "belljar-consumer"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "belljar",
+ "belljar-erofs",
+ "belljar-fsevents",
  "belljar-hvf",
+ "belljar-image",
+ "belljar-layer",
+ "belljar-runner",
  "belljar-testkit",
- "carboy-testkit",
+]
+
+[[package]]
+name = "belljar-erofs"
+version = "0.1.0"
+dependencies = [
+ "belljar-image",
+ "belljar-layer",
+ "belljar-testkit",
+]
+
+[[package]]
+name = "belljar-fsevents"
+version = "0.1.0"
+dependencies = [
+ "belljar-image",
+ "belljar-layer",
+ "belljar-testkit",
 ]
 
 [[package]]
 name = "belljar-hvf"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "belljar",
+ "belljar-image",
+ "belljar-layer",
  "belljar-linux",
  "belljar-ring",
  "belljar-testkit",
- "carboy",
- "carboy-fs",
- "carboy-testkit",
  "libc",
  "sha2",
 ]
 
 [[package]]
-name = "belljar-linux"
-version = "0.0.0"
+name = "belljar-image"
+version = "0.1.0"
 dependencies = [
- "carboy",
- "carboy-testkit",
+ "belljar-layer",
+ "belljar-testkit",
+ "sha2",
+ "siphasher",
+]
+
+[[package]]
+name = "belljar-layer"
+version = "0.1.0"
+dependencies = [
+ "belljar-erofs",
+ "belljar-fsevents",
+ "belljar-image",
+ "belljar-testkit",
+ "libc",
+ "memmap2",
+]
+
+[[package]]
+name = "belljar-linux"
+version = "0.1.0"
+dependencies = [
+ "belljar-image",
+ "belljar-testkit",
 ]
 
 [[package]]
 name = "belljar-ring"
-version = "0.0.0"
+version = "0.1.0"
+
+[[package]]
+name = "belljar-runner"
+version = "0.1.0"
+dependencies = [
+ "belljar",
+ "belljar-hvf",
+ "belljar-image",
+ "belljar-layer",
+ "belljar-testkit",
+]
 
 [[package]]
 name = "belljar-testkit"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "belljar",
+ "belljar-image",
 ]
 
 [[package]]
@@ -146,29 +200,6 @@ name = "bytecount"
 version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e"
-
-[[package]]
-name = "carboy"
-version = "0.1.0"
-dependencies = [
- "sha2",
-]
-
-[[package]]
-name = "carboy-fs"
-version = "0.1.0"
-dependencies = [
- "carboy",
- "libc",
- "memmap2",
-]
-
-[[package]]
-name = "carboy-testkit"
-version = "0.1.0"
-dependencies = [
- "carboy",
-]
 
 [[package]]
 name = "cfg-if"
@@ -659,6 +690,12 @@ dependencies = [
  "cpufeatures",
  "digest",
 ]
+
+[[package]]
+name = "siphasher"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "smallvec"

@@ -18,10 +18,10 @@ use belljar::boundary;
 use belljar::{
     Cancel, Checked, Count, Counts, Error, Outcome, Platform, ReadSummary, Snapshot, World,
 };
+use belljar_image::layer::Capacity;
+use belljar_layer::{ExtentFile, LayerFile, MappedImage, Pages};
 use belljar_linux::caps::{Caps, IdRegisters};
 use belljar_linux::{LayerZone, counts, nr};
-use carboy::layer::Capacity;
-use carboy_fs::{ExtentFile, LayerFile, MappedImage, Pages};
 
 use crate::batch::{Span, TouchedBatch};
 use crate::crew::{Crew, Parked, SleepEnd, WaitEnd};
@@ -864,10 +864,10 @@ struct KeptImage {
 
 impl KeptImage {
     /// The image as carboy reads it, over its base and with its shared images when it has them.
-    fn image(&self) -> Result<carboy::Image<'_>, carboy::Error> {
+    fn image(&self) -> Result<belljar_image::Image<'_>, belljar_image::Error> {
         let bytes = self.mapping.bytes();
         let part = |(at, len): (u64, u64)| {
-            carboy::Image::open_tables(&bytes[at as usize..(at + len) as usize])
+            belljar_image::Image::open_tables(&bytes[at as usize..(at + len) as usize])
         };
         let base = self.base.map(part).transpose()?;
         let shared = self
@@ -875,7 +875,7 @@ impl KeptImage {
             .iter()
             .map(|&p| part(p))
             .collect::<Result<Vec<_>, _>>()?;
-        carboy::Image::open_with(&bytes[..self.image_len as usize], base.as_ref(), &shared)
+        belljar_image::Image::open_with(&bytes[..self.image_len as usize], base.as_ref(), &shared)
     }
 
     /// What the sentry is told of the image's base: the image's own length, then where its base
@@ -1291,15 +1291,16 @@ impl HvfPlatform {
             };
             match opened {
                 Ok(_) => {}
-                Err(carboy_fs::FsError::Image(
-                    carboy::Error::NeedsBase { .. } | carboy::Error::WrongBase { .. },
+                Err(belljar_layer::FsError::Image(
+                    belljar_image::Error::NeedsBase { .. } | belljar_image::Error::WrongBase { .. },
                 )) => {
                     return Err(Error::ImageBaseMismatch {
                         path: image_path.to_path_buf(),
                     });
                 }
-                Err(carboy_fs::FsError::Image(
-                    carboy::Error::NeedsShared { .. } | carboy::Error::WrongShared { .. },
+                Err(belljar_layer::FsError::Image(
+                    belljar_image::Error::NeedsShared { .. }
+                    | belljar_image::Error::WrongShared { .. },
                 )) => {
                     return Err(Error::ImageSharedMismatch {
                         path: image_path.to_path_buf(),
@@ -1369,8 +1370,8 @@ impl HvfPlatform {
             ExtentFile::open(path)
         };
         let file = opened.map_err(|e| match e {
-            carboy_fs::ExtentFileError::Format(f) => damaged(f.to_string()),
-            carboy_fs::ExtentFileError::Io { .. } => unreadable(),
+            belljar_layer::ExtentFileError::Format(f) => damaged(f.to_string()),
+            belljar_layer::ExtentFileError::Io { .. } => unreadable(),
         })?;
         // The check read the file it opened; the identity must still be the path's.
         let now = file.file().metadata().map_err(|_| unreadable())?;
@@ -1684,7 +1685,7 @@ impl HvfPlatform {
                 None => return Err(missing()),
             };
             let entry = entry_in(&image, &full).ok_or_else(missing)?;
-            if entry.kind() != carboy::Kind::File || entry.mode() & 0o111 == 0 {
+            if entry.kind() != belljar_image::Kind::File || entry.mode() & 0o111 == 0 {
                 return Err(missing());
             }
             let bytes = image.content(&entry).map_err(|_| missing())?;
@@ -1757,7 +1758,7 @@ impl HvfPlatform {
                         .map_err(|_| refused())?
                         .ok_or_else(refused)?;
                 }
-                if interp.is_some() || entry.kind() != carboy::Kind::File {
+                if interp.is_some() || entry.kind() != belljar_image::Kind::File {
                     return Err(refused());
                 }
             }
@@ -2173,8 +2174,8 @@ const LAYER_DATA: u64 = 1;
 const LAYER_PATHS: u64 = 2;
 
 struct SavedLayer {
-    data: carboy::extents::Extent,
-    paths: carboy::extents::Extent,
+    data: belljar_image::extents::Extent,
+    paths: belljar_image::extents::Extent,
 }
 
 impl SavedLayer {
@@ -2402,7 +2403,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
     /// Maps the layer's memory in the VM and makes the empty layer in it, with its file at `path`.
     fn make(
         path: &std::path::Path,
-        image: &'i carboy::Image<'a>,
+        image: &'i belljar_image::Image<'a>,
         compact: bool,
     ) -> Result<LayerHost<'i, 'a>, Error> {
         // A run makes its layer: a file that is there is refused, not truncated.
@@ -2421,7 +2422,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
         } else {
             LAYER_CAPACITY
         };
-        let lay = carboy::layer::LayerLayout::new(capacity).ok_or(Error::Host {
+        let lay = belljar_image::layer::LayerLayout::new(capacity).ok_or(Error::Host {
             call: "the layer's layout",
         })?;
         let paths_at = round_up(lay.total, HOST_PAGE);
@@ -2473,7 +2474,7 @@ impl<'i, 'a> LayerHost<'i, 'a> {
     /// `LayerRefused`, and nothing is mapped.
     fn resume(
         path: &std::path::Path,
-        image: &'i carboy::Image<'a>,
+        image: &'i belljar_image::Image<'a>,
     ) -> Result<LayerHost<'i, 'a>, Error> {
         let refused = || Error::LayerRefused {
             path: path.to_path_buf(),
@@ -2485,9 +2486,9 @@ impl<'i, 'a> LayerHost<'i, 'a> {
             return Err(refused());
         }
         let reader = File::open(path).map_err(|_| refused())?;
-        let mut page = vec![0u8; carboy::PAGE as usize];
+        let mut page = vec![0u8; belljar_image::PAGE as usize];
         std::os::unix::fs::FileExt::read_exact_at(&reader, &mut page, 0).map_err(|_| refused())?;
-        let header = carboy::layer::FileHeader::read(&page, image).map_err(|_| refused())?;
+        let header = belljar_image::layer::FileHeader::read(&page, image).map_err(|_| refused())?;
         let lay = header.layout;
         let paths_at = round_up(lay.total, HOST_PAGE);
         let len = round_up(paths_at + LayerZone::PATHS_LEN as u64, BLOCK);
@@ -2569,7 +2570,10 @@ impl<'i, 'a> LayerHost<'i, 'a> {
         if len == 0 {
             return Ok(());
         }
-        if start % HOST_PAGE != 0 || len % HOST_PAGE != 0 || start + len > self.paths_at {
+        if !start.is_multiple_of(HOST_PAGE)
+            || !len.is_multiple_of(HOST_PAGE)
+            || start + len > self.paths_at
+        {
             return Err(Error::Host {
                 call: "a spill that is not whole host pages of the layer",
             });
@@ -2626,7 +2630,7 @@ fn layer_budget(compact: bool) -> u32 {
 /// Return an unused whole block. Only a successful replacement guarantees fresh zeroes.
 fn give_back(region: &Region, addr: u64, len: u64, fresh: bool) -> Result<(), Error> {
     let pool = POOL_BASE..POOL_BASE + region.pool.len as u64;
-    if !pool.contains(&addr) || len != BLOCK || addr % BLOCK != 0 {
+    if !pool.contains(&addr) || len != BLOCK || !addr.is_multiple_of(BLOCK) {
         return Err(Error::GuestFault {
             syndrome: 3,
             far: addr,
@@ -2887,26 +2891,26 @@ fn standard_streams(world: &World) -> Result<u64, Error> {
 const MAX_LINKS: usize = 40;
 
 /// The bytes of the interpreter at `path` in the image.
-fn interpreter_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Result<&'a [u8], Error> {
+fn interpreter_in<'a>(image: &belljar_image::Image<'a>, path: &[u8]) -> Result<&'a [u8], Error> {
     let missing = || Error::InterpreterNotFound {
         path: String::from_utf8_lossy(path).into_owned(),
     };
     let file = entry_in(image, path).ok_or_else(missing)?;
-    if file.kind() != carboy::Kind::File {
+    if file.kind() != belljar_image::Kind::File {
         return Err(missing());
     }
     image.content(&file).map_err(|_| missing())
 }
 
 /// Whether `path`, an absolute path, is a folder of the image.
-fn is_folder_in(image: &carboy::Image<'_>, path: &[u8]) -> bool {
+fn is_folder_in(image: &belljar_image::Image<'_>, path: &[u8]) -> bool {
     path.first() == Some(&b'/')
-        && entry_in(image, path).is_some_and(|e| e.kind() == carboy::Kind::Folder)
+        && entry_in(image, path).is_some_and(|e| e.kind() == belljar_image::Kind::Folder)
 }
 
 /// The entry at `path` in the image, following its symbolic links as Linux does: a link's target
 /// is taken from the root when absolute, from the link's folder otherwise.
-fn entry_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Option<carboy::Entry<'a>> {
+fn entry_in<'a>(image: &belljar_image::Image<'a>, path: &[u8]) -> Option<belljar_image::Entry<'a>> {
     // The folders walked so far, as entries from the root; a file ends the walk.
     let root = image.root().ok()?;
     let mut stack = vec![root];
@@ -2929,12 +2933,12 @@ fn entry_in<'a>(image: &carboy::Image<'a>, path: &[u8]) -> Option<carboy::Entry<
             _ => {}
         }
         let folder = stack.last()?;
-        if folder.kind() != carboy::Kind::Folder {
+        if folder.kind() != belljar_image::Kind::Folder {
             return None;
         }
         let entry = image.find_child(folder, &name).ok()??;
         match entry.kind() {
-            carboy::Kind::Symlink => {
+            belljar_image::Kind::Symlink => {
                 links += 1;
                 if links > MAX_LINKS {
                     return None;
@@ -3618,7 +3622,7 @@ fn wait_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<u32
     if !is_wait_word(addr) {
         return program_word(region, image, ttbr0, addr);
     }
-    if addr % 4 != 0 {
+    if !addr.is_multiple_of(4) {
         return None;
     }
     let at = (addr - layout::REGION_BASE) as usize;
@@ -3631,7 +3635,7 @@ fn wait_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<u32
 /// The 32-bit word of the program's memory at `addr`, read through the tables, or `None` when it
 /// is not backed program memory.
 fn program_word(region: &Region, image: &[u8], ttbr0: u64, addr: u64) -> Option<u32> {
-    if addr % 4 != 0 {
+    if !addr.is_multiple_of(4) {
         return None;
     }
     let (source, at, _) = layout::translate(&guest(region, image), ttbr0, addr, false)?;
@@ -4207,10 +4211,8 @@ unsafe fn serve(
             p.registers.push(unsafe { capture(vcpu, slot) }?);
         }
     }
-    if remap {
-        if let Some(span) = batch.take() {
-            remap_span(region.pool.ptr, region.pool.len, span)?;
-        }
+    if remap && let Some(span) = batch.take() {
+        remap_span(region.pool.ptr, region.pool.len, span)?;
     }
     left
 }
@@ -4411,10 +4413,10 @@ mod recovery {
         let dir = std::env::temp_dir().join(format!("bj-recovery-{}", std::process::id()));
         std::fs::create_dir(&dir).expect("scratch");
         let world = |name: &str| {
-            let mut tree = carboy_testkit::FakeTree::new();
+            let mut tree = belljar_testkit::image::FakeTree::new();
             tree.file(b"message", name.as_bytes());
             let path = dir.join(name);
-            std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("image");
+            std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("image");
             World::new(belljar_testkit::CAT.to_vec())
                 .args(vec![b"cat".to_vec(), b"/message".to_vec()])
                 .image(path)
@@ -4584,17 +4586,22 @@ mod remap_tests {
 #[cfg(test)]
 mod capacity_tests {
     use super::*;
-    use carboy::layer::Layer;
+    use belljar_image::layer::Layer;
 
     /// Makes a tree of `folders` folders of 100 files each under `work/unpack/go` in a layer of
     /// `capacity`, and moves it to `usr/local/go`, as a toolchain's installer unpacks and places
     /// its tree.
-    fn unpack_and_move(capacity: Capacity, folders: u32) -> Result<(), carboy::layer::LayerError> {
-        let mut tree = carboy_testkit::FakeTree::new();
+    fn unpack_and_move(
+        capacity: Capacity,
+        folders: u32,
+    ) -> Result<(), belljar_image::layer::LayerError> {
+        let mut tree = belljar_testkit::image::FakeTree::new();
         tree.file(b"README.md", b"hello\n");
-        let bytes = carboy_testkit::image_of(&tree, 1);
-        let image = carboy::Image::open(&bytes).unwrap();
-        let total = carboy::layer::LayerLayout::new(capacity).unwrap().total as usize;
+        let bytes = belljar_testkit::image::image_of(&tree, 1);
+        let image = belljar_image::Image::open(&bytes).unwrap();
+        let total = belljar_image::layer::LayerLayout::new(capacity)
+            .unwrap()
+            .total as usize;
         let mut mem = vec![0u8; total];
         let mut layer = Layer::new(&mut mem, &image, capacity, LAYER_BUDGET)?;
         for at in [
@@ -4630,7 +4637,7 @@ mod capacity_tests {
         };
         assert_eq!(
             unpack_and_move(before, 240),
-            Err(carboy::layer::LayerError::Full),
+            Err(belljar_image::layer::LayerError::Full),
             "the rows before held the tree once"
         );
     }

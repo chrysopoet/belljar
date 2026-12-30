@@ -4,9 +4,9 @@
 
 use std::sync::atomic::AtomicU64;
 
+use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
 use belljar_linux::{Memory, STAT_SIZE, Sentry, SliceMemory, Step, dirent_len, errno, nr};
-use carboy::{DEFAULT_MISSES, Image, ReadSet};
-use carboy_testkit::FakeTree;
+use belljar_testkit::image::FakeTree;
 
 const PROGRAM_BASE: u64 = 0x4020_0000;
 const PROGRAM_SIZE: usize = 0x4_0000;
@@ -50,7 +50,7 @@ impl Rig {
     }
 
     fn of(tree: FakeTree) -> Rig {
-        let image = carboy_testkit::image_of(&tree, 1);
+        let image = belljar_testkit::image::image_of(&tree, 1);
         let number_space = Image::open(&image).expect("image").number_space();
         Rig {
             image,

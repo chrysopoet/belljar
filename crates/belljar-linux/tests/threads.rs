@@ -3,11 +3,11 @@
 
 use std::sync::atomic::AtomicU64;
 
+use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
 use belljar_linux::{
     Clock, MAX_THREADS, NewThread, Sentry, SliceMemory, Step, ThreadExit, Wait, Wake, errno, nr,
 };
-use carboy::{DEFAULT_MISSES, Image, ReadSet};
-use carboy_testkit::FakeTree;
+use belljar_testkit::image::FakeTree;
 
 const BASE: u64 = 0x4020_0000;
 const IMAGE_BASE: u64 = 0x8000_0000;
@@ -30,7 +30,7 @@ impl Rig {
     fn new() -> Rig {
         let mut t = FakeTree::new();
         t.file(b"a", b"a");
-        let image = carboy_testkit::image_of(&t, 1);
+        let image = belljar_testkit::image::image_of(&t, 1);
         let space = Image::open(&image).unwrap().number_space();
         Rig {
             image,

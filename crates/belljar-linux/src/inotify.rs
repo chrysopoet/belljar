@@ -7,7 +7,7 @@
 //! instances' lengths and their next `wd` are in the sentry, so `poll` and epoll read them without
 //! the block.
 
-use carboy::Number;
+use belljar_image::Number;
 
 use crate::fd::{O_CLOEXEC, O_NONBLOCK};
 use crate::{Memory, Sentry, Slot, Step, errno, nr};
@@ -242,17 +242,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
             let raw = self.path(addr)?;
             let found = self.lookup_raw_in_layer(crate::flags::AT_FDCWD, raw, follow, &mut path)?;
             let st = found.stat.ok_or(errno::ENOENT)?;
-            return Ok((st.number, st.kind == carboy::Kind::Folder));
+            return Ok((st.number, st.kind == belljar_image::Kind::Folder));
         }
         let raw = self.path(addr)?;
         let from = self.cwd_number()?;
         let last = if follow {
-            carboy::Last::Follow
+            belljar_image::Last::Follow
         } else {
-            carboy::Last::NoFollow
+            belljar_image::Last::NoFollow
         };
         let entry = self.lookup(from, raw, last)?;
-        Ok((entry.number(), entry.kind() == carboy::Kind::Folder))
+        Ok((entry.number(), entry.kind() == belljar_image::Kind::Folder))
     }
 
     fn inotify_add_watch(&mut self, fd: u64, addr: u64, mask: u32) -> i64 {

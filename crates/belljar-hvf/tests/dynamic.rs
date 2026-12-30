@@ -23,14 +23,14 @@ fn image(name: &str, with_interp: bool) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("belljar-dynamic-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let path = dir.join(format!("{name}.img"));
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.symlink(b"lib", b"usr/lib");
     let file = INTERP_PATH.rsplit('/').next().expect("a name");
     tree.symlink(format!("usr/lib/{file}").as_bytes(), b"real/ld.so");
     if with_interp {
         tree.file(b"usr/lib/real/ld.so", PIE_INTERP);
     }
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 
@@ -114,7 +114,7 @@ fn real_dynamically_linked_programs_run() {
     let Ok(bytes) = std::fs::read(&image) else {
         panic!("no {DEBIAN_ROOT}: run make-root.sh first");
     };
-    let digest: String = carboy::Image::open(&bytes)
+    let digest: String = belljar_image::Image::open(&bytes)
         .expect("the image opens")
         .digest()
         .iter()
@@ -177,7 +177,7 @@ fn coreutils_and_bash_from_a_userland_pack_run() {
     let Ok(bytes) = std::fs::read(USERLAND) else {
         panic!("no {USERLAND}: install potion's userland pack 2026.12.14 first");
     };
-    let image = carboy::Image::open(&bytes).expect("the image opens");
+    let image = belljar_image::Image::open(&bytes).expect("the image opens");
     let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(digest, USERLAND_DIGEST, "the pinned userland");
     let coreutils = image
@@ -239,7 +239,7 @@ fn git_and_gcc_from_a_userland_pack_run() {
     let Ok(bytes) = std::fs::read(USERLAND) else {
         panic!("no {USERLAND}: install potion's userland pack 2026.12.14 first");
     };
-    let image = carboy::Image::open(&bytes).expect("the image opens");
+    let image = belljar_image::Image::open(&bytes).expect("the image opens");
     let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(digest, USERLAND_DIGEST, "the pinned userland");
     let bash = image

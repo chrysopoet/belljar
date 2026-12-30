@@ -22,14 +22,14 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn write_image(tree: &carboy_testkit::FakeTree, name: &str) -> PathBuf {
+fn write_image(tree: &belljar_testkit::image::FakeTree, name: &str) -> PathBuf {
     let path = scratch(name).join("tree.img");
-    std::fs::write(&path, carboy_testkit::image_of(tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(tree, 1)).expect("write image");
     path
 }
 
-fn readme_tree() -> carboy_testkit::FakeTree {
-    let mut tree = carboy_testkit::FakeTree::new();
+fn readme_tree() -> belljar_testkit::image::FakeTree {
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
     tree
 }
@@ -54,7 +54,7 @@ fn the_platform_passes_the_contract() {
 #[test]
 fn repeated_missing_opens_are_counted_without_exhausting_the_read_set() {
     let _turn = turn();
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.folder(b"d0000");
     tree.file(b"d0000/f000.txt", &[b'x'; 64]);
     let image = write_image(&tree, "misses");
@@ -70,7 +70,7 @@ fn repeated_missing_opens_are_counted_without_exhausting_the_read_set() {
 #[test]
 fn a_tree_is_read_whole_and_the_read_set_counts_it() {
     let _turn = turn();
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.folder(b"src");
     tree.file(b"src/main.rs", &[b'x'; 300]);
     tree.file(b"README.md", b"hello\n");

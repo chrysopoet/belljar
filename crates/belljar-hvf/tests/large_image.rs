@@ -6,8 +6,8 @@
 
 use belljar::{Platform, World};
 use belljar_hvf::HvfPlatform;
-use carboy::Kind;
-use carboy::build::{Source, SourceEntry, SourceError, SourceErrorKind, SourceFile};
+use belljar_image::Kind;
+use belljar_image::build::{Source, SourceEntry, SourceError, SourceErrorKind, SourceFile};
 
 /// The one file's length: 1.25 GiB, so its last bytes lie in the image's second GiB.
 const BIG: u64 = (5 << 30) / 4;
@@ -104,7 +104,7 @@ fn a_file_past_the_first_gib_of_the_image_reads_whole() {
     let dir = std::env::temp_dir().join(format!("belljar-large-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let image = dir.join("large.img");
-    carboy_fs::snapshot(&Large, &image).expect("the image");
+    belljar_layer::snapshot(&Large, &image).expect("the image");
     let len = std::fs::metadata(&image).expect("the image").len();
     assert!(len > 1 << 30, "the image is over 1 GiB: {len}");
     let want = expected_sum().to_string();

@@ -9,9 +9,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use belljar::{Error, Platform, World};
 use belljar_hvf::HvfPlatform;
-use carboy::place::{ImageSource, Placed};
-use carboy_fs::MappedImage;
-use carboy_testkit::FakeTree;
+use belljar_image::place::{ImageSource, Placed};
+use belljar_layer::MappedImage;
+use belljar_testkit::image::FakeTree;
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -33,7 +33,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn write_image(dir: &Path, name: &str, tree: &FakeTree) -> PathBuf {
     let path = dir.join(name);
-    std::fs::write(&path, carboy_testkit::image_of(tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(tree, 1)).expect("write image");
     path
 }
 
@@ -77,7 +77,7 @@ fn parts(dir: &Path) -> Parts {
         .at(b"workspace", &project)
         .expect("the project placed");
     let world = dir.join("world.img");
-    carboy_fs::snapshot_shared(&placed, &[root_image, pack_image], &world, 1)
+    belljar_layer::snapshot_shared(&placed, &[root_image, pack_image], &world, 1)
         .expect("the world's image");
     assert!(
         std::fs::metadata(&world).unwrap().len() < big().len() as u64,

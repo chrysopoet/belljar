@@ -61,7 +61,7 @@ fn node_program() -> Vec<u8> {
     let Ok(bytes) = std::fs::read(&path) else {
         panic!("missing Node image at {}", path.display());
     };
-    let image = carboy::Image::open(&bytes).expect("the image opens");
+    let image = belljar_image::Image::open(&bytes).expect("the image opens");
     image.verify().expect("the image is intact");
     let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(digest, ROOT_DIGEST, "the pinned Node root");

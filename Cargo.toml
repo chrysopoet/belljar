@@ -2,10 +2,15 @@
 resolver = "3"
 members = [
     "crates/belljar",
+    "crates/belljar-image",
+    "crates/belljar-layer",
+    "crates/belljar-erofs",
+    "crates/belljar-fsevents",
     "crates/belljar-linux",
     "crates/belljar-ring",
     "crates/belljar-testkit",
     "crates/belljar-hvf",
+    "crates/belljar-runner",
     "crates/belljar-cli",
     "crates/belljar-consumer",
 ]
@@ -13,20 +18,28 @@ members = [
 exclude = ["crates/belljar-sentry"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
-publish = false
-license = "UNLICENSED"
+rust-version = "1.89"
+publish = true
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/chrysopoet/belljar"
 
 [workspace.dependencies]
 belljar = { path = "crates/belljar" }
+# The image core is no_std and allocates nothing; the guest uses it with default-features off.
+belljar-image = { path = "crates/belljar-image", default-features = false }
+belljar-layer = { path = "crates/belljar-layer" }
+belljar-erofs = { path = "crates/belljar-erofs" }
+belljar-fsevents = { path = "crates/belljar-fsevents" }
 belljar-linux = { path = "crates/belljar-linux" }
+belljar-ring = { path = "crates/belljar-ring" }
 belljar-testkit = { path = "crates/belljar-testkit" }
 belljar-hvf = { path = "crates/belljar-hvf" }
-# carboy's core is no_std and allocates nothing; the guest uses it with default-features off.
-carboy = { path = "../../carboy/src/crates/carboy", default-features = false }
-carboy-fs = { path = "../../carboy/src/crates/carboy-fs" }
-carboy-testkit = { path = "../../carboy/src/crates/carboy-testkit" }
-# Already built for carboy-fs; the platform takes the sentry's digest with it.
+belljar-runner = { path = "crates/belljar-runner" }
+# SHA-256 of each file, Merkle trees, and the sentry's digest.
 sha2 = { version = "0.10.9", default-features = false }
+# Mapping an image or layer file on macOS, Linux and Windows.
+memmap2 = "0.9.12"
+# System calls for forked layers (`clonefile`, `FICLONE`), signals, and process checks.
+libc = "0.2.191"

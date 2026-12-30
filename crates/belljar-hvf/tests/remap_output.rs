@@ -17,7 +17,7 @@ fn the_large_boundary_write_keeps_every_byte_with_or_without_remapping() {
             .expect("the world runs");
         assert_eq!(out.status, 0);
         assert_eq!(out.output.len(), 56 << 20);
-        for page in out.output.chunks_exact(4096) {
+        for page in out.output.as_chunks::<4096>().0 {
             assert_eq!(page[0], 1);
             assert!(page[1..].iter().all(|&b| b == 0));
         }

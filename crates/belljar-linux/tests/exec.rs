@@ -4,9 +4,9 @@
 
 mod rig;
 
+use belljar_image::{Image, ReadSet};
 use belljar_linux::{Memory, Sentry, SliceMemory, Step, errno, nr};
-use carboy::{Image, ReadSet};
-use carboy_testkit::FakeTree;
+use belljar_testkit::image::FakeTree;
 use rig::*;
 
 #[test]
@@ -307,7 +307,7 @@ fn a_duplicate_takes_the_mark_its_call_asks_for() {
     let mut tree = FakeTree::new();
     tree.file(b"README.md", b"hello\n");
     // A sealed world: duplicates of image files are answered there.
-    let image = carboy_testkit::image_of(&tree, 1);
+    let image = belljar_testkit::image::image_of(&tree, 1);
     let img = Image::open(&image).unwrap();
     let mem = SliceMemory::new(PROGRAM_BASE, &mut rig.program, IMAGE_BASE, &image);
     let mut s = Sentry::new(

@@ -16,14 +16,14 @@ fn turn() -> std::sync::MutexGuard<'static, ()> {
 #[test]
 fn a_caller_runs_a_program_over_a_tree_and_reads_back_what_it_did() {
     let _turn = turn();
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"a.txt", b"0123456789");
     tree.folder(b"dir");
     tree.file(b"dir/b.txt", b"abc");
     let dir = std::env::temp_dir().join(format!("belljar-consumer-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let image = dir.join("tree.img");
-    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("image");
+    std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("image");
 
     let mut platform = HvfPlatform::new().expect("the hypervisor");
     let out = platform
@@ -47,12 +47,12 @@ fn a_caller_runs_a_program_over_a_tree_and_reads_back_what_it_did() {
 #[test]
 fn a_caller_ends_a_run_at_its_own_time_limit() {
     let _turn = turn();
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"a.txt", b"x");
     let dir = std::env::temp_dir().join(format!("belljar-consumer-limit-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let image = dir.join("tree.img");
-    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("image");
+    std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("image");
 
     let limit = Cancel::new();
     let timer = {
@@ -87,12 +87,12 @@ fn a_caller_ends_a_run_at_its_own_time_limit() {
 #[test]
 fn a_caller_keeps_a_running_world_and_starts_clones_of_it() {
     let _turn = turn();
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"a.txt", b"x");
     let dir = std::env::temp_dir().join(format!("belljar-consumer-clone-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
     let image = dir.join("tree.img");
-    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("image");
+    std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("image");
 
     let mut platform = HvfPlatform::new().expect("the hypervisor");
     let warm = World::new(belljar_testkit::PAUSE.to_vec())

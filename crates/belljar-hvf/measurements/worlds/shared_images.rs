@@ -9,29 +9,29 @@
 //! tree with every byte copied in, the image a world maps without shared images.
 
 fn main() {
-    use carboy::place::{ImageSource, Placed};
+    use belljar_image::place::{ImageSource, Placed};
 
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("shared_images DIR"));
     std::fs::create_dir_all(&dir).expect("the folder");
-    let mut root = carboy_testkit::FakeTree::new();
+    let mut root = belljar_testkit::image::FakeTree::new();
     for i in 0..32u8 {
         root.file(format!("lib/root{i:02}.bin").as_bytes(), &vec![i; 1 << 20]);
     }
-    let mut pack = carboy_testkit::FakeTree::new();
+    let mut pack = belljar_testkit::image::FakeTree::new();
     for i in 0..=255u8 {
         pack.file(format!("lib/pack{i:03}.bin").as_bytes(), &vec![i; 1 << 20]);
     }
-    let mut project = carboy_testkit::FakeTree::new();
+    let mut project = belljar_testkit::image::FakeTree::new();
     project.file(b"main.c", b"int main(void) { return 0; }\n");
     let (root_bytes, pack_bytes) = (
-        carboy_testkit::image_of(&root, 1),
-        carboy_testkit::image_of(&pack, 1),
+        belljar_testkit::image::image_of(&root, 1),
+        belljar_testkit::image::image_of(&pack, 1),
     );
     std::fs::write(dir.join("root.img"), &root_bytes).expect("root.img");
     std::fs::write(dir.join("pack.img"), &pack_bytes).expect("pack.img");
     let (root_image, pack_image) = (
-        carboy::Image::open(&root_bytes).expect("the root opens"),
-        carboy::Image::open(&pack_bytes).expect("the pack opens"),
+        belljar_image::Image::open(&root_bytes).expect("the root opens"),
+        belljar_image::Image::open(&pack_bytes).expect("the pack opens"),
     );
     let (root_source, pack_source) = (
         ImageSource::new(&root_image, 0),
@@ -42,11 +42,11 @@ fn main() {
         .expect("the pack placed")
         .at(b"workspace", &project)
         .expect("the project placed");
-    let sink = carboy_testkit::MemSink::new();
-    carboy::build::snapshot_shared(&placed, &[root_image, pack_image], &sink, 1)
+    let sink = belljar_testkit::image::MemSink::new();
+    belljar_image::build::snapshot_shared(&placed, &[root_image, pack_image], &sink, 1)
         .expect("the world's image");
     std::fs::write(dir.join("world.img"), sink.into_bytes()).expect("world.img");
-    let sink = carboy_testkit::MemSink::new();
-    carboy::build::snapshot_with(&placed, &sink, 1).expect("the whole image");
+    let sink = belljar_testkit::image::MemSink::new();
+    belljar_image::build::snapshot_with(&placed, &sink, 1).expect("the whole image");
     std::fs::write(dir.join("whole.img"), sink.into_bytes()).expect("whole.img");
 }

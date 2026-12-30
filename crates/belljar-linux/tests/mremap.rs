@@ -26,7 +26,7 @@ fn a_block_grows_and_moves_with_its_bytes() {
         nr::MREMAP,
         [block, 33 * 4096, 300 * 4096, MAYMOVE, 0, 0],
     ) as u64;
-    assert!(grown > 0 && grown % 4096 == 0, "{grown:#x}");
+    assert!(grown > 0 && grown.is_multiple_of(4096), "{grown:#x}");
     assert_eq!(s.memory().bytes(grown, bytes.len()).unwrap(), &bytes[..]);
     assert_eq!(
         ret(&mut s, nr::MUNMAP, [grown, 300 * 4096, 0, 0, 0, 0]),

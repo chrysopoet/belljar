@@ -1,0 +1,29 @@
+spec = 1
+measurement = "carboy-image-index"
+command = ["target/release/examples/image_index", "{payload}", "{first}"]
+group = "{payload}-{first}"
+repeat = 7
+order = "interleaved"
+timeout = "20s"
+observe = [
+  {name = "files", pointer = "/files", unit = "count", equals = 2048},
+  {name = "duplicate", pointer = "/duplicate", unit = "bytes"},
+  {name = "build", pointer = "/build", unit = "ns", better = "lower"},
+  {name = "direct", pointer = "/direct", unit = "ns", better = "lower"},
+  {name = "indexed", pointer = "/indexed", unit = "ns", better = "lower"},
+  {name = "reuse", pointer = "/reuse", unit = "ns", better = "lower"},
+  {name = "read", pointer = "/read", unit = "ns", better = "lower"},
+  {name = "shared", pointer = "/shared", unit = "ns", better = "lower"},
+  {name = "extent", pointer = "/extent", unit = "ns", better = "lower"},
+]
+[grid]
+payload = ["unique", "repeated"]
+first = ["direct", "shared"]
+[conditions]
+item = "chrysopoet/carboy/image-index"
+fixture = "32 folders x 64 names x 16 KiB, 2048 or 64 payloads, then rewrite first file without changing metadata"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]
+rustc = ["rustc", "--version"]
+[digests]
+driver = "../../../../target/release/examples/image_index"

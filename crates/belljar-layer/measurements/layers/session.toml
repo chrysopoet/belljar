@@ -1,0 +1,38 @@
+# A long session of forks under a disk budget: a LayerTree (ADR e86t) with a trunk of `kept` MiB;
+# 100 rounds, each forking 8 branches from the trunk, each given a file of 256 KiB and flushed,
+# then the first branch adopted as the trunk. The budget is `kept + headroom` MiB. `how` is
+# `collect` (each round, LayerTree::collectable under the budget, and its layers discarded) or
+# `none` (nothing discarded: what the session costs without collection). The used bytes of the
+# volume are read after each round, on the sparse APFS disk image of fork.toml, attached at
+# /tmp/carboy-fork-disk, which nothing else writes, so its disk figures hold.
+# Run from carboy's checkout:  ledgerbook spec run crates/carboy-fs/measurements/layers/session.toml
+spec = 1
+measurement = "carboy-session"
+group = "{how}-{kept}-{headroom}"
+setup = ["cargo", "build", "--release", "--quiet", "--example", "session", "-p", "carboy-fs"]
+command = ["target/release/examples/session", "--how", "{how}", "--kept-mib", "{kept}", "--rounds", "100", "--branches", "8", "--headroom-mib", "{headroom}", "--write-kib", "256", "--dir", "/tmp/carboy-fork-disk"]
+timeout = "5m"
+repeat = 3
+warmup = 1
+order = "shuffled"
+seed = 20261216
+observe = [
+  { name = "peak_disk_mib", pointer = "/peak_disk_mib", unit = "MiB", better = "lower" },
+  { name = "peak_over_budget_mib", pointer = "/peak_over_budget_mib", unit = "MiB", better = "lower" },
+  { name = "peak_counted_mib", pointer = "/peak_counted_mib", unit = "MiB", better = "lower" },
+  { name = "collect_ms", pointer = "/collect_ms", unit = "ms", better = "lower" },
+  { name = "layers_left", pointer = "/layers_left", unit = "layers", better = "none" },
+  { name = "load_1m", pointer = "/load_1m", unit = "load", better = "none" },
+  { name = "ok", pointer = "/ok", kind = "flag", equals = true },
+]
+
+[grid]
+how = ["none", "collect"]
+kept = ["1", "64", "256"]
+headroom = ["48"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2"
+program = "carboy-fs example session, over the image of an empty folder"
+layer = "capacity 4096 entries, 128 KiB of paths, 16384 extents, 32768 data pages; 64 pages in memory unspilled"
+volume = "an 8 GiB sparse APFS disk image of its own"

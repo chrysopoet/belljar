@@ -1,8 +1,8 @@
 //! A carboy source for the tests that run programs from an image: carboy's test tree gives every
 //! file mode 0644, and a program needs an execute bit to run.
 
-use carboy::build::{Source, SourceEntry, SourceError, SourceFile};
-use carboy_testkit::FakeTree;
+use belljar_image::build::{Source, SourceEntry, SourceError, SourceFile};
+use belljar_testkit::image::FakeTree;
 
 /// A fake tree whose files named in `exec` have mode 0755: carboy's test tree gives every file
 /// 0644, and a program needs an execute bit to run.

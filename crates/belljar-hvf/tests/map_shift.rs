@@ -30,7 +30,7 @@ fn image() -> &'static PathBuf {
     IMAGE.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("belljar-map-shift-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch dir");
-        let mut tree = carboy_testkit::FakeTree::new();
+        let mut tree = belljar_testkit::image::FakeTree::new();
         tree.folder(b"d");
         let bytes: Vec<u8> = (0..BIG_LEN).map(big).collect();
         tree.file(b"d/big.bin", &bytes);
@@ -39,7 +39,7 @@ fn image() -> &'static PathBuf {
         code[0x2000..0x2008].copy_from_slice(&[0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6]);
         tree.file(b"d/code.bin", &code);
         let path = dir.join("big.img");
-        std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+        std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
         path
     })
 }

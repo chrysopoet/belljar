@@ -8,22 +8,26 @@
 //! the changed tree whole, the image a world maps without a base.
 
 fn main() {
-    use carboy::build::{Previous, Refresh};
+    use belljar_image::build::{Previous, Refresh};
 
     let dir = std::path::PathBuf::from(std::env::args().nth(1).expect("base_images DIR"));
     std::fs::create_dir_all(&dir).expect("the folder");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     for i in 0..64u8 {
         tree.file(format!("chunk{i:02}.bin").as_bytes(), &vec![i; 1 << 20]);
     }
-    let base = carboy_testkit::image_of(&tree, 1);
+    let base = belljar_testkit::image::image_of(&tree, 1);
     std::fs::write(dir.join("base.img"), &base).expect("base.img");
     tree.file(b"chunk00.bin", &vec![0xff; 1 << 20])
         .file(b"README.md", b"changed\n");
-    std::fs::write(dir.join("whole.img"), carboy_testkit::image_of(&tree, 1)).expect("whole.img");
-    let previous = carboy::Image::open(&base).expect("the base opens");
-    let sink = carboy_testkit::MemSink::new();
-    let done = carboy::build::refresh_with(
+    std::fs::write(
+        dir.join("whole.img"),
+        belljar_testkit::image::image_of(&tree, 1),
+    )
+    .expect("whole.img");
+    let previous = belljar_image::Image::open(&base).expect("the base opens");
+    let sink = belljar_testkit::image::MemSink::new();
+    let done = belljar_image::build::refresh_with(
         Previous {
             image: &previous,
             written: (i64::MAX / 2, 0),
