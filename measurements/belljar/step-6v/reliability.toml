@@ -1,0 +1,25 @@
+# belljar loop of 2026-12-12d: 100 cold builds of carboy in a row with the loop's branch, each must
+# end 0 (ADR 0053's reliability criterion).
+#   ledgerbook spec run measurements/belljar/step-6v/reliability.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-6v-reliability"
+setup = ["measurements/belljar/step-6d/setup.sh"]
+prepare = ["measurements/belljar/step-6b/prepare.sh", "carboy"]
+command = ["measurements/belljar/step-6d/build.sh", "after", "carboy"]
+repeat = 100
+warmup = 0
+group = "after-carboy"
+timeout = "10m"
+output = "none"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+world = "cargo 1.100.1, Linux aarch64, gcc 14 and ld, a root copied from the Linux container (a stand-in for packs), belljar release with a layer, signed once"
+after = "belljar loop of 2026-12-12d (ADRs 0077 to 0081: the lock held for less)"
+project = "repos/carboy/src"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+
+[digests]
+image = "/tmp/belljar-gate/root.img"

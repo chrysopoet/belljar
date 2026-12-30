@@ -1,0 +1,40 @@
+# belljar ADR 0006, open question 1: does guest memory at a 4 KiB boundary behave the same on the 16 KiB host, and
+# does a guest run with a 16 KiB granule? Each run maps one 4 KiB page at a 4 KiB boundary that is not a 16 KiB one,
+# from a host address of the same kind, with the guest's tables in one granule and the VM's stage 2 in one, then
+# runs a guest that reads the host's value from the page and writes one back. Each run is one `spike-3 pages`,
+# in its own VM. Run from belljar's checkout, after the build and signing in this folder's README:
+#   ledgerbook spec run $CHRYSOPOET/measurements/belljar/spike-3/pages-spec.toml
+spec = 1
+measurement = "belljar-spike-3-pages"
+command = ["measurements/belljar/spike-3/target/release/spike-3", "pages", "--guest", "{guest}", "--ipa", "{ipa}"]
+timeout = "1m"
+repeat = 3
+group = "guest-{guest}-ipa-{ipa}"
+
+[grid]
+guest = ["4k", "16k"]
+ipa = ["default", "4k", "16k"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/spike-3: hv_vm_config_set_ipa_granule (none for default), hv_vm_map of a 4 KiB page at IPA 0x40401000, then guest/pagecheck.c"
+
+[[observe]]
+name = "extra_map"
+pointer = "/extra_map"
+kind = "text"
+
+[[observe]]
+name = "outcome"
+pointer = "/outcome"
+kind = "text"
+
+[[observe]]
+name = "fault_class"
+pointer = "/fault_class"
+kind = "text"
+
+[[observe]]
+name = "page_works"
+pointer = "/page_works"
+kind = "flag"

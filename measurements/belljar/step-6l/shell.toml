@@ -1,0 +1,33 @@
+# belljar ADR 0065: a shell starts 20 background commands and waits for them (`wait`, which waits in
+# rt_sigsuspend), in a world from step 6h's Node root, against the same root as a Docker image (Docker
+# Desktop's Linux VM, kept running). Before ADR 0065 a world stopped at the shell's wait (call 133).
+# The time is the whole command's. Release build, signed once in setup.
+#   ledgerbook spec run measurements/belljar/step-6l/shell.toml
+spec = 1
+measurement = "belljar-step-6l-shell"
+setup = ["measurements/belljar/step-6l/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "60s"
+output = "none"
+
+[[cell]]
+name = "world_wait20"
+command = ["target/release/belljar", "run", "--image", "/tmp/belljar-6h/node.img", "--", "/tmp/potion-cs-mnt/node-root-6h/bin/sh", "-c", "i=0; while [ $i -lt 20 ]; do true & i=$((i+1)); done; wait; echo $?"]
+
+[[cell]]
+name = "docker_wait20"
+command = ["docker", "run", "--rm", "belljar-node-6h:52d5ebba", "/bin/sh", "-c", "i=0; while [ $i -lt 20 ]; do true & i=$((i+1)); done; wait; echo $?"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+shell = "dash, from the Node root of step 6h, root digest 52d5ebba...e0cc"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+docker = ["docker", "version", "--format", "{{.Server.Version}}"]
+
+[digests]
+image = "/tmp/belljar-6h/node.img"

@@ -1,0 +1,41 @@
+# carboy ADR 0006 (step 2): a refresh by walk with getattrlistbulk on 15 threads, unchanged and with one file
+# changed, against a full snapshot of the same tree (pack-spec.toml).
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/step-2/refresh-spec.toml
+spec = 1
+measurement = "carboy-step-2-refresh"
+group = "{cell}"
+setup = ["sh", "-c", "measurements/ampoule/adr-0056/make-trees.sh && measurements/carboy/spike-0b/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && rm -rf /tmp/carboy-step-2 && mkdir -p /tmp/carboy-step-2/pack-out"]
+command = ["target/release/examples/measure", "refresh", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-step-2/line-100k"]
+timeout = "20m"
+repeat = 10
+warmup = 1
+order = "cells"
+observe = [
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "made", pointer = "/made", unit = "count", better = "none" },
+  { name = "files_read", pointer = "/files_read", unit = "count", better = "lower" },
+  { name = "kept_numbers", pointer = "/kept_numbers", unit = "count", better = "higher" },
+  { name = "entries", pointer = "/entries", unit = "count", better = "none" },
+  { name = "image_bytes", pointer = "/image_bytes", unit = "bytes", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "crates/carboy-fs/examples/measure, image format version 2, carboy-walk with getattrlistbulk (carboy ADR 0006)"
+cache = "warm"
+
+[[cell]]
+name = "refresh-unchanged-100k"
+
+[[cell]]
+name = "refresh-one-changed-100k"
+command = ["target/release/examples/measure", "refresh", "/tmp/ampoule-0056/ws-100000", "/tmp/carboy-step-2/line-100k-one", "--touch", "d0409/f049.txt"]
+
+[[cell]]
+name = "refresh-unchanged-flat"
+command = ["target/release/examples/measure", "refresh", "/tmp/carboy-spike-0b/ws-flat", "/tmp/carboy-step-2/line-flat"]
+
+[[cell]]
+name = "refresh-unchanged-1m"
+command = ["target/release/examples/measure", "refresh", "/tmp/ampoule-0056/ws-1000000", "/tmp/carboy-step-2/line-1m"]
+

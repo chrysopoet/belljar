@@ -1,0 +1,23 @@
+# ADR 0012, decision 1 (cause): the image check of a world's start (carboy's MappedImage::open),
+# which runs on every world. Release build, the same 22 MB image.
+spec = 1
+measurement = "belljar-step-4b2-image-check"
+group = "start"
+setup = ["sh", "-c", "cargo build --release --quiet -p belljar-hvf --example start_parts"]
+command = [
+  "target/release/examples/start_parts",
+  "--image", "/tmp/belljar-4a/ws-100000.img",
+]
+repeat = 5
+warmup = 1
+timeout = "120s"
+
+[[observe]]
+name = "image_check_median_ns"
+pointer = "/image_check_median_ns"
+unit = "ns"
+better = "lower"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"

@@ -18,7 +18,6 @@ fixture = "Carboy 182da39 cold test build then rebuild, Rust 1.100.1, Linux arm6
 root = "d5b6e62b80dbea3105a2f9089c96c3970697c75c0f9ee0acfde40f52e36efb9f"
 [conditions_from]
 revision = ["git", "describe", "--always", "--dirty"]
-carboy = ["git", "-C", "../../carboy/src", "rev-parse", "HEAD"]
 
 [digests]
 runner = "../../../../target/release/belljar"

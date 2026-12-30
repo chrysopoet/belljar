@@ -1,0 +1,45 @@
+# belljar ADR 0027: a dynamically linked Debian 13 program (glibc 2.41), started and run to its end,
+# in a belljar world and in a Docker container of the image the root was copied from. Wall time of
+# the whole command, from start to end: belljar's process, its VM, the dynamic loader and the
+# program; or docker's client, the container and the program. Both read the same programs.
+#   ledgerbook spec run measurements/belljar/step-5b/startup.toml
+spec = 1
+measurement = "belljar-step-5b-startup"
+setup = ["sh", "-c", "sh measurements/belljar/step-5b/make-root.sh >/dev/null && cd ./repos/belljar/src && cargo build --quiet --release -p belljar-cli && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/belljar >/dev/null 2>&1"]
+repeat = 10
+warmup = 2
+timeout = "60s"
+output = "none"
+
+[[cell]]
+name = "belljar-true"
+command = ["sh", "-c", "target/release/belljar run --image /tmp/belljar-5b/root.img -- /tmp/belljar-5b/root/usr/bin/true >/dev/null 2>&1"]
+
+[[cell]]
+name = "docker-true"
+command = ["sh", "-c", "docker run --rm --network none crosscheck-rust:3 /usr/bin/true >/dev/null 2>&1"]
+
+[[cell]]
+name = "belljar-ls"
+command = ["sh", "-c", "target/release/belljar run --image /tmp/belljar-5b/root.img -- /tmp/belljar-5b/root/usr/bin/ls -la /work >/dev/null 2>&1"]
+
+[[cell]]
+name = "docker-ls"
+command = ["sh", "-c", "docker run --rm --network none crosscheck-rust:3 /usr/bin/ls -la /tmp >/dev/null 2>&1"]
+
+[[cell]]
+name = "belljar-git-version"
+command = ["sh", "-c", "target/release/belljar run --image /tmp/belljar-5b/root.img -- /tmp/belljar-5b/root/usr/bin/git --version >/dev/null 2>&1"]
+
+[[cell]]
+name = "docker-git-version"
+command = ["sh", "-c", "docker run --rm --network none crosscheck-rust:3 /usr/bin/git --version >/dev/null 2>&1"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+root = "Debian 13 arm64 from crosscheck-rust:3, carboy digest c94fa645bc910636a060c64407c6f382709d2d9ac39fb31cdc51ef03befc815b"
+cache = "warm"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+docker_version = ["docker", "--version"]

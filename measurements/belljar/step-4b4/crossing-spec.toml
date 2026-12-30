@@ -1,0 +1,25 @@
+# ADR 0004 decision 2, a host crossing in a burst: one write of 8 bytes to the host, median over
+# 10 worlds of 100,000 writes each, on one kept platform. Release build. Run from repos/belljar/src.
+spec = 1
+measurement = "belljar-step-4b4-crossing"
+group = "crossing"
+setup = ["sh", "-c", "cd ./repos/belljar/src && cargo build --release --quiet -p belljar-hvf --example crossing"]
+command = [
+  "sh", "-c", "cd ./repos/belljar/src && .cargo/sign-and-run.sh target/release/examples/crossing \"$@\"", "crossing",
+  "--worlds", "11", "--image", "/tmp/belljar-4a/ws-100000.img",
+]
+repeat = 5
+warmup = 1
+timeout = "300s"
+
+[[observe]]
+name = "median_ns_per_write"
+pointer = "/median_ns_per_write"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "first_ns"
+pointer = "/first_ns"
+unit = "ns"
+better = "lower"

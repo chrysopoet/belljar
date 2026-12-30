@@ -1,0 +1,198 @@
+# One-off record, not a tool: the temporary instrumentation that gave the counts in belljar ADR 0052 and 0053. Not applied by any repository tool; its use is written in profile.toml.
+--- a/crates/belljar-sentry/src/main.rs
++++ b/crates/belljar-sentry/src/main.rs
+@@ -115,19 +115,32 @@
+ /// before threads.
+ static THREADS_LIVE: AtomicU64 = AtomicU64::new(1);
+ 
+-struct Guard;
++struct Guard(u64);
+ 
++const PROF: u64 = 0x4017_C000;
++fn prof_add(i: u64, v: u64) {
++    // SAFETY: PROF lies in the sentry's block, unused otherwise. TEMPORARY PROFILE.
++    unsafe { (*((PROF + i * 8) as *const AtomicU64)).fetch_add(v, Ordering::Relaxed) };
++}
++fn prof_max(i: u64, v: u64) {
++    unsafe { (*((PROF + i * 8) as *const AtomicU64)).fetch_max(v, Ordering::Relaxed) };
++}
++
+ /// Takes the lock, or nothing when the caller is the world's only thread.
+ fn lock() -> Option<Guard> {
+     if THREADS_LIVE.load(Ordering::Acquire) <= 1 {
+         return None;
+     }
++    let t0 = ticks();
+     while LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+         while LOCK.load(Ordering::Relaxed) {
+             core::hint::spin_loop();
+         }
+     }
+-    Some(Guard)
++    let t1 = ticks();
++    prof_add(0, 1);
++    prof_add(1, t1 - t0);
++    Some(Guard(t1))
+ }
+ 
+ /// Records how many threads the world runs, the last change to the state before the lock goes.
+@@ -137,6 +150,7 @@
+ 
+ impl Drop for Guard {
+     fn drop(&mut self) {
++        prof_add(2, ticks() - self.0);
+         LOCK.store(false, Ordering::Release);
+     }
+ }
+@@ -323,8 +337,12 @@
+     // another thread of the space writes the block without a fault, and a zeroing after would
+     // wipe what it wrote (ADR 0050).
+     if taken.zero {
++        let t0 = ticks();
+         zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
++        prof_add(7, 1);
++        prof_add(8, ticks() - t0);
+     }
++    prof_add(9, 1);
+     // SAFETY: the entry lies in a table of the sentry's block. The first barrier makes the zeroes
+     // visible before the entry; the new entry is seen by the walker after the second. An entry
+     // that was invalid is never in a TLB.
+@@ -992,7 +1010,12 @@
+             Step::ExitThread(ThreadExit { status: 0, clear_tid: 0 })
+         } else {
+             sentry.at(ticks());
+-            sentry.syscall(f[8], args)
++            let t0 = ticks();
++            let st = sentry.syscall(f[8], args);
++            let nr = f[8].min(511);
++            prof_add(64 + nr, 1);
++            prof_add(576 + nr, ticks() - t0);
++            st
+         };
+         // The layer asks for a spill (ADR 0023): the host writes those pages to the layer's file
+         // and maps them back, and the same call is made again, which nothing has changed yet.
+@@ -1542,7 +1565,11 @@
+     if !sentry.covers(far, 1) {
+         return 1;
+     }
++    let t0 = ticks();
+     let done = if translation { back(far) } else { make_writable(far) };
++    prof_add(3, 1);
++    prof_add(4, ticks() - t0);
++    prof_max(6, pool().count_used() as u64);
+     if done.is_none() {
+         return 1;
+     }
+--- a/crates/belljar-hvf/src/mac.rs
++++ b/crates/belljar-hvf/src/mac.rs
+@@ -824,11 +824,23 @@
+         region.block.bytes_mut()[flag..flag + 8]
+             .copy_from_slice(&u64::from(self.ring).to_le_bytes());
+ 
++        if std::env::var_os("BELLJAR_PROFILE_MAIN").is_some() {
++            let at = (0x4017_C000u64 + 63 * 8 - REGION_BASE) as usize;
++            region.block.bytes_mut()[at..at + 8].copy_from_slice(&1u64.to_le_bytes());
++        }
+         // SAFETY: the VM maps the region and the image, both kept by this platform.
+         let ended = self.step(program.entry, sp, region, layer.as_deref_mut())?;
+         if let Some(layer) = layer {
+             // The program has ended: the layer's file is written whole (ADR 0023).
+             layer.flush()?;
++        }
++        if std::env::var_os("BELLJAR_PROFILE").is_some() {
++            let b = region.block.bytes();
++            let at = (0x4017_C000u64 - REGION_BASE) as usize;
++            let w = |i: usize| u64::from_le_bytes(b[at + i * 8..at + i * 8 + 8].try_into().unwrap());
++            let names = [(0, "locks"), (1, "lock_wait_ticks"), (2, "lock_hold_ticks"), (3, "faults"), (4, "fault_ticks"), (6, "pool_peak_blocks"), (7, "blocks_zeroed"), (8, "zero_ticks"), (9, "blocks_backed"), (10, "image_copies"), (11, "image_copy_bytes"), (14, "image_copy_ticks"), (12, "layer_copies"), (13, "layer_copy_bytes"), (15, "layer_copy_ticks"), (16, "image_mappings"), (17, "anon_mmaps"), (18, "anon_mmap_ticks"), (20, "image_copies_fixed"), (21, "image_copies_placed"), (22, "image_copies_writable")];
++            let obs: Vec<String> = names.iter().map(|(i, n)| format!("{{\"name\":\"{n}\",\"kind\":\"number\",\"value\":{},\"unit\":\"count\"}}", w(*i))).collect();
++            eprintln!("PROFILE {{\"measurement\":\"belljar-step-6d-profile\",\"observations\":[{}]}}", obs.join(","));
+         }
+         let record = read_result(region.block.bytes())?;
+         Ok(Outcome {
+--- a/crates/belljar-linux/src/lib.rs
++++ b/crates/belljar-linux/src/lib.rs
+@@ -1129,7 +1129,12 @@
+                 .file_mmap(addr, len, prot, flags, fd, offset)
+                 .map_or_else(|e| -e, |addr| addr as i64);
+         }
+-        match self.heap.mmap(&mut self.mem, addr, len, prot, flags) {
++        let t0 = prof_ticks();
++        let r = self.heap.mmap(&mut self.mem, addr, len, prot, flags);
++        prof_add(17, 1);
++        prof_add(18, prof_ticks() - t0);
++        prof_add(19, len);
++        match r {
+             Ok(addr) => addr as i64,
+             Err(e) => -e,
+         }
+@@ -1919,5 +1924,34 @@
+ 
+     fn drop_space(&mut self, id: u32) {
+         self.spaces &= !(1 << id);
++    }
++}
++
++/// TEMPORARY PROFILE.
++#[cfg(target_os = "none")]
++pub fn prof_add(i: u64, v: u64) {
++    unsafe { (*((0x4017_C000u64 + i * 8) as *const core::sync::atomic::AtomicU64)).fetch_add(v, core::sync::atomic::Ordering::Relaxed) };
++}
++/// TEMPORARY PROFILE.
++#[cfg(not(target_os = "none"))]
++pub fn prof_add(_i: u64, _v: u64) {}
++/// TEMPORARY PROFILE: the host's switch to main's mapping (no image bytes once the layer changed).
++pub fn prof_main() -> bool {
++    #[cfg(target_os = "none")]
++    {
++        unsafe { (*((0x4017_C000u64 + 63 * 8) as *const core::sync::atomic::AtomicU64)).load(core::sync::atomic::Ordering::Relaxed) != 0 }
+     }
++    #[cfg(not(target_os = "none"))]
++    false
+ }
++/// TEMPORARY PROFILE.
++pub fn prof_ticks() -> u64 {
++    #[cfg(target_os = "none")]
++    {
++        let v: u64;
++        unsafe { core::arch::asm!("mrs {}, cntvct_el0", out(reg) v, options(nomem, nostack)) };
++        v
++    }
++    #[cfg(not(target_os = "none"))]
++    0
++}
+--- a/crates/belljar-linux/src/filemap.rs
++++ b/crates/belljar-linux/src/filemap.rs
+@@ -52,7 +52,8 @@
+                 None => {
+                     let mut path = crate::layer::PathBuf::root();
+                     self.node(fd, &mut path)?;
+-                    match self.find_image_bytes_at(path.as_bytes())? {
++                    let found = if crate::prof_main() { None } else { self.find_image_bytes_at(path.as_bytes())? };
++                    match found {
+                         Some(data) => (number, Source::Image(data)),
+                         None => (number, Source::Layer),
+                     }
+@@ -67,6 +68,7 @@
+                 if let Some(at) = self.image_pages(data, offset, len) {
+                     // A fixed mapping where the image already shows these bytes is that mapping.
+                     if !fixed || at == addr {
++                        crate::prof_add(16, 1);
+                         return Ok(at);
+                     }
+                 }
+@@ -77,7 +79,14 @@
+             return Err(errno::ENOSYS);
+         }
+         let place = fixed.then_some((addr, flags & map::FIXED != 0));
+-        self.copy_mapping(fd, source, offset, len, place)
++        let t0 = crate::prof_ticks();
++        let layer = matches!(source, Source::Layer);
++        if !layer { crate::prof_add(if fixed { 20 } else { 21 }, 1); if prot_bits & prot::WRITE != 0 { crate::prof_add(22, 1); crate::prof_add(23, len); } }
++        let r = self.copy_mapping(fd, source, offset, len, place);
++        crate::prof_add(if layer { 12 } else { 10 }, 1);
++        crate::prof_add(if layer { 13 } else { 11 }, len);
++        crate::prof_add(if layer { 15 } else { 14 }, crate::prof_ticks() - t0);
++        r
+     }
+ 
+     /// The address of the file's bytes from `offset`, `len` long, in the image, when the mapping

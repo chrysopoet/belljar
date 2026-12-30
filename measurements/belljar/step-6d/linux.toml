@@ -1,0 +1,24 @@
+# belljar ADR 0053: the same cold build of carboy (17 crates vendored) on the host and in Docker's
+# Linux VM with the same Linux toolchain image the world's root was copied from (crosscheck-rust:3,
+# Rust 1.100.1), as the reference for how fast the Linux toolchain itself is on this machine.
+# The Docker column includes the container's start. Its target folder is a fresh temporary folder,
+# on tmpfs in the container.
+#   tools/runcompare/target/release/runcompare run measurements/belljar/step-6d/linux.toml   (from repos/belljar/src, so the runs go to belljar's workspace)
+# Needs the project copies that step-6b's setup.sh makes at /tmp/belljar-0046/carboy first.
+task = 1
+name = "belljar-step-6d-linux"
+project = "/tmp/belljar-0046/carboy"
+script = "PATH=/usr/local/rustup/toolchains/1.100.1-aarch64-unknown-linux-gnu/bin:$PATH; t=$(mktemp -d); cargo build --release --offline --quiet --target-dir \"$t\"; s=$?; rm -rf \"$t\"; exit $s"
+timeout = "10m"
+repeat = 10
+warmup = 1
+
+[[runner]]
+name = "host"
+kind = "host"
+
+[[runner]]
+name = "docker"
+kind = "docker"
+image = "crosscheck-rust:3"
+tmpfs = "/tmp"

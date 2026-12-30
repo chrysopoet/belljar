@@ -1,0 +1,31 @@
+# The footprint a world adds by reading a 64 MiB image mapped from its file (ADR 0004, decision 3;
+# ADR 0007's criterion: under 1 MiB). The example writes the image, runs the measured world and
+# prints one run; the footprint is the whole process's, so each cell is one process.
+spec = 1
+measurement = "belljar-step-4a-footprint"
+group = "open-path"
+setup = ["cargo", "build", "--quiet", "--manifest-path", "Cargo.toml", "-p", "belljar-hvf", "--example", "footprint"]
+command = [
+  ".cargo/sign-and-run.sh",
+  "target/debug/examples/footprint",
+]
+repeat = 5
+timeout = "120s"
+
+[conditions]
+image = "64 MiB of real bytes, written by the example"
+
+[[observe]]
+name = "added_bytes"
+pointer = "/added_bytes"
+unit = "bytes"
+better = "lower"
+
+[[observe]]
+name = "image_bytes"
+pointer = "/image_bytes"
+unit = "bytes"
+better = "none"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

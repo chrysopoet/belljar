@@ -1,0 +1,31 @@
+# belljar ADR 0068: a world's start, back to back (the start example: 101 worlds on one platform,
+# their median and the first), before (6017c0b, ADRs 0066 and 0067) and after 1,024 descriptions
+# in the table apart from the sentry. Release builds, interleaved, signed once in setup.
+#   ledgerbook spec run measurements/belljar/step-6o/start.toml
+spec = 1
+measurement = "belljar-step-6o-start"
+setup = ["measurements/belljar/step-6o/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+observe = [
+  { name = "median_ns", pointer = "/median_ns", unit = "ns", better = "lower" },
+  { name = "first_ns", pointer = "/first_ns", unit = "ns", better = "lower" },
+]
+
+[[cell]]
+name = "before"
+command = ["/tmp/belljar-6o/b/src/target/release/examples/start", "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img"]
+
+[[cell]]
+name = "after"
+command = ["target/release/examples/start", "--worlds", "101", "--image", "/tmp/belljar-4a/ws-100000.img"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+before = "belljar 6017c0b"
+build = "release"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

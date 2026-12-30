@@ -1,0 +1,25 @@
+# belljar ADR x397, the Go criterion (criterion.sh): in a belljar world whose root is potion's
+# userland and Go packs alone (potion step 7's make-root.sh), go builds a program and it runs. A
+# run passes when every answer is the expected one. Run setup.sh once first.
+spec = 1
+measurement = "belljar-go-criterion"
+setup = ["measurements/belljar/go-1/setup.sh"]
+command = ["measurements/belljar/go-1/criterion.sh"]
+repeat = 10
+warmup = 1
+timeout = "300s"
+output = "none"
+group = "aarch64"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+userland = "2026.12.14"
+go = "1.27.4"
+build = "default-parallelism"
+world = "belljar release, root of potion's packs: userland 2026.12.14 (65f44f31), go 1.27.4 (8175eb7c), with a layer"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+
+[digests]
+image = "/tmp/potion-step-7/root.img"

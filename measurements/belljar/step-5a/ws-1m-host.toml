@@ -1,0 +1,45 @@
+# belljar ADR 0026: the read of ws-1m (1,000 files of 1 MiB, 100 to a folder) in a world, by `read`
+# and by mapping, against the host doing the same work (measurements/worlds/host_read.rs: each file read into
+# one buffer of 1 MiB, every 8-byte word summed). ADR 0004's criterion: within 1.25 times the host's.
+# The world's figure is its first pass: in a fresh process (belljar-read, belljar-map), and in the
+# second world of a process that keeps the image mapped (ADR 0013; -kept, measurements/worlds/second_world.rs).
+# Every cell records total_ms and the sum.
+#   ledgerbook spec run measurements/belljar/step-5a/ws-1m-host.toml
+spec = 1
+measurement = "belljar-step-5a-ws-1m-host"
+setup = ["sh", "-c", "sh measurements/carboy/spike-0b/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && mkdir -p /tmp/belljar-4c && target/release/examples/measure pack /tmp/carboy-spike-0b/ws-1m /tmp/belljar-4c/ws-1m-files.img >/dev/null && cd ./repos/belljar/src && cargo build --quiet -p belljar-cli && cargo build --quiet --release -p belljar-hvf --example host_read && cargo build --quiet -p belljar-hvf --example second_world && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-4c/programs"]
+repeat = 5
+warmup = 1
+timeout = "120s"
+observe = [
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "sum", pointer = "/sum", kind = "text" },
+]
+
+[[cell]]
+name = "host"
+command = ["target/release/examples/host_read", "/tmp/carboy-spike-0b/ws-1m"]
+
+[[cell]]
+name = "belljar-read"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/debug/belljar run --image /tmp/belljar-4c/ws-1m-files.img -- /tmp/belljar-4c/programs/map_files.elf read 2>/dev/null | python3 -I -c 'import json,sys; r=json.loads(sys.stdin.read()); print(json.dumps({{\"total_ms\": r[\"first_ticks\"] * 1000 / r[\"frequency_hz\"], \"sum\": str(r[\"sum\"])}}))'"]
+
+[[cell]]
+name = "belljar-map"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/debug/belljar run --image /tmp/belljar-4c/ws-1m-files.img -- /tmp/belljar-4c/programs/map_files.elf map 2>/dev/null | python3 -I -c 'import json,sys; r=json.loads(sys.stdin.read()); print(json.dumps({{\"total_ms\": r[\"first_ticks\"] * 1000 / r[\"frequency_hz\"], \"sum\": str(r[\"sum\"])}}))'"]
+
+[[cell]]
+name = "belljar-read-kept"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/debug/examples/second_world /tmp/belljar-4c/ws-1m-files.img /tmp/belljar-4c/programs/map_files.elf read 2>/dev/null | python3 -I -c 'import json,sys; r=json.loads(sys.stdin.read()); print(json.dumps({{\"total_ms\": r[\"first_ticks\"] * 1000 / r[\"frequency_hz\"], \"sum\": str(r[\"sum\"])}}))'"]
+
+[[cell]]
+name = "belljar-map-kept"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/debug/examples/second_world /tmp/belljar-4c/ws-1m-files.img /tmp/belljar-4c/programs/map_files.elf map 2>/dev/null | python3 -I -c 'import json,sys; r=json.loads(sys.stdin.read()); print(json.dumps({{\"total_ms\": r[\"first_ticks\"] * 1000 / r[\"frequency_hz\"], \"sum\": str(r[\"sum\"])}}))'"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+tree = "ws-1m (1,000 files of 1 MiB, 100 to a folder), carboy's spike-0b make-trees.sh"
+cache = "warm"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

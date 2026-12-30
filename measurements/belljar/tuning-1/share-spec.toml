@@ -1,0 +1,26 @@
+# belljar tuning 1: ADR 0004's open question, many worlds as processes mapping one image. K processes, each its own VM,
+# map the same 64 MiB image file (file-private) and read it all, then hold it until all have; the control gives each
+# a private copy (anon-copy). fp_per_process_mib is what the image costs each process.
+spec = 1
+measurement = "belljar-tuning-1-share"
+group = "{backing}_{processes}"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path measurements/belljar/tuning-1/Cargo.toml && codesign -s - -f --entitlements measurements/belljar/tuning-1/entitlements.plist measurements/belljar/tuning-1/target/release/tuning-1 2>/dev/null"]
+command = ["measurements/belljar/tuning-1/target/release/tuning-1", "share", "{processes}", "64", "{backing}"]
+timeout = "1m"
+repeat = 10
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "fp_per_process_mib", pointer = "/fp_per_process_mib", unit = "MiB", better = "lower" },
+  { name = "fp_total_mib", pointer = "/fp_total_mib", unit = "MiB", better = "lower" },
+  { name = "first_read_ns", pointer = "/first_read_ns", unit = "ns", better = "lower" },
+  { name = "sum_ok", pointer = "/sum_ok", kind = "flag" },
+]
+
+[grid]
+backing = ["file-private", "anon-copy"]
+processes = ["1", "4", "8"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/tuning-1: spike 1's layout, one vCPU, extra regions mapped as each probe says"

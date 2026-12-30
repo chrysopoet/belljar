@@ -1,0 +1,37 @@
+# belljar ADR 0005, third sitting: the build with the same libc on both sides. The crate and the pinned Rust 1.100.1
+# of build-equal-spec.toml, built in release mode from a copy, in one sitting: gvx with rust:1.100.1 (Debian, glibc,
+# the gnu target), gvx with rust:1.100.1-alpine (musl) as in the second sitting, and ampoule's microVM with its Rust 1.100.1
+# pack and gcc 16.2.0 (gnu). Recorded only, not adopted. The setup pulls both images and is not timed.
+# Run from belljar's checkout:  ledgerbook spec run $CHRYSOPOET/measurements/belljar/gvx-spike/build-gnu-spec.toml
+spec = 1
+measurement = "belljar-gvx-build-gnu"
+group = "{cell}"
+setup = ["sh", "-c", "test -d /tmp/belljar-gvx/crate && test -f $HOME/.chrysopoet/workspaces/crate/ampoule/policy.toml && /tmp/gvx-bin/rungvx image pull rust:1.100.1 >/dev/null 2>&1 && /tmp/gvx-bin/rungvx image pull rust:1.100.1-alpine >/dev/null 2>&1"]
+command = ["/tmp/gvx-bin/rungvx", "run", "-v", "/tmp/belljar-gvx/crate:/src:ro", "rust:1.100.1", "sh", "-c", "cp -r /src /tmp/b && cd /tmp/b && cargo build --release --quiet"]
+timeout = "10m"
+repeat = 5
+warmup = 1
+order = "interleaved"
+output = "none"
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "cargo build --release of a crate with no dependencies, Rust 1.100.1, copied inside the timed run in every cell"
+
+[[cell]]
+name = "gvx-gnu"
+[cell.conditions]
+toolchain = "rust:1.100.1 (Debian, glibc 2.41), aarch64-unknown-linux-gnu"
+
+[[cell]]
+name = "gvx-musl"
+command = ["/tmp/gvx-bin/rungvx", "run", "-v", "/tmp/belljar-gvx/crate:/src:ro", "rust:1.100.1-alpine", "sh", "-c", "cp -r /src /tmp/b && cd /tmp/b && cargo build --release --quiet"]
+[cell.conditions]
+toolchain = "rust:1.100.1-alpine, aarch64-unknown-linux-musl"
+
+[[cell]]
+name = "microvm-gnu"
+command = ["$AMPOULE_ROOT/target/release/ampoule", "vm", "run", "--workspace", "/tmp/belljar-gvx/crate", "--policy", "$HOME/.chrysopoet/workspaces/crate/ampoule/policy.toml", "--", "sh", "-c", "cargo build --release --quiet"]
+[cell.conditions]
+toolchain = "ampoule's Rust 1.100.1 pack and gcc 16.2.0, aarch64-unknown-linux-gnu"
+microvm = "libkrun microVM with a guest kernel, the default policy plus the packs; the run copies the workspace on the host first, inside the timed run"

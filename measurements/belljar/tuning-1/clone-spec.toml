@@ -1,0 +1,27 @@
+# belljar tuning 1: a clone of 64 MiB of a warm world's memory, of which the guest writes 16 MiB (one byte per
+# 16 KiB page): mach_vm_remap with copy, a full copy, or a private mapping of a file holding the same bytes.
+spec = 1
+measurement = "belljar-tuning-1-clone"
+group = "{kind}"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path measurements/belljar/tuning-1/Cargo.toml && codesign -s - -f --entitlements measurements/belljar/tuning-1/entitlements.plist measurements/belljar/tuning-1/target/release/tuning-1 2>/dev/null"]
+command = ["measurements/belljar/tuning-1/target/release/tuning-1", "clone", "{kind}", "64", "16"]
+timeout = "1m"
+repeat = 10
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "clone_us", pointer = "/clone_us", unit = "us", better = "lower" },
+  { name = "fp_cloned_mib", pointer = "/fp_cloned_mib", unit = "MiB", better = "lower" },
+  { name = "fp_written_mib", pointer = "/fp_written_mib", unit = "MiB", better = "lower" },
+  { name = "first_write_ns", pointer = "/first_write_ns", unit = "ns", better = "lower" },
+  { name = "warm_write_ns", pointer = "/warm_write_ns", unit = "ns", better = "lower" },
+  { name = "clone_sees_writes", pointer = "/clone_sees_writes", kind = "flag" },
+  { name = "source_unchanged", pointer = "/source_unchanged", kind = "flag" },
+]
+
+[grid]
+kind = ["remap", "copy", "file-private"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/tuning-1: spike 1's layout, one vCPU, extra regions mapped as each probe says"

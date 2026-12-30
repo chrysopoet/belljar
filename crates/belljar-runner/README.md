@@ -28,3 +28,23 @@ accesses filesystem paths explicitly granted via `SandboxGrants`. See the
 | `HelperPlatform` | Implements `belljar::Platform` over a dedicated `belljar-runner` helper process |
 | `belljar-runner` | Helper binary speaking protocol 1 over framed stdio, embedding `__TEXT,__info_plist` on macOS and requiring both `hypervisor` and `app-sandbox` entitlements by default (pass `--allow-unsandboxed` to opt out) |
 | `serve` / `serve_stdio` | Server-side request loop usable with any `belljar::Platform` (including `FakePlatform` in tests) |
+
+## Embedding from an unsigned host binary on macOS
+
+Use `HelperPlatform` when your main binary should not carry `com.apple.security.hypervisor`:
+
+```rust,no_run
+use std::path::Path;
+use belljar::{Platform, World};
+use belljar_layer::{snapshot, DirSource};
+use belljar_runner::{entitlement, HelperPlatform};
+
+# fn run_example(tree: &Path, image: &Path, runner_bin: &Path, signed_runner: &Path, elf: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
+snapshot(&DirSource::new(tree), image)?;
+entitlement::stage_signed_copy(runner_bin, signed_runner)?;
+let mut platform = HelperPlatform::new(signed_runner)?;
+let outcome = platform.run(&World::new(elf).image(image))?;
+assert_eq!(outcome.status, 0);
+# Ok(())
+# }
+```

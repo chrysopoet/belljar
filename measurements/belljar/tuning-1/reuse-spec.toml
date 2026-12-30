@@ -1,0 +1,19 @@
+# belljar tuning 1: the cost of a world when the process is kept: a new VM each time, or one VM whose memory and
+# vCPU are reset. Each run makes 50 worlds of each kind and prints the medians.
+spec = 1
+measurement = "belljar-tuning-1-reuse"
+group = "reuse"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path measurements/belljar/tuning-1/Cargo.toml && codesign -s - -f --entitlements measurements/belljar/tuning-1/entitlements.plist measurements/belljar/tuning-1/target/release/tuning-1 2>/dev/null"]
+command = ["measurements/belljar/tuning-1/target/release/tuning-1", "reuse", "50"]
+timeout = "1m"
+repeat = 10
+warmup = 1
+observe = [
+  { name = "first_vm_us", pointer = "/first_vm_us", unit = "us", better = "lower" },
+  { name = "fresh_vm_us", pointer = "/fresh_vm_us", unit = "us", better = "lower" },
+  { name = "kept_vm_us", pointer = "/kept_vm_us", unit = "us", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/tuning-1: spike 1's layout, one vCPU, extra regions mapped as each probe says"

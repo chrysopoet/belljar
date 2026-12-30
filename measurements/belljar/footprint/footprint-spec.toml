@@ -1,0 +1,32 @@
+# belljar ADR 0004, open question: how much of Hypervisor.framework a process holds once shared pages are left out.
+# The probe prints its own phys_footprint (what macOS charges it) and resident size (task_info, TASK_VM_INFO).
+# plain: no framework. linked: linked with it, nothing called. created: a VM alive while it reports.
+spec = 1
+measurement = "belljar-footprint"
+group = "{cell}"
+setup = ["sh", "-c", "cd measurements/belljar/footprint && clang -O2 probe.c -o plain && clang -O2 probe.c -framework Hypervisor -o linked && clang -O2 -DHVF_CALL probe.c -framework Hypervisor -o created && for f in linked created; do cp $f $f-e && codesign -s - -f --entitlements measurements/belljar/footprint/../spike-1/entitlements.plist $f-e; done"]
+command = ["measurements/belljar/footprint/plain"]
+timeout = "1m"
+repeat = 20
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "footprint_mib", pointer = "/footprint_mib", unit = "MiB", better = "lower" },
+  { name = "resident_mib", pointer = "/resident_mib", unit = "MiB", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/footprint: a C probe, plain, linked with Hypervisor.framework, and with a VM alive"
+
+[[cell]]
+name = "plain"
+command = ["measurements/belljar/footprint/plain"]
+
+[[cell]]
+name = "linked"
+command = ["measurements/belljar/footprint/linked-e"]
+
+[[cell]]
+name = "created"
+command = ["measurements/belljar/footprint/created-e", "hvf"]

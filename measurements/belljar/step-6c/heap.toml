@@ -1,0 +1,30 @@
+# belljar ADR 0050: what zeroing a block used before through the physmap, before its entry is
+# written, costs against zeroing it through the program's address after. The testkit's
+# `heap_loop 50` maps, touches every page of and frees 56 MiB fifty times, so every round after
+# the first backs 28 blocks the pool handed out before. Before is main, after the checkout; both
+# release, interleaved.
+#   ledgerbook spec run measurements/belljar/step-6c/heap.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-6c-heap"
+setup = ["measurements/belljar/step-6c/setup.sh"]
+repeat = 20
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+output = "none"
+
+[[cell]]
+name = "before"
+command = ["sh", "-c", "cd /tmp/belljar-0050/root && .cargo/sign-and-run.sh ./repos/belljar/src-before/target/release/belljar run --image /tmp/belljar-0050/heap.img -- bin/heap_loop 50 >/dev/null"]
+
+[[cell]]
+name = "after"
+command = ["sh", "-c", "cd /tmp/belljar-0050/root && .cargo/sign-and-run.sh target/release/belljar run --image /tmp/belljar-0050/heap.img -- bin/heap_loop 50 >/dev/null"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+rounds = "50 of 56 MiB"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

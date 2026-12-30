@@ -1,0 +1,40 @@
+# belljar ADR 0065: Node's event loop waits in epoll_pwait, whose signal mask is now read: Node
+# starting and printing, and 20 commands at once, before (2c0144b, ADR 0064) and after, in a world
+# from step 6h's Node root. Release builds, interleaved, signed once in setup.
+#   ledgerbook spec run measurements/belljar/step-6l/node.toml
+spec = 1
+measurement = "belljar-step-6l-node"
+setup = ["measurements/belljar/step-6l/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "60s"
+output = "none"
+
+[[cell]]
+name = "before_log"
+command = ["/tmp/belljar-6l/b/src/target/release/belljar", "run", "--image", "/tmp/belljar-6h/node.img", "--", "/tmp/potion-cs-mnt/node-root-6h/usr/bin/node", "-e", "console.log(1+1)"]
+
+[[cell]]
+name = "after_log"
+command = ["target/release/belljar", "run", "--image", "/tmp/belljar-6h/node.img", "--", "/tmp/potion-cs-mnt/node-root-6h/usr/bin/node", "-e", "console.log(1+1)"]
+
+[[cell]]
+name = "before_exec20"
+command = ["/tmp/belljar-6l/b/src/target/release/belljar", "run", "--image", "/tmp/belljar-6h/node.img", "--", "/tmp/potion-cs-mnt/node-root-6h/usr/bin/node", "-e", "let d=0; const {{exec}}=require('child_process'); for (let i=0;i<20;i++) exec('echo '+i,(e,o)=>{{ if(e) process.exit(1); if(++d==20) console.log('ok'); }});"]
+
+[[cell]]
+name = "after_exec20"
+command = ["target/release/belljar", "run", "--image", "/tmp/belljar-6h/node.img", "--", "/tmp/potion-cs-mnt/node-root-6h/usr/bin/node", "-e", "let d=0; const {{exec}}=require('child_process'); for (let i=0;i<20;i++) exec('echo '+i,(e,o)=>{{ if(e) process.exit(1); if(++d==20) console.log('ok'); }});"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+before = "belljar 2c0144b"
+build = "release"
+node = "nodejs-26 26.15.0-r0 (Wolfi), root digest 52d5ebba...e0cc"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+
+[digests]
+image = "/tmp/belljar-6h/node.img"

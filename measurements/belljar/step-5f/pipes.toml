@@ -1,0 +1,28 @@
+# belljar ADR 0033: what a pipe costs. The testkit's `pipes bench M` makes M rounds of a 4 KiB
+# write and read in one thread (no wait), then M round trips of one byte between two threads
+# over two pipes (each side waits on the host for the other). Ticks of the 24 MHz guest counter
+# for all M rounds. Release build of the command.
+#   ledgerbook spec run measurements/belljar/step-5f/pipes.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5f-pipes"
+setup = ["sh", "-c", "mkdir -p /tmp/belljar-5f && cd ./repos/belljar/src && cargo build --release --quiet -p belljar-cli && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-5f/after-programs && (test -f /tmp/belljar-5f/empty.img || (mkdir -p /tmp/belljar-5f/empty && echo hello > /tmp/belljar-5f/empty/README.md && cargo build --release --quiet --example measure --manifest-path Cargo.toml && target/release/examples/measure pack /tmp/belljar-5f/empty /tmp/belljar-5f/empty.img >/dev/null))"]
+repeat = 10
+warmup = 1
+timeout = "60s"
+observe = [
+  { name = "write_read", pointer = "/write_read", unit = "ticks", better = "lower" },
+  { name = "round_trip", pointer = "/round_trip", unit = "ticks", better = "lower" },
+]
+
+[[cell]]
+name = "bench_10000"
+command = ["sh", "-c", ".cargo/sign-and-run.sh target/release/belljar run --image /tmp/belljar-5f/empty.img -- /tmp/belljar-5f/after-programs/pipes.elf bench 10000 2>/dev/null"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+rounds = "10000"
+frequency = "24 MHz guest counter"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

@@ -1,0 +1,31 @@
+# belljar ADR 0026 (step 5a): the footprint a world adds by mapping every file of an image of 1,000
+# files of 1 MiB (1000 MiB), against reading them into one buffer of 1 MiB. ADR 0004's criterion:
+# mapping 1000 MiB of image files adds under 2 MiB.
+#   ledgerbook spec run measurements/belljar/step-5a/footprint.toml
+spec = 1
+measurement = "belljar-step-5a-footprint"
+setup = ["sh", "-c", "sh measurements/carboy/spike-0b/make-trees.sh && cargo build --release --quiet --example measure --manifest-path Cargo.toml && mkdir -p /tmp/belljar-4c && target/release/examples/measure pack /tmp/carboy-spike-0b/ws-1m /tmp/belljar-4c/ws-1m-files.img >/dev/null && cd ./repos/belljar/src && cargo build --quiet -p belljar-cli && cargo build --quiet -p belljar-hvf --examples && cargo run --quiet -p belljar-testkit --example programs -- /tmp/belljar-4c/programs"]
+repeat = 5
+warmup = 1
+timeout = "120s"
+observe = [
+  { name = "added_bytes", pointer = "/added_bytes", unit = "bytes", better = "lower" },
+  { name = "image_bytes", pointer = "/image_bytes", unit = "bytes", better = "none" },
+  { name = "passed_criterion", pointer = "/passed", kind = "flag" },
+]
+
+[[cell]]
+name = "map"
+command = [".cargo/sign-and-run.sh", "target/debug/examples/footprint", "--image", "/tmp/belljar-4c/ws-1m-files.img", "--map-files", "map"]
+
+[[cell]]
+name = "read"
+command = [".cargo/sign-and-run.sh", "target/debug/examples/footprint", "--image", "/tmp/belljar-4c/ws-1m-files.img", "--map-files", "read"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+image = "ws-1m (1,000 files of 1 MiB, 100 to a folder), 1,048,739,840 bytes, packed by carboy's measure example"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+carboy_commit = ["git", "-C", "./repos/carboy/src", "describe", "--always", "--dirty"]

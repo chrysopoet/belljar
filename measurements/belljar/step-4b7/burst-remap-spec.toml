@@ -1,0 +1,50 @@
+# ADR 0021's gates for the ring: the guest's median time per write, the host thread's CPU and what
+# it served and parked. The `remap` cell is the ring's writes remap (ADR 0019); the
+# difference between the two is the cost of the remap.
+spec = 1
+measurement = "belljar-step-4b7-ring-burst"
+group = "burst-remap"
+setup = ["sh", "-c", "cd ./repos/belljar/src && cargo build --release --quiet -p belljar-hvf --example ring"]
+command = [
+  ".cargo/sign-and-run.sh",
+  "target/release/examples/ring",
+  "burst",
+  "remap",
+]
+repeat = 5
+warmup = 1
+timeout = "300s"
+
+[[observe]]
+name = "median_ns"
+pointer = "/median_ns"
+unit = "ns"
+better = "lower"
+
+[[observe]]
+name = "responder_cpu_percent"
+pointer = "/responder_cpu_percent"
+unit = "percent"
+better = "lower"
+
+[[observe]]
+name = "self_footprint_bytes"
+pointer = "/self_footprint_bytes"
+unit = "bytes"
+better = "lower"
+
+[[observe]]
+name = "served"
+pointer = "/served"
+unit = "count"
+better = "none"
+
+[[observe]]
+name = "parks"
+pointer = "/parks"
+unit = "count"
+better = "none"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+engine = "Hypervisor.framework, belljar ring (ADR 0021), 24 MHz guest counter; self_footprint is the example process, read by the kernel (ADR 0022 check)"

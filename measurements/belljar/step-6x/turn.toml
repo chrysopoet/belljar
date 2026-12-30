@@ -1,0 +1,38 @@
+# belljar ADR 5gzn, claim c3 (measurement belljar-step-6m-turn, recorded before this folder was named): a turn of 200 tool calls, each `/usr/bin/true` run directly (one fork and
+# one exec), in a world, in Docker's container of the same Node root (step 6h), and on the host's
+# Node for context. The wall time is the whole command's: belljar's start and the image check, or
+# docker run's container start. Interleaved, one warm-up, release build, signed once in setup.
+#   ledgerbook spec run measurements/belljar/step-6x/turn.toml
+spec = 1
+measurement = "belljar-step-6m-turn"
+setup = ["measurements/belljar/step-6x/setup.sh"]
+repeat = 10
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+output = "none"
+
+[[cell]]
+name = "world_turn"
+command = ["sh", "-c", 'out=$(target/release/belljar run --image /tmp/belljar-6h/node.img -- /tmp/potion-cs-mnt/node-root-6h/usr/bin/node -e "$(cat crates/belljar-hvf/tests/harness/turn.js)" "$(cat measurements/belljar/step-6x/turn-plan.json)" 2>&1) && printf "%s\n" "$out" | grep -q "failed: 0"']
+
+[[cell]]
+name = "docker_turn"
+command = ["sh", "-c", 'out=$(docker run --rm belljar-node-6h:52d5ebba /usr/bin/node -e "$(cat crates/belljar-hvf/tests/harness/turn.js)" "$(cat measurements/belljar/step-6x/turn-plan.json)" 2>&1) && printf "%s\n" "$out" | grep -q "failed: 0"']
+
+[[cell]]
+name = "host_turn"
+command = ["sh", "-c", 'out=$(node -e "$(cat crates/belljar-hvf/tests/harness/turn.js)" "$(cat measurements/belljar/step-6x/turn-plan.json)" 2>&1) && printf "%s\n" "$out" | grep -q "failed: 0"']
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+calls = "200 x /usr/bin/true, one fork and exec each"
+node = "nodejs-26 26.15.0-r0 (Wolfi), root digest 52d5ebba...e0cc (world and docker); host node v26.13.1"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]
+docker = ["docker", "version", "--format", "{{.Server.Version}}"]
+
+[digests]
+image = "/tmp/belljar-6h/node.img"

@@ -1,0 +1,46 @@
+# carboy ADR 0004, second sitting: what a layer holds after a workload, with each file in its own 4 KiB or 16 KiB
+# pages, or with files under 16 KiB packed into shared pages. From the snapshots of churn.sh.
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/spike-0b/layer-spec.toml
+spec = 1
+measurement = "carboy-spike-0b-layer"
+group = "{cell}"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path $CHRYSOPOET_TOOLS/fsworkload/Cargo.toml && cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/Cargo.toml && measurements/carboy/spike-0b/churn.sh"]
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "layer-cost", "/tmp/carboy-spike-0b/churn/snap-00.txt", "/tmp/carboy-spike-0b/churn/snap-01.txt"]
+timeout = "5m"
+repeat = 1
+warmup = 0
+order = "cells"
+observe = [
+  { name = "new_files", pointer = "/new_files", unit = "count", better = "none" },
+  { name = "changed_files", pointer = "/changed_files", unit = "count", better = "none" },
+  { name = "removed", pointer = "/removed", unit = "count", better = "none" },
+  { name = "small_files", pointer = "/small_files", unit = "count", better = "none" },
+  { name = "bytes_exact", pointer = "/bytes_exact", unit = "bytes", better = "none" },
+  { name = "bytes_4k", pointer = "/bytes_4k", unit = "bytes", better = "lower" },
+  { name = "bytes_16k", pointer = "/bytes_16k", unit = "bytes", better = "lower" },
+  { name = "bytes_packed_16k", pointer = "/bytes_packed_16k", unit = "bytes", better = "lower" },
+  { name = "ratio_4k", pointer = "/ratio_4k", unit = "ratio", better = "lower" },
+  { name = "ratio_16k", pointer = "/ratio_16k", unit = "ratio", better = "lower" },
+  { name = "ratio_packed_16k", pointer = "/ratio_packed_16k", unit = "ratio", better = "lower" },
+]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "tools/fsworkload layer-cost; a changed file is held whole"
+workspace = "a copy of ledgerbook, workroom and sequester, in a git repository (churn.sh)"
+
+[[cell]]
+name = "cargo-clean-build"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "layer-cost", "/tmp/carboy-spike-0b/churn/snap-00.txt", "/tmp/carboy-spike-0b/churn/snap-01.txt"]
+
+[[cell]]
+name = "cargo-rebuild"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "layer-cost", "/tmp/carboy-spike-0b/churn/snap-01.txt", "/tmp/carboy-spike-0b/churn/snap-02.txt"]
+
+[[cell]]
+name = "cargo-ten-rebuilds"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "layer-cost", "/tmp/carboy-spike-0b/churn/snap-01.txt", "/tmp/carboy-spike-0b/churn/snap-11.txt"]
+
+[[cell]]
+name = "git-commit"
+command = ["$CHRYSOPOET_TOOLS/fsworkload/target/release/fsworkload", "layer-cost", "/tmp/carboy-spike-0b/churn/snap-11.txt", "/tmp/carboy-spike-0b/churn/snap-git.txt"]

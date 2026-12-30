@@ -1,0 +1,34 @@
+# carboy ADR 0004, second sitting: several processes reading one image of 1,000,000 files at once, each with its
+# own path table built in memory, or all mapping one table stored beside the image. Footprint is what macOS
+# charges each process (phys_footprint), without the clean pages of a mapped file.
+# Warm-up: three runs per cell, so the first recorded run is not the first read after other work (the first sitting measured a cold read at 205 ms and a warm one at 57 ms).
+# Run from carboy's checkout, so the runs go to its workspace:  ledgerbook spec run measurements/carboy/spike-0b/processes-spec.toml
+spec = 1
+measurement = "carboy-spike-0b-processes"
+group = "{cell}-x{copies}"
+setup = ["sh", "-c", "cargo build --release --quiet --manifest-path measurements/carboy/spike-0b/Cargo.toml && [ -e /tmp/carboy-spike-0b/img/1000k.img ] && measurements/carboy/spike-0b/target/release/spike-0b index --image /tmp/carboy-spike-0b/img/1000k.img >/dev/null"]
+command = ["measurements/carboy/spike-0b/target/release/spike-0b", "read", "--variant", "{cell}", "--image", "/tmp/carboy-spike-0b/img/1000k.img"]
+timeout = "5m"
+repeat = 5
+warmup = 3
+order = "interleaved"
+observe = [
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "index_ms", pointer = "/index_ms", unit = "ms", better = "lower" },
+  { name = "footprint_mib", pointer = "/footprint_mib", unit = "MiB", better = "lower" },
+]
+
+[grid]
+copies = [1, 4, 8, 15]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/carboy/spike-0b"
+tree = "1000k: 1,000,000 files of 64 bytes in 10,000 folders; the table has 2^21 slots of 8 bytes, 16 MiB"
+cache = "warm"
+
+[[cell]]
+name = "hash4-sip-tag"
+
+[[cell]]
+name = "hash4-mapped"

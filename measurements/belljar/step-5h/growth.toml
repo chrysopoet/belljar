@@ -1,0 +1,23 @@
+# belljar ADR 0036: how the footprint grows with thread starts when each makes and destroys a vCPU
+# (83a645c, a worktree): thread_starts with 10 worlds of M starts each, in a new process per run,
+# so 100, 1,000 and 10,000 starts. Checks the other project's report of about 13 KiB a vCPU made
+# and destroyed, to a plateau of about 32 MiB. Release build.
+#   ledgerbook spec run measurements/belljar/step-5h/growth.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5h-growth"
+setup = ["measurements/belljar/step-5h/setup.sh"]
+repeat = 5
+warmup = 1
+timeout = "120s"
+command = [".cargo/sign-and-run.sh", "/tmp/belljar-0036/b/src/target/release/examples/thread_starts", "{m}", "10"]
+observe = [
+  { name = "grown_bytes", pointer = "/grown_bytes", unit = "bytes", better = "lower" },
+]
+
+[grid]
+m = ["10", "100", "1000"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+commit = "belljar 83a645c"

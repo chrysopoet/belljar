@@ -1,0 +1,27 @@
+# belljar ADR 0006, open question 2: the control for sve-spec.toml. One undefined instruction (UDF #0) is run
+# the same way, with SVE and SME access enabled in CPACR_EL1 on or off. Its exception class is EC 0x00, so the
+# fault path reports classes correctly and an SVE class is not an artifact of it. Run from belljar's checkout:
+#   ledgerbook spec run $CHRYSOPOET/measurements/belljar/spike-3/control-spec.toml
+spec = 1
+measurement = "belljar-spike-3-control"
+command = ["measurements/belljar/spike-3/target/release/spike-3", "control", "--enable", "{enable}"]
+timeout = "1m"
+repeat = 3
+group = "enable-{enable}"
+
+[grid]
+enable = ["no", "yes"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2.1"
+program = "measurements/belljar/spike-3: one UDF #0 in a guest; the sentry reports a fault with its exception class (ESR EC) and ELR"
+
+[[observe]]
+name = "outcome"
+pointer = "/outcome"
+kind = "text"
+
+[[observe]]
+name = "esr_class"
+pointer = "/esr_class"
+kind = "text"

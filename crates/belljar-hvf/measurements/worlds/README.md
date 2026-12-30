@@ -149,10 +149,8 @@ workers finish during the 64-token decode with normal pressure. Only
 then repeat the command with `fork-frontier.toml`.
 
 ```sh
-cr8st --workspace cr8ops asset run llama-b13580 -- sh -ec '
-    export RT="$CR8ST_ASSET"
-    exec cr8st --workspace cr8ops asset run ornith-1-0-9b-q6_k -- "$@"
-' bench ledgerbook spec run "$d/fork-pilot.toml"
+RT=/path/to/llama-server MODEL=/path/to/model.gguf \
+    ledgerbook spec run "$d/fork-pilot.toml"
 ```
 
 Each process warms one platform from the same 64 MiB snapshot.
@@ -197,7 +195,7 @@ mkdir "$V/files"
 for i in $(seq 1 128); do
     dd if=/dev/zero bs=65536 count=1 2>/dev/null | tr '\000' x > "$V/files/f$i"
 done
-../../carboy/src/target/release/examples/measure pack "$V/files" "$V/ws.img"
+cargo run -q --offline --release -p belljar-layer --example measure -- pack "$V/files" "$V/ws.img"
 cargo run -q --offline -p belljar-testkit --example programs -- "$V/programs"
 cargo build --locked --offline --release -p belljar-cli -p belljar-hvf --bin belljar --example start --example ring
 for f in target/release/belljar target/release/examples/start target/release/examples/ring; do

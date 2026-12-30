@@ -1,0 +1,35 @@
+# belljar ADR 0048: a fork and its wait4 in a world, before (ADR 0047) and after, to see what the
+# slot being marked as starting and the lock after the host has started the thread cost. The
+# testkit's `fork bench 200 MIB` forks 200 times a process that has touched MIB MiB, each child
+# exiting at once, and reaps each with wait4. Ticks of a 24 MHz clock for all 200. Release build.
+#   ledgerbook spec run measurements/belljar/step-5s/fork.toml   (from repos/belljar/src)
+spec = 1
+measurement = "belljar-step-5s-fork"
+setup = ["measurements/belljar/step-5s/setup.sh"]
+repeat = 20
+warmup = 1
+order = "interleaved"
+timeout = "120s"
+observe = [
+  { name = "fork_wait", pointer = "/fork_wait", unit = "ticks", better = "lower" },
+]
+
+[grid]
+mib = ["0", "128"]
+
+[[cell]]
+name = "before"
+command = ["sh", "-c", "cd /tmp/belljar-0038/root && .cargo/sign-and-run.sh ./repos/belljar/src-before/target/release/belljar run --image /tmp/belljar-0038/fork.img -- bin/fork bench 200 {mib} 2>/dev/null"]
+
+[[cell]]
+name = "after"
+command = ["sh", "-c", "cd /tmp/belljar-0038/root && .cargo/sign-and-run.sh target/release/belljar run --image /tmp/belljar-0038/fork.img -- bin/fork bench 200 {mib} 2>/dev/null"]
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+build = "release"
+rounds = "200"
+frequency = "24 MHz"
+
+[conditions_from]
+belljar_commit = ["git", "-C", "./repos/belljar/src", "describe", "--always", "--dirty"]

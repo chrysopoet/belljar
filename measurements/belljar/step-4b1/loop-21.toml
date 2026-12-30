@@ -1,0 +1,27 @@
+# ADR 0010, gate: a 64 MiB free-and-allocate loop takes at most 1 ms a loop. The arena of a world is
+# 58 MiB, so the program's loop is 56 MiB; the per-loop cost is (ticks of 21 loops - ticks of 1) / 20,
+# scaled to 64 MiB by 64/56. This spec records the 1-loop run; loop-21.toml the 21-loop run.
+spec = 1
+measurement = "belljar-step-4b1-loop-21"
+group = "guest-memory"
+setup = ["sh", "-c", "cargo build --quiet --manifest-path Cargo.toml -p belljar-testkit -p belljar-hvf --example memory && mkdir -p /tmp/belljar-4b1 && cp $(find target/debug/build/belljar-testkit -name 'heap*.elf') /tmp/belljar-4b1/"]
+command = [
+  ".cargo/sign-and-run.sh",
+  "target/debug/examples/memory",
+  "--image", "/tmp/belljar-4a/ws-100000.img",
+  "--", "/tmp/belljar-4b1/heap_loop.elf", "21",
+]
+repeat = 5
+warmup = 1
+timeout = "60s"
+
+[[observe]]
+name = "ticks"
+pointer = "/elapsed_ticks"
+unit = "ticks"
+better = "lower"
+
+[conditions]
+machine = "Apple M5 Pro, macOS 27.2"
+loops = "21"
+frequency = "24 MHz"
