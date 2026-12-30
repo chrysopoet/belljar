@@ -1,4 +1,24 @@
-# ADR chrysopoet/belljar/q5ty: Copy a forked child ID block before launch outside the sentry lock
++++
+id = "chrysopoet/belljar/q5ty"
+area = "design"
+needs = ["chrysopoet/belljar/as6z"]
+
+[[claim]]
+id = "c1"
+text = "Concurrent forks see the right private child ID before exec and leave the parent ID word untouched."
+check = "test crates/belljar-hvf/tests/fork.rs::threads_fork_and_exec_at_once_and_each_child_gets_its_own_arguments"
+
+[[claim]]
+id = "c2"
+text = "A child leaving a thread running does not affect a later space."
+check = "test crates/belljar-hvf/tests/fork.rs::a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get"
+
+[[claim]]
+id = "c3"
+text = "Diagnostic counters have unique names and fit the result block."
+check = "test crates/belljar-linux/src/counts.rs::the_names_are_unique_and_fit_the_result_block"
++++
+# Copy a forked child ID block before launch outside the sentry lock
 
 ## Context
 
@@ -6,7 +26,7 @@ The child ID write may copy a whole shared 2 MiB block. The child has no
 running thread yet, so the copy can finish before the host starts it.
 An ordinary read into live memory or pipe transfer has no such boundary.
 
-## Decision
+## Current State
 
 For a fork with only the child ID write, reserve a private block and pin
 the shared source under the lock when the four bytes lie in one shared

@@ -1,4 +1,29 @@
-# ADR chrysopoet/belljar/z6eg: A world reports the most memory it held at once: its pool blocks in use or kept warm
++++
+id = "chrysopoet/belljar/z6eg"
+area = "interfaces"
+needs = ["chrysopoet/belljar/2qux"]
+
+[[claim]]
+id = "c1"
+text = "The pool's peak counts the blocks held at once, in use or warm: a block freed and taken again is held all along, a block given back holds nothing until taken again, and a reset starts again"
+check = "test crates/belljar-linux/src/pool.rs::the_peak_counts_the_blocks_held_at_once_and_a_block_given_back_leaves_it"
+
+[[claim]]
+id = "c2"
+text = "On the hypervisor a world that touches 64 MiB reports at least 64 MiB and less than 96 MiB, the next world on the platform that touches 1 MiB reports less than 32 MiB, and a world under a 64 MiB ceiling reports at most the ceiling"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_reports_the_most_memory_it_held_at_once"
+
+[[claim]]
+id = "c3"
+text = "run --json prints peak_memory_bytes, and the schema requires it"
+check = "test crates/belljar-cli/tests/cli.rs::the_schema_refuses_what_the_command_never_prints"
+
+[[claim]]
+id = "c4"
+text = "A world's peak memory is at least the growth of the process's lifetime peak footprint across it and less than 8 MiB above it, in every run of a world that touches 1, 64 or 256 MiB and of a read of a 64 MiB image"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-world-peak --batch 20261215T095715-4699"
++++
+# A world reports the most memory it held at once: its pool blocks in use or kept warm
 
 ## Context
 
@@ -6,7 +31,7 @@
 - A world's memory is its pool of 2 MiB blocks ([ADR 2qux](2026-12-10-105108-2qux-guest-memory.md)). The sentry hands a block out on first touch and takes it back when nothing maps it. A free block stays warm, holding the host's memory, until it has been free for the hold time above the warm reserve, and then goes back to the host.
 - The host backs a block's pages as they are touched, so a block may hold less than 2 MiB of the host's memory.
 
-## Decision
+## Current State
 
 - **`Outcome::peak_memory` is the most memory the world held at once,** in bytes: the most pool blocks that held the host's memory at the same time, in use or free and kept warm, from the blocks its program was loaded in, times 2 MiB.
 - **The pool counts it as it hands blocks out and gives them back.** A block is held from the time it is first touched, or touched again after it went back to the host, until it goes back. The sentry writes the peak to the result block's last word at exit, and the host reads it into the outcome. A clone counts from its snapshot's world's.

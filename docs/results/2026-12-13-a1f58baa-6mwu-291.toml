@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/dpam/c86"
+check = "test crates/belljar-linux/tests/inotify.rs::a_folder_made_and_removed_says_it_is_a_folder"
+status = "pass"

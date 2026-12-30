@@ -1,26 +1,5 @@
-commit = "f1ed25e4e1c53b0f6d9246cb4372cc6d99372223"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "f1ed25e4e1c53b0f6d9246cb4372cc6d99372223"
+claim = "chrysopoet/belljar/nz4h/c1"
 check = "test crates/belljar/tests/boundary.rs::closed_refuses_every_crossing_with_eacces"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/boundary.rs::a_network_socket_is_refused_with_eacces_when_the_world_has_no_port"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/boundary.rs::the_port_sees_the_socket_and_its_refusal_reaches_the_program"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/boundary.rs::an_allowed_socket_fails_with_enosys_until_the_connection_is_carried"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/boundary.rs::a_unix_socket_is_the_sentry_s_and_never_reaches_the_port"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar/tests/boundary.rs::a_world_keeps_its_port_when_it_is_cloned_and_equal_ports_are_the_same_one"
-verdict = "pass"
+status = "pass"

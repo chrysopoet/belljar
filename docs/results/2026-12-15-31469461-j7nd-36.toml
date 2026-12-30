@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/2qux/c33"
+check = "test crates/belljar-hvf/tests/map_shift.rs::threads_fault_on_the_same_slot_at_once"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/as6z/c39"
+check = "test crates/belljar-linux/tests/processes.rs::a_child_that_ends_is_reaped_with_its_status_and_its_space_goes"
+status = "pass"

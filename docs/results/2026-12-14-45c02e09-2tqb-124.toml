@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/as6z/c110"
+check = "test crates/belljar-hvf/tests/fork.rs::a_program_run_by_execve_reads_its_own_path_and_getrusage_is_zero"
+status = "pass"

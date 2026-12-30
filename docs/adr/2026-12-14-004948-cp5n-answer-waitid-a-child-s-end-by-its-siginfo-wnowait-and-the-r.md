@@ -1,4 +1,39 @@
-# ADR chrysopoet/belljar/cp5n: Answer waitid: a child's end by its siginfo, WNOWAIT, and the refusals Linux gives
++++
+id = "chrysopoet/belljar/cp5n"
+area = "interfaces"
+needs = ["chrysopoet/belljar/as6z", "chrysopoet/belljar/dpam"]
+
+[[claim]]
+id = "c1"
+text = "waitid reports an ended child's exit status in a siginfo with CLD_EXITED and SIGCHLD, reaps it, and a second wait is ECHILD"
+check = "test crates/belljar-linux/tests/processes.rs::waitid_reports_an_ended_child_in_a_siginfo_and_reaps_it"
+
+[[claim]]
+id = "c2"
+text = "waitid with WNOWAIT leaves the child to be waited for again"
+check = "test crates/belljar-linux/tests/processes.rs::waitid_with_wnowait_leaves_the_child_to_be_waited_for_again"
+
+[[claim]]
+id = "c3"
+text = "waitid with WNOHANG and a running child gives 0 and a zeroed siginfo, and with no child it is ECHILD"
+check = "test crates/belljar-linux/tests/processes.rs::waitid_with_nohang_gives_zero_and_a_zeroed_siginfo"
+
+[[claim]]
+id = "c4"
+text = "waitid reports a child killed by a signal as CLD_KILLED with the signal"
+check = "test crates/belljar-linux/tests/processes.rs::waitid_reports_a_child_killed_by_a_signal_as_cld_killed"
+
+[[claim]]
+id = "c5"
+text = "waitid refuses an unknown which, an unknown option, and options with none of WEXITED, WSTOPPED or WCONTINUED, with EINVAL"
+check = "test crates/belljar-linux/tests/processes.rs::waitid_refuses_what_linux_refuses"
+
+[[claim]]
+id = "c6"
+text = "A spawn of a missing program in Node gives its error and the world goes on"
+check = "test crates/belljar-hvf/tests/node.rs::node_spawns_a_missing_program_and_gets_its_error"
++++
+# Answer waitid: a child's end by its siginfo, WNOWAIT, and the refusals Linux gives
 
 ## Context
 
@@ -11,7 +46,7 @@ Facts that limit the decision:
 - `WNOWAIT` leaves the child waitable; without it the child is reaped, as with `wait4`.
 - `waitid` needs one of `WEXITED`, `WSTOPPED` or `WCONTINUED`, or `EINVAL`. No child stops or continues in a world (as ADR as6z says of `wait4`), so only `WEXITED` ever answers.
 
-## Decision
+## Current State
 
 `waitid` (syscall 95) is answered in `belljar-linux/src/proc.rs`, beside `wait4`, with the same process table and waits:
 

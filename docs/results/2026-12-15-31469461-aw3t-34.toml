@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c31"
+check = "test crates/belljar-linux/tests/locks.rs::open_file_description_locks_belong_to_the_description_and_meet_record_locks"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/as6z/c50"
+check = "test crates/belljar-hvf/tests/processes.rs::the_child_shares_its_parents_memory_until_execve_and_then_has_its_own"
+status = "pass"

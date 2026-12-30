@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/as6z/c77"
+check = "test crates/belljar-hvf/src/layout.rs::only_a_table_in_range_with_an_asid_of_a_forked_space_is_one"
+status = "pass"

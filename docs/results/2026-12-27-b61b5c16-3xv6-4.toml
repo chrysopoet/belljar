@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "b61b5c16a2607bbad4caaaa10fc44baa74b305dd"
+claim = "chrysopoet/belljar/h5d2/c4"
+check = "test crates/belljar-hvf/tests/deterministic.rs::a_deterministic_world_is_told_of_fixed_values_and_its_clocks_count_its_own_time"
+status = "pass"

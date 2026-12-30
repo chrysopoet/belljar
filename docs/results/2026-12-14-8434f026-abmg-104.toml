@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/as6z/c10"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
+status = "pass"

@@ -1,4 +1,69 @@
-# ADR chrysopoet/belljar/hf8d: The first program's start: its environment, its working folder, and standard streams the caller gives
++++
+id = "chrysopoet/belljar/hf8d"
+area = "interfaces"
+needs = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/as6z", "chrysopoet/belljar/dpam", "chrysopoet/belljar/nz4h"]
+
+[[claim]]
+id = "c1"
+text = "The first program gets the world's environment and starts in its working folder, the root by default"
+check = "test crates/belljar-hvf/tests/streams.rs::the_first_program_gets_its_environment_and_its_working_folder"
+
+[[claim]]
+id = "c2"
+text = "A working folder that is not a folder of the image, a file or a relative path among them, is FolderNotFound before the run"
+check = "test crates/belljar-hvf/tests/streams.rs::a_working_folder_that_is_not_a_folder_of_the_image_is_refused_before_the_run"
+
+[[claim]]
+id = "c3"
+text = "With the caller's pipes, the output and the error output reach them apart, the input is read from its pipe with readv, a pipe is a FIFO and no terminal, and nothing is kept in the outcome"
+check = "test crates/belljar-hvf/tests/streams.rs::the_standard_streams_are_the_callers_pipes_and_nothing_is_kept_in_the_output"
+
+[[claim]]
+id = "c4"
+text = "Output reaches the caller's stream while the program runs"
+check = "test crates/belljar-hvf/tests/streams.rs::output_reaches_the_callers_stream_while_the_program_runs"
+
+[[claim]]
+id = "c5"
+text = "A program waiting on the caller's input is ended by the world's cancel"
+check = "test crates/belljar-hvf/tests/streams.rs::a_program_waiting_on_the_callers_input_is_cancelled"
+
+[[claim]]
+id = "c6"
+text = "A folder given as a stream is StreamUnusable before the run"
+check = "test crates/belljar-hvf/tests/streams.rs::a_folder_given_as_a_stream_is_refused_before_the_run"
+
+[[claim]]
+id = "c7"
+text = "A snapshot of a world with the caller's streams, and a clone given streams, are refused and write nothing"
+check = "test crates/belljar-hvf/tests/streams.rs::a_snapshot_or_a_clone_with_the_callers_streams_is_refused"
+
+[[claim]]
+id = "c8"
+text = "readv reads into its first buffer that is not empty, gives 0 when every one is, and refuses a table it cannot read or of more than 1,024 entries"
+check = "test crates/belljar-linux/tests/stdio.rs::readv_reads_into_its_first_buffer_that_is_not_empty"
+
+[[claim]]
+id = "c9"
+text = "A standard stream the caller gave is a link from the start: a pipe is a FIFO whose socket calls are ENOTSOCK, a socket answers as a socket, and a descriptor not given stays the world's"
+check = "test crates/belljar-linux/tests/stdio.rs::a_standard_stream_the_caller_gave_is_a_link_a_pipe_answers_as_a_pipe"
+
+[[claim]]
+id = "c10"
+text = "A program named by its path is found from the working folder with its links followed, and a script, or a script of a script, runs its interpreter with Linux's order of arguments"
+check = "test crates/belljar-hvf/tests/streams.rs::a_program_named_by_its_path_is_found_as_execve_finds_it"
+
+[[claim]]
+id = "c11"
+text = "A path that is missing, a folder, not executable, empty, or a chain of scripts longer than Linux allows is ProgramNotFound before the run, and a clone given a program's path is refused"
+check = "test crates/belljar-hvf/tests/streams.rs::a_path_that_is_no_program_of_the_image_is_refused_before_the_run"
+
+[[claim]]
+id = "c12"
+text = "A script's line is read as Linux reads it: the interpreter, then its one argument with the blanks around it dropped"
+check = "test crates/belljar-linux/tests/stdio.rs::a_scripts_line_is_read_as_linux_reads_it"
++++
+# The first program's start: its environment, its working folder, and standard streams the caller gives
 
 ## Context
 
@@ -8,7 +73,7 @@
 - A world's program is given as its bytes, so a caller that runs a command by its name finds the file itself, and a `#!` script, such as most package managers' commands, cannot be a first program. The sentry's `execve` already finds a program by its path and runs a script's interpreter ([ADR as6z](2026-12-10-184358-as6z-processes-and-programs.md)).
 - musl's stdio reads with `readv` into the caller's buffer and its own, and belljar answered no `readv`.
 
-## Decision
+## Current State
 
 - **The program may be named by its path.** `World::at(path)` names a file of the image, absolute or from the working folder, found as `execve` finds it: links followed, an executable file. A `#!` script runs its interpreter, with the interpreter, its one argument and the script's path before the arguments after the first, as Linux orders them, up to Linux's chain of scripts. A path that is none of these is `ProgramNotFound` before the run. Searching `PATH` for a bare name stays the caller's, as it is a C library's and not the kernel's.
 - **The environment is the caller's.** `World::env` gives the first program's entries, `NAME=value`, laid out on its first stack as Linux lays out `envp`. The arguments, the environment and the folder's path fit the stack's top block.

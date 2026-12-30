@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "0605896496eab6f139c9491bb0479490d8ed2de3"
+claim = "chrysopoet/belljar/rncn/c35"
+check = "test crates/belljar-linux/tests/devices.rs::a_fifo_of_a_sealed_world_is_opened_to_write_as_well_as_to_read"
+status = "pass"

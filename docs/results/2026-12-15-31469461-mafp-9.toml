@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/4bc4/c6"
+check = "test crates/belljar-cli/tests/cli.rs::schema_is_json_and_describes_the_run_output"
+status = "pass"

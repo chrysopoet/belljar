@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "dc203b549d7b7209cfa7804bd61357d6670f2bc1"
+claim = "chrysopoet/belljar/z6eg/c1"
+check = "test crates/belljar-linux/src/pool.rs::the_peak_counts_the_blocks_held_at_once_and_a_block_given_back_leaves_it"
+status = "pass"

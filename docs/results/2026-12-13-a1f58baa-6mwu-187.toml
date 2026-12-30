@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/qsu9/c16"
+check = "test crates/belljar-cli/tests/cli.rs::the_schema_refuses_what_the_command_never_prints"
+status = "pass"

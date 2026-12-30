@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/srkc/c63"
+check = "test crates/belljar-linux/tests/signals.rs::a_wait_is_cut_short_by_a_signal_and_a_call_that_would_wait_finds_it_first"
+status = "pass"

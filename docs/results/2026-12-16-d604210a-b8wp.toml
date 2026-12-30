@@ -1,42 +1,5 @@
-commit = "d604210ad7c16802506d0eaa455e00df2efbda0f"
-date = 2026-12-16
-
-[[result]]
+date = "2026-12-16"
+rev = "d604210ad7c16802506d0eaa455e00df2efbda0f"
+claim = "chrysopoet/belljar/a9w2/c1"
 check = "test crates/belljar/src/checked.rs::the_text_form_reads_back_as_the_same_identity_for_many_values"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar/src/checked.rs::a_text_of_another_form_is_refused"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/clone.rs::a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_unchanged"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook summary --measurement belljar-fork-memory --batch 20261216T010607-0dc1 --group checked-64 --observation over_written_mib --require-passed --require-median-at-most over_written_mib=2.5"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook summary --measurement belljar-fork-memory --batch 20261216T010607-0dc1 --group checked-64 --observation first_ms --require-passed --require-median-at-most first_ms=5"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook compare --measurement belljar-fork-memory --batch 20261216T010607-0dc1 --observation per_clone_mib --a unchecked-64 --b checked-64 --require-better checked-64"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook summary --measurement belljar-fork-discard --batch 20261216T010807-7da7 --group discard-32 --observation discard_ms --require-passed --require-median-at-most discard_ms=1"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook summary --measurement belljar-fork-discard --batch 20261216T010807-7da7 --group discard-32 --observation released_ms --require-passed --require-median-at-most released_ms=5"
-verdict = "pass"
+status = "pass"

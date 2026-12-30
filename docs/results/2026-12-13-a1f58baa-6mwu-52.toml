@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/2qux/c6"
+check = "test crates/belljar-linux/src/heap.rs::brk_grows_zeroed_and_shrinks_and_refuses_what_it_cannot_give"
+status = "pass"

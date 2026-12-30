@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "36f58753839e7491375500e473c1c027a3d03120"
+claim = "chrysopoet/belljar/rncn/c33"
+check = "test crates/belljar-linux/tests/resume.rs::a_layer_with_an_earlier_runs_changes_is_read_from_the_first_call"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "ee2451509edb0baf1728ce080f0cf4849880c6d2"
+claim = "chrysopoet/belljar/pn7j/c3"
+check = "test crates/belljar-hvf/tests/clone.rs::a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file"
+status = "pass"

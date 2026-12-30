@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/as6z/c6"
+check = "test crates/belljar-hvf/tests/dynamic.rs::a_position_independent_program_without_an_interpreter_runs_where_it_is_placed"
+status = "pass"

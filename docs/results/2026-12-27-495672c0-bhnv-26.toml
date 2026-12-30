@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "495672c00aec12a03c48881a67341e92e8701840"
+claim = "chrysopoet/belljar/pn7j/c13"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-clone-swarm --observation per_clone_mib --a fresh-50 --b clones-50 --require-better clones-50"
+status = "pass"

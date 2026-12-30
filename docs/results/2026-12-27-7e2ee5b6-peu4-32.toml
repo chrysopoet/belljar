@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c21"
+check = "test crates/belljar-linux/tests/locks.rs::locks_of_one_owner_join_and_a_downgrade_lets_readers_in"
+status = "pass"

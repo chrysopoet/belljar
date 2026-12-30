@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "b4a29de9ddf8e9f52915e42df911bc443ca8d39a"
+claim = "chrysopoet/belljar/5gzn/c3"
+check = "command ledgerbook compare --measurement belljar-step-6m-turn --observation wall_time --a world_turn --b docker_turn --require-better world_turn"
+status = "pass"

@@ -1,22 +1,5 @@
-commit = "20dc0c9953aec0b3531b7e57037746a548cd669e"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
+claim = "chrysopoet/belljar/kpw8/c7"
 check = "test crates/belljar-hvf/tests/shared.rs::a_world_sees_one_tree_from_its_image_and_its_shared_images"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/shared.rs::an_image_not_given_its_shared_images_in_order_is_refused"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/shared.rs::a_layer_over_shared_images_goes_on_in_the_next_world"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-cli/tests/cli.rs::a_run_with_shared_images_with_shared_and_refused_without"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook compare --measurement belljar-shared-start --batch 20261215T120953-1b54 --observation median_ns --a whole --b shared --require-not-worse shared --tolerance 25 && ledgerbook compare --measurement belljar-shared-start --batch 20261215T120953-1b54 --observation first_ns --a whole --b shared --require-not-worse shared --tolerance 25"
-verdict = "pass"
+status = "pass"

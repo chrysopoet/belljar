@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c14"
+check = "test crates/belljar-linux/tests/threads.rs::a_sleep_goes_to_the_host_for_the_time_left"
+status = "pass"

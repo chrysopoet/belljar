@@ -1,38 +1,5 @@
-commit = "b61b5c16a2607bbad4caaaa10fc44baa74b305dd"
-date = 2026-12-27
-
-[[result]]
+date = "2026-12-27"
+rev = "b61b5c16a2607bbad4caaaa10fc44baa74b305dd"
+claim = "chrysopoet/belljar/h5d2/c1"
 check = "test crates/belljar-hvf/src/crew.rs::turns_run_threads_in_the_order_they_were_made_ready_and_sleeps_on_their_own_clock"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/src/crew.rs::a_woken_thread_runs_after_the_one_that_woke_it_gives_up_its_turn"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/deterministic.rs::the_same_deterministic_world_gives_the_same_output_and_another_seed_other_random_bytes"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/deterministic.rs::a_deterministic_world_is_told_of_fixed_values_and_its_clocks_count_its_own_time"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/deterministic.rs::deterministic_clones_preserve_clock_entropy_turns_and_counter_traps"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/boundary.rs::replay_checks_the_request_and_never_opens_a_live_connection"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/deterministic.rs::fixed_instruction_turns_repeat_and_release_a_sibling_without_calls"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-deterministic --group deterministic --observation output_sha256 --require-completed --require-one-value output_sha256"
-verdict = "pass"
+status = "pass"

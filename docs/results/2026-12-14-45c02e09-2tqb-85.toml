@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/as6z/c74"
+check = "test crates/belljar-linux/tests/processes.rs::a_world_asks_for_the_spaces_records_only_when_a_process_needs_a_space"
+status = "pass"

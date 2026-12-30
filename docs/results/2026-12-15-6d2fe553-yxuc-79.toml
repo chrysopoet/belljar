@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
+claim = "chrysopoet/belljar/dpam/c72"
+check = "test crates/belljar-hvf/tests/events.rs::round_trips_that_wait_in_epoll_complete"
+status = "pass"

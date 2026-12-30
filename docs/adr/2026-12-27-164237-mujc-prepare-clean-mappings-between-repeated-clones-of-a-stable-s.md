@@ -1,4 +1,24 @@
-# ADR chrysopoet/belljar/mujc: Prepare clean mappings between repeated clones of a stable snapshot
++++
+id = "chrysopoet/belljar/mujc"
+area = "design"
+needs = ["chrysopoet/belljar/pn7j", "chrysopoet/belljar/a9w2"]
+
+[[claim]]
+id = "c1"
+text = "Prepared clones discard private writes and handle a replacement file, a damaged snapshot and a fresh world"
+check = "test crates/belljar-hvf/tests/clone.rs::prepared_clones_discard_private_writes_and_switch_snapshots_and_worlds"
+
+[[claim]]
+id = "c2"
+text = "At revision 67f4365 a prepared clone of the 64 MiB world after 20 ms idle meets the median limit of 1000 us without probes"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-clone-idle --batch 20261227T164409-f8ae --group gap-20-probe-0-prepare-1 --observation total_us --require-completed --require-median-at-most total_us=1000"
+
+[[claim]]
+id = "c3"
+text = "At revision 67f4365 preparation also lowers median time after a 1 ms pause"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-clone-idle --batch 20261227T164409-f8ae --observation total_us --a gap-1-probe-0-prepare-0 --b gap-1-probe-0-prepare-1 --require-better gap-1-probe-0-prepare-1"
++++
+# Prepare clean mappings between repeated clones of a stable snapshot
 
 ## Context
 
@@ -8,7 +28,7 @@ With timing probes, mapping took 1301 µs and register and input restoration
 took 16 µs. The mapping interval includes the first control word read.
 These probes do not count page faults or distinguish their cost from VM calls.
 
-## Decision
+## Current State
 
 Use `HvfPlatform::with_prepared_clones()` when a caller expects repeated
 read-only clones of one immutable snapshot. The caller must keep the file

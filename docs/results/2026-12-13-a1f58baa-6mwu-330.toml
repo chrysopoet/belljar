@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/srkc/c35"
+check = "test crates/belljar-hvf/tests/locks.rs::a_child_waits_for_its_parents_flock_and_takes_it_once_let_go"
+status = "pass"

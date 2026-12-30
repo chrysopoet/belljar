@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/as6z/c90"
+check = "test crates/belljar-hvf/tests/fork.rs::a_working_folder_is_inherited_changed_by_a_child_alone_and_used_by_a_relative_execve"
+status = "pass"

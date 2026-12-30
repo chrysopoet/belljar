@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/dpam/c44"
+check = "test crates/belljar-hvf/tests/pipes.rs::a_poll_waits_for_a_write_and_for_a_close_and_gives_up_on_time"
+status = "pass"

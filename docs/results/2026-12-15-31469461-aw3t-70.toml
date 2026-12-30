@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c65"
+check = "test crates/belljar-linux/tests/signals.rs::execve_makes_caught_signals_default_again_and_keeps_ignored_ones"
+status = "pass"

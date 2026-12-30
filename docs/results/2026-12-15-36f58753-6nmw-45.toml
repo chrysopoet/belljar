@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "36f58753839e7491375500e473c1c027a3d03120"
+claim = "chrysopoet/belljar/x397/c2"
+check = "test crates/belljar-linux/tests/answers.rs::read_advances_and_stops_at_the_end"
+status = "pass"

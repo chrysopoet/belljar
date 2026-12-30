@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "dc203b549d7b7209cfa7804bd61357d6670f2bc1"
+claim = "chrysopoet/belljar/z6eg/c2"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_reports_the_most_memory_it_held_at_once"
+status = "pass"

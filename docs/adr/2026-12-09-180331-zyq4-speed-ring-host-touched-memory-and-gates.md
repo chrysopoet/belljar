@@ -1,4 +1,179 @@
-# ADR chrysopoet/belljar/zyq4: Speed: the ring, the memory the host touches, and the measured gates
++++
+id = "chrysopoet/belljar/zyq4"
+area = "quality"
+needs = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/x397"]
+
+[[claim]]
+id = "c4"
+text = "A ring answer carries the same bytes as the ordinary call"
+check = "test crates/belljar-hvf/tests/ring.rs::the_ring_carries_the_same_bytes_as_the_ordinary_call"
+
+[[claim]]
+id = "c5"
+text = "The ring's host thread parks when idle, and calls still arrive after it has parked"
+check = "test crates/belljar-hvf/tests/ring.rs::the_host_thread_parks_when_idle_and_the_calls_still_arrive"
+
+[[claim]]
+id = "c6"
+text = "A request on the ring is claimed by exactly one answerer, even when answerers race"
+check = "test crates/belljar-ring/src/lib.rs::concurrent_claims_give_each_request_to_one_answerer"
+
+[[claim]]
+id = "c7"
+text = "The batch is remapped once it reaches the batch size"
+check = "test crates/belljar-hvf/src/batch.rs::the_batch_is_remapped_once_it_reaches_the_batch_size"
+
+[[claim]]
+id = "c8"
+text = "Writes below the batch size remap nothing"
+check = "test crates/belljar-hvf/src/batch.rs::writes_below_the_batch_size_remap_nothing"
+
+[[claim]]
+id = "c9"
+text = "A touched range is rounded out to whole host pages and kept inside the region"
+check = "test crates/belljar-hvf/src/mac.rs::a_range_is_rounded_out_to_host_pages_and_kept_in_the_region"
+
+[[claim]]
+id = "c22"
+text = "The ring is nine words inside the sentry's block, outside the program's range"
+check = "test crates/belljar-ring/src/lib.rs::the_layout_is_one_page_of_nine_words_in_the_sentrys_block"
+
+[[claim]]
+id = "c23"
+text = "A request is claimed once"
+check = "test crates/belljar-ring/src/lib.rs::a_request_is_claimed_once"
+
+[[claim]]
+id = "c24"
+text = "A write to descriptor 1 or 2 is carried by the ring"
+check = "test crates/belljar-ring/src/lib.rs::a_write_to_one_or_two_in_the_program_is_carried"
+
+[[claim]]
+id = "c25"
+text = "A request the ring does not carry is refused rather than guessed"
+check = "test crates/belljar-ring/src/lib.rs::a_request_outside_the_ring_carries_is_refused_not_guessed"
+
+[[claim]]
+id = "c26"
+text = "A malformed request is refused, and no request makes the ring panic"
+check = "test crates/belljar-ring/src/lib.rs::any_request_is_either_carried_or_refused_and_never_panics"
+
+[[claim]]
+id = "c27"
+text = "A program's write to the ring faults, with the ring on or off"
+check = "test crates/belljar-hvf/tests/ring.rs::a_program_cannot_forge_a_request_on_the_ring"
+
+[[claim]]
+id = "c28"
+text = "An idle world's ring thread is parked after the spin time, and a call still arrives"
+check = "test crates/belljar-hvf/tests/ring.rs::the_host_thread_parks_when_idle_and_the_calls_still_arrive"
+
+[[claim]]
+id = "c29"
+text = "The batch is remapped once it reaches the batch size, and a single write of that size is remapped at once"
+check = "test crates/belljar-hvf/src/batch.rs::a_single_write_of_the_batch_size_is_remapped_at_once"
+
+[[claim]]
+id = "c30"
+text = "Writes that stay below the batch size remap nothing"
+check = "test crates/belljar-hvf/src/batch.rs::writes_below_the_batch_size_remap_nothing"
+
+[[claim]]
+id = "c31"
+text = "Writes far apart share one span, which is remapped whole"
+check = "test crates/belljar-hvf/src/batch.rs::writes_far_apart_share_one_span"
+
+[[claim]]
+id = "c32"
+text = "An empty or out-of-region write touches nothing"
+check = "test crates/belljar-hvf/src/batch.rs::an_empty_or_outside_write_touches_nothing"
+
+[[claim]]
+id = "c33"
+text = "An empty range remaps nothing"
+check = "test crates/belljar-hvf/src/mac.rs::an_empty_range_remaps_nothing"
+
+[[claim]]
+id = "c35"
+text = "Each count has its own name and unit, and all of them fit the result block"
+check = "test crates/belljar-linux/src/counts.rs::the_names_are_unique_and_fit_the_result_block"
+
+[[claim]]
+id = "c36"
+text = "A build without the counts feature keeps no count"
+check = "test crates/belljar-linux/src/counts.rs::a_build_without_the_feature_keeps_nothing"
+
+[[claim]]
+id = "c37"
+text = "A counts build adds to a count and keeps the largest value of a peak count"
+check = "test crates/belljar-linux/src/counts.rs::a_build_with_the_feature_adds_and_keeps_the_largest"
+
+[[claim]]
+id = "c38"
+text = "A build without the counts feature reports no counts"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_build_without_the_feature_reports_no_counts"
+
+[[claim]]
+id = "c39"
+text = "run --json output carries the fields its schema names, and the sentry's counts appear only in a counts build"
+check = "test crates/belljar-cli/tests/cli.rs::json_output_matches_the_schema_it_names"
+
+[[claim]]
+id = "c40"
+text = "The schema command's output equals its reviewed snapshot"
+check = "test crates/belljar-cli/tests/cli.rs::the_schema_is_the_reviewed_snapshot"
+
+[[claim]]
+id = "c41"
+text = "Only a vCPU that is in a run is asked for a sample, and only a stop that was asked for is counted as one"
+check = "test crates/belljar-hvf/src/sample.rs::only_a_vcpu_in_a_run_is_asked_and_only_an_asked_stop_is_a_sample"
+
+[[claim]]
+id = "c42"
+text = "A vCPU that has left its run is never asked for a sample"
+check = "test crates/belljar-hvf/src/sample.rs::a_vcpu_out_of_its_run_is_not_asked"
+
+[[claim]]
+id = "c43"
+text = "A profile counts each program counter with its exception level, and an ended sampler takes no further round"
+check = "test crates/belljar-hvf/src/sample.rs::the_profile_counts_each_place_and_ends_when_told"
+
+[[claim]]
+id = "c44"
+text = "A sampled world's profile counts both program and sentry places, and the sentry's link map names its functions"
+check = "test crates/belljar-hvf/tests/samples.rs::the_sampler_sees_the_program_and_the_sentry_in_its_functions"
+
+[[claim]]
+id = "c45"
+text = "A world run without a sampler gives no profile"
+check = "test crates/belljar-hvf/tests/samples.rs::without_a_sampler_there_is_no_profile"
+
+[[claim]]
+id = "c46"
+text = "A cold `cargo build` of carboy, fsworkload and prmerge, each in a world whose root is potion's userland and Rust packs alone, is within 25% of the host's"
+check = "command ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-carboy --b world-carboy --require-not-worse world-carboy --tolerance 25 && ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-fsworkload --b world-fsworkload --require-not-worse world-fsworkload --tolerance 25 && ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-prmerge --b world-prmerge --require-not-worse world-prmerge --tolerance 25"
+
+[[claim]]
+id = "c47"
+text = "100 cold builds of carboy in a row, in a world whose root is potion's userland and Rust packs alone, each end 0"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-packs-reliability"
+
+[[claim]]
+id = "c48"
+text = "In the build gate's world of potion's packs, `sh -c`, `ls` and `git status` from the userland pack run, with no guest image"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-packs-userland"
+
+[[claim]]
+id = "c49"
+text = "The whole read of ws-100000 in a world is faster than the host's read of the same tree from its folder with its own calls, both warm, with spreads that do not overlap"
+check = "command ledgerbook compare --measurement belljar-whole-read-host --observation total_ms --a host --b world --require-better world"
+
+[[claim]]
+id = "c50"
+text = "The fake platform passes the part of the platform contract that runs no program, on every system"
+check = "test crates/belljar-testkit/src/lib.rs::the_scripted_platform_passes_the_refusals_of_the_contract"
++++
+# Speed: the ring, the memory the host touches, and the measured gates
 
 ## Context
 
@@ -8,7 +183,7 @@
 - The program that runs in a world can write all of its own memory, but not the sentry's block.
 - Speed claims are only as good as the terms they are measured on. Every gate below has a bound; the measured figures are in results.
 
-## Decision
+## Current State
 
 ### Crossings to the host: the ring
 

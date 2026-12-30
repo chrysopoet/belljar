@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "b61b5c16a2607bbad4caaaa10fc44baa74b305dd"
+claim = "chrysopoet/belljar/h5d2/c9"
+check = "test crates/belljar-hvf/tests/deterministic.rs::fixed_instruction_turns_repeat_and_release_a_sibling_without_calls"
+status = "pass"

@@ -1,4 +1,19 @@
-# ADR chrysopoet/belljar/bc8e: Choose how to clear the pool by the size of the dirty set
++++
+id = "chrysopoet/belljar/bc8e"
+area = "design"
+needs = ["chrysopoet/belljar/jup3"]
+
+[[claim]]
+id = "c1"
+text = "The last small set and first large set both erase program bytes throughout their blocks."
+check = "test crates/belljar-hvf/src/mac.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
+
+[[claim]]
+id = "c2"
+text = "Clearing held pages leaves fresh pages untouched and erases every written byte."
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
++++
+# Choose how to clear the pool by the size of the dirty set
 
 ## Context
 
@@ -7,7 +22,7 @@ can bring untouched pages into memory. A compiler often uses the whole block.
 Checking its pages first costs a system call. The host already has the dirty
 set when it clears a kept region.
 
-## Decision
+## Current State
 
 With at most eight dirty pool blocks, clear the pages that `mincore` marks
 resident or paged out in every anonymous dirty block. With more than eight,

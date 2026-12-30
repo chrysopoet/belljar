@@ -3,8 +3,9 @@ project = "belljar"
 github = "chrysopoet/belljar"
 managed_pages = true
 
-[progress]
-"item:chrysopoet/belljar/cheaper-lock-vdso" = "Shortened protected clock dispatch and used exact 125/3 ns conversion on 24 MHz counters. Signed batch 20261228T000440-7319 passed 90/90, with median monotonic ticks down 1.84%. Ranges overlap. Keep the lock for guest writes, alarms and signals. Lock elision and vDSO remain open."
+[[progress]]
+task = "chrysopoet/belljar/cheaper-lock-vdso"
+note = "Shortened protected clock dispatch and used exact 125/3 ns conversion on 24 MHz counters. Signed batch 20261228T000440-7319 passed 90/90, with median monotonic ticks down 1.84%. Ranges overlap. Keep the lock for guest writes, alarms and signals. Lock elision and vDSO remain open."
 
 [types]
 

@@ -1,4 +1,229 @@
-# ADR chrysopoet/belljar/tu5k: A file mapping names the image's pages and copies a page at its first write
++++
+id = "chrysopoet/belljar/tu5k"
+area = "data"
+needs = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/x397", "chrysopoet/belljar/2qux", "chrysopoet/belljar/jup3", "chrysopoet/belljar/rncn", "chrysopoet/belljar/as6z", "chrysopoet/belljar/dpam"]
+
+[[claim]]
+id = "c1"
+text = "A read-only mapping of an image file gives the file's bytes at their address in the image, with the rest of the last page zero, and the file is in the read set"
+check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+
+[[claim]]
+id = "c2"
+text = "munmap, read-only mprotect and madvise on an image mapping succeed, and a writable mprotect of it is ENOSYS"
+check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+
+[[claim]]
+id = "c3"
+text = "A writable mapping, a mapping past the file's last page, and a small file's mapping are copies in memory"
+check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_be_the_image_is_a_copy"
+
+[[claim]]
+id = "c4"
+text = "A mapping of a file whose last page is not zero is a copy whose tail reads as zero"
+check = "test crates/belljar-linux/tests/filemap.rs::a_large_file_whose_last_page_is_not_zero_is_a_copy"
+
+[[claim]]
+id = "c5"
+text = "Each refused file mapping answers its own errno"
+check = "test crates/belljar-linux/tests/filemap.rs::what_a_file_mapping_refuses_has_its_own_errno"
+
+[[claim]]
+id = "c6"
+text = "A mapping of a file the layer has not written is the image's address after the layer has changed other files, and a mapping of a written file is a copy"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c7"
+text = "Random memory calls give an arena address or an errno and never panic"
+check = "test crates/belljar-linux/tests/properties.rs::random_memory_calls_give_arena_addresses_or_errnos_and_never_panic"
+
+[[claim]]
+id = "c8"
+text = "Mapping a tree and reading it give the same bytes and sum"
+check = "test crates/belljar-hvf/tests/filemap.rs::mapping_and_reading_give_the_same_bytes"
+
+[[claim]]
+id = "c9"
+text = "A file mapping at an address other than the image's own shows the file's bytes"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_at_a_shifted_address_shows_the_file_and_costs_no_copy"
+
+[[claim]]
+id = "c10"
+text = "A private mapping away from the image's address names the image's pages and reads zero past the file's end"
+check = "test crates/belljar-linux/tests/filemap.rs::a_private_mapping_away_from_the_image_names_the_images_pages"
+
+[[claim]]
+id = "c11"
+text = "A small file's mapping, and a mapping of a file whose last page is not zero, are copies and name no image pages"
+check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_name_the_images_pages_is_a_copy"
+
+[[claim]]
+id = "c12"
+text = "A write to a mapped file page copies that page and leaves the image unchanged"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_write_copies_one_page_and_leaves_the_image_as_it_was"
+
+[[claim]]
+id = "c13"
+text = "A process that ends gives back its tables and blocks"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_process_that_ends_gives_its_tables_and_blocks_back"
+
+[[claim]]
+id = "c14"
+text = "A mapping that needs more tables than are free takes a new table block"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"
+
+[[claim]]
+id = "c15"
+text = "After a fork, each side sees only its own writes to a mapped file's pages"
+check = "test crates/belljar-hvf/tests/map_shift.rs::after_a_fork_each_side_sees_only_its_own_writes_to_the_files_pages"
+
+[[claim]]
+id = "c16"
+text = "The host writes a mapped file page to standard output with the file's bytes"
+check = "test crates/belljar-hvf/tests/map_shift.rs::the_host_writes_a_file_page_and_the_images_own_range_to_standard_output"
+
+[[claim]]
+id = "c17"
+text = "Pages unmapped or mapped over read as zero"
+check = "test crates/belljar-hvf/tests/map_shift.rs::pages_unmapped_or_mapped_over_read_zero"
+
+[[claim]]
+id = "c18"
+text = "A private mapping of an image file is the image's own pages at any address, with zeros past the file's last page"
+check = "test crates/belljar-linux/tests/filemap.rs::a_private_mapping_away_from_the_image_names_the_images_pages"
+
+[[claim]]
+id = "c19"
+text = "A shared writable mapping of a file opened to read alone is EACCES"
+check = "test crates/belljar-linux/tests/filemap.rs::a_mapping_that_cannot_name_the_images_pages_is_a_copy"
+
+[[claim]]
+id = "c20"
+text = "Code mapped from an image file runs from the image with no copy, and a fixed mapping of bytes the image already holds keeps its address"
+check = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
+
+[[claim]]
+id = "c21"
+text = "A read-only mapping of a large image file is its bytes in the image, with no copy"
+check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+
+[[claim]]
+id = "c22"
+text = "A file the layer has written is mapped as a copy that shows its bytes"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_after_a_change_is_a_copy_through_the_layer"
+
+[[claim]]
+id = "c23"
+text = "A file the layer has not written stays an image mapping after a change elsewhere"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c24"
+text = "A fixed read-only mapping at a shifted address shows the file's bytes, zeros after its end, and costs no copy"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_at_a_shifted_address_shows_the_file_and_costs_no_copy"
+
+[[claim]]
+id = "c25"
+text = "A write to a page of a writable file mapping copies that page, and the image keeps its bytes"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_write_copies_one_page_and_leaves_the_image_as_it_was"
+
+[[claim]]
+id = "c26"
+text = "A page that is unmapped or mapped over reads zero, and the pages beside it still show the file"
+check = "test crates/belljar-hvf/tests/map_shift.rs::pages_unmapped_or_mapped_over_read_zero"
+
+[[claim]]
+id = "c27"
+text = "After a fork each side sees only its own writes to the file's pages"
+check = "test crates/belljar-hvf/tests/map_shift.rs::after_a_fork_each_side_sees_only_its_own_writes_to_the_files_pages"
+
+[[claim]]
+id = "c28"
+text = "A standard-output write of a file page gives the file's bytes as the host reads them from the image"
+check = "test crates/belljar-hvf/tests/map_shift.rs::the_host_writes_a_file_page_and_the_images_own_range_to_standard_output"
+
+[[claim]]
+id = "c29"
+text = "Code mapped from a file runs both at a shifted address and at the image's own address"
+check = "test crates/belljar-hvf/tests/map_shift.rs::code_mapped_from_a_file_runs_where_it_is_named_and_at_the_images_address"
+
+[[claim]]
+id = "c30"
+text = "Threads that read a fresh file mapping at once each see the file's bytes and keep their own write"
+check = "test crates/belljar-hvf/tests/map_shift.rs::threads_fault_on_the_same_slot_at_once"
+
+[[claim]]
+id = "c31"
+text = "A process that ends gives its tables and blocks back, so the next one's memory comes out the same"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_process_that_ends_gives_its_tables_and_blocks_back"
+
+[[claim]]
+id = "c32"
+text = "A mapping that needs more tables than are free takes a new table block and shows the file"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"
+
+[[claim]]
+id = "c33"
+text = "The host's walk of program memory follows a level 3 table and answers a file page with the image's own bytes"
+check = "test crates/belljar-hvf/src/layout.rs::translation_follows_a_level_3_table_into_the_pool_and_the_image"
+
+[[claim]]
+id = "c34"
+text = "The host reads a block that a fork shares, and never writes it"
+check = "test crates/belljar-hvf/src/layout.rs::a_block_a_fork_shares_is_read_but_never_written_by_the_host"
+
+[[claim]]
+id = "c35"
+text = "A mapping that needs more table entries than are free takes a new table block and shows the file without a copy"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"
+
+[[claim]]
+id = "c36"
+text = "After the layer has changed, a read-only mapping of a file the layer has not written is at the image's address, for a descriptor opened before the change and for one opened after"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c37"
+text = "Once the layer holds a write to a file, a mapping of that file is a copy that shows the write"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_of_a_file_the_layer_has_not_written_is_the_image_after_a_change"
+
+[[claim]]
+id = "c38"
+text = "A mapping of a file the layer holds bytes of is a copy that shows those bytes"
+check = "test crates/belljar-linux/tests/layer.rs::a_mapping_after_a_change_is_a_copy_through_the_layer"
+
+[[claim]]
+id = "c39"
+text = "A shared writable mapping's writes are in the file after munmap, up to the file's size, and a larger mapping made again shows them"
+check = "test crates/belljar-linux/tests/layer.rs::a_shared_writable_mapping_is_written_back_at_munmap"
+
+[[claim]]
+id = "c40"
+text = "msync writes back and keeps the mapping, a closed descriptor keeps it, and msync with no mapping answers for the memory alone"
+check = "test crates/belljar-linux/tests/layer.rs::msync_writes_back_and_a_closed_descriptor_keeps_the_mapping"
+
+[[claim]]
+id = "c41"
+text = "A part of a shared mapping unmapped is written back and leaves, the rest stays shared, a cut in the middle leaves two, and a file opened to read alone has none"
+check = "test crates/belljar-linux/tests/layer.rs::a_part_unmapped_is_written_back_and_the_rest_stays_shared"
+
+[[claim]]
+id = "c42"
+text = "A write-back past the layer's budget asks for a spill and changes no entry, and munmap made again writes every byte"
+check = "test crates/belljar-linux/tests/layer.rs::a_write_back_past_the_budget_spills_and_munmap_is_made_again"
+
+[[claim]]
+id = "c43"
+text = "In a world with a layer and a second thread, a shared writable mapping over written memory shows the file, and a write through it is in the file after munmap"
+check = "test crates/belljar-hvf/tests/map_shift.rs::a_copy_mapped_over_written_memory_shows_the_file_with_threads"
+
+[[claim]]
+id = "c44"
+text = "fallocate of an open descriptor is EOPNOTSUPP and of a closed one EBADF"
+check = "test crates/belljar-linux/tests/answers.rs::the_process_is_one_process_of_uid_0_with_fixed_limits_and_name"
++++
+# A file mapping names the image's pages and copies a page at its first write
 
 ## Context
 
@@ -9,7 +234,7 @@
 - Go's linker writes its output through a `MAP_SHARED` writable mapping of the file, after `fallocate` (which it skips on `EOPNOTSUPP`) and `ftruncate`. It maps the file again, larger, after `munmap`, and expects the bytes it wrote before to be in the file. A failed `mmap` ends the link (checked 2026-12-14, Go 1.27.4's `cmd/link`).
 - A dynamic loader places a library's segments with `MAP_FIXED` at a distance from the file's offset that differs between segments. The image's single mapping can show a file's bytes only at the file's own distance, so a block-sized granule makes each such segment a copy. Copies made under the sentry's lock hold up every other vCPU.
 
-## Decision
+## Current State
 
 ### A read-only mapping is the file's address in the image
 

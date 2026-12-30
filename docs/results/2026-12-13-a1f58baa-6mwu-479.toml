@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/srkc/c47"
+check = "test crates/belljar-linux/tests/signals.rs::a_mask_is_changed_by_how_and_never_holds_kill_or_stop"
+status = "pass"

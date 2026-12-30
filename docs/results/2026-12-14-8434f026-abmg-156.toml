@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/as6z/c49"
+check = "test crates/belljar-hvf/tests/processes.rs::children_run_at_once_and_are_reaped_in_any_order"
+status = "pass"

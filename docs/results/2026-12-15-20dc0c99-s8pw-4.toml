@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
+claim = "chrysopoet/belljar/kpw8/c10"
+check = "test crates/belljar-cli/tests/cli.rs::a_run_with_shared_images_with_shared_and_refused_without"
+status = "pass"

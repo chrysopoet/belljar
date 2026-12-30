@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/4bc4/c3"
+check = "test crates/belljar-consumer/tests/architecture.rs::nothing_depends_on_the_command_and_the_consumer_has_no_dependencies"
+status = "pass"

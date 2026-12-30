@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
+claim = "chrysopoet/belljar/dpam/c53"
+check = "test crates/belljar-linux/tests/events.rs::a_counter_adds_on_write_and_gives_its_count_on_read"
+status = "pass"

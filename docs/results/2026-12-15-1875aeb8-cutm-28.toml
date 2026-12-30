@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "1875aeb81772e54811cb9142c7d35a5008c88933"
+claim = "chrysopoet/belljar/rncn/c20"
+check = "test crates/belljar-linux/tests/layer.rs::a_read_only_path_refuses_every_change_under_it_and_the_rest_of_the_layer_takes_them"
+status = "pass"

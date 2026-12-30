@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/zyq4/c43"
+check = "test crates/belljar-hvf/src/sample.rs::the_profile_counts_each_place_and_ends_when_told"
+status = "pass"

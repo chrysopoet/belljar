@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/as6z/c11"
+check = "test crates/belljar-linux/tests/answers.rs::a_signal_handler_is_accepted_and_the_old_one_reads_as_the_default"
+status = "pass"

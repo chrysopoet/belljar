@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "689826dad1202c15f14b48df91bfd635f92f298a"
+claim = "chrysopoet/belljar/as6z/c100"
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
+status = "pass"

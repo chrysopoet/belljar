@@ -1,4 +1,49 @@
-# ADR chrysopoet/belljar/hku3: A terminal the caller gives: Linux's terminal calls answered on the host's, and signals the caller sends
++++
+id = "chrysopoet/belljar/hku3"
+area = "interfaces"
+needs = ["chrysopoet/belljar/hf8d", "chrysopoet/belljar/nz4h", "chrysopoet/belljar/srkc"]
+
+[[claim]]
+id = "c1"
+text = "On a pseudo-terminal of the host, a program finds a terminal and a character device, reads its window size and its settings in Linux's form, sets it raw, reads it with TCGETS2 at 38400 and sets echo again with TCSETS2, which the host's terminal then has, and reads its foreground group"
+check = "test crates/belljar-hvf/tests/terminal.rs::a_programs_terminal_calls_are_answered_on_the_hosts_terminal"
+
+[[claim]]
+id = "c2"
+text = "An interrupt and a window change the caller sends cut short the program's read of the terminal, its handlers run, it reads the new size, and it then reads a key"
+check = "test crates/belljar-hvf/tests/terminal.rs::signals_the_caller_sends_cut_short_a_wait_on_the_terminal"
+
+[[claim]]
+id = "c3"
+text = "Linux's settings read back through the host's, each flag and control character on its own bit and place"
+check = "test crates/belljar-hvf/src/termios.rs::linuxs_settings_read_back_through_darwins"
+
+[[claim]]
+id = "c4"
+text = "Setting Linux's settings keeps the host's bits Linux lacks and its speeds, and the speed reads as 38400"
+check = "test crates/belljar-hvf/src/termios.rs::darwins_bits_linux_lacks_and_its_speeds_are_kept"
+
+[[claim]]
+id = "c5"
+text = "A terminal link is a character device whose settings calls go to the host, a pipe's are ENOTTY, and the foreground group is set only to a group with a running process"
+check = "test crates/belljar-linux/tests/terminal.rs::a_terminal_link_sends_its_calls_to_the_host_and_keeps_the_foreground_group"
+
+[[claim]]
+id = "c6"
+text = "A signal from outside is taken at the next call and is due to the foreground group's process"
+check = "test crates/belljar-linux/tests/terminal.rs::a_signal_from_outside_goes_to_the_foreground_group_at_the_next_call"
+
+[[claim]]
+id = "c7"
+text = "A signaller's watcher gets each signal sent until it is dropped, and a signal sent with no watcher is dropped"
+check = "test crates/belljar/src/signaller.rs::a_watcher_gets_each_signal_until_it_is_dropped"
+
+[[claim]]
+id = "c8"
+text = "An interrupt from the caller reaches the foreground program while it computes without calls"
+check = "test crates/belljar-hvf/tests/terminal.rs::the_callers_interrupt_reaches_a_loop_without_calls"
++++
+# A terminal the caller gives: Linux's terminal calls answered on the host's, and signals the caller sends
 
 ## Context
 
@@ -8,7 +53,7 @@
 - The interrupt key reaches the host's foreground process group of the terminal's session, and no process of the world is one of the host's.
 - A link's calls go to the host, never waiting, and a wait is cut short on the host by a thread's interrupt ([ADR nz4h](2026-12-15-002347-nz4h-a-boundary-port-every-crossing-of-a-world-goes-to-the-caller.md), [ADR srkc](2026-12-10-224225-srkc-threads-locks-and-signals.md)).
 
-## Decision
+## Current State
 
 - **A terminal is a kind of standard stream.** A stream the caller gives that the host finds is a terminal becomes a terminal link: it reads and writes as a pipe does, `fstat` gives a character device, and the socket calls are `ENOTSOCK`.
 - **Its settings are the host terminal's,** read and written in Linux's form. `TCGETS` reads the host's settings and gives Linux's `struct termios`; `TCSETS`, `TCSETSW` and `TCSETSF` set the host's from Linux's, now, once the output is written, or once it is written and the input dropped; `TCFLSH` drops a queue. `TCGETS2` and `TCSETS2`, `TCSETSW2` and `TCSETSF2`, which glibc uses since 2.42, are the same calls with the speeds after the settings. Each flag and control character both systems have is mapped by a table; a bit the host has and Linux lacks, and the host's speeds, are kept as they were, and the speed reads as 38400. So the host's line discipline edits, echoes and converts as the program asked.

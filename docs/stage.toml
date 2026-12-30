@@ -1,9 +1,9 @@
 [[stage]]
-date = 2026-12-13
+date = "2026-12-13"
 stage = "incubating"
 note = "ADR records converted to the area layout; claims only where an existing test covers them"
 
 [[stage]]
-date = 2026-12-30
+date = "2026-12-30"
 stage = "public"
 note = "Public v0.1.0 release under MIT OR Apache-2.0."

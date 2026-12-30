@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/4bc4/c1"
+check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_runs_a_program_over_a_tree_and_reads_back_what_it_did"
+status = "pass"

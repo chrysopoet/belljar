@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/rncn/c17"
+check = "test crates/belljar-cli/tests/cli.rs::a_layer_that_exists_is_refused_and_not_truncated"
+status = "pass"

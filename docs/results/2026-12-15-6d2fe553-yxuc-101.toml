@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
+claim = "chrysopoet/belljar/dpam/c94"
+check = "test crates/belljar-linux/tests/procfs.rs::the_files_of_proc_are_read_only_and_other_paths_are_not_made"
+status = "pass"

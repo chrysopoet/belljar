@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/as6z/c104"
+check = "test crates/belljar-linux/tests/selfinfo.rs::proc_self_exe_follows_a_relative_execve"
+status = "pass"

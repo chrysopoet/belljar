@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "ee2451509edb0baf1728ce080f0cf4849880c6d2"
+claim = "chrysopoet/belljar/pn7j/c5"
+check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
+status = "pass"

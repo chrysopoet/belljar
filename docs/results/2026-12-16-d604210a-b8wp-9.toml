@@ -1,0 +1,5 @@
+date = "2026-12-16"
+rev = "d604210ad7c16802506d0eaa455e00df2efbda0f"
+claim = "chrysopoet/belljar/a9w2/c8"
+check = "command ledgerbook compare --measurement belljar-fork-memory --batch 20261216T010607-0dc1 --observation per_clone_mib --a unchecked-64 --b checked-64 --require-better checked-64"
+status = "pass"

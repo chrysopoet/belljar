@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "36f58753839e7491375500e473c1c027a3d03120"
+claim = "chrysopoet/belljar/x397/c24"
+check = "test crates/belljar-linux/src/heap.rs::a_second_range_that_meets_the_first_or_the_window_is_refused"
+status = "pass"

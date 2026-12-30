@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c13"
+check = "test crates/belljar-hvf/tests/threads.rs::any_thread_ends_the_world_whatever_the_others_do"
+status = "pass"

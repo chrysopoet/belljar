@@ -1,18 +1,5 @@
-commit = "e08a61f95969be3e827e6b3a5dfc8ebf48ce12fb"
-date = 2026-12-14
-
-[[result]]
+date = "2026-12-14"
+rev = "e08a61f95969be3e827e6b3a5dfc8ebf48ce12fb"
+claim = "chrysopoet/belljar/as6z/c111"
 check = "test crates/belljar-hvf/tests/exec.rs::a_program_is_told_the_vcpus_features_at_its_start_and_after_execve"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/src/caps.rs::fields_give_linux_bits_with_their_least_values"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/src/caps.rs::features_that_need_the_kernel_are_never_told"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_names_the_features_the_world_tells_of"
-verdict = "pass"
+status = "pass"

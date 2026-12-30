@@ -1,4 +1,104 @@
-# ADR chrysopoet/belljar/pn7j: Clones of a running world: a world kept at its read of standard input in a file of extents, and clones that map it privately
++++
+id = "chrysopoet/belljar/pn7j"
+area = "design"
+needs = ["chrysopoet/belljar/jup3", "chrysopoet/belljar/4bc4"]
+
+[[claim]]
+id = "c1"
+text = "A file mapped privately into the host and into the VM is one memory: the guest sees the host's write after reading the page, the host sees the guest's writes, the file never changes, and the range mapped again shows the file"
+check = "test crates/belljar-hvf/tests/private_map.rs::a_private_file_mapping_is_one_memory_for_host_and_guest_and_the_file_stays"
+
+[[claim]]
+id = "c2"
+text = "Clones go on from the snapshot with their own input, give what the whole run gives after the wait, and none sees another clone's writes; the file is unchanged"
+check = "test crates/belljar-hvf/tests/clone.rs::clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes"
+
+[[claim]]
+id = "c3"
+text = "A world that ends before it reads is NotPaused with its status and leaves no file, and a world given input is kept at the read after it"
+check = "test crates/belljar-hvf/tests/clone.rs::a_world_that_ends_before_it_reads_is_not_kept_and_leaves_no_file"
+
+[[claim]]
+id = "c4"
+text = "A busy sibling or resumed layer prevents a snapshot, leaves no file and allows the next world to run"
+check = "test crates/belljar-hvf/tests/clone.rs::a_busy_sibling_or_a_resumed_layer_is_refused_and_nothing_is_written"
+
+[[claim]]
+id = "c18"
+text = "A waiting clone validates its world before receiving input, survives a cancelled or interrupted request and returns the same output as an ordinary clone"
+check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_receives_once_after_validation_and_can_abandon_a_request"
+
+[[claim]]
+id = "c19"
+text = "The waiting process receives its request after mapping and before guest output"
+check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_signals_readiness_after_mapping_and_before_guest_output"
+
+[[claim]]
+id = "c17"
+text = "Two independent clones wake and join their own parked workers and sleeper with different inputs"
+check = "test crates/belljar-hvf/tests/clone.rs::each_clone_wakes_its_own_workers_and_joins_the_sleeper"
+
+[[claim]]
+id = "c16"
+text = "Clones inherit open files and keep independent writes after the original layer is gone. A damaged layer leaves no file and a retry succeeds"
+check = "test crates/belljar-hvf/tests/clone.rs::layered_clones_keep_open_files_and_independent_writes"
+
+[[claim]]
+id = "c5"
+text = "A snapshot of another image, a missing or damaged snapshot, and a layer requested on a read-only snapshot are refused"
+check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
+
+[[claim]]
+id = "c6"
+text = "A clone reads the machine's counter, so its clocks go on from its world's"
+check = "test crates/belljar-hvf/tests/clone.rs::a_clone_reads_the_host_counter_so_its_clocks_go_on_from_its_world"
+
+[[claim]]
+id = "c7"
+text = "The state reads back as written, and another version or damaged padding is refused; the extents become ranges only when they are the whole sentry block and whole pool blocks inside the pool"
+check = "test crates/belljar-hvf/src/snapshot.rs::a_state_reads_back_as_written_and_damage_is_refused"
+
+[[claim]]
+id = "c15"
+text = "A snapshot that another sentry made, or whose state is of another version, is refused as SnapshotOutdated, and the same snapshot written again unchanged still clones"
+check = "test crates/belljar-hvf/tests/clone.rs::a_snapshot_another_build_made_is_refused_as_outdated"
+
+[[claim]]
+id = "c8"
+text = "The platform passes the contract, clones included"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+
+[[claim]]
+id = "c9"
+text = "Another product keeps a running world and starts clones of it through the library crates alone"
+check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
+
+[[claim]]
+id = "c10"
+text = "A read of standard input is forwarded to the host, bounded by INPUT_READ"
+check = "test crates/belljar-linux/tests/answers.rs::the_standard_streams_are_pipes_and_the_working_folder_is_the_root"
+
+[[claim]]
+id = "c11"
+text = "Gate: a clone of a 64 MiB world, made, run and ended on a platform in use, takes a median of at most 1 ms"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-clone-gate --group gap-1ms --observation clone_us --require-completed --require-median-at-most clone_us=1000"
+
+[[claim]]
+id = "c12"
+text = "Gate: a clone that writes 8 MiB is charged within 1 MiB of what it writes"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-clone-gate --observation charge_over_written_mib --require-completed --require-median-at-most charge_over_written_mib=1MiB"
+
+[[claim]]
+id = "c13"
+text = "The memory of 1, 10 and 50 clones is recorded, and 50 clones each take less memory than 50 worlds run from their start, with spreads that do not overlap"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-clone-swarm --observation per_clone_mib --a fresh-50 --b clones-50 --require-better clones-50"
+
+[[claim]]
+id = "c14"
+text = "A clone of a world with a warm toolchain (Python 3.13 with its modules imported) runs a script in less time than the same program run whole, with spreads that do not overlap"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-clone-python --observation run_ms --a fresh --b clone --require-better clone"
++++
+# Clones of a running world: a world kept at its read of standard input in a file of extents, and clones that map it privately
 
 ## Context
 
@@ -12,7 +112,7 @@ Facts that limit the decision:
 - A program must stop at a point where its state is all in memory and registers. Where it waits for input is such a point, and the one a caller can choose without knowing the program.
 - carboy keeps runs of bytes in a file of extents, checked by one digest, written whole or not at all, with pages of zeros left as holes (carboy ADR eqpx).
 
-## Decision
+## Current State
 
 1. **A world reads its standard input from the caller.** `World::input` holds its bytes, and the end of file follows them. A read of descriptor 0 is forwarded to the host, at most `INPUT_READ` (64 KiB) at a time, and the host answers it from those bytes.
 2. **`Platform::snapshot(world, path)` keeps a world where it waits.** It runs the world until the program asks to read standard input with none left, then writes the world to `path` and gives a `Snapshot`: the path, the file's digest, the memory kept, and the output so far. A world that ends first is `NotPaused` with its status, and leaves no file.

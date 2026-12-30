@@ -1,4 +1,29 @@
-# ADR chrysopoet/belljar/trbk: Harden belljar with fuzz targets, enforced page protections, default App Sandbox runner, and a threat model
++++
+id = "chrysopoet/belljar/trbk"
+area = "design"
+needs = ["chrysopoet/belljar/2qux", "chrysopoet/belljar/tu5k", "chrysopoet/belljar/hfk2"]
+
+[[claim]]
+id = "c1"
+text = "Deterministic fuzz harnesses cover belljar-linux syscall decoding and ELF loading over untrusted inputs with zero crashes."
+check = "test crates/belljar-linux/tests/fuzz_surfaces.rs::syscall_decoding_and_elf_loading_never_panic_on_untrusted_input"
+
+[[claim]]
+id = "c2"
+text = "Deterministic fuzz harnesses cover belljar-image parsing and belljar-ring shared memory over untrusted inputs with zero crashes."
+check = "test crates/belljar-image/tests/fuzz_image.rs::untrusted_image_and_layer_inputs_never_panic"
+
+[[claim]]
+id = "c3"
+text = "Guest memory page protections (PROT_READ, PROT_WRITE, PROT_EXEC, PROT_NONE, ELF segment flags, mprotect) and stack/thread guard pages are hardware-enforced on Apple silicon."
+check = "test crates/belljar-hvf/tests/protections.rs::memory_page_protections_and_guard_pages_are_enforced"
+
+[[claim]]
+id = "c4"
+text = "belljar-runner enforces macOS App Sandbox confinement alongside com.apple.security.hypervisor by default, blocking ungranted host files and rejecting unsandboxed runners."
+check = "test crates/belljar-runner/tests/sandbox.rs::default_runner_enforces_macos_app_sandbox_confinement"
++++
+# Harden belljar with fuzz targets, enforced page protections, default App Sandbox runner, and a threat model
 
 ## Context
 
@@ -11,7 +36,7 @@ Before this hardening pass, four defense-in-depth gaps remained:
 3. **Default macOS App Sandbox confinement on `belljar-runner` (`belljar/host-sandbox`)**: `belljar-runner` was signed with `com.apple.security.hypervisor` alone. macOS App Sandbox confinement existed only in an experimental CLI reader packaging script (`crates/belljar-cli/tools/sandbox-reader.zsh`), not as the default runner posture (`Hypervisor -> Rust Sentry -> App Sandbox`).
 4. **Published Threat Model**: Belljar lacked a single concrete Threat Model document explaining its three-layer isolation boundary, untrusted input surfaces, enforced hardware protections, and explicit limitations (including trusted-host secret reflection limits when paired with a host proxy).
 
-## Decision
+## Current State
 
 1. **Continuous fuzz targets and deterministic seeded property suites**:
    - Add standard libFuzzer/`cargo-fuzz` targets under `fuzz/fuzz_targets/` covering all four untrusted surfaces:
