@@ -1,0 +1,42 @@
+[package]
+name = "belljar-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+belljar-image = { path = "../crates/belljar-image" }
+belljar-linux = { path = "../crates/belljar-linux" }
+belljar-ring = { path = "../crates/belljar-ring" }
+
+[[bin]]
+name = "fuzz_syscall_decoding"
+path = "fuzz_targets/fuzz_syscall_decoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_elf_loading"
+path = "fuzz_targets/fuzz_elf_loading.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_image_parsing"
+path = "fuzz_targets/fuzz_image_parsing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ring_memory"
+path = "fuzz_targets/fuzz_ring_memory.rs"
+test = false
+doc = false
+bench = false

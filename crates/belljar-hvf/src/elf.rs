@@ -27,8 +27,27 @@ pub struct Segment {
     pub filesz: u64,
     /// Its size in memory, at least `filesz`; the rest is zero.
     pub memsz: u64,
+    /// Its ELF `p_flags` (`PF_R`, `PF_W`, `PF_X`).
+    pub flags: u32,
     /// The file it comes from.
     pub from: From,
+}
+
+impl Segment {
+    /// Linux `PROT_*` bits corresponding to `self.flags`.
+    pub fn prot(&self) -> u64 {
+        let mut bits = 0u64;
+        if self.flags & rules::PF_R != 0 {
+            bits |= belljar_linux::heap::prot::READ;
+        }
+        if self.flags & rules::PF_W != 0 {
+            bits |= belljar_linux::heap::prot::WRITE;
+        }
+        if self.flags & rules::PF_X != 0 {
+            bits |= belljar_linux::heap::prot::EXEC;
+        }
+        bits
+    }
 }
 
 /// A checked program, placed.
@@ -88,6 +107,7 @@ pub fn load<'a>(
         offset: s.offset,
         filesz: s.filesz,
         memsz: s.memsz,
+        flags: s.flags,
         from,
     };
     let mut segments: Vec<Segment> = main
@@ -133,6 +153,7 @@ mod tests {
         let n: u16 = if interp.is_some() { 2 } else { 1 };
         f[56..58].copy_from_slice(&n.to_le_bytes());
         f[64..68].copy_from_slice(&1u32.to_le_bytes());
+        f[64 + 4..64 + 8].copy_from_slice(&5u32.to_le_bytes());
         f[64 + 8..64 + 16].copy_from_slice(&0x100u64.to_le_bytes());
         f[64 + 16..64 + 24].copy_from_slice(&vaddr.to_le_bytes());
         f[64 + 32..64 + 40].copy_from_slice(&0x40u64.to_le_bytes());

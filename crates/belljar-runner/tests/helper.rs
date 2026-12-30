@@ -1,11 +1,12 @@
 //! Full `belljar::Platform` contract suite exercised over `HelperPlatform` and the real
-//! `belljar-runner` helper binary on macOS Apple silicon.
+//! App Sandbox-confined `belljar-runner` helper binary on macOS Apple silicon.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 use std::path::PathBuf;
 
-use belljar_runner::{HelperPlatform, entitlement};
+use belljar_runner::HelperPlatform;
+use belljar_runner::entitlement::{self, SandboxGrants};
 
 #[test]
 fn helper_platform_passes_the_full_belljar_platform_contract() {
@@ -15,7 +16,10 @@ fn helper_platform_passes_the_full_belljar_platform_contract() {
 
     let raw = PathBuf::from(env!("CARGO_BIN_EXE_belljar-runner"));
     let signed = dir.join("belljar-runner-signed");
-    entitlement::stage_signed_copy(&raw, &signed).expect("stage signed belljar-runner");
+    // The platform contract suite creates temporary layer and snapshot files under temp_dir.
+    let grants = SandboxGrants::new().read_write(std::env::temp_dir());
+    entitlement::stage_signed_copy_with_grants(&raw, &signed, &grants)
+        .expect("stage sandboxed belljar-runner");
 
     let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");

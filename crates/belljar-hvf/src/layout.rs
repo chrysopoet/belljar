@@ -45,6 +45,9 @@ pub const SPARSE: u64 = DIRTY + POOL_MAX / BLOCK / 8;
 pub const WAIT_WORDS: u64 = 0x4010_6000;
 /// The end of the wait words.
 pub const WAIT_WORDS_END: u64 = WAIT_WORDS + 4 * belljar_linux::WAIT_WORDS as u64;
+/// The initial ELF segments table the host writes for the sentry before the run: count (`u64`),
+/// followed by up to 32 tuples of `(vaddr, memsz, prot)`.
+pub const SEGMENTS_TABLE: u64 = 0x4010_7000;
 /// The page tables: the level 1 table first, then level 2 tables, each 4 KiB, to `TABLES_END`:
 /// from after the wait words to the sentry's stack, 232 tables.
 pub const TABLES: u64 = 0x4010_8000;
@@ -125,6 +128,8 @@ const AP_RO: u64 = 1 << 7;
 /// A software bit: the block is shared by a `fork` and copied when written. Read-only
 /// with it is the program's; read-only without it is the image's.
 pub const COW: u64 = 1 << 55;
+/// A software bit: the page or block is intentionally read-only (`PROT_READ` / `.rodata` / `.text`).
+pub const PROT_RO: u64 = 1 << 57;
 /// Not run at EL1.
 pub const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
@@ -438,8 +443,9 @@ pub fn translate(guest: &Guest<'_>, l1: u64, va: u64, write: bool) -> Option<(So
         return None;
     };
     let ipa = desc & ADDRESS & !(size - 1);
-    let shared = !write && desc & (AP_EL0 | AP_RO | COW) == AP_EL0 | AP_RO | COW;
-    let program = desc & (AP_EL0 | AP_RO) == AP_EL0 || shared;
+    let readable_ro =
+        !write && desc & (AP_EL0 | AP_RO) == AP_EL0 | AP_RO && desc & (COW | PROT_RO) != 0;
+    let program = desc & (AP_EL0 | AP_RO) == AP_EL0 || readable_ro;
     if !program || ipa < POOL_BASE || ipa - POOL_BASE + size > pool_len {
         return None;
     }
@@ -534,9 +540,16 @@ mod tests {
 
     #[test]
     fn the_wait_words_lie_in_free_words_of_the_sentrys_block() {
-        // After the clone frames (64 slots of 256 bytes from 0x4010_2000), before the tables,
-        // and outside the program's memory, so no futex of the program reaches them.
-        const { assert!(WAIT_WORDS >= 0x4010_2000 + 64 * 256 && WAIT_WORDS_END <= TABLES) };
+        // After the clone frames (64 slots of 256 bytes from 0x4010_2000), before the segments
+        // table and page tables, and outside the program's memory, so no futex of the program
+        // reaches them.
+        const {
+            assert!(
+                WAIT_WORDS >= 0x4010_2000 + 64 * 256
+                    && WAIT_WORDS_END <= SEGMENTS_TABLE
+                    && SEGMENTS_TABLE + 0x1000 <= TABLES
+            )
+        };
         assert!(!in_program(WAIT_WORDS) && !in_program(WAIT_WORDS_END - 4));
     }
 

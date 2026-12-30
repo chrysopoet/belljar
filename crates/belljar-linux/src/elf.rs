@@ -17,6 +17,12 @@ const EM_AARCH64: u16 = 183;
 const PT_LOAD: u32 = 1;
 const PT_INTERP: u32 = 3;
 const PT_PHDR: u32 = 6;
+/// ELF `p_flags`: execute.
+pub const PF_X: u32 = 1;
+/// ELF `p_flags`: write.
+pub const PF_W: u32 = 2;
+/// ELF `p_flags`: read.
+pub const PF_R: u32 = 4;
 /// The longest interpreter path: Linux's own limit is the page.
 const INTERP_MAX: u64 = 4096;
 /// The interpreter's place after the program: the next 2 MiB boundary.
@@ -124,6 +130,26 @@ pub struct Segment {
     pub filesz: u64,
     /// Its size in memory, at least `filesz`; the rest is zero.
     pub memsz: u64,
+    /// Its ELF `p_flags` (`PF_R`, `PF_W`, `PF_X`).
+    pub flags: u32,
+}
+
+impl Segment {
+    /// Linux `PROT_*` bits corresponding to `self.flags`.
+    pub fn prot(&self) -> u64 {
+        use crate::heap::prot;
+        let mut bits = 0u64;
+        if self.flags & PF_R != 0 {
+            bits |= prot::READ;
+        }
+        if self.flags & PF_W != 0 {
+            bits |= prot::WRITE;
+        }
+        if self.flags & PF_X != 0 {
+            bits |= prot::EXEC;
+        }
+        bits
+    }
 }
 
 /// An ELF file's header and loadable segments, checked and not yet placed.
@@ -201,6 +227,7 @@ pub fn read(head: &[u8], file_len: u64) -> Result<Elf, ElfError> {
             .and_then(|o| usize::try_from(o).ok())
             .ok_or(ElfError::HeadersOutOfRange)?;
         let kind = u32_at(head, at).ok_or(ElfError::HeadersOutOfRange)?;
+        let flags = u32_at(head, at + 4).ok_or(ElfError::HeadersOutOfRange)?;
         let word = |n: usize| u64_at(head, at + n).ok_or(ElfError::HeadersOutOfRange);
         let (offset, vaddr, filesz, memsz) = (word(8)?, word(16)?, word(32)?, word(40)?);
         let bytes_end = offset
@@ -233,6 +260,7 @@ pub fn read(head: &[u8], file_len: u64) -> Result<Elf, ElfError> {
                     offset,
                     filesz,
                     memsz,
+                    flags,
                 };
                 elf.count += 1;
             }
@@ -566,6 +594,7 @@ mod tests {
         let n: u16 = if interp.is_some() { 2 } else { 1 };
         f[56..58].copy_from_slice(&n.to_le_bytes());
         f[64..68].copy_from_slice(&PT_LOAD.to_le_bytes());
+        f[64 + 4..64 + 8].copy_from_slice(&(PF_R | PF_X).to_le_bytes());
         f[64 + 8..64 + 16].copy_from_slice(&0x100u64.to_le_bytes());
         f[64 + 16..64 + 24].copy_from_slice(&vaddr.to_le_bytes());
         f[64 + 32..64 + 40].copy_from_slice(&0x40u64.to_le_bytes());
@@ -598,6 +627,7 @@ mod tests {
                 offset: 0x100,
                 filesz: 0x40,
                 memsz: 0x80,
+                flags: PF_R | PF_X,
             }]
         );
     }

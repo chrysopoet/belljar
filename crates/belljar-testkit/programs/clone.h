@@ -28,7 +28,7 @@ static struct thread threads[MAX];
 static i64 futex(volatile int *w, i64 op, i64 val) { return sc(SYS_futex, (i64)w, op | FUTEX_PRIVATE, val, 0, 0, 0); }
 
 /* Starts fn(t) on the stack of slot i; gives clone's answer. */
-static i64 spawn(int i, void (*fn)(struct thread *)) {
+static __attribute__((unused)) i64 spawn(int i, void (*fn)(struct thread *)) {
     struct thread *t = &threads[i];
     register i64 x8 __asm__("x8") = SYS_clone;
     register i64 x0 __asm__("x0") = (i64)CLONE_GLIBC;

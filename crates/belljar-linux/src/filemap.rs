@@ -16,6 +16,15 @@ enum Source<'a> {
     Layer,
 }
 
+/// Parameters for copying or naming a file's bytes into anonymous pages.
+struct CopyRequest {
+    offset: u64,
+    len: u64,
+    place: Option<(u64, bool)>,
+    named: bool,
+    prot_bits: u64,
+}
+
 impl<'a, M: Memory> Sentry<'a, M> {
     /// `mmap` of the file `fd` at `offset`, `len` long.
     pub(crate) fn file_mmap(
@@ -73,6 +82,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             self.reads.record(Access::Read, number);
         }
         if prot_bits & prot::WRITE == 0
+            && prot_bits != 0
             && let Source::Image(data) = source
             && let Some(at) = self.image_pages(data, offset, len)
         {
@@ -89,7 +99,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let place = fixed.then_some((addr, flags & map::FIXED != 0));
         // A shared mapping that may be written is a copy, whose writes are written back to the
         // file (`shared`).
-        let at = self.copy_mapping(fd, source, offset, len, place, !shared_write)?;
+        let at = self.copy_mapping(
+            fd,
+            source,
+            CopyRequest {
+                offset,
+                len,
+                place,
+                named: !shared_write,
+                prot_bits,
+            },
+        )?;
         if shared_write {
             let d = self.desc_index(fd).ok_or(errno::EBADF)?;
             if let Err(e) = self.add_shared(d, at, len, offset) {
@@ -138,15 +158,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// they read as zero, as the arena hands every page out zeroed. With `named`, an image file's
     /// pages are named there when the memory can, and copied otherwise. `place` is the
     /// fixed address and whether it replaces what is there, or `None` for any free pages.
-    fn copy_mapping(
-        &mut self,
-        fd: u64,
-        source: Source<'a>,
-        offset: u64,
-        len: u64,
-        place: Option<(u64, bool)>,
-        named: bool,
-    ) -> Result<u64, i64> {
+    fn copy_mapping(&mut self, fd: u64, source: Source<'a>, req: CopyRequest) -> Result<u64, i64> {
+        let CopyRequest {
+            offset,
+            len,
+            place,
+            named,
+            prot_bits,
+        } = req;
         let addr = match place {
             Some((at, replace)) => self.heap.take_at(&mut self.mem, at, len, replace)?,
             None => self.heap.mmap(
@@ -157,6 +176,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 map::PRIVATE | map::ANONYMOUS,
             )?,
         };
+        let span = crate::heap::page_span(len).ok_or(errno::ENOMEM)?;
         match source {
             Source::Image(data)
                 if named && {
@@ -170,6 +190,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     ok
                 } =>
             {
+                self.heap.set_span_prot(addr, span, prot_bits)?;
+                self.mem
+                    .protect(addr, span, prot_bits)
+                    .ok_or(errno::ENOMEM)?;
                 return Ok(addr);
             }
             Source::Image(data) => {
@@ -208,9 +232,13 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     .map_err(crate::layer::layer_errno)?;
             }
         }
-        // A loader runs the code it maps; protections are not enforced, so every copy is made
-        // safe to run, on pages that may have held other code.
-        self.mem.sync_code(addr, len as usize);
+        if prot_bits & prot::EXEC != 0 {
+            self.mem.sync_code(addr, len as usize);
+        }
+        self.heap.set_span_prot(addr, span, prot_bits)?;
+        self.mem
+            .protect(addr, span, prot_bits)
+            .ok_or(errno::ENOMEM)?;
         Ok(addr)
     }
 

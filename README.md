@@ -15,7 +15,8 @@ It is verified in behaviour on macOS on Apple silicon only; Linux and Windows ar
 - **Keeps a program's writes in a layer file,** written inside the machine and spilled to the file past 64 MiB, so written data stops costing the host memory.
 - **Gives back the memory a program frees,** in whole 2 MiB blocks, so the host's memory falls again after the program lets go of it.
 - **Checks an image once and refuses a damaged one** before a program runs, and does not check an unchanged image again on later runs.
-- **Confines macOS hypervisor entitlements to a helper binary,** so downstream applications can embed `belljar` through [`belljar-runner`](crates/belljar-runner/README.md) without signing their main executable.
+- **Confines macOS hypervisor access under App Sandbox by default,** so downstream applications can embed `belljar` through [`belljar-runner`](crates/belljar-runner/README.md) with `com.apple.security.app-sandbox` and caller-scoped path grants without signing their main executable.
+- **Enforces hardware guest memory protections and guard pages,** including `PROT_READ`/`PROT_WRITE`/`PROT_EXEC`/`PROT_NONE`, ELF segment permissions, W^X transitions, non-executable stacks, and continuous fuzz targets. See the [Threat Model](docs/threat-model.md).
 
 ### How it works
 
@@ -145,7 +146,8 @@ Cancellation exits 130. A platform failure exits 1. A closed output pipe exits 1
 
 - [Create and resume a layer](crates/belljar-cli/README.md#layer-lifecycle) and reopen a project with base or shared images.
 - **Commands and formats:** `belljar --help` shows usage and exits. `belljar schema` prints the JSON formats and error codes.
-- **Decisions:** the design is in [`docs/adr/`](docs/adr), starting with [ADR 4bc4](docs/adr/2026-12-09-124338-4bc4-belljar-product.md) and [ADR hfk2](docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md).
+- **Security:** [Threat Model](docs/threat-model.md), [ADR trbk](docs/adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md), and libFuzzer harnesses in [`fuzz/`](fuzz).
+- **Decisions:** the design is in [`docs/adr/`](docs/adr), starting with [ADR 4bc4](docs/adr/2026-12-09-124338-4bc4-belljar-product.md), [ADR hfk2](docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md), and [ADR trbk](docs/adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md).
 - **Parts:** each crate in [`crates/`](crates) has its own README.
 
 ## License

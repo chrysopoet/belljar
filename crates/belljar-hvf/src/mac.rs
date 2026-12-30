@@ -28,8 +28,8 @@ use crate::crew::{Crew, Parked, SleepEnd, WaitEnd};
 use crate::elf;
 use crate::layout::{
     self, CONTROL, DIRTY, HOST_PAGE, IMAGE_BASE, LAYER_BASE, POOL_BASE, POOL_MAX, PROGRAM,
-    PROGRAM_LOW, READ_ONLY, REGION_BASE, REGION_SIZE, RESULT, SENTRY_BASE, SENTRY_STACK_TOP,
-    SENTRY_START, SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
+    PROGRAM_LOW, READ_ONLY, REGION_BASE, REGION_SIZE, RESULT, SEGMENTS_TABLE, SENTRY_BASE,
+    SENTRY_STACK_TOP, SENTRY_START, SPARSE, STACK_END, TABLES, Tables, WORLD_CPUS,
 };
 use crate::snapshot::{self, State, Worker};
 use crate::spares::Spares;
@@ -2828,6 +2828,21 @@ fn load_region(
         &program.aux,
     )?;
     let (loaded, used) = (tables.loaded(), tables.used() as u64);
+    if program.segments.len() > 32 {
+        return Err(Error::Host {
+            call: "too many ELF segments",
+        });
+    }
+    let seg_base = (SEGMENTS_TABLE - REGION_BASE) as usize;
+    block[seg_base..seg_base + 8].copy_from_slice(&(program.segments.len() as u64).to_le_bytes());
+    for (i, seg) in program.segments.iter().enumerate() {
+        let row = seg_base + 8 + i * 24;
+        block[row..row + 24].copy_from_slice(
+            &[seg.vaddr, seg.memsz, seg.prot()]
+                .map(u64::to_le_bytes)
+                .concat(),
+        );
+    }
     block[control + 104..control + 120]
         .copy_from_slice(&[loaded, used].map(u64::to_le_bytes).concat());
     let at = (CONTROL_DIR - REGION_BASE) as usize;

@@ -55,7 +55,8 @@ pub enum RunnerError {
         /// Tool diagnostic.
         detail: String,
     },
-    /// The helper binary is not signed with `com.apple.security.hypervisor`.
+    /// The helper binary lacks required macOS entitlements (`com.apple.security.hypervisor` and,
+    /// by default, `com.apple.security.app-sandbox`).
     MissingEntitlement {
         /// The helper binary path.
         path: PathBuf,
@@ -105,7 +106,7 @@ impl fmt::Display for RunnerError {
             }
             RunnerError::MissingEntitlement { path } => write!(
                 f,
-                "runner {} lacks the com.apple.security.hypervisor entitlement",
+                "runner {} lacks required macOS entitlements (com.apple.security.hypervisor and com.apple.security.app-sandbox)",
                 path.display()
             ),
             RunnerError::NoPlatform => write!(f, "no belljar platform on this system"),

@@ -22,6 +22,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 
 use belljar_linux::{errno, nr, Clock, Delivery, ExecStart, Heap, LayerZone, Memory, NewThread, Pool, Processes, Ram, Regs, Release, Sentry, Step, ThreadExit, INOTIFY_AREA, MAX_PROCS, MAX_THREADS, PIPES, PIPES_PER_BLOCK, PIPE_SIZE, WAIT_WORDS};
 use belljar_linux::counts;
+use belljar_linux::heap::prot;
 use belljar_linux::pool::Origin;
 use belljar_ring::{self as ring, Words};
 use belljar_image::{Image, ReadSet, DEFAULT_MISSES, MAX_SHARED};
@@ -74,6 +75,10 @@ const FRAME_WORDS: usize = 32;
 /// The wait words, a word each, which the host reads for a wait: the pipes' change counters (ADR
 /// 0033), the processes', the lock word and the poll word.
 const WAIT_WORDS_AT: u64 = 0x4010_6000;
+/// The initial ELF segments table the host writes before the run: count (`u64`), then up to 32
+/// tuples of `(vaddr, memsz, prot)`.
+const SEGMENTS_TABLE: u64 = 0x4010_7000;
+const MAX_INITIAL_SEGMENTS: usize = 32;
 /// The pipes' buffers: pool blocks only EL1 reaches, after the threads' stacks, each backed at
 /// the first pipe of it.
 const PIPES_VA: u64 = SENTRY_AREA + 64 * BLOCK;
@@ -90,8 +95,34 @@ const _: () = assert!(INOTIFY_AREA <= BLOCK as usize);
 /// `Processes::NEW`, and making the sentry writes PID 1's entry alone.
 const PROCESSES_VA: u64 = WATCHES_VA + BLOCK;
 const _: () = assert!(core::mem::size_of::<Processes>() <= BLOCK as usize);
-const _: () = assert!(PROCESSES_VA + BLOCK <= SENTRY_AREA + (1 << 30), "in the area's level 1 entry");
-const _: () = assert!(WAIT_WORDS_AT + 4 * WAIT_WORDS as u64 <= TABLES && TABLES < TABLES_END);
+/// Read-only, EL0-executable `rt_sigreturn` trampoline page in the shared `SENTRY_AREA` level 1
+/// entry so signal handlers return cleanly while guest stacks remain non-executable (NX).
+const SIGRETURN_VA: u64 = PROCESSES_VA + BLOCK;
+const _: () = assert!(SIGRETURN_VA + BLOCK <= SENTRY_AREA + (1 << 30), "in the area's level 1 entry");
+
+#[repr(C, align(4096))]
+struct SigreturnPage {
+    code: [u32; 2],
+    _pad: [u32; 1022],
+}
+
+/// `mov x8, #139; svc #0` (`rt_sigreturn`), padded with zeroes to one 4 KiB page.
+static SIGRETURN_PAGE: SigreturnPage = SigreturnPage {
+    code: [0xd280_1168, 0xd400_0001],
+    _pad: [0; 1022],
+};
+
+#[repr(C, align(4096))]
+struct SigreturnTable(UnsafeCell<[u64; 512]>);
+// SAFETY: written once during single-threaded `sentry_start` before EL0 runs.
+unsafe impl Sync for SigreturnTable {}
+
+static SIGRETURN_L3: SigreturnTable = SigreturnTable(UnsafeCell::new([0; 512]));
+const _: () = assert!(
+    WAIT_WORDS_AT + 4 * WAIT_WORDS as u64 <= SEGMENTS_TABLE
+        && SEGMENTS_TABLE + 0x1000 <= TABLES
+        && TABLES < TABLES_END
+);
 /// The CPUs the host has, for `sched_getaffinity`.
 const CONTROL_CPUS: u64 = CONTROL + 120;
 /// `AT_HWCAP` and `AT_HWCAP2`, which the host works out from the vCPU's ID registers.
@@ -157,9 +188,9 @@ const SH_INNER: u64 = 0b11 << 8;
 const AP_EL0: u64 = 1 << 6;
 const PXN: u64 = 1 << 53;
 const UXN: u64 = 1 << 54;
-/// The attributes of a block of the program's memory, and of a thread's sentry stack, which only
-/// the sentry reaches.
-const PROGRAM_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN | NG;
+/// The attributes of a block of the program's memory (non-executable by default), and of a
+/// thread's sentry stack, which only the sentry reaches.
+const PROGRAM_ATTRS: u64 = BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN | UXN | NG;
 /// Not global: the TLB keeps the entry for its address space's ASID alone.
 const NG: u64 = 1 << 11;
 /// Where the pool is mapped for EL1 in every address space, with level 1 blocks.
@@ -178,17 +209,39 @@ const ADDRESS: u64 = 0x0000_ffff_ffff_f000;
 const PAGE_DESC: u64 = 0b11;
 /// A page of the guest, the granule of a level 3 table.
 const PAGE: u64 = 0x1000;
-/// The attributes of a page of the program's memory in a level 3 table.
-const PAGE_ATTRS: u64 = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG;
+/// The attributes of a page of the program's memory in a level 3 table (non-executable by default).
+const PAGE_ATTRS: u64 = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | UXN | NG;
 /// A software bit: the page is the image's, read-only, and copied when written.
 const FILE: u64 = 1 << 56;
+/// A software bit: the page or block is intentionally read-only (`PROT_READ` / `.rodata` / `.text`).
+const PROT_RO: u64 = 1 << 57;
 /// The attributes of a page that names the image's.
 const FILE_ATTRS: u64 = PAGE_ATTRS | AP_RO | FILE;
-/// A software mark on an invalid page entry: a page below `PROGRAM_LOW`, which stays unmapped, so
-/// no slot's block fills it.
+/// A software mark on an invalid page/block entry: a null guard below `PROGRAM_LOW` or `PROT_NONE`.
 const GUARD: u64 = 1 << 58;
+/// A software mark on an invalid page/block entry carrying explicit protection bits before backing.
+const PROT_HINT: u64 = 1 << 59;
 /// The pages at the address space's start that stay unmapped, in the first block's level 3 table.
 const GUARD_PAGES: u64 = PROGRAM_LOW.0 / PAGE;
+
+fn prot_extra(prot_bits: u64) -> u64 {
+    let mut extra = 0u64;
+    if prot_bits & prot::WRITE == 0 {
+        extra |= AP_RO | PROT_RO;
+    }
+    if prot_bits & prot::EXEC == 0 {
+        extra |= UXN;
+    }
+    extra
+}
+
+fn block_attrs(prot_bits: u64) -> u64 {
+    (BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN | NG) | prot_extra(prot_bits)
+}
+
+fn page_attrs(prot_bits: u64) -> u64 {
+    (PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG) | prot_extra(prot_bits)
+}
 /// The most pool blocks a world cuts into level 3 tables: 32,768 tables.
 const L3_BLOCKS: usize = 64;
 /// The tables of a block.
@@ -421,6 +474,8 @@ static SPACES_MADE: AtomicBool = AtomicBool::new(false);
 /// Whether a `fork` ever shared a block: until then no block is read-only, and a write by the
 /// sentry needs no check.
 static COW_LIVE: AtomicBool = AtomicBool::new(false);
+/// Whether any read-only (`PROT_RO`) page or block has been installed.
+static RO_LIVE: AtomicBool = AtomicBool::new(false);
 /// The tables given back, a bit each from `TABLES`, taken before new ones.
 static TABLES_FREE: [AtomicU64; TABLES_WORDS] = [const { AtomicU64::new(0) }; TABLES_WORDS];
 const TABLES_WORDS: usize = ((TABLES_END - TABLES) / 0x1000).div_ceil(64) as usize;
@@ -578,30 +633,37 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
         LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
         return Some(());
     }
+    if desc & 0b11 == 0 && desc & GUARD != 0 {
+        return None;
+    }
     if block_va == 0 && desc & 0b11 != TABLE_DESC {
         // The first block is always a slot, so its guard pages stay unmapped.
         guard_first_block(e as u64)?;
         desc = read_entry(e as u64);
     }
     if desc & 0b11 == TABLE_DESC {
-        // A slot that is a level 3 table: a page that names nothing gets the slot's
-        // block. The slot is remembered as backed only once it has its block, when every page
-        // names something.
         let l3 = physmap_of(desc & ADDRESS);
-        // A guard page stands for the block: its first page that may be mapped.
-        let page = read_entry(page_entry(l3, va.max(PROGRAM_LOW.0)));
+        let page = read_entry(page_entry(l3, va));
+        if page & GUARD != 0 {
+            return None;
+        }
         if page & 0b11 != PAGE_DESC {
             fill_slot(l3)?;
-        } else if page & FILE != 0 {
-            return Some(());
         }
-        LAST_BACKED.store(block_va + 1, Ordering::Relaxed);
         return Some(());
     }
+    let eff_attrs = if attrs == PROGRAM_ATTRS && desc & PROT_HINT != 0 {
+        if desc & PROT_RO != 0 {
+            RO_LIVE.store(true, Ordering::Relaxed);
+        }
+        (BLOCK_DESC | AF | SH_INNER | AP_EL0 | PXN | NG) | (desc & (AP_RO | PROT_RO | UXN))
+    } else {
+        attrs
+    };
     let taken = pool().take()?;
     let block = u64::from(taken.block);
     mark_dirty(block);
-    if attrs == STACK_ATTRS {
+    if eff_attrs == STACK_ATTRS {
         mark_sparse(block);
     }
     // A block used before is zeroed through the physmap before the entry names it: once it does,
@@ -610,7 +672,7 @@ fn back_as(va: u64, attrs: u64) -> Option<()> {
     if taken.zero {
         zero_block(block, false);
     }
-    name_block(e, block, attrs, block_va);
+    name_block(e, block, eff_attrs, block_va);
     Some(())
 }
 
@@ -648,20 +710,24 @@ enum Backing {
     Zero(u64),
 }
 
-/// Backs the block of `va` for the program's translation fault, as `back` does, except that a
-/// pool block used before is not zeroed under the lock when the caller holds it: it is given back
-/// to the caller to zero while it is still the caller's alone.
-fn back_fault(va: u64) -> Backing {
+/// Backs the block of `va` for the program's translation fault with `attrs`, as `back_as` does,
+/// except that a pool block used before is not zeroed under the lock when the caller holds it: it
+/// is given back to the caller to zero while it is still the caller's alone.
+fn back_fault_with(va: u64, attrs: u64) -> Backing {
     let block_va = va / BLOCK * BLOCK;
     if !deferred(slot()).holds || LAST_BACKED.load(Ordering::Relaxed) == block_va + 1 || block_va == 0 {
-        return Backing::Done(back(va));
+        return Backing::Done(back_as(va, attrs));
     }
     let Some(e) = entry(va, true) else {
         return Backing::Done(None);
     };
-    if read_entry(e as u64) & 0b11 != 0b00 {
-        // A block or a table slot: what `back` does already.
-        return Backing::Done(back(va));
+    let desc = read_entry(e as u64);
+    if desc & 0b11 != 0b00 {
+        // A block or a table slot: what `back_as` does already.
+        return Backing::Done(back_as(va, attrs));
+    }
+    if desc & GUARD != 0 {
+        return Backing::Done(None);
     }
     let Some(taken) = pool().take() else {
         return Backing::Done(None);
@@ -669,18 +735,17 @@ fn back_fault(va: u64) -> Backing {
     let block = u64::from(taken.block);
     mark_dirty(block);
     if !taken.zero {
-        name_block(e, block, PROGRAM_ATTRS, block_va);
+        name_block(e, block, attrs, block_va);
         return Backing::Done(Some(()));
     }
     Backing::Zero(block)
 }
 
 /// Names pool block `block`, zeroed after the lock, for the program's fault on `far`, with the
-/// lock taken again: unless the thread's process ended, the address is no longer mapped, or
-/// another thread backed the slot meanwhile, when the block goes back. Gives what
-/// `sentry_abort` gives.
+/// lock taken again: unless the thread's process ended, the address is no longer mapped, its
+/// protections changed, or another thread backed the slot meanwhile, when the block goes back.
 #[inline(never)]
-fn finish_fault(far: u64, block: u64) -> u64 {
+fn finish_fault(far: u64, block: u64, attrs: u64) -> u64 {
     let guard = lock();
     // SAFETY: under the lock (see `Cell`).
     let Some(sentry) = (unsafe { (*STATE.0.get()).sentry() }) else {
@@ -696,19 +761,20 @@ fn finish_fault(far: u64, block: u64) -> u64 {
         fault();
     }
     sentry.on_thread(slot);
-    if !sentry.covers(far, 1) {
+    if sentry.prot_at(far).map_or(true, |p| p == 0) {
         free_block(block as u32);
         return 1;
     }
+    let expected = sentry.block_prot(far / BLOCK * BLOCK).map(|bp| block_attrs(u64::from(bp)));
     let Some(e) = entry(far, true) else {
         free_block(block as u32);
         return 1;
     };
-    if read_entry(e as u64) & 0b11 != 0b00 || far < BLOCK {
+    if read_entry(e as u64) & 0b11 != 0b00 || far < BLOCK || expected != Some(attrs) {
         free_block(block as u32);
-        return if back(far).is_some() { 0 } else { 1 };
+        return 0;
     }
-    name_block(e, block, PROGRAM_ATTRS, far / BLOCK * BLOCK);
+    name_block(e, block, attrs, far / BLOCK * BLOCK);
     0
 }
 
@@ -772,7 +838,7 @@ fn make_writable(va: u64) -> Option<()> {
     if desc & 0b11 == TABLE_DESC {
         return make_page_writable(physmap_of(desc & ADDRESS), va);
     }
-    if desc & 0b11 != BLOCK_DESC {
+    if desc & 0b11 != BLOCK_DESC || desc & PROT_RO != 0 {
         return None;
     }
     if desc & COW == 0 {
@@ -864,7 +930,7 @@ fn writable_fault(va: u64) -> Writing {
         return Writing::Done(None);
     };
     let desc = read_entry(e as u64);
-    if desc & 0b11 != BLOCK_DESC || desc & COW == 0 {
+    if desc & 0b11 != BLOCK_DESC || desc & COW == 0 || desc & PROT_RO != 0 {
         return Writing::Done(make_writable(va));
     }
     let source = ((desc & ADDRESS) - POOL_BASE) / BLOCK;
@@ -950,7 +1016,10 @@ fn writable_range(addr: u64, len: u64) -> Option<()> {
 /// Backs every block of `[addr, addr + len)` and makes each one the calling space may write.
 fn back_range_mut(addr: u64, len: u64) -> Option<()> {
     back_range(addr, len)?;
-    if COW_LIVE.load(Ordering::Relaxed) || L3_LIVE.load(Ordering::Relaxed) {
+    if COW_LIVE.load(Ordering::Relaxed)
+        || L3_LIVE.load(Ordering::Relaxed)
+        || RO_LIVE.load(Ordering::Relaxed)
+    {
         writable_range(addr, len)?;
     }
     Some(())
@@ -966,8 +1035,8 @@ fn back_range(addr: u64, len: u64) -> Option<()> {
     while at < end {
         match table_of(at) {
             // Only the pages of the range are asked for.
-            Some(l3) if LAST_BACKED.load(Ordering::Relaxed) != at + 1 => back_pages(l3, addr.max(at), end.min(at + BLOCK))?,
-            _ => back(at)?,
+            Some(l3) => back_pages(l3, addr.max(at), end.min(at + BLOCK))?,
+            None => back(addr.max(at))?,
         }
         at += BLOCK;
     }
@@ -1056,14 +1125,19 @@ fn page_entry(l3: u64, va: u64) -> u64 {
     l3 + ((va >> 12) & 511) * 8
 }
 
-/// Whether page entry `p` names nothing and is not a guard page: a slot's block fills it.
-fn empty_page(p: u64) -> bool {
+/// Whether page entry `p` names nothing and is not a guard page (default RW or PROT_HINT).
+fn unbacked_page(p: u64) -> bool {
     p & 0b11 != PAGE_DESC && p & GUARD == 0
 }
 
-/// Whether page entry `p` names a page of its slot's block.
+/// Whether page entry `p` names a valid page of its slot's block.
 fn block_page(p: u64) -> bool {
     p & 0b11 == PAGE_DESC && p & FILE == 0
+}
+
+/// Whether page entry `p` holds a reference to its slot's pool block (valid or PROT_NONE guard).
+fn has_pool_block(p: u64) -> bool {
+    block_page(p) || (p & GUARD != 0 && p & FILE == 0 && (p & ADDRESS) >= POOL_BASE)
 }
 
 /// Makes the level 2 entry `e` of the first block a slot whose level 3 table leaves the pages below
@@ -1078,6 +1152,8 @@ fn guard_first_block(e: u64) -> Option<u64> {
             GUARD
         } else if desc & 0b11 == BLOCK_DESC {
             ((desc & ADDRESS) + i * PAGE) | (desc & !(ADDRESS | 0b11)) | PAGE_DESC
+        } else if desc & 0b11 == 0 && desc != 0 {
+            desc
         } else {
             0
         };
@@ -1097,10 +1173,47 @@ fn guard_first_block(e: u64) -> Option<u64> {
     Some(l3)
 }
 
-/// The slot's block of the level 3 table `l3` and the attributes its pages carry, if it has one:
-/// every page that is not a file's names the block's page at its own offset.
-fn slot_block(l3: u64) -> Option<(u64, u64)> {
-    (0..512).map(|i| read_entry(l3 + i * 8)).find(|&e| block_page(e)).map(|e| (block_of(e), e & !ADDRESS))
+/// Ensures the 2 MiB slot at `slot_va` has a level 3 table and returns its physmap address.
+fn ensure_l3(slot_va: u64) -> Option<u64> {
+    let e = entry(slot_va, true)? as u64;
+    let desc = read_entry(e);
+    if desc & 0b11 == TABLE_DESC {
+        return Some(physmap_of(desc & ADDRESS));
+    }
+    if slot_va == 0 {
+        return guard_first_block(e);
+    }
+    let ipa = take_l3()?;
+    let l3 = physmap_of(ipa);
+    if desc & 0b11 == BLOCK_DESC {
+        let attrs = (desc & !(ADDRESS | 0b11)) | PAGE_DESC;
+        for i in 0..512 {
+            write_entry(l3 + i * 8, ((desc & ADDRESS) + i * PAGE) | attrs);
+        }
+        write_entry(e, 0);
+        forget_asid(LAST_SPACE.load(Ordering::Relaxed) >> ASID_SHIFT);
+    } else if desc != 0 {
+        for i in 0..512 {
+            write_entry(l3 + i * 8, desc);
+        }
+    }
+    L3_LIVE.store(true, Ordering::Relaxed);
+    LAST_BACKED.store(0, Ordering::Relaxed);
+    // SAFETY: the table is written before the walker can see it.
+    unsafe { asm!("dsb ishst", options(nostack)) };
+    write_entry(e, ipa | TABLE_DESC);
+    // SAFETY: the walker sees the new entry after this.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    Some(l3)
+}
+
+/// The slot's pool block in the level 3 table `l3` and whether it is copy-on-write shared, if any
+/// entry (valid or pool-backed PROT_NONE guard) references it.
+fn slot_block(l3: u64) -> Option<(u64, bool)> {
+    (0..512)
+        .map(|i| read_entry(l3 + i * 8))
+        .find(|&e| has_pool_block(e))
+        .map(|e| (block_of(e), e & COW != 0))
 }
 
 /// The pages of the slot whose entries in the level 3 table `l3` name something, a bit each.
@@ -1151,24 +1264,37 @@ fn forget_page(va: u64) {
     unsafe { asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) va >> 12, options(nostack)) };
 }
 
-/// Gives the slot of the level 3 table `l3` its block: a pool block, zeroed if it was used before,
-/// whose page at each offset the slot's entries that name nothing now name. Its pages
-/// under the file's pages stay zero. Gives the block, or `None` when the pool
-/// is empty.
+/// Gives the slot of the level 3 table `l3` its block (reusing any pool block the slot already
+/// holds, or taking a fresh/zeroed pool block), mapping every unbacked non-guard page with its
+/// recorded protection hint or default RW+NX attributes.
 fn fill_slot(l3: u64) -> Option<u64> {
-    counts::add(counts::SLOT_FILLS, 1);
-    let taken = pool().take_for(Origin::Slot)?;
-    let block = u64::from(taken.block);
-    mark_dirty(block);
-    if taken.zero {
-        zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
-    }
-    // SAFETY: the barrier makes the zeroes visible before any entry names the block.
-    unsafe { asm!("dsb ishst", options(nostack)) };
+    let (block, cow_bits) = if let Some((block, is_cow)) = slot_block(l3) {
+        (block, if is_cow { AP_RO | COW } else { 0 })
+    } else {
+        counts::add(counts::SLOT_FILLS, 1);
+        let taken = pool().take_for(Origin::Slot)?;
+        let block = u64::from(taken.block);
+        mark_dirty(block);
+        if taken.zero {
+            zero_blocks(PHYSMAP + block * BLOCK, BLOCK as usize);
+        }
+        // SAFETY: the barrier makes the zeroes visible before any entry names the block.
+        unsafe { asm!("dsb ishst", options(nostack)) };
+        (block, 0)
+    };
     for i in 0..512 {
         let e = l3 + i * 8;
-        if empty_page(read_entry(e)) {
-            write_entry(e, (POOL_BASE + block * BLOCK + i * PAGE) | PAGE_ATTRS);
+        let old = read_entry(e);
+        if unbacked_page(old) {
+            let attrs = if old & PROT_HINT != 0 {
+                if old & PROT_RO != 0 {
+                    RO_LIVE.store(true, Ordering::Relaxed);
+                }
+                (PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG) | (old & (AP_RO | PROT_RO | UXN))
+            } else {
+                PAGE_ATTRS
+            };
+            write_entry(e, (POOL_BASE + block * BLOCK + i * PAGE) | attrs | cow_bits);
         }
     }
     // SAFETY: the entries were invalid, so no TLB holds them; the walker sees them after this.
@@ -1177,22 +1303,23 @@ fn fill_slot(l3: u64) -> Option<u64> {
 }
 
 /// Makes the slot's block of the level 3 table `l3`, at the slot `slot_va`, the calling space's
-/// own (for a slot that is a table): a block no `fork` shares any more has its pages made
-/// writable; a shared one is copied whole into a block of its own. `None` when the pool has none
-/// left for the copy.
+/// own (for a slot that is a table), preserving per-page `PROT_RO`, `UXN`, and pool-backed
+/// `GUARD` entries.
 fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
-    let Some((block, attrs)) = slot_block(l3) else {
+    let Some((block, is_cow)) = slot_block(l3) else {
         return Some(());
     };
-    if attrs & COW == 0 {
+    if !is_cow {
         return Some(());
     }
-    let mine = attrs & !(AP_RO | COW);
     if !pool().is_shared(block as u32) {
         for i in 0..512 {
             let e = read_entry(l3 + i * 8);
             if block_page(e) {
-                write_entry(l3 + i * 8, (e & ADDRESS) | mine);
+                let clear = if e & PROT_RO != 0 { COW } else { AP_RO | COW };
+                write_entry(l3 + i * 8, e & !clear);
+            } else if has_pool_block(e) {
+                write_entry(l3 + i * 8, e & !COW);
             }
         }
         // A stale read-only entry only makes a later write fault once more.
@@ -1209,19 +1336,41 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
         core::ptr::copy_nonoverlapping((PHYSMAP + block * BLOCK) as *const u8, (PHYSMAP + copy * BLOCK) as *mut u8, BLOCK as usize);
     }
     sync_code_range(PHYSMAP + copy * BLOCK, BLOCK as usize);
-    // Break before make: the entries that name the block are made invalid, their translations
-    // removed, then they name the copy.
+    // Break before make: save per-page attributes (bit 0 = valid block_page, bit 1 = pool-backed
+    // GUARD, bit 2 = PROT_RO, bit 3 = UXN) before invalidating valid entries.
+    let mut saved = [0u8; 512];
     let mut mask = [0u64; 8];
-    for i in 0..512 {
-        if block_page(read_entry(l3 + i * 8)) {
-            write_entry(l3 + i * 8, 0);
-            mask[(i / 64) as usize] |= 1 << (i % 64);
+    for (i, slot) in saved.iter_mut().enumerate() {
+        let e = read_entry(l3 + i as u64 * 8);
+        if block_page(e) {
+            let mut flags = 1u8;
+            if e & PROT_RO != 0 {
+                flags |= 4;
+            }
+            if e & UXN != 0 {
+                flags |= 8;
+            }
+            *slot = flags;
+            write_entry(l3 + i as u64 * 8, 0);
+            mask[i / 64] |= 1 << (i % 64);
+        } else if has_pool_block(e) {
+            *slot = 2;
         }
     }
     forget_pages(slot_va, &mask);
-    for i in 0..512 {
-        if empty_page(read_entry(l3 + i * 8)) {
-            write_entry(l3 + i * 8, (POOL_BASE + copy * BLOCK + i * PAGE) | mine);
+    for (i, &flags) in saved.iter().enumerate() {
+        let ipa = POOL_BASE + copy * BLOCK + i as u64 * PAGE;
+        if flags & 1 != 0 {
+            let mut attrs = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG;
+            if flags & 4 != 0 {
+                attrs |= AP_RO | PROT_RO;
+            }
+            if flags & 8 != 0 {
+                attrs |= UXN;
+            }
+            write_entry(l3 + i as u64 * 8, ipa | attrs);
+        } else if flags & 2 != 0 {
+            write_entry(l3 + i as u64 * 8, ipa | GUARD);
         }
     }
     // SAFETY: the walker sees the new entries after this.
@@ -1230,19 +1379,21 @@ fn own_slot_block(l3: u64, slot_va: u64) -> Option<()> {
     Some(())
 }
 
-/// Makes the page of `va`, in a slot whose level 3 table is `l3`, one the calling space may write
-///: a page that names nothing gets the slot's block, a page of a shared block makes
-/// the block the space's own, and a file's page is copied into the slot's block. `None` when the
-/// pool has no block left.
+/// Makes the page of `va`, in a slot whose level 3 table is `l3`, one the calling space may write.
+/// Refuses guard (`PROT_NONE`) and read-only (`PROT_RO`) pages.
 fn make_page_writable(l3: u64, va: u64) -> Option<()> {
     let pe = page_entry(l3, va);
-    if read_entry(pe) & GUARD != 0 {
+    let desc = read_entry(pe);
+    if desc & GUARD != 0 || desc & PROT_RO != 0 {
         return None;
     }
-    if empty_page(read_entry(pe)) {
+    if unbacked_page(desc) {
         fill_slot(l3)?;
     }
     let desc = read_entry(pe);
+    if desc & GUARD != 0 || desc & PROT_RO != 0 {
+        return None;
+    }
     if desc & (FILE | COW) == 0 {
         return Some(());
     }
@@ -1261,7 +1412,7 @@ fn make_page_writable(l3: u64, va: u64) -> Option<()> {
 }
 
 /// Copies the image's page that entry `pe` names into pool block `block`, at `va`'s offset in its
-/// slot, and makes the entry name the copy, writable.
+/// slot, and makes the entry name the copy, writable (preserving its `UXN` bit).
 fn copy_file_page(pe: u64, va: u64, block: u64) -> Option<()> {
     counts::add(counts::PAGE_COPIES, 1);
     let _t = counts::span(counts::PAGE_COPY_TICKS);
@@ -1276,7 +1427,8 @@ fn copy_file_page(pe: u64, va: u64, block: u64) -> Option<()> {
     let synced = counts::now();
     write_entry(pe, 0);
     forget_page(va);
-    write_entry(pe, (POOL_BASE + block * BLOCK + (va % BLOCK) / PAGE * PAGE) | PAGE_ATTRS);
+    let attrs = (PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG) | (desc & UXN);
+    write_entry(pe, (POOL_BASE + block * BLOCK + (va % BLOCK) / PAGE * PAGE) | attrs);
     // SAFETY: the walker sees the new entry after this.
     unsafe { asm!("dsb ishst", "isb", options(nostack)) };
     let end = counts::now();
@@ -1286,23 +1438,29 @@ fn copy_file_page(pe: u64, va: u64, block: u64) -> Option<()> {
     Some(())
 }
 
-/// Backs the pages of `[lo, hi)`, within one slot whose level 3 table is `l3`: when any of them
-/// names nothing, the slot gets its block.
+/// Backs the pages of `[lo, hi)`, within one slot whose level 3 table is `l3`: fails immediately
+/// if any page is a guard (`PROT_NONE` or null guard), otherwise ensures the slot has its block.
 fn back_pages(l3: u64, lo: u64, hi: u64) -> Option<()> {
+    let mut needs_fill = false;
     let mut at = lo / PAGE * PAGE;
     while at < hi {
-        if empty_page(read_entry(page_entry(l3, at))) {
-            return fill_slot(l3).map(drop);
+        let p = read_entry(page_entry(l3, at));
+        if p & GUARD != 0 {
+            return None;
+        }
+        if p & 0b11 != PAGE_DESC {
+            needs_fill = true;
         }
         at += PAGE;
+    }
+    if needs_fill {
+        fill_slot(l3)?;
     }
     Some(())
 }
 
-/// Zeroes `[addr, addr + n)`, within one slot whose level 3 table is `l3`. A file's
-/// page zeroed whole names the slot's block's page under it, which is zero, or nothing: those are
-/// cleared first and forgotten together. Any other page that names something is made writable and
-/// zeroed.
+/// Zeroes `[addr, addr + n)`, within one slot whose level 3 table is `l3`, through the physmap so
+/// `PROT_RO`, `GUARD`, and unmapped entries in the range are cleared safely without faulting.
 fn zero_pages(l3: u64, addr: u64, n: u64) -> Option<()> {
     let _t = counts::span(counts::ZERO_PAGES_TICKS);
     LAST_BACKED.store(0, Ordering::Relaxed);
@@ -1321,33 +1479,149 @@ fn zero_pages(l3: u64, addr: u64, n: u64) -> Option<()> {
     }
     if whole.iter().any(|&w| w != 0) {
         forget_pages(slot_va, &whole);
-        if let Some((block, attrs)) = slot_block(l3) {
-            for (w, &word) in whole.iter().enumerate() {
-                let mut bits = word;
-                while bits != 0 {
-                    let i = w as u64 * 64 + u64::from(bits.trailing_zeros());
-                    bits &= bits - 1;
-                    write_entry(l3 + i * 8, (POOL_BASE + block * BLOCK + i * PAGE) | attrs);
-                }
-            }
-            // SAFETY: the walker sees the new entries after this.
-            unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    }
+    // Partial FILE pages at the edges (if addr or end is not page-aligned) must be materialized
+    // into the slot's block before zeroing only the sub-page slice.
+    for edge in [addr / PAGE * PAGE, (end - 1) / PAGE * PAGE] {
+        let pe = page_entry(l3, edge);
+        let desc = read_entry(pe);
+        if desc & 0b11 == PAGE_DESC && desc & FILE != 0 {
+            own_slot_block(l3, slot_va)?;
+            let block = match slot_block(l3) {
+                Some((block, _)) => block,
+                None => fill_slot(l3)?,
+            };
+            copy_file_page(pe, edge, block)?;
         }
     }
-    let mut at = addr;
-    while at < end {
-        let next = (at / PAGE + 1) * PAGE;
-        let i = (at - slot_va) / PAGE;
-        let named_zero = whole[(i / 64) as usize] & (1 << (i % 64)) != 0;
-        if !named_zero && read_entry(page_entry(l3, at)) & 0b11 == PAGE_DESC {
-            make_page_writable(l3, at)?;
-            let _t = counts::span(counts::RANGE_ZERO_TICKS);
-            counts::add(counts::RANGE_ZERO_BYTES, next.min(end) - at);
-            zero_blocks(at, (next.min(end) - at) as usize);
+    if let Some((_, is_cow)) = slot_block(l3) {
+        if is_cow {
+            own_slot_block(l3, slot_va)?;
         }
-        at = next;
+        if let Some((block, _)) = slot_block(l3) {
+            let _t = counts::span(counts::RANGE_ZERO_TICKS);
+            counts::add(counts::RANGE_ZERO_BYTES, n);
+            zero_blocks(PHYSMAP + block * BLOCK + (addr - slot_va), n as usize);
+        }
     }
     Some(())
+}
+
+/// Ensures an L2 `BLOCK_DESC` at `va` is owned exclusively by this space (performing COW if
+/// shared, while preserving `PROT_RO` and `UXN`) and returns its pool block index.
+fn own_l2_block(va: u64) -> Option<u64> {
+    let e = entry(va, false)?;
+    let desc = read_entry(e as u64);
+    if desc & 0b11 != BLOCK_DESC {
+        return None;
+    }
+    let block = ((desc & ADDRESS) - POOL_BASE) / BLOCK;
+    if desc & COW == 0 {
+        return Some(block);
+    }
+    let clear = if desc & PROT_RO != 0 { COW } else { AP_RO | COW };
+    if !pool().is_shared(block as u32) {
+        write_entry(e as u64, desc & !clear);
+        // SAFETY: TLB invalidation for the block.
+        unsafe { asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) va >> 12, options(nostack)) };
+        return Some(block);
+    }
+    let taken = pool().take_for(Origin::Copy)?;
+    let copy = u64::from(taken.block);
+    mark_dirty(copy);
+    copy_block(block, copy);
+    let attrs = desc & !(ADDRESS | clear);
+    // SAFETY: break-before-make on the L2 descriptor.
+    unsafe {
+        core::ptr::write_volatile(e, 0);
+        asm!("dsb ishst", "tlbi vaae1is, {}", "dsb ish", "isb", in(reg) va >> 12, options(nostack));
+        core::ptr::write_volatile(e, (POOL_BASE + copy * BLOCK) | attrs);
+        asm!("dsb ishst", "isb", options(nostack));
+    }
+    free_block(block as u32);
+    Some(copy)
+}
+
+/// Updates L3 page entries in `[at, hi)` within slot `slot_va` to enforce `prot_bits`.
+fn protect_l3_range(l3: u64, slot_va: u64, at: u64, hi: u64, prot_bits: u64) {
+    let rw = prot::READ | prot::WRITE;
+    let mut stale = [0u64; 8];
+    let mut sync_exec = false;
+    let mut page = at;
+    while page < hi {
+        let pe = page_entry(l3, page);
+        let old = read_entry(pe);
+        let new = if prot_bits == 0 {
+            if old & 0b11 == PAGE_DESC {
+                (old & (ADDRESS | FILE | COW)) | GUARD
+            } else if old & GUARD != 0 {
+                old
+            } else {
+                GUARD
+            }
+        } else if old & 0b11 == PAGE_DESC {
+            if old & FILE != 0 {
+                let mut attrs = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG | AP_RO | FILE;
+                if prot_bits & prot::WRITE == 0 {
+                    attrs |= PROT_RO;
+                }
+                if prot_bits & prot::EXEC == 0 {
+                    attrs |= UXN;
+                }
+                (old & ADDRESS) | attrs
+            } else {
+                let cow = old & COW;
+                let ro_cow = if cow != 0 { AP_RO | COW } else { 0 };
+                (old & ADDRESS) | page_attrs(prot_bits) | ro_cow
+            }
+        } else if old & GUARD != 0 && (old & FILE != 0 || (old & ADDRESS) >= POOL_BASE) {
+            if old & FILE != 0 {
+                let mut attrs = PAGE_DESC | AF | SH_INNER | AP_EL0 | PXN | NG | AP_RO | FILE;
+                if prot_bits & prot::WRITE == 0 {
+                    attrs |= PROT_RO;
+                }
+                if prot_bits & prot::EXEC == 0 {
+                    attrs |= UXN;
+                }
+                (old & ADDRESS) | attrs
+            } else {
+                let cow = old & COW;
+                let ro_cow = if cow != 0 { AP_RO | COW } else { 0 };
+                (old & ADDRESS) | page_attrs(prot_bits) | ro_cow
+            }
+        } else if prot_bits == rw {
+            0
+        } else {
+            PROT_HINT | prot_extra(prot_bits)
+        };
+        if new != old {
+            write_entry(pe, new);
+            if old & 0b11 == PAGE_DESC {
+                let i = (page - slot_va) / PAGE;
+                stale[(i / 64) as usize] |= 1 << (i % 64);
+            }
+            if new & 0b11 == PAGE_DESC && new & UXN == 0 {
+                sync_exec = true;
+            }
+        }
+        page += PAGE;
+    }
+    if stale.iter().any(|&w| w != 0) {
+        forget_pages(slot_va, &stale);
+    } else {
+        // SAFETY: ensure newly-valid entries are visible to the page table walker.
+        unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    }
+    if sync_exec {
+        let mut page = at;
+        while page < hi {
+            let desc = read_entry(page_entry(l3, page));
+            if desc & 0b11 == PAGE_DESC && desc & UXN == 0 {
+                sync_code_range(page, PAGE as usize);
+            }
+            page += PAGE;
+        }
+    }
 }
 
 /// Gives back the slot of `va`, whose level 2 entry `e` names the level 3 table `desc`: its block,
@@ -1548,7 +1822,7 @@ impl Memory for GuestMemory {
         }
         let Some(e) = entry(addr, false) else { return false };
         let old = read_entry(e as u64);
-        if old & 0b11 != BLOCK_DESC || old & COW == 0 {
+        if old & 0b11 != BLOCK_DESC || old & COW == 0 || old & PROT_RO != 0 {
             return false;
         }
         let Writing::Copy { source, copy, desc, .. } = writable_fault(addr) else { return false };
@@ -1634,20 +1908,174 @@ impl Memory for GuestMemory {
                 if n == BLOCK {
                     unback(at);
                 } else {
-                    make_writable(at)?;
-                    // The range is zeroed after the lock is let go, through the physmap, with the
-                    // block pinned; the call returns to the program only after it.
-                    let block = block_of(read_entry(entry(at, false)? as u64));
+                    let block = own_l2_block(at)?;
+                    // Zero through the physmap so PROT_RO blocks can be zeroed safely.
                     if !deferred(slot()).keep(block as u32, (at % BLOCK) as u32, n as u32) {
                         let _t = counts::span(counts::RANGE_ZERO_TICKS);
                         counts::add(counts::RANGE_ZERO_BYTES, n);
-                        zero_blocks(at, n as usize);
+                        zero_blocks(PHYSMAP + block * BLOCK + at % BLOCK, n as usize);
                     }
                 }
             }
             at += n;
         }
         Some(())
+    }
+
+    fn protect(&mut self, addr: u64, len: u64, prot_bits: u64) -> Option<()> {
+        if len == 0 {
+            return Some(());
+        }
+        if !addr.is_multiple_of(PAGE) || !len.is_multiple_of(PAGE) || !in_program(addr, len) {
+            return None;
+        }
+        deferred(slot()).run(false);
+        LAST_BACKED.store(0, Ordering::Relaxed);
+        let rw = prot::READ | prot::WRITE;
+        if prot_bits != 0 && prot_bits & prot::WRITE == 0 {
+            RO_LIVE.store(true, Ordering::Relaxed);
+        }
+        let end = addr.checked_add(len)?;
+        let mut at = addr;
+        while at < end {
+            let slot_va = at / BLOCK * BLOCK;
+            let hi = (slot_va + BLOCK).min(end);
+            let whole = at == slot_va && hi == slot_va + BLOCK && slot_va != 0;
+            let Some(e) = entry(slot_va, false) else {
+                if prot_bits == rw {
+                    at = hi;
+                    continue;
+                }
+                let e = entry(slot_va, true)? as u64;
+                if whole {
+                    let hint = if prot_bits == 0 {
+                        GUARD
+                    } else {
+                        PROT_HINT | prot_extra(prot_bits)
+                    };
+                    write_entry(e, hint);
+                    at = hi;
+                    continue;
+                }
+                let l3 = ensure_l3(slot_va)?;
+                protect_l3_range(l3, slot_va, at, hi, prot_bits);
+                at = hi;
+                continue;
+            };
+            let desc = read_entry(e as u64);
+            if desc & 0b11 == TABLE_DESC {
+                let l3 = physmap_of(desc & ADDRESS);
+                protect_l3_range(l3, slot_va, at, hi, prot_bits);
+                at = hi;
+                continue;
+            }
+            if whole {
+                if desc & 0b11 == BLOCK_DESC {
+                    if prot_bits == 0 {
+                        let l3 = ensure_l3(slot_va)?;
+                        protect_l3_range(l3, slot_va, at, hi, 0);
+                    } else {
+                        let cow = desc & COW;
+                        let ro_cow = if cow != 0 { AP_RO | COW } else { 0 };
+                        let new_desc = (desc & ADDRESS) | block_attrs(prot_bits) | ro_cow;
+                        if new_desc != desc {
+                            write_entry(e as u64, new_desc);
+                            // SAFETY: TLB invalidation for the 2 MiB block.
+                            unsafe {
+                                asm!(
+                                    "dsb ishst",
+                                    "tlbi vaae1is, {}",
+                                    "dsb ish",
+                                    "isb",
+                                    in(reg) slot_va >> 12,
+                                    options(nostack),
+                                );
+                            }
+                            if prot_bits & prot::EXEC != 0 {
+                                sync_code_range(slot_va, BLOCK as usize);
+                            }
+                        }
+                    }
+                } else {
+                    let hint = if prot_bits == 0 {
+                        GUARD
+                    } else if prot_bits == rw {
+                        0
+                    } else {
+                        PROT_HINT | prot_extra(prot_bits)
+                    };
+                    write_entry(e as u64, hint);
+                }
+                at = hi;
+                continue;
+            }
+            if desc == 0 && prot_bits == rw {
+                at = hi;
+                continue;
+            }
+            if desc & 0b11 == BLOCK_DESC && prot_bits != 0 {
+                let cow = desc & COW;
+                let ro_cow = if cow != 0 { AP_RO | COW } else { 0 };
+                let desired = (desc & ADDRESS) | block_attrs(prot_bits) | ro_cow;
+                if desired == desc {
+                    at = hi;
+                    continue;
+                }
+            }
+            let l3 = ensure_l3(slot_va)?;
+            protect_l3_range(l3, slot_va, at, hi, prot_bits);
+            at = hi;
+        }
+        Some(())
+    }
+
+    fn unmap(&mut self, addr: u64, len: u64) {
+        if len == 0 || !addr.is_multiple_of(PAGE) || !len.is_multiple_of(PAGE) || !in_program(addr, len) {
+            return;
+        }
+        deferred(slot()).run(false);
+        LAST_BACKED.store(0, Ordering::Relaxed);
+        let Some(end) = addr.checked_add(len) else {
+            return;
+        };
+        let mut at = addr;
+        while at < end {
+            let slot_va = at / BLOCK * BLOCK;
+            let hi = (slot_va + BLOCK).min(end);
+            let whole = at == slot_va && hi == slot_va + BLOCK;
+            let Some(e) = entry(slot_va, false) else {
+                at = hi;
+                continue;
+            };
+            let desc = read_entry(e as u64);
+            if desc & 0b11 == TABLE_DESC {
+                let l3 = physmap_of(desc & ADDRESS);
+                let before = slot_block(l3).map(|(b, _)| b);
+                let mut stale = [0u64; 8];
+                let mut page = at;
+                while page < hi {
+                    let pe = page_entry(l3, page);
+                    let old = read_entry(pe);
+                    if old != 0 {
+                        write_entry(pe, 0);
+                        if old & 0b11 == PAGE_DESC {
+                            let i = (page - slot_va) / PAGE;
+                            stale[(i / 64) as usize] |= 1 << (i % 64);
+                        }
+                    }
+                    page += PAGE;
+                }
+                if stale.iter().any(|&w| w != 0) {
+                    forget_pages(slot_va, &stale);
+                }
+                if let (Some(block), None) = (before, slot_block(l3)) {
+                    free_block(block as u32);
+                }
+            } else if whole && desc & 0b11 == 0 && desc != 0 {
+                write_entry(e as u64, 0);
+            }
+            at = hi;
+        }
     }
 
     fn release(&mut self, addr: u64, len: u64) {
@@ -1675,6 +2103,10 @@ impl Memory for GuestMemory {
         if in_program(addr, len as u64) {
             sync_code_range(addr, len);
         }
+    }
+
+    fn sigreturn_trampoline(&self) -> Option<u64> {
+        Some(SIGRETURN_VA)
     }
 
     fn measure_ram(&self) -> Option<Ram> {
@@ -1870,6 +2302,9 @@ impl Memory for GuestMemory {
                             if block_page(p) {
                                 write_entry(mine + k * 8, p | AP_RO | COW);
                                 write_entry(copy + k * 8, p | AP_RO | COW);
+                            } else if has_pool_block(p) {
+                                write_entry(mine + k * 8, p | COW);
+                                write_entry(copy + k * 8, p | COW);
                             }
                         }
                     }
@@ -2147,6 +2582,20 @@ extern "C" fn sentry_start() {
     if back_as(PROCESSES_VA, STACK_ATTRS).is_none() {
         fault_or_out_of_memory();
     }
+    // Map the read-only, EL0-executable rt_sigreturn trampoline page in the shared SENTRY_AREA
+    // level 1 entry so signal handlers return without executing from an NX stack.
+    let Some(sig_e) = entry(SIGRETURN_VA, true) else {
+        fault();
+    };
+    let sig_pa = core::ptr::addr_of!(SIGRETURN_PAGE) as u64;
+    let sig_l3 = SIGRETURN_L3.0.get() as u64;
+    let sig_attrs = PAGE_DESC | AF | SH_INNER | AP_EL0 | AP_RO | PROT_RO | PXN;
+    write_entry(sig_l3, (sig_pa & ADDRESS) | sig_attrs);
+    // SAFETY: publish the level 3 page entry before wiring the level 2 table descriptor.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+    write_entry(sig_e as u64, (sig_l3 & ADDRESS) | TABLE_DESC);
+    // SAFETY: publish the level 2 table descriptor before entering EL0.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
     // A program the host loaded in the first block: the block becomes a slot with its guard pages.
     if let Some(e) = entry(0, false) {
         if read_entry(e as u64) & 0b11 == BLOCK_DESC && guard_first_block(e as u64).is_none() {
@@ -2234,6 +2683,49 @@ extern "C" fn sentry_start() {
         (*state).ring_on = read_u64(ring::CONTROL_RING_ON) != 0;
         // The first program's standard streams and working folder, as the caller gave them.
         if let Some(sentry) = (*state).sentry() {
+            // Enforce NX on the initially backed stack and loaded program blocks, then apply
+            // exact ELF segment protections written by the host into SEGMENTS_TABLE.
+            if sentry
+                .memory_mut()
+                .protect(STACK_START, STACK_END - STACK_START, prot::READ | prot::WRITE)
+                .is_none()
+            {
+                fault();
+            }
+            if heap_base > floor
+                && sentry
+                    .memory_mut()
+                    .protect(floor, heap_base - floor, prot::READ | prot::WRITE)
+                    .is_none()
+            {
+                fault();
+            }
+            let seg_count = read_u64(SEGMENTS_TABLE);
+            if seg_count > MAX_INITIAL_SEGMENTS as u64 {
+                fault();
+            }
+            for i in 0..seg_count {
+                let row = SEGMENTS_TABLE + 8 + i * 24;
+                let vaddr = read_u64(row);
+                let memsz = read_u64(row + 8);
+                let seg_prot = read_u64(row + 16);
+                if memsz == 0 {
+                    continue;
+                }
+                let seg_start = vaddr / PAGE * PAGE;
+                let Some(seg_end) = vaddr.checked_add(memsz).map(|e| e.div_ceil(PAGE) * PAGE)
+                else {
+                    fault();
+                };
+                sentry.register_segment(seg_start, seg_end, seg_prot);
+                if sentry
+                    .memory_mut()
+                    .protect(seg_start, seg_end - seg_start, seg_prot)
+                    .is_none()
+                {
+                    fault();
+                }
+            }
             // The host set SP_EL0 to the Linux entry stack, before any guest instruction.
             let sp: u64;
             asm!("mrs {}, sp_el0", out(reg) sp, options(nomem, nostack));
@@ -3129,10 +3621,13 @@ fn give_back(release: Release) {
 #[unsafe(no_mangle)]
 extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
     let ec = esr >> 26;
+    let is_exec = ec == 0x20;
+    let is_data = ec == 0x24;
+    let is_write = is_data && esr & (1 << 6) != 0;
     let translation = (esr & 0x3f) >> 2 == 1;
     // A permission fault of any level, from a data access that writes (WnR).
-    let shared_write = ec == 0x24 && (esr & 0x3f) >> 2 == 3 && esr & (1 << 6) != 0;
-    if !(ec == 0x24 || ec == 0x20) || !(translation || shared_write) {
+    let shared_write = is_write && (esr & 0x3f) >> 2 == 3;
+    if !(is_data || is_exec) || !(translation || shared_write) {
         return 1;
     }
     let guard = lock();
@@ -3150,15 +3645,115 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
         fault();
     }
     sentry.on_thread(slot);
-    if !sentry.covers(far, 1) {
+    let Some(prot_bits) = sentry.prot_at(far).map(u64::from) else {
+        return 1;
+    };
+    if prot_bits == 0 {
+        return 1;
+    }
+    if is_exec && prot_bits & prot::EXEC == 0 {
+        return 1;
+    }
+    if is_write && prot_bits & prot::WRITE == 0 {
         return 1;
     }
     let t0 = counts::now();
     let done = if translation {
+        let block_va = far / BLOCK * BLOCK;
         // Only while holding the lock, including the fallback through back_as.
         #[cfg(feature = "counts")]
         pool().set_context(sentry.fault_origin(far));
-        let backing = back_fault(far);
+        let (attrs, backing) = if let Some(bp) = sentry.block_prot(block_va) {
+            let bp = u64::from(bp);
+            if bp & prot::WRITE == 0 {
+                RO_LIVE.store(true, Ordering::Relaxed);
+            }
+            let attrs = block_attrs(bp);
+            (attrs, back_fault_with(far, attrs))
+        } else {
+            let res = if let Some(e) = entry(block_va, true) {
+                let desc = read_entry(e as u64);
+                if desc & 0b11 == 0 {
+                    if let Some(l3) = ensure_l3(block_va) {
+                        let rw = prot::READ | prot::WRITE;
+                        for i in 0..512u64 {
+                            let va = block_va + i * PAGE;
+                            let hint = match sentry.prot_at(va).map(u64::from) {
+                                None | Some(0) => GUARD,
+                                Some(p) if p == rw => 0,
+                                Some(p) => {
+                                    if p & prot::WRITE == 0 {
+                                        RO_LIVE.store(true, Ordering::Relaxed);
+                                    }
+                                    PROT_HINT | prot_extra(p)
+                                }
+                            };
+                            write_entry(l3 + i * 8, hint);
+                        }
+                        // SAFETY: publish L3 hints before filling the slot.
+                        unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+                        back(far)
+                    } else {
+                        None
+                    }
+                } else if desc & 0b11 == BLOCK_DESC {
+                    // Another thread or syscall already backed this slot as a 2 MiB block while
+                    // we waited for the lock. Split it into L3 without discarding the live pool
+                    // block, then enforce per-page protections in place.
+                    if let Some(l3) = ensure_l3(block_va) {
+                        let mut stale = [0u64; 8];
+                        let mut sync_exec = false;
+                        for i in 0..512u64 {
+                            let va = block_va + i * PAGE;
+                            let pe = l3 + i * 8;
+                            let old = read_entry(pe);
+                            let p = sentry.prot_at(va).map(u64::from).unwrap_or(0);
+                            let new = if p == 0 {
+                                (old & (ADDRESS | FILE | COW)) | GUARD
+                            } else {
+                                if p & prot::WRITE == 0 {
+                                    RO_LIVE.store(true, Ordering::Relaxed);
+                                }
+                                let cow = old & COW;
+                                let ro_cow = if cow != 0 { AP_RO | COW } else { 0 };
+                                (old & ADDRESS) | page_attrs(p) | ro_cow
+                            };
+                            if new != old {
+                                write_entry(pe, new);
+                                if old & 0b11 == PAGE_DESC {
+                                    stale[(i / 64) as usize] |= 1 << (i % 64);
+                                }
+                                if new & 0b11 == PAGE_DESC && new & UXN == 0 {
+                                    sync_exec = true;
+                                }
+                            }
+                        }
+                        if stale.iter().any(|&w| w != 0) {
+                            forget_pages(block_va, &stale);
+                        } else {
+                            // SAFETY: publish updated L3 entries to the walker.
+                            unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+                        }
+                        if sync_exec {
+                            for i in 0..512u64 {
+                                let pdesc = read_entry(l3 + i * 8);
+                                if pdesc & 0b11 == PAGE_DESC && pdesc & UXN == 0 {
+                                    sync_code_range(block_va + i * PAGE, PAGE as usize);
+                                }
+                            }
+                        }
+                        Some(())
+                    } else {
+                        None
+                    }
+                } else {
+                    back(far)
+                }
+            } else {
+                None
+            };
+            (PROGRAM_ATTRS, Backing::Done(res))
+        };
         #[cfg(feature = "counts")]
         pool().set_context(Origin::Call);
         match backing {
@@ -3169,7 +3764,7 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
                 drop(guard);
                 // The block is this vCPU's alone: no entry names it, and no other vCPU frees it.
                 zero_block(block, true);
-                return finish_fault(far, block);
+                return finish_fault(far, block, attrs);
             }
         }
     } else {

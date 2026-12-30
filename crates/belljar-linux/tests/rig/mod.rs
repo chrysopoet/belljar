@@ -58,6 +58,7 @@ pub fn elf(kind: u16, vaddr: u64, body: &[u8], bss: u64, interp: Option<&[u8]>) 
     f[56..58].copy_from_slice(&n.to_le_bytes());
     let ph = 64;
     f[ph..ph + 4].copy_from_slice(&1u32.to_le_bytes());
+    f[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes());
     f[ph + 8..ph + 16].copy_from_slice(&0x1000u64.to_le_bytes());
     f[ph + 16..ph + 24].copy_from_slice(&vaddr.to_le_bytes());
     f[ph + 32..ph + 40].copy_from_slice(&(body.len() as u64).to_le_bytes());

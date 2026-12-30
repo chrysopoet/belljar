@@ -941,6 +941,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let record = tramp.wrapping_sub(16);
         let frame = record.wrapping_sub(FRAME_SIZE) & !15;
         let total = (tramp + 16 - frame) as usize;
+        let fixed_tramp = self.mem.sigreturn_trampoline();
         let Some(out) = self.mem.bytes_mut(frame, total) else {
             return false;
         };
@@ -972,12 +973,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
         put_u64(out, at, regs.x[29]);
         put_u64(out, at + 8, regs.pc);
         let code = at + 16;
-        put_u32(out, code, SIGRETURN_CODE[0]);
-        put_u32(out, code + 4, SIGRETURN_CODE[1]);
-        // The program runs what was written as data.
-        self.mem.sync_code(tramp, 8);
+        let return_to = if let Some(va) = fixed_tramp {
+            va
+        } else {
+            put_u32(out, code, SIGRETURN_CODE[0]);
+            put_u32(out, code + 4, SIGRETURN_CODE[1]);
+            // The program runs what was written as data.
+            self.mem.sync_code(tramp, 8);
+            tramp
+        };
         regs.x[29] = record;
-        regs.x[30] = tramp;
+        regs.x[30] = return_to;
         regs.x[0] = sig;
         regs.x[1] = frame;
         regs.x[2] = frame + UC as u64;
