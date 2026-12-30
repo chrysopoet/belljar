@@ -1,0 +1,28 @@
+# mkfs.erofs (erofs-utils, in an Alpine container) making its own uncompressed image of each tree,
+# as the reference for size and build time. It runs in Docker Desktop's Linux VM, not on the Mac,
+# so its time is a reference, not a like-for-like comparison. Build the container image first:
+#   printf 'FROM alpine:latest\nRUN apk add --no-cache erofs-utils util-linux coreutils\n' | docker build -t carboy-spike-erofs:1 -
+#   ledgerbook spec run crates/carboy-fs/measurements/erofs/mkfs.toml
+# The recorded runs used this spec with the checkout's absolute path in place of each relative one.
+spec = 1
+measurement = "carboy-kernel-mount-mkfs"
+command = ["docker", "run", "--rm", "-v", "/tmp/carboy-erofs/out:/out", "-v", "/tmp/carboy-erofs/trees/ws-100000:/trees/ws-100000:ro", "-v", "/tmp/carboy-erofs/trees/docs:/trees/docs:ro", "-v", "/tmp/carboy-erofs/trees/mixed:/trees/mixed:ro", "-v", "./crates/carboy-fs/measurements/erofs:/spike:ro", "carboy-spike-erofs:1", "/spike/mkfs.sh", "{tree}"]
+timeout = "10m"
+repeat = 5
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "mkfs_ms", pointer = "/mkfs_ms", unit = "ms", better = "lower" },
+  { name = "bytes", pointer = "/bytes", unit = "bytes", better = "lower" },
+]
+
+[grid]
+tree = ["ws-100000", "docs", "mixed"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2; Docker Desktop's VM: 15 CPUs, 7.7 GiB, Linux 7.0.14-linuxkit"
+program = "mkfs.erofs 1.9.4, default options (no compression, tail data inline), from a copy of the tree in the container"
+machine_load = "not quiet: other sessions compiled other products during the runs"
+
+[conditions_from]
+uptime_at_start = ["uptime"]

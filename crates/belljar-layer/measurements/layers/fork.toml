@@ -1,0 +1,46 @@
+# Layers that go on from a kept one (ADR 37g4): a kept layer of `kept` MiB, then `count` layers
+# made from it, each given a file of 64 KiB and flushed, then all discarded. `how` is `copy-open`
+# (the kept file copied with std::fs::copy and opened with LayerFile::open, which reads its pages:
+# what a caller could do before the fork) or `fork` (LayerFile::fork). Disk is measured on a
+# sparse APFS disk image of its own, attached at /tmp/carboy-fork-disk, which nothing else writes:
+#   hdiutil create -size 8g -type SPARSE -fs APFS -volname carboyfork /tmp/carboy-fork.sparseimage
+#   mkdir -p /tmp/carboy-fork-disk
+#   hdiutil attach -nobrowse -mountpoint /tmp/carboy-fork-disk /tmp/carboy-fork.sparseimage
+# Run from carboy's checkout:  ledgerbook spec run crates/carboy-fs/measurements/layers/fork.toml
+spec = 1
+measurement = "carboy-fork"
+group = "{how}-{kept}-{count}"
+setup = ["cargo", "build", "--release", "--quiet", "--example", "fork", "-p", "carboy-fs"]
+command = ["target/release/examples/fork", "--how", "{how}", "--kept-mib", "{kept}", "--count", "{count}", "--dir", "/tmp/carboy-fork-disk", "--write-kib", "64"]
+timeout = "2m"
+repeat = 5
+warmup = 1
+order = "shuffled"
+seed = 20261216
+observe = [
+  { name = "fork_ms", pointer = "/fork_ms", unit = "ms", better = "lower" },
+  { name = "fork_max_ms", pointer = "/fork_max_ms", unit = "ms", better = "lower" },
+  { name = "work_ms", pointer = "/work_ms", unit = "ms", better = "lower" },
+  { name = "per_fork_mib", pointer = "/per_fork_mib", unit = "MiB", better = "lower" },
+  { name = "disk_per_fork_mib", pointer = "/disk_per_fork_mib", unit = "MiB", better = "lower" },
+  { name = "kept_disk_mib", pointer = "/kept_disk_mib", unit = "MiB", better = "none" },
+  { name = "discard_ms", pointer = "/discard_ms", unit = "ms", better = "lower" },
+  { name = "load_1m", pointer = "/load_1m", unit = "load", better = "none" },
+  { name = "ok", pointer = "/ok", kind = "flag", equals = true },
+]
+
+[grid]
+how = ["copy-open", "fork"]
+kept = ["1", "64", "256"]
+count = ["8", "32"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2"
+program = "carboy-fs example fork, over the image of an empty folder"
+layer = "capacity 1024 entries, 64 KiB of paths, 8192 extents, 32768 data pages; 64 pages in memory unspilled"
+disk = "an 8 GiB sparse APFS disk image of its own"
+memory = "per_fork_mib is the growth of this process's footprint over the forks, divided by their count; discard_ms is per fork"
+machine_load = "shared: other sessions build and test on the machine"
+
+[conditions_from]
+carboy_commit = ["git", "describe", "--always", "--dirty"]

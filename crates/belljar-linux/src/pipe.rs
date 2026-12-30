@@ -73,7 +73,7 @@ pub(crate) struct Pipe {
     /// Whether a thread waits on the counter, so a change must wake it.
     waiting: bool,
     /// The FIFO this pipe is joined to, by its entry's number; `None` for a pipe of `pipe2`.
-    node: Option<carboy::Number>,
+    node: Option<belljar_image::Number>,
     /// The opens of a FIFO's read end and of its write end so far, each wrapping, so an open
     /// that waits sees the other end come even if it went again before the wait ended.
     opens: [u16; 2],
@@ -193,12 +193,11 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }) else {
                 return -errno::EMFILE;
             };
-            if pipe_flags & O_NONBLOCK != 0 {
-                if let Some(d) = self.desc_index(fd as u64) {
-                    if let Some(desc) = self.desc_at_mut(d) {
-                        desc.nonblock = true;
-                    }
-                }
+            if pipe_flags & O_NONBLOCK != 0
+                && let Some(d) = self.desc_index(fd as u64)
+                && let Some(desc) = self.desc_at_mut(d)
+            {
+                desc.nonblock = true;
             }
             self.mark_cloexec(fd as i64, pipe_flags & O_CLOEXEC != 0);
             ends[i] = fd as i32;
@@ -232,7 +231,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// to write with no reader is `ENXIO`; `O_RDWR` is both ends and never waits. A wait is asked
     /// again as the call, counted in the pipe meanwhile so the other end's open sees it, and taken
     /// out again when a signal cuts it short.
-    pub(crate) fn open_fifo(&mut self, number: carboy::Number, oflags: u64) -> Step {
+    pub(crate) fn open_fifo(&mut self, number: belljar_image::Number, oflags: u64) -> Step {
         let me = self.threads.slot();
         let (read, write) = match oflags & 3 {
             0 => (true, false),

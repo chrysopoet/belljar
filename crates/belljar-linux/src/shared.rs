@@ -5,7 +5,7 @@
 //! end. A table of the mappings, each with its address space, its range, the file's offset and
 //! the description it maps, which it holds open.
 
-use carboy::layer::Layer;
+use belljar_image::layer::Layer;
 
 use crate::layer::{Flow, PATH_UNKNOWN, PathBuf};
 use crate::{Memory, Sentry, Slot, Step, errno, heap::PAGE, nr};
@@ -102,7 +102,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             });
         }
         match nr {
-            nr::MSYNC if a[0] % PAGE != 0 => Some(Step::Return(-errno::EINVAL)),
+            nr::MSYNC if !a[0].is_multiple_of(PAGE) => Some(Step::Return(-errno::EINVAL)),
             nr::MSYNC if !self.heap.covers(a[0], a[1].max(1)) => Some(Step::Return(-errno::ENOMEM)),
             nr::MSYNC => Some(Step::Return(0)),
             _ => None,

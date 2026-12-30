@@ -225,7 +225,7 @@ fn mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device() {
 
 #[test]
 fn a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it() {
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.fifo(b"run/pipe").socket(b"run/sock");
     let mut rig = Rig::of(&mut tree);
     let (run, pipe, sock, made) = (
@@ -296,7 +296,7 @@ fn a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it() {
 
 #[test]
 fn a_fifo_of_a_sealed_world_is_opened_to_write_as_well_as_to_read() {
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.fifo(b"run/pipe");
     let mut rig = Rig::of(&mut tree);
     let (pipe, readme) = (rig.cstr(b"/run/pipe"), rig.cstr(b"/README.md"));

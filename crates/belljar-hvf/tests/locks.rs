@@ -29,10 +29,10 @@ fn scratch(name: &str) -> PathBuf {
 /// allowed.
 fn run(case: &str) -> (i32, String) {
     let dir = scratch(case);
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello, locks\n");
     let image = dir.join("tree.img");
-    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     let argv = vec![
         b"/bin/locks".to_vec(),
         case.as_bytes().to_vec(),

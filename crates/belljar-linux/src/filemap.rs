@@ -3,7 +3,7 @@
 //! loader's segment at a fixed address, names the image's pages there, when the memory
 //! can. Any other mapping of a file is a copy in anonymous pages of the arena.
 
-use carboy::layer::LayerView;
+use belljar_image::layer::LayerView;
 
 use crate::heap::{PAGE, map, prot};
 use crate::{Access, Memory, Sentry, Slot, errno};
@@ -27,7 +27,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         fd: u64,
         offset: u64,
     ) -> Result<u64, i64> {
-        if len == 0 || offset % PAGE != 0 || flags & (map::PRIVATE | map::SHARED) == 0 {
+        if len == 0 || !offset.is_multiple_of(PAGE) || flags & (map::PRIVATE | map::SHARED) == 0 {
             return Err(errno::EINVAL);
         }
         if prot_bits & !prot::ALL != 0 {
@@ -72,15 +72,14 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if number < self.image.number_space() {
             self.reads.record(Access::Read, number);
         }
-        if prot_bits & prot::WRITE == 0 {
-            if let Source::Image(data) = source {
-                if let Some(at) = self.image_pages(data, offset, len) {
-                    // A fixed mapping where the image already shows these bytes is that mapping.
-                    if !fixed || at == addr {
-                        crate::counts::add(crate::counts::IMAGE_MAPPINGS, 1);
-                        return Ok(at);
-                    }
-                }
+        if prot_bits & prot::WRITE == 0
+            && let Source::Image(data) = source
+            && let Some(at) = self.image_pages(data, offset, len)
+        {
+            // A fixed mapping where the image already shows these bytes is that mapping.
+            if !fixed || at == addr {
+                crate::counts::add(crate::counts::IMAGE_MAPPINGS, 1);
+                return Ok(at);
             }
         }
         if fixed && self.in_image(addr, len) {

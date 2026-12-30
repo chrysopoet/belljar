@@ -20,9 +20,13 @@ fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("belljar-inotify-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
-    std::fs::write(dir.join("tree.img"), carboy_testkit::image_of(&tree, 1)).expect("image");
+    std::fs::write(
+        dir.join("tree.img"),
+        belljar_testkit::image::image_of(&tree, 1),
+    )
+    .expect("image");
     dir
 }
 

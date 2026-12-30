@@ -48,9 +48,13 @@ fn signed() -> &'static str {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn the_golden_path_of_the_readme_runs() {
     let dir = scratch("golden-path");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
-    std::fs::write(dir.join("tree.img"), carboy_testkit::image_of(&tree, 1)).expect("image");
+    std::fs::write(
+        dir.join("tree.img"),
+        belljar_testkit::image::image_of(&tree, 1),
+    )
+    .expect("image");
     std::fs::write(dir.join("read_tree"), belljar_testkit::READ_TREE).expect("program");
     let out = belljar_in(
         Some(&dir),
@@ -82,10 +86,10 @@ fn scratch(name: &str) -> PathBuf {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn image_with_readme() -> PathBuf {
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
     let path = scratch("image").join("tree.img");
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 
@@ -100,9 +104,9 @@ fn program(bytes: &[u8], name: &str) -> PathBuf {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn parallel_readers_get_complete_private_images_and_programs() {
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
-    let expected = carboy_testkit::image_of(&tree, 1);
+    let expected = belljar_testkit::image::image_of(&tree, 1);
     let start = std::sync::Barrier::new(8);
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..8)
@@ -676,20 +680,20 @@ fn ctrl_c_is_exit_130_and_leaves_no_layer() {
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_run_over_an_image_and_its_base_with_base_and_refused_without() {
-    use carboy::build::{Previous, Refresh};
+    use belljar_image::build::{Previous, Refresh};
     let dir = scratch("base");
-    let mut first = carboy_testkit::FakeTree::new();
+    let mut first = belljar_testkit::image::FakeTree::new();
     first
         .file(b"README.md", b"hello\n")
         .file(b"big.bin", &[7u8; 64 << 10]);
-    let base_bytes = carboy_testkit::image_of(&first, 1);
+    let base_bytes = belljar_testkit::image::image_of(&first, 1);
     let base = dir.join("base.img");
     std::fs::write(&base, &base_bytes).unwrap();
     let mut next = first.clone();
     next.file(b"README.md", b"changed\n");
-    let sink = carboy_testkit::MemSink::new();
-    let previous = carboy::Image::open(&base_bytes).unwrap();
-    let done = carboy::build::refresh_with(
+    let sink = belljar_testkit::image::MemSink::new();
+    let previous = belljar_image::Image::open(&base_bytes).unwrap();
+    let done = belljar_image::build::refresh_with(
         Previous {
             image: &previous,
             written: (i64::MAX / 2, 0),
@@ -734,23 +738,23 @@ fn a_run_over_an_image_and_its_base_with_base_and_refused_without() {
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn a_run_with_shared_images_with_shared_and_refused_without() {
-    use carboy::place::{ImageSource, Placed};
+    use belljar_image::place::{ImageSource, Placed};
     let dir = scratch("shared");
-    let mut root = carboy_testkit::FakeTree::new();
+    let mut root = belljar_testkit::image::FakeTree::new();
     root.file(b"etc/hostname", b"world\n");
-    let mut pack = carboy_testkit::FakeTree::new();
+    let mut pack = belljar_testkit::image::FakeTree::new();
     pack.file(b"big.bin", &[7u8; 64 << 10])
         .file(b"VERSION", b"1.0\n");
     let (root_bytes, pack_bytes) = (
-        carboy_testkit::image_of(&root, 1),
-        carboy_testkit::image_of(&pack, 1),
+        belljar_testkit::image::image_of(&root, 1),
+        belljar_testkit::image::image_of(&pack, 1),
     );
     let (root_path, pack_path) = (dir.join("root.img"), dir.join("pack.img"));
     std::fs::write(&root_path, &root_bytes).unwrap();
     std::fs::write(&pack_path, &pack_bytes).unwrap();
     let (root_image, pack_image) = (
-        carboy::Image::open(&root_bytes).unwrap(),
-        carboy::Image::open(&pack_bytes).unwrap(),
+        belljar_image::Image::open(&root_bytes).unwrap(),
+        belljar_image::Image::open(&pack_bytes).unwrap(),
     );
     let (root_source, pack_source) = (
         ImageSource::new(&root_image, 0),
@@ -759,8 +763,8 @@ fn a_run_with_shared_images_with_shared_and_refused_without() {
     let placed = Placed::new(&root_source)
         .at(b"toolchains/pack", &pack_source)
         .unwrap();
-    let sink = carboy_testkit::MemSink::new();
-    carboy::build::snapshot_shared(&placed, &[root_image, pack_image], &sink, 1).unwrap();
+    let sink = belljar_testkit::image::MemSink::new();
+    belljar_image::build::snapshot_shared(&placed, &[root_image, pack_image], &sink, 1).unwrap();
     let image = dir.join("world.img");
     std::fs::write(&image, sink.into_bytes()).unwrap();
     let cat = program(belljar_testkit::CAT, "cat.elf");

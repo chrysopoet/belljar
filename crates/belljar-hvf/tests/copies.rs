@@ -26,11 +26,11 @@ fn run(world: &World) -> (i32, String) {
 fn image(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("belljar-copies-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     let bytes: Vec<u8> = (0..70_001usize).map(|i| (i * 7 % 253) as u8).collect();
     tree.file(b"c.bin", &bytes);
     let image = dir.join("tree.img");
-    std::fs::write(&image, carboy_testkit::image_of(&tree, 1)).expect("the image");
+    std::fs::write(&image, belljar_testkit::image::image_of(&tree, 1)).expect("the image");
     image
 }
 

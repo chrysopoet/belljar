@@ -292,7 +292,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             return 0;
         };
         table
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .map(|e| u64::from_le_bytes(e[8..16].try_into().unwrap_or_default()))
             .fold(0u64, u64::saturating_add)
     }

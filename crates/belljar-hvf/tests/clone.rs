@@ -24,10 +24,10 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn image(dir: &std::path::Path, text: &[u8]) -> PathBuf {
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", text);
     let path = dir.join(format!("tree-{}.img", text.len()));
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 
@@ -138,7 +138,7 @@ fn clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes() {
         format!("ready 8\n{}", text(&reader.output)),
         "a clone gives what the whole run gives after the wait"
     );
-    let checked = carboy_fs::ExtentFile::open(&path).expect("the snapshot is unchanged");
+    let checked = belljar_layer::ExtentFile::open(&path).expect("the snapshot is unchanged");
     assert_eq!(checked.digest(), snap.digest);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -186,7 +186,7 @@ fn composed_reads_survive_a_cancelled_sibling() {
     }
     drop(host);
     assert_eq!(std::fs::read(&img).unwrap(), base);
-    let checked = carboy_fs::ExtentFile::open(&path).unwrap();
+    let checked = belljar_layer::ExtentFile::open(&path).unwrap();
     assert_eq!(checked.digest(), snapshot.digest);
     drop(checked);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
@@ -415,10 +415,10 @@ fn layered_clones_keep_open_files_and_independent_writes() {
         Err(Error::SnapshotRefused { .. })
     ));
     let read = |file: &std::path::Path| {
-        let bytes = carboy_fs::read_layer_file(file).unwrap();
-        let mapped = carboy_fs::MappedImage::open(&img).unwrap();
+        let bytes = belljar_layer::read_layer_file(file).unwrap();
+        let mapped = belljar_layer::MappedImage::open(&img).unwrap();
         let image = mapped.image();
-        let view = carboy::layer::LayerView::open(&bytes, &image).unwrap();
+        let view = belljar_image::layer::LayerView::open(&bytes, &image).unwrap();
         view.verify().unwrap();
         let mut data = [0; 6];
         view.read_at(b"README.md", 0, &mut data).unwrap();
@@ -441,7 +441,7 @@ fn layered_clones_keep_open_files_and_independent_writes() {
     // Keep a valid extent digest but replace the layer header. A failed restore
     // must release the mapping and leave the destination available for retry.
     let bad = dir.join("bad.snapshot");
-    let file = carboy_fs::ExtentFile::open(&path).unwrap();
+    let file = belljar_layer::ExtentFile::open(&path).unwrap();
     let mut parts: Vec<_> = file
         .extents()
         .iter()
@@ -452,7 +452,7 @@ fn layered_clones_keep_open_files_and_independent_writes() {
         .iter()
         .map(|(name, b)| (*name, b.as_slice()))
         .collect();
-    carboy_fs::ExtentFile::write(&bad, &rows).unwrap();
+    belljar_layer::ExtentFile::write(&bad, &rows).unwrap();
     let retry = dir.join("retry");
     let damaged = World::clone_of(bad).image(&img).layer(&retry);
     assert!(matches!(
@@ -495,7 +495,7 @@ fn a_damaged_snapshot_or_another_image_is_refused_before_anything_maps() {
     ));
     // A byte of the kept memory changed in place: the file's identity changes, so it is checked
     // again, and its digest refuses it.
-    let file = carboy_fs::ExtentFile::open(&path).expect("whole");
+    let file = belljar_layer::ExtentFile::open(&path).expect("whole");
     let run = file.extents().iter().last().expect("a run of the pool");
     drop(file);
     let mut bytes = std::fs::read(&path).unwrap();
@@ -516,7 +516,7 @@ fn a_damaged_snapshot_or_another_image_is_refused_before_anything_maps() {
 /// The snapshot at `from` written again at `to`, whole and with a valid digest, its state's bytes
 /// changed by `change`: what another build of the platform would have written.
 fn rewritten(from: &std::path::Path, to: &std::path::Path, change: impl Fn(&mut Vec<u8>)) {
-    let file = carboy_fs::ExtentFile::open(from).expect("whole");
+    let file = belljar_layer::ExtentFile::open(from).expect("whole");
     let mut extents: Vec<(u64, Vec<u8>)> = file
         .extents()
         .iter()
@@ -528,7 +528,7 @@ fn rewritten(from: &std::path::Path, to: &std::path::Path, change: impl Fn(&mut 
         .expect("a state");
     change(&mut state.1);
     let rows: Vec<(u64, &[u8])> = extents.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-    carboy_fs::ExtentFile::write(to, &rows).expect("written");
+    belljar_layer::ExtentFile::write(to, &rows).expect("written");
 }
 
 #[test]
@@ -619,7 +619,7 @@ fn a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_
 
     // The file changed in place: its identity changes, so the old one is not trusted, and the
     // digest refuses it.
-    let file = carboy_fs::ExtentFile::open(&path).expect("whole");
+    let file = belljar_layer::ExtentFile::open(&path).expect("whole");
     let run = file.extents().iter().last().expect("a run of the pool");
     drop(file);
     let mut bytes = std::fs::read(&path).unwrap();

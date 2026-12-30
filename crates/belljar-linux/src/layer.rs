@@ -7,8 +7,8 @@
 //! [`Step::Spill`](crate::Step::Spill): the caller has the host write those pages to the layer's
 //! file, then makes the same call again.
 
-use carboy::layer::{Layer, LayerError, LayerView, Stat};
-use carboy::{Access, Kind};
+use belljar_image::layer::{Layer, LayerError, LayerView, Stat};
+use belljar_image::{Access, Kind};
 
 use crate::inotify::{
     IN_ATTRIB, IN_CLOSE_WRITE, IN_CREATE, IN_DELETE, IN_DELETE_SELF, IN_MODIFY, IN_MOVE_SELF,
@@ -58,7 +58,7 @@ pub(crate) enum Flow {
     Spill { first: u32, count: u32 },
     /// The path an `openat` names is the FIFO of this entry number, which joins the opener to
     /// the FIFO's pipe ([`Sentry::open_fifo`]).
-    Fifo(carboy::Number),
+    Fifo(belljar_image::Number),
 }
 
 impl From<i64> for Flow {
@@ -209,7 +209,7 @@ pub(crate) fn d_type(kind: Kind) -> u8 {
 
 /// How `openat` of a node answers, as Linux does: a socket is `ENXIO`; a FIFO, entry `number`,
 /// joins its pipe ([`Flow::Fifo`]).
-pub(crate) fn open_node(kind: Kind, number: carboy::Number) -> Option<Result<(), Flow>> {
+pub(crate) fn open_node(kind: Kind, number: belljar_image::Number) -> Option<Result<(), Flow>> {
     match kind {
         Kind::Socket => Some(Err(Flow::Err(errno::ENXIO))),
         Kind::Fifo => Some(Err(Flow::Fifo(number))),
@@ -258,7 +258,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// layer's memory through its own mapping.
     pub fn with_layer_memory<R>(
         &mut self,
-        f: impl FnOnce(&mut [u8], &carboy::Image<'a>) -> R,
+        f: impl FnOnce(&mut [u8], &belljar_image::Image<'a>) -> R,
     ) -> Option<R> {
         let zone = self.layer.as_mut()?;
         Some(f(zone.mem, &self.image))
@@ -275,10 +275,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let ticks = self.now.saturating_sub(clock.start);
         // At 24 MHz a tick is exactly 125/3 ns. Keep ordinary reads in one
         // register and round only once, as in the wide conversion below.
-        if clock.frequency == 24_000_000 {
-            if let Some(n) = ticks.checked_mul(125) {
-                return clock.epoch_ns.saturating_add((n / 3) as i64);
-            }
+        if clock.frequency == 24_000_000
+            && let Some(n) = ticks.checked_mul(125)
+        {
+            return clock.epoch_ns.saturating_add((n / 3) as i64);
         }
         let ns = u128::from(ticks) * 1_000_000_000 / u128::from(clock.frequency.max(1));
         clock
@@ -314,7 +314,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// The last close of description `d`, opened to write, of the file `number` at a path of
     /// `len` bytes.
-    pub(crate) fn notify_closed_write(&mut self, d: usize, len: u16, number: carboy::Number) {
+    pub(crate) fn notify_closed_write(
+        &mut self,
+        d: usize,
+        len: u16,
+        number: belljar_image::Number,
+    ) {
         let mut path = PathBuf::root();
         if len != PATH_UNKNOWN && self.desc_path(d, len, &mut path).is_ok() {
             let p = path.as_bytes();
@@ -432,9 +437,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             let path = self.path(addr)?;
             let from = self.base(dirfd)?;
             let last = if oflags & open::NOFOLLOW != 0 {
-                carboy::Last::NoFollow
+                belljar_image::Last::NoFollow
             } else {
-                carboy::Last::Follow
+                belljar_image::Last::Follow
             };
             let entry = self.lookup(from, path, last)?;
             self.reads.record(Access::Open, entry.number());
@@ -641,18 +646,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 let n = view
                     .read_at(path.as_bytes(), from, out)
                     .map_err(layer_errno)?;
-                if let Ok(Slot::Node { number, .. }) = self.slot(fd) {
-                    if number < self.image.number_space() {
-                        self.reads.record(Access::Read, number);
-                    }
+                if let Ok(Slot::Node { number, .. }) = self.slot(fd)
+                    && number < self.image.number_space()
+                {
+                    self.reads.record(Access::Read, number);
                 }
                 n
             }
         };
-        if at.is_none() {
-            if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
-                *offset = from + n as u64;
-            }
+        if at.is_none()
+            && let Some(Slot::Node { offset, .. }) = self.slot_mut(fd)
+        {
+            *offset = from + n as u64;
         }
         if let (true, Ok(Slot::Node { number, .. })) = (image, self.slot(fd)) {
             self.reads.record(Access::Read, number);
@@ -721,10 +726,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
         layer.write(path.as_bytes(), from, data, now)?;
         self.changes += 1;
         self.notify(path.as_bytes(), number, false, IN_MODIFY, IN_MODIFY, 0);
-        if at.is_none() {
-            if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
-                *offset = from + n as u64;
-            }
+        if at.is_none()
+            && let Some(Slot::Node { offset, .. }) = self.slot_mut(fd)
+        {
+            *offset = from + n as u64;
         }
         Ok(n as i64)
     }
@@ -786,10 +791,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Err(e) => return Err(e),
             }
         }
-        if at.is_none() {
-            if let Some(Slot::Node { offset, .. }) = self.slot_mut(fd) {
-                *offset = start + done;
-            }
+        if at.is_none()
+            && let Some(Slot::Node { offset, .. }) = self.slot_mut(fd)
+        {
+            *offset = start + done;
         }
         Ok(done as i64)
     }
@@ -1040,7 +1045,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// Bind creates a socket node. Its number follows renames and differs on rebind.
-    pub(crate) fn bind_node(&mut self, raw: &[u8]) -> Result<carboy::Number, Flow> {
+    pub(crate) fn bind_node(&mut self, raw: &[u8]) -> Result<belljar_image::Number, Flow> {
         let mut path = PathBuf::root();
         let found = self.lookup_raw_in_layer(flags::AT_FDCWD, raw, false, &mut path)?;
         if found.stat.is_some() {
@@ -1125,7 +1130,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let Some(zone) = self.layer.as_mut() else {
             return;
         };
-        let paths = zone.paths.chunks_exact_mut(PATH_MAX);
+        let (paths, _) = zone.paths.as_chunks_mut::<PATH_MAX>();
         for (desc, buf) in self.descs.iter_mut().zip(paths) {
             let Slot::Node { path, number, .. } = &mut desc.slot else {
                 continue;
@@ -1396,10 +1401,10 @@ impl Tree for LayerView<'_, '_, '_> {
 }
 
 /// The image alone, as a tree: a sealed world's paths.
-pub(crate) struct ImageTree<'i, 'a>(pub(crate) &'i carboy::Image<'a>);
+pub(crate) struct ImageTree<'i, 'a>(pub(crate) &'i belljar_image::Image<'a>);
 
 impl ImageTree<'_, '_> {
-    fn entry(&self, path: &[u8]) -> Result<carboy::Entry<'_>, LayerError> {
+    fn entry(&self, path: &[u8]) -> Result<belljar_image::Entry<'_>, LayerError> {
         let found = if path.is_empty() {
             self.0.root().map(Some)
         } else {
@@ -1423,7 +1428,7 @@ impl Tree for ImageTree<'_, '_> {
                 e.size()
             },
             number: e.number(),
-            modified: carboy::layer::time_of(&e),
+            modified: belljar_image::layer::time_of(&e),
         })
     }
     fn read_link(&self, path: &[u8]) -> Result<&[u8], LayerError> {
@@ -1552,8 +1557,8 @@ pub(crate) fn resolve_path(
 
 /// The path of the image's entry `number`, from the root, into `out`.
 pub(crate) fn image_path(
-    image: &carboy::Image<'_>,
-    number: carboy::Number,
+    image: &belljar_image::Image<'_>,
+    number: belljar_image::Number,
     out: &mut PathBuf,
 ) -> Result<(), i64> {
     let e = image.entry(number).map_err(|_| errno::EIO)?;

@@ -1,14 +1,16 @@
 [package]
 name = "belljar-testkit"
-description = "Test doubles for belljar: test programs, a fake platform that fails on demand, and the contract every platform passes."
+description = "Test doubles for belljar: test programs, a fake platform that fails on demand, image fakes and contracts, and the contract every platform passes."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 belljar = { workspace = true }
+belljar-image = { workspace = true, features = ["std"] }
 
 [[example]]
 name = "programs"

@@ -3,13 +3,13 @@
 
 use std::sync::atomic::AtomicU64;
 
+use belljar_image::layer::{Capacity, Layer, LayerLayout};
+use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
 use belljar_linux::{
     Clock, INOTIFY_AREA, INOTIFY_INSTANCES, INOTIFY_QUEUE, LayerZone, Memory, Sentry, SliceMemory,
     Step, errno, nr,
 };
-use carboy::layer::{Capacity, Layer, LayerLayout};
-use carboy::{DEFAULT_MISSES, Image, ReadSet};
-use carboy_testkit::FakeTree;
+use belljar_testkit::image::FakeTree;
 
 const PROGRAM_BASE: u64 = 0x4020_0000;
 const PROGRAM_SIZE: usize = 0x20_0000;
@@ -88,7 +88,7 @@ impl Rig {
     }
 
     fn of(files: usize) -> Rig {
-        let image = carboy_testkit::image_of(&tree(files), 1);
+        let image = belljar_testkit::image::image_of(&tree(files), 1);
         let img = Image::open(&image).expect("image");
         let space = img.number_space();
         let mut layer = vec![0u8; LayerLayout::new(capacity()).unwrap().total as usize];
@@ -644,7 +644,7 @@ fn a_world_has_8192_watches() {
 /// name, and a cookie only on a rename's two events.
 #[test]
 fn random_changes_under_random_watches_give_whole_valid_events() {
-    use carboy_testkit::Cases;
+    use belljar_testkit::image::Cases;
     const PIECES: [&str; 9] = [
         "README.md",
         "src",

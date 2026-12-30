@@ -12,7 +12,7 @@ fn main() {
     let mut check = Vec::new();
     for _ in 0..101 {
         let t = std::time::Instant::now();
-        carboy_fs::MappedImage::open(&image).expect("image");
+        belljar_layer::MappedImage::open(&image).expect("image");
         check.push(t.elapsed().as_nanos() as u64);
     }
     check.remove(0);

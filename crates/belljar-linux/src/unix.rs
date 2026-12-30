@@ -29,7 +29,7 @@ impl Name {
 pub(crate) struct Endpoint {
     name: Name,
     peer: Name,
-    node: Option<carboy::Number>,
+    node: Option<belljar_image::Number>,
     limit: u8,
     count: u8,
     // The listener points at the first queued end, each end at the next.

@@ -11,8 +11,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use belljar::{Platform, World};
 use belljar_hvf::HvfPlatform;
+use belljar_testkit::image::{FakeTree, MemSink};
 use belljar_testkit::{ARGS, AUXV, CAT, EXEC};
-use carboy_testkit::{FakeTree, MemSink};
 use modes::WithModes;
 
 static TURN: Mutex<()> = Mutex::new(());
@@ -39,7 +39,7 @@ fn image() -> PathBuf {
         &["bin/exec", "bin/args", "bin/cat", "bin/auxv", "bin/script"],
     );
     let sink = MemSink::new();
-    carboy::build::snapshot_with(&source, &sink, 1).expect("a snapshot");
+    belljar_image::build::snapshot_with(&source, &sink, 1).expect("a snapshot");
     std::fs::write(&path, sink.into_bytes()).expect("write image");
     path
 }

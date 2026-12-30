@@ -26,8 +26,8 @@ fn walk(dir: &Path, buf: &mut [u8], sum: &mut u64, bytes: &mut u64, files: &mut 
                 if n == 0 {
                     break;
                 }
-                for w in buf[..n - n % 8].chunks_exact(8) {
-                    let word = u64::from_le_bytes(w.try_into().expect("8 bytes"));
+                for w in buf[..n - n % 8].as_chunks::<8>().0 {
+                    let word = u64::from_le_bytes(*w);
                     *sum = sum.wrapping_mul(1_000_003).wrapping_add(word);
                 }
                 *bytes += n as u64;

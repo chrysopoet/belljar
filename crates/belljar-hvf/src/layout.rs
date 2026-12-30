@@ -398,7 +398,7 @@ pub fn translate(guest: &Guest<'_>, l1: u64, va: u64, write: bool) -> Option<(So
     }
     let pool_len = guest.pool.len() as u64;
     let l1 = l1 & !ASID_MASK;
-    if !in_program(va) || !(TABLES..TABLES_END).contains(&l1) || l1 % 0x1000 != 0 {
+    if !in_program(va) || !(TABLES..TABLES_END).contains(&l1) || !l1.is_multiple_of(0x1000) {
         return None;
     }
     let l1 = read(guest.block, in_block(l1) + ((va >> 30) as usize) * 8)?;
@@ -1017,8 +1017,8 @@ mod tests {
     fn the_windows_do_not_overlap() {
         const {
             assert!(PROGRAM.1 <= IMAGE_BASE);
-            assert!(IMAGE_BASE % (1 << 30) == 0 && IMAGE_BASE + IMAGE_MAX == LAYER_BASE);
-            assert!(LAYER_BASE % (1 << 30) == 0 && LAYER_BASE + LAYER_MAX == WINDOW.0);
+            assert!(IMAGE_BASE.is_multiple_of(1 << 30) && IMAGE_BASE + IMAGE_MAX == LAYER_BASE);
+            assert!(LAYER_BASE.is_multiple_of(1 << 30) && LAYER_BASE + LAYER_MAX == WINDOW.0);
             assert!(LAYER_BASE + LAYER_MAX <= POOL_BASE);
             assert!(PROGRAM_LOW.0 < PROGRAM_LOW.1 && PROGRAM_LOW.1 <= REGION_BASE);
             // 64 threads' stacks after the first block, then the pipes' blocks.

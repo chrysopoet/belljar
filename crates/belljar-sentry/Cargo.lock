@@ -3,25 +3,25 @@
 version = 4
 
 [[package]]
+name = "belljar-image"
+version = "0.1.0"
+
+[[package]]
 name = "belljar-linux"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
- "carboy",
+ "belljar-image",
 ]
 
 [[package]]
 name = "belljar-ring"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "belljar-sentry"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
+ "belljar-image",
  "belljar-linux",
  "belljar-ring",
- "carboy",
 ]
-
-[[package]]
-name = "carboy"
-version = "0.1.0"

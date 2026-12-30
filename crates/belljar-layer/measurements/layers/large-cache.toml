@@ -1,0 +1,23 @@
+spec = 1
+measurement = "carboy-large-cache"
+group = "{operation}"
+command = ["sh", "crates/carboy-fs/measurements/layers/large-cache.sh", "{operation}"]
+timeout = "90s"
+repeat = 5
+order = "interleaved"
+observe = [
+  {name = "operation", pointer = "/total_ms", unit = "ms", better = "lower"},
+  {name = "entries", pointer = "/entries", unit = "count", equals = 129},
+  {name = "image", pointer = "/image_bytes", unit = "bytes"},
+  {name = "tree", pointer = "/digest", kind = "text"},
+]
+
+[grid]
+operation = ["pack", "unchanged", "changed"]
+[conditions]
+item = "chrysopoet/carboy/large-folder-walk"
+fixture = "APFS 128 x 64 MiB with unique headers, warm cache allowed, one final byte flipped on changed, no journal"
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]
+base = ["printenv", "BASE_TREE"]
+edited = ["printenv", "EDITED_TREE"]

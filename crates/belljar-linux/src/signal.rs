@@ -1003,7 +1003,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     /// anywhere but where it runs. Gives false when there is no frame.
     pub fn sigreturn(&mut self, regs: &mut Regs) -> bool {
         let frame = regs.sp;
-        if frame % 16 != 0 {
+        if !frame.is_multiple_of(16) {
             return false;
         }
         let Some(b) = self.mem.bytes(frame, FRAME_SIZE as usize) else {

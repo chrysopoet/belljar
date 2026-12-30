@@ -7,8 +7,8 @@ fn main() {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn main() {
     use belljar::{Platform, World};
-    use carboy::place::{ImageSource, Placed};
-    use carboy_fs::MappedImage;
+    use belljar_image::place::{ImageSource, Placed};
+    use belljar_layer::MappedImage;
     use std::{env, path::PathBuf};
     let path = |key| PathBuf::from(env::var_os(key).expect("a supplied pack or scratch path"));
     let root = path("ROOT_PACK");
@@ -31,16 +31,16 @@ fn main() {
         let tree = Placed::new(&src)
             .at(b"tools", &pack)
             .expect("free tools path");
-        let sink = carboy_testkit::MemSink::new();
+        let sink = belljar_testkit::image::MemSink::new();
         if mode == "prepare-build" {
             let project = MappedImage::open(&dir.join("host.img")).expect("vendored project");
             let project = project.image();
             let source = ImageSource::new(&project, 2);
             let build = tree.at(b"carboy", &source).expect("free project path");
-            carboy::build::snapshot_shared(&build, &[r, p, project], &sink, 1)
+            belljar_image::build::snapshot_shared(&build, &[r, p, project], &sink, 1)
                 .expect("shared build image");
         } else {
-            carboy::build::snapshot_shared(&tree, &[r, p], &sink, 1).expect("shared image");
+            belljar_image::build::snapshot_shared(&tree, &[r, p], &sink, 1).expect("shared image");
         }
         std::fs::write(&image, sink.into_bytes()).expect("write image");
         return;

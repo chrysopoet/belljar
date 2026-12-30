@@ -47,14 +47,15 @@ mod arm {
         if elf.interpreter_at().is_some() {
             return Err("reference requires a dynamic loader".into());
         }
-        let mut tree = carboy_testkit::FakeTree::new();
+        let mut tree = belljar_testkit::image::FakeTree::new();
         tree.file(b"probe", &program)
             .set_mode(b"probe", 0o755)
             .file(b"protected", b"")
             .folder(b"tmp");
         let image = work.join("tree.img");
         fs::create_dir(work).map_err(|e| format!("new case directory: {e}"))?;
-        fs::write(&image, carboy_testkit::image_of(&tree, 1)).map_err(|e| format!("pack: {e}"))?;
+        fs::write(&image, belljar_testkit::image::image_of(&tree, 1))
+            .map_err(|e| format!("pack: {e}"))?;
         let mut argv = vec![b"probe".to_vec()];
         argv.extend(args.iter().map(|arg| arg.as_bytes().to_vec()));
         let cancel = Cancel::new();
@@ -114,7 +115,7 @@ mod arm {
         assert!(!case.exists());
         replay(HASH).unwrap();
         let packed = fs::read(case.join("tree.img")).unwrap();
-        let image = carboy::Image::open(&packed).unwrap();
+        let image = belljar_image::Image::open(&packed).unwrap();
         let file = image.find(b"probe").unwrap().unwrap();
         assert_eq!(file.mode() & 0o777, 0o755);
         let mut bytes = vec![0; REPLAY.len()];

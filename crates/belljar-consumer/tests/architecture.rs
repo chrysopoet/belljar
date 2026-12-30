@@ -1,43 +1,62 @@
-//! The dependency rule of the architecture principles, read from each crate's manifest: the core
-//! depends on nothing, the sentry's answers on carboy's core alone, the platform adapter and the
-//! testkit on the core (and the adapter on the answers it runs), the command on the core and the
-//! adapter, and the consumer on nothing. Runs on every system.
+//! The dependency rule of the architecture principles (ADR kftc and ADR hfk2), read from each
+//! crate's manifest: the cores (`belljar`, `belljar-image`, `belljar-ring`) depend on nothing;
+//! the layer, EROFS, FSEvents, and Linux answer crates depend only on `belljar-image`; the
+//! Hypervisor.framework adapter depends on the core, answers, ring, image, and layer crates; the
+//! helper runner depends on the core and HVF adapter; the testkit depends on the core and image
+//! crate; the command depends on the core and adapter; the consumer has no normal dependencies;
+//! and no manifest has any `ampoule`, `carboy`, or sibling `../../` path dependency.
+//! Runs on every system.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// The product crates (belljar's and carboy's) each crate may depend on in its normal
-/// `[dependencies]` sections, for any system.
+/// The workspace crates each crate may depend on in its normal `[dependencies]` sections, for any
+/// system.
 fn allowed(crate_name: &str) -> &'static [&'static str] {
     match crate_name {
-        // The core depends on nothing.
+        // The VM core depends on nothing.
         "belljar" => &[],
-        // The answers are no_std and read the image with carboy's core alone.
-        "belljar-linux" => &["carboy"],
+        // The image core depends on no workspace crate (optional `sha2` only).
+        "belljar-image" => &[],
+        // Host filesystem packing, mapping, and layer files depend on the image core alone.
+        "belljar-layer" => &["belljar-image"],
+        // EROFS export depends on the image core alone.
+        "belljar-erofs" => &["belljar-image"],
+        // macOS FSEvents journal adapter depends on the image core alone.
+        "belljar-fsevents" => &["belljar-image"],
+        // The guest syscall answers are no_std and read the image with `belljar-image` alone.
+        "belljar-linux" => &["belljar-image"],
         // The ring's layout, shared by the sentry and the host, depends on nothing.
         "belljar-ring" => &[],
-        // The adapter runs the answers in the guest, and checks an image on the host.
-        // Carboy's core for the layer's capacity and the image the layer is made over.
+        // The adapter runs the answers in the guest and checks images and layers on the host.
         "belljar-hvf" => &[
             "belljar",
             "belljar-linux",
             "belljar-ring",
-            "carboy",
-            "carboy-fs",
+            "belljar-image",
+            "belljar-layer",
         ],
-        "belljar-testkit" => &["belljar"],
+        // The reusable out-of-process helper runner confines macOS hypervisor entitlements.
+        "belljar-runner" => &["belljar", "belljar-hvf"],
+        // Test doubles and guest programs for both VM and image contracts.
+        "belljar-testkit" => &["belljar", "belljar-image"],
         // The command is an adapter that nothing depends on.
         "belljar-cli" => &["belljar", "belljar-hvf"],
+        // The consumer has no normal dependencies.
         "belljar-consumer" => &[],
-        // The guest's program: the answers, and carboy's core they link.
-        "belljar-sentry" => &["belljar-linux", "belljar-ring", "carboy"],
+        // The guest's program: the answers, ring, and image core they link.
+        "belljar-sentry" => &["belljar-linux", "belljar-ring", "belljar-image"],
         other => panic!("crate '{other}' has no dependency rule; add one with its ADR"),
     }
 }
 
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
 fn crates_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+    repo_root().join("crates")
 }
 
 /// The names in a manifest's normal dependency sections, a section for one system included, and
@@ -54,6 +73,31 @@ fn normal_dependencies(manifest: &str) -> BTreeSet<String> {
         }
         let name = line.split(['=', '.', ' ']).next().unwrap_or("").trim();
         if in_normal && !name.is_empty() && !name.starts_with('#') {
+            found.insert(name.to_string());
+        }
+    }
+    found
+}
+
+/// Every dependency name declared in any dependency table (normal, dev, build, workspace).
+fn all_dependencies(manifest: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut in_deps = false;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_deps = line == "[dependencies]"
+                || line == "[dev-dependencies]"
+                || line == "[build-dependencies]"
+                || line == "[workspace.dependencies]"
+                || (line.starts_with("[target.")
+                    && (line.ends_with(".dependencies]")
+                        || line.ends_with(".dev-dependencies]")
+                        || line.ends_with(".build-dependencies]")));
+            continue;
+        }
+        let name = line.split(['=', '.', ' ']).next().unwrap_or("").trim();
+        if in_deps && !name.is_empty() && !name.starts_with('#') {
             found.insert(name.to_string());
         }
     }
@@ -81,7 +125,9 @@ fn every_crate_depends_only_on_its_allowed_crates() {
     for (name, manifest) in &crates {
         let products: BTreeSet<String> = normal_dependencies(manifest)
             .into_iter()
-            .filter(|d| d.starts_with("belljar") || d.starts_with("carboy"))
+            .filter(|d| {
+                d.starts_with("belljar") || d.starts_with("carboy") || d.starts_with("ampoule")
+            })
             .collect();
         let expected: BTreeSet<String> = allowed(name).iter().map(|s| s.to_string()).collect();
         assert_eq!(
@@ -89,7 +135,65 @@ fn every_crate_depends_only_on_its_allowed_crates() {
             "{name} depends on crates its rule does not allow"
         );
     }
-    assert_eq!(crates.len(), 8, "every crate in crates/ must have a rule");
+    assert_eq!(crates.len(), 13, "every crate in crates/ must have a rule");
+}
+
+#[test]
+fn no_manifest_depends_on_ampoule_carboy_or_sibling_checkout_paths() {
+    let root_manifest =
+        fs::read_to_string(repo_root().join("Cargo.toml")).expect("root Cargo.toml");
+    let mut all = manifests();
+    all.push(("workspace".to_string(), root_manifest));
+    for (name, manifest) in all {
+        for dep in all_dependencies(&manifest) {
+            assert!(
+                !dep.starts_with("ampoule") && !dep.starts_with("carboy"),
+                "{name} must not depend on external product crate '{dep}'"
+            );
+        }
+        for line in manifest.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            assert!(
+                !trimmed.contains("path = \"../../"),
+                "{name} must not rely on a sibling checkout path: {trimmed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn image_core_depends_only_on_optional_sha2_and_avoids_unsafe() {
+    let image_manifest =
+        fs::read_to_string(crates_dir().join("belljar-image/Cargo.toml")).expect("belljar-image");
+    let deps = normal_dependencies(&image_manifest);
+    assert_eq!(
+        deps,
+        BTreeSet::from(["sha2".to_string()]),
+        "belljar-image core may depend only on optional sha2"
+    );
+    for crate_name in ["belljar-image", "belljar-erofs"] {
+        check_no_unsafe_in_src(&crates_dir().join(crate_name).join("src"));
+    }
+}
+
+fn check_no_unsafe_in_src(dir: &Path) {
+    for entry in fs::read_dir(dir).expect("read src") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            check_no_unsafe_in_src(&path);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            let source = fs::read_to_string(&path).expect("read rs");
+            let code = source.split("#[cfg(test)]").next().unwrap_or(&source);
+            assert!(
+                !code.contains("unsafe "),
+                "{} contains unsafe outside tests",
+                path.display()
+            );
+        }
+    }
 }
 
 #[test]

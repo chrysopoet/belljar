@@ -3,10 +3,10 @@
 
 use std::sync::atomic::AtomicU64;
 
+use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
 use belljar_linux::heap::Heap;
 use belljar_linux::{Memory, Sentry, SliceMemory, Step, errno, nr};
-use carboy::{DEFAULT_MISSES, Image, ReadSet};
-use carboy_testkit::FakeTree;
+use belljar_testkit::image::FakeTree;
 
 const PROGRAM_BASE: u64 = 0x4020_0000;
 const ARENA: u64 = 4 << 20;
@@ -30,7 +30,7 @@ fn image() -> Vec<u8> {
     t.folder(b"a");
     t.file(b"a/big.bin", &big());
     t.file(b"a/small.txt", b"small file");
-    carboy_testkit::image_of(&t, 1)
+    belljar_testkit::image::image_of(&t, 1)
 }
 
 struct Rig {
@@ -115,7 +115,7 @@ fn a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image() {
     let fd = open(&mut s, BIG, 0);
     for flags in [MAP_PRIVATE, MAP_SHARED] {
         let addr = mmap(&mut s, 40_000, PROT_READ, flags, fd, 0);
-        assert!(addr > 0 && addr as u64 % PAGE == 0);
+        assert!(addr > 0 && (addr as u64).is_multiple_of(PAGE));
         let image = s.memory().bytes(IMAGE_BASE, image_len).unwrap().to_vec();
         assert!(
             in_image(addr, &image),

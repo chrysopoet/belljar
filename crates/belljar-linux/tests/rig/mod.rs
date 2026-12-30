@@ -5,13 +5,13 @@
 
 use std::sync::atomic::AtomicU64;
 
+use belljar_image::layer::{Capacity, Layer, LayerLayout};
+use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
 use belljar_linux::heap::Heap;
 use belljar_linux::{
     Clock, ExecStart, LayerZone, MAX_PROCS, Memory, PIPE_SIZE, PIPES, Sentry, SliceMemory, Step, nr,
 };
-use carboy::layer::{Capacity, Layer, LayerLayout};
-use carboy::{DEFAULT_MISSES, Image, ReadSet};
-use carboy_testkit::FakeTree;
+use belljar_testkit::image::FakeTree;
 
 /// The program's memory: segments and the break, the window, the free block, the stack.
 pub const PROGRAM_BASE: u64 = 0x4020_0000;
@@ -97,7 +97,7 @@ impl Rig {
     pub fn of(tree: &mut FakeTree) -> Rig {
         tree.file(b"README.md", b"hello\n");
         tree.folder(b"bin");
-        let image = carboy_testkit::image_of(tree, 1);
+        let image = belljar_testkit::image::image_of(tree, 1);
         let img = Image::open(&image).expect("image");
         let number_space = img.number_space();
         let total = LayerLayout::new(capacity()).unwrap().total as usize;

@@ -4,10 +4,10 @@
 
 use std::sync::atomic::AtomicU64;
 
+use belljar_image::layer::{Capacity, Layer, LayerLayout, LayerView};
+use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
 use belljar_linux::{Clock, LayerZone, Memory, Sentry, SliceMemory, Step, errno, nr};
-use carboy::layer::{Capacity, Layer, LayerLayout, LayerView};
-use carboy::{DEFAULT_MISSES, Image, ReadSet};
-use carboy_testkit::FakeTree;
+use belljar_testkit::image::FakeTree;
 
 const PROGRAM_BASE: u64 = 0x4020_0000;
 const PROGRAM_SIZE: usize = 0x30_0000;
@@ -62,7 +62,7 @@ impl Rig {
     }
 
     fn of(tree: &FakeTree, budget: u32) -> Rig {
-        let image = carboy_testkit::image_of(tree, 1);
+        let image = belljar_testkit::image::image_of(tree, 1);
         let img = Image::open(&image).expect("image");
         let number_space = img.number_space();
         let total = LayerLayout::new(capacity()).unwrap().total as usize;
@@ -862,7 +862,7 @@ fn a_sealed_world_refuses_every_change_and_reads_links() {
 /// host serves are forwarded, and a spill request names pages the layer holds.
 #[test]
 fn random_calls_on_a_layer_are_answered_without_a_panic() {
-    use carboy_testkit::Cases;
+    use belljar_testkit::image::Cases;
     const PIECES: [&str; 12] = [
         "README.md",
         "src",

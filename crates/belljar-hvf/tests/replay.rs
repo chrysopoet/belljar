@@ -3,8 +3,8 @@
 
 use belljar::{Error, Outcome, Platform, World};
 use belljar_hvf::HvfPlatform;
+use belljar_image::layer::LayerView;
 use belljar_testkit::{REPLAY, UNKNOWN_CALL};
-use carboy::layer::LayerView;
 use std::fs;
 
 #[derive(Debug, PartialEq)]
@@ -43,11 +43,11 @@ fn compare(seed: u8, observed: Result<Outcome, Error>) -> Result<(), Difference>
 fn linux_seeds_match_fresh_and_reset_worlds_and_expose_stale_state() {
     let dir = std::env::temp_dir().join(format!("bj-replay-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"protected", b"");
     let path = dir.join("tree.img");
-    fs::write(&path, carboy_testkit::image_of(&tree, 1)).unwrap();
-    let mapped = carboy_fs::MappedImage::open(&path).unwrap();
+    fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).unwrap();
+    let mapped = belljar_layer::MappedImage::open(&path).unwrap();
     let image = mapped.image();
     for pass in 0..2 {
         let mut platform = HvfPlatform::new().unwrap();
@@ -73,7 +73,7 @@ fn linux_seeds_match_fresh_and_reset_worlds_and_expose_stale_state() {
                 assert_eq!(calls("svc_gettimeofday"), 0);
                 assert!(calls("svc_entries") > 4);
             }
-            let bytes = carboy_fs::read_layer_file(&layer).unwrap();
+            let bytes = belljar_layer::read_layer_file(&layer).unwrap();
             let view = LayerView::open(&bytes, &image).unwrap();
             view.verify().unwrap();
             let mut item = [0; 2];
@@ -95,10 +95,10 @@ fn linux_seeds_match_fresh_and_reset_worlds_and_expose_stale_state() {
             Err(Difference::Unsupported(1000))
         );
         // A minimized bad reset. Supply the previous item as if it survived.
-        let mut stale = carboy_testkit::FakeTree::new();
+        let mut stale = belljar_testkit::image::FakeTree::new();
         stale.file(b"item", b"7");
         let bad = dir.join(format!("stale-{pass}.img"));
-        fs::write(&bad, carboy_testkit::image_of(&stale, 1)).unwrap();
+        fs::write(&bad, belljar_testkit::image::image_of(&stale, 1)).unwrap();
         let world = World::new(REPLAY.to_vec())
             .args(vec![b"probe".to_vec(), b"7".to_vec()])
             .image(&bad)

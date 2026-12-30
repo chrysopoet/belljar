@@ -69,10 +69,10 @@ fn main() {
     let scratch = std::env::temp_dir().join(format!("belljar-start-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).unwrap_or_else(|e| panic!("scratch: {e}"));
     let image = image.unwrap_or_else(|| {
-        let mut tree = carboy_testkit::FakeTree::new();
+        let mut tree = belljar_testkit::image::FakeTree::new();
         tree.file(b"README.md", b"hello\n");
         let path = scratch.join("tree.img");
-        std::fs::write(&path, carboy_testkit::image_of(&tree, 1))
+        std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1))
             .unwrap_or_else(|e| panic!("image: {e}"));
         path
     });

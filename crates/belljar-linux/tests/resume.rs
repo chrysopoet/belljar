@@ -3,9 +3,9 @@
 
 mod rig;
 
+use belljar_image::Image;
+use belljar_image::layer::Layer;
 use belljar_linux::{Memory, nr};
-use carboy::Image;
-use carboy::layer::Layer;
 use rig::*;
 
 /// Reads the whole file at `path` through the sentry.

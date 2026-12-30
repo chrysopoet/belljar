@@ -5,9 +5,9 @@
 
 use std::sync::atomic::AtomicU64;
 
+use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
 use belljar_linux::{Memory, PIPE_SIZE, PIPES, Sentry, SliceMemory, Step, nr};
-use carboy::{DEFAULT_MISSES, Image, ReadSet};
-use carboy_testkit::{Cases, FakeTree};
+use belljar_testkit::image::{Cases, FakeTree};
 
 const PROGRAM_BASE: u64 = 0x4020_0000;
 const IMAGE_BASE: u64 = 0x8000_0000;
@@ -32,7 +32,7 @@ fn tree(cases: &mut Cases) -> FakeTree {
 fn random_calls_are_answered_without_a_panic_and_with_valid_results() {
     for seed in 0..40u64 {
         let mut cases = Cases::new(seed);
-        let image = carboy_testkit::image_of(&tree(&mut cases), 1);
+        let image = belljar_testkit::image::image_of(&tree(&mut cases), 1);
         let number_space = Image::open(&image).expect("image").number_space();
         let bits: Vec<AtomicU64> = (0..ReadSet::words_for(number_space).max(1))
             .map(|_| AtomicU64::new(0))
@@ -205,7 +205,7 @@ fn a_listing_gives_each_entry_once_whatever_the_buffer_size() {
             b"x",
         );
     }
-    let image = carboy_testkit::image_of(&t, 1);
+    let image = belljar_testkit::image::image_of(&t, 1);
     // The longest record is 72 bytes; a smaller buffer is refused, never read as the end.
     for cap in [72usize, 97, 256, 4096] {
         let number_space = Image::open(&image).expect("image").number_space();
@@ -265,7 +265,7 @@ fn a_listing_gives_each_entry_once_whatever_the_buffer_size() {
 fn a_buffer_too_small_for_the_next_record_is_einval_not_the_end() {
     let mut t = FakeTree::new();
     t.file(b"a-name-that-is-long-enough-to-need-a-large-buffer", b"x");
-    let image = carboy_testkit::image_of(&t, 1);
+    let image = belljar_testkit::image::image_of(&t, 1);
     let bits: Vec<AtomicU64> =
         (0..ReadSet::words_for(Image::open(&image).expect("image").number_space()).max(1))
             .map(|_| AtomicU64::new(0))
@@ -316,7 +316,7 @@ fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {
         let mut cases = Cases::new(seed);
         let mut t = FakeTree::new();
         t.file(b"f", b"x");
-        let image = carboy_testkit::image_of(&t, 1);
+        let image = belljar_testkit::image::image_of(&t, 1);
         let number_space = Image::open(&image).expect("image").number_space();
         let bits: Vec<AtomicU64> = (0..ReadSet::words_for(number_space).max(1))
             .map(|_| AtomicU64::new(0))
@@ -370,7 +370,7 @@ fn random_memory_calls_give_arena_addresses_or_errnos_and_never_panic() {
                 if v >= 0 {
                     let v = v as u64;
                     assert!(
-                        v % 4096 == 0 || call == nr::BRK,
+                        v.is_multiple_of(4096) || call == nr::BRK,
                         "seed {seed}: mmap gave {v:#x}, not page aligned"
                     );
                     assert!(

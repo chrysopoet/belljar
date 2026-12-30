@@ -1,5 +1,12 @@
-//! Builds the guest's sentry (`belljar-sentry`) for `aarch64-unknown-none-softfloat`, as a flat binary the
-//! host maps at the sentry's base. Only the macOS build needs it; elsewhere the binary is empty.
+//! Builds the guest's sentry (`belljar-sentry`) for `aarch64-unknown-none-softfloat`, as a flat
+//! binary the host maps at the sentry's base. Only the macOS Apple silicon build needs it;
+//! elsewhere the binary is empty.
+//!
+//! Environment overrides:
+//! - `BELLJAR_SENTRY_BIN`: path to a prebuilt flat sentry binary (skips `rustup`/`ld.lld`).
+//! - `BELLJAR_SENTRY_SHA256`: optional lowercase hex SHA-256 verified against `BELLJAR_SENTRY_BIN`.
+//! - `BELLJAR_SENTRY_TOOLCHAIN`: rustup toolchain used to build the sentry (default: `stable`).
+//! - `BELLJAR_LLD`: explicit path to `ld.lld` (otherwise searches `PATH` and Homebrew prefixes).
 
 use std::env;
 use std::fs;
@@ -9,27 +16,40 @@ use std::process::Command;
 /// The instruction `start` must begin with: `isb`. The host assumes `start` is at 0x800.
 const ISB: [u8; 4] = [0xdf, 0x3f, 0x03, 0xd5];
 const START_OFFSET: usize = 0x800;
+const GUEST_TARGET: &str = "aarch64-unknown-none-softfloat";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    for var in [
+        "BELLJAR_SENTRY_BIN",
+        "BELLJAR_SENTRY_SHA256",
+        "BELLJAR_SENTRY_TOOLCHAIN",
+        "BELLJAR_LLD",
+        "PATH",
+    ] {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let dest = out.join("sentry.bin");
     let map = out.join("sentry.map");
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let sentry = manifest.join("../belljar-sentry");
+
     // The sentry is built from its own sources and from every crate it links: a change to any of
     // them must rebuild it, or the guest runs old code.
     for watched in [
         sentry.join("src"),
         sentry.join("sentry.ld"),
         sentry.join("Cargo.toml"),
+        sentry.join("Cargo.lock"),
         sentry.join(".cargo"),
         manifest.join("../belljar-linux/src"),
         manifest.join("../belljar-linux/Cargo.toml"),
         manifest.join("../belljar-ring/src"),
         manifest.join("../belljar-ring/Cargo.toml"),
-        manifest.join("../../../../carboy/src/crates/carboy/src"),
-        manifest.join("../../../../carboy/src/crates/carboy/Cargo.toml"),
+        manifest.join("../belljar-image/src"),
+        manifest.join("../belljar-image/Cargo.toml"),
     ] {
         println!("cargo:rerun-if-changed={}", watched.display());
     }
@@ -40,60 +60,219 @@ fn main() {
         fs::write(&map, []).expect("write empty map");
         return;
     }
+
+    if let Some(prebuilt) = env::var_os("BELLJAR_SENTRY_BIN") {
+        let prebuilt_path = PathBuf::from(prebuilt);
+        println!("cargo:rerun-if-changed={}", prebuilt_path.display());
+        let bytes = fs::read(&prebuilt_path).unwrap_or_else(|e| {
+            panic!(
+                "belljar-hvf: cannot read BELLJAR_SENTRY_BIN '{}': {e}",
+                prebuilt_path.display()
+            )
+        });
+        verify_prebuilt_sha256(&bytes);
+        verify_entry_instruction(&bytes, &prebuilt_path);
+        fs::write(&dest, &bytes).expect("write prebuilt sentry");
+        fs::write(&map, []).expect("write empty map for prebuilt sentry");
+        return;
+    }
+
     let binary = build_sentry(&sentry, &out, &map);
-    let bytes = fs::read(&binary).expect("read the sentry");
-    assert!(
-        bytes.len() > START_OFFSET + 4 && bytes[START_OFFSET..START_OFFSET + 4] == ISB,
-        "belljar-sentry: `start` is not at {START_OFFSET:#x}; the host's entry offset is wrong"
-    );
+    let bytes = fs::read(&binary).unwrap_or_else(|e| {
+        panic!(
+            "belljar-hvf: cannot read built sentry '{}': {e}",
+            binary.display()
+        )
+    });
+    verify_entry_instruction(&bytes, &binary);
     fs::write(&dest, &bytes).expect("write the sentry");
 }
 
+fn verify_entry_instruction(bytes: &[u8], source: &Path) {
+    assert!(
+        bytes.len() > START_OFFSET + 4 && bytes[START_OFFSET..START_OFFSET + 4] == ISB,
+        "belljar-sentry ({}): `start` is not at {START_OFFSET:#x}; the host's entry offset is wrong",
+        source.display()
+    );
+}
+
+fn verify_prebuilt_sha256(bytes: &[u8]) {
+    let Ok(expected) = env::var("BELLJAR_SENTRY_SHA256") else {
+        return;
+    };
+    let expected = expected.trim().to_ascii_lowercase();
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut actual = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut actual, "{b:02x}");
+    }
+    assert_eq!(
+        actual, expected,
+        "belljar-hvf: BELLJAR_SENTRY_BIN SHA-256 mismatch (expected {expected}, got {actual})"
+    );
+}
+
 /// Runs cargo for the sentry with rustup's toolchain, which carries the guest target, and has the
-/// linker write its map to `map`, which leaves the binary as it is. Gives the path of
-/// the flat binary.
+/// linker write its map to `map`, which leaves the binary as it is.
 fn build_sentry(sentry: &Path, out: &Path, map: &Path) -> PathBuf {
+    let toolchain = env::var("BELLJAR_SENTRY_TOOLCHAIN").unwrap_or_else(|_| "stable".to_string());
+    let rustc = preflight_rustup_and_target(&toolchain);
+    let lld = preflight_lld();
     let target_dir = out.join("sentry-target");
-    // rustup's toolchain has `aarch64-unknown-none-softfloat`; a cargo from another install may not.
+
     // The outer build's flags and target would override the sentry's own linker script, so they
-    // are not passed on.
-    let status = Command::new("rustup")
+    // are not passed on. `--locked --offline` ensures builds from read-only Cargo Git checkouts
+    // never mutate Cargo.lock or touch the network.
+    let output = Command::new("rustup")
         .args([
             "run",
-            "stable",
+            &toolchain,
             "cargo",
             "rustc",
             "--release",
+            "--locked",
+            "--offline",
             "--target",
-            "aarch64-unknown-none-softfloat",
+            GUEST_TARGET,
             "--target-dir",
         ])
         .arg(&target_dir)
         // The sentry's counts are kept when the host is a counts build.
         .args(counts_features())
         .arg("--")
+        .arg(format!("-Clinker={}", lld.display()))
         .arg(format!("-Clink-arg=-Map={}", map.display()))
         .current_dir(sentry)
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET")
-        .env("RUSTC", rustup_rustc())
+        .env("RUSTC", &rustc)
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("RUSTDOC")
-        .status()
+        .output()
         .unwrap_or_else(|e| {
             panic!(
-                "cannot run rustup to build the sentry ({e}). Install rustup and the target: \
-                 `rustup target add aarch64-unknown-none-softfloat`"
+                "belljar-hvf: failed to invoke rustup to build belljar-sentry ({e}).\n\
+                 Install rustup and run:\n  \
+                 rustup target add --toolchain {toolchain} {GUEST_TARGET}\n  \
+                 brew install lld"
             )
         });
-    assert!(
-        status.success(),
-        "building the sentry failed. Check that `rustup target add aarch64-unknown-none-softfloat` was run"
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        panic!(
+            "belljar-hvf: building belljar-sentry for {GUEST_TARGET} failed (linker: {}).\n\
+             Ensure prerequisites are installed:\n  \
+             rustup target add --toolchain {toolchain} {GUEST_TARGET}\n  \
+             brew install lld\n\
+             Or supply a pinned sentry artifact with BELLJAR_SENTRY_BIN.\n\
+             --- compiler stderr ---\n{stderr}",
+            lld.display()
+        );
+    }
+
+    target_dir.join(format!("{GUEST_TARGET}/release/belljar-sentry"))
+}
+
+fn preflight_rustup_and_target(toolchain: &str) -> PathBuf {
+    let rustc_out = Command::new("rustup")
+        .args(["which", "--toolchain", toolchain, "rustc"])
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "belljar-hvf: `rustup` is required to build the guest sentry for {GUEST_TARGET} ({e}).\n\
+                 Install rustup (https://rustup.rs) and run:\n  \
+                 rustup toolchain install {toolchain}\n  \
+                 rustup target add --toolchain {toolchain} {GUEST_TARGET}\n\
+                 Or provide a pinned prebuilt sentry via BELLJAR_SENTRY_BIN."
+            )
+        });
+    if !rustc_out.status.success() {
+        let stderr = String::from_utf8_lossy(&rustc_out.stderr);
+        panic!(
+            "belljar-hvf: rustup toolchain '{toolchain}' is not installed.\n\
+             Run:\n  \
+             rustup toolchain install {toolchain}\n  \
+             rustup target add --toolchain {toolchain} {GUEST_TARGET}\n\
+             (rustup stderr: {})",
+            stderr.trim()
+        );
+    }
+    let rustc = PathBuf::from(
+        String::from_utf8(rustc_out.stdout)
+            .expect("utf-8 rustc path")
+            .trim(),
     );
-    target_dir.join("aarch64-unknown-none-softfloat/release/belljar-sentry")
+
+    let targets_out = Command::new("rustup")
+        .args(["target", "list", "--installed", "--toolchain", toolchain])
+        .output()
+        .unwrap_or_else(|e| panic!("belljar-hvf: cannot list rustup targets: {e}"));
+    if !targets_out.status.success() {
+        let stderr = String::from_utf8_lossy(&targets_out.stderr);
+        panic!(
+            "belljar-hvf: failed to list installed targets for toolchain '{toolchain}': {}",
+            stderr.trim()
+        );
+    }
+    let installed = String::from_utf8_lossy(&targets_out.stdout);
+    if !installed.lines().any(|line| line.trim() == GUEST_TARGET) {
+        panic!(
+            "belljar-hvf: missing Rust target '{GUEST_TARGET}' for toolchain '{toolchain}'.\n\
+             Install it with:\n  \
+             rustup target add --toolchain {toolchain} {GUEST_TARGET}\n\
+             Or provide a pinned prebuilt sentry via BELLJAR_SENTRY_BIN."
+        );
+    }
+    rustc
+}
+
+fn preflight_lld() -> PathBuf {
+    if let Some(explicit) = env::var_os("BELLJAR_LLD") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return path;
+        }
+        panic!(
+            "belljar-hvf: BELLJAR_LLD points to '{}', which does not exist.\n\
+             Install lld with `brew install lld` or point BELLJAR_LLD to a valid ld.lld binary.",
+            path.display()
+        );
+    }
+
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            let candidate = dir.join("ld.lld");
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    for fallback in [
+        "/opt/homebrew/opt/lld/bin/ld.lld",
+        "/usr/local/opt/lld/bin/ld.lld",
+        "/opt/homebrew/bin/ld.lld",
+        "/usr/local/bin/ld.lld",
+    ] {
+        let candidate = PathBuf::from(fallback);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+
+    panic!(
+        "belljar-hvf: LLVM linker `ld.lld` not found on PATH or standard Homebrew locations.\n\
+         Install it with:\n  \
+         brew install lld\n\
+         If installed elsewhere, add its bin directory to PATH or set BELLJAR_LLD=/path/to/ld.lld.\n\
+         Alternatively, provide a pinned prebuilt sentry via BELLJAR_SENTRY_BIN."
+    );
 }
 
 /// `--features counts` when belljar-hvf is built with its `counts` feature, so the sentry keeps
@@ -104,15 +283,4 @@ fn counts_features() -> Vec<&'static str> {
     } else {
         Vec::new()
     }
-}
-
-/// The `rustc` of rustup's stable toolchain, which carries the guest target. A `cargo` or `rustc`
-/// found first on the path (such as Homebrew's) may not, so the sentry's build names this one.
-fn rustup_rustc() -> PathBuf {
-    let out = Command::new("rustup")
-        .args(["which", "--toolchain", "stable", "rustc"])
-        .output()
-        .expect("cannot run rustup to find its rustc");
-    assert!(out.status.success(), "rustup which rustc failed");
-    PathBuf::from(String::from_utf8(out.stdout).expect("utf-8 path").trim())
 }

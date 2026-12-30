@@ -1,0 +1,65 @@
+# The mapped read of spike 0 on each layout: list every folder and read every file by path from the
+# image, one thread; total_ms is the second, warm pass. carboy maps the image file; embedded and
+# carboy-at-0 map the file and open the image at an offset, the one-file layout's way. The images
+# are made by the setup into /tmp/carboy-erofs/out. Run from carboy's checkout:
+#   ledgerbook spec run crates/carboy-fs/measurements/erofs/read.toml
+# The recorded runs used this spec with the checkout's absolute path in place of each relative one.
+spec = 1
+measurement = "carboy-kernel-mount-read"
+setup = ["sh", "-c", "mkdir -p /tmp/carboy-erofs/out && for t in ws-100000 docs mixed; do for l in sidecar embedded; do /tmp/carboy-erofs/bin/erofs build $l /tmp/carboy-erofs/trees/$t/ /tmp/carboy-erofs/out/$t.$l >/dev/null || exit 1; done; done"]
+timeout = "5m"
+repeat = 10
+warmup = 1
+order = "interleaved"
+observe = [
+  { name = "total_ms", pointer = "/total_ms", unit = "ms", better = "lower" },
+  { name = "first_ms", pointer = "/first_ms", unit = "ms", better = "lower" },
+  { name = "files", pointer = "/files", unit = "count" },
+  { name = "checksum", pointer = "/checksum", kind = "text" },
+]
+
+[[cell]]
+name = "ws-100000-carboy"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "/tmp/carboy-erofs/out/ws-100000.sidecar"]
+
+[[cell]]
+name = "ws-100000-carboy-at-0"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "--at", "0", "--len", "22439936", "/tmp/carboy-erofs/out/ws-100000.sidecar"]
+
+[[cell]]
+name = "ws-100000-embedded"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "--at", "16384", "--len", "22439936", "/tmp/carboy-erofs/out/ws-100000.embedded"]
+
+[[cell]]
+name = "docs-carboy"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "/tmp/carboy-erofs/out/docs.sidecar"]
+
+[[cell]]
+name = "docs-carboy-at-0"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "--at", "0", "--len", "227480332", "/tmp/carboy-erofs/out/docs.sidecar"]
+
+[[cell]]
+name = "docs-embedded"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "--at", "16384", "--len", "227480332", "/tmp/carboy-erofs/out/docs.embedded"]
+
+[[cell]]
+name = "mixed-carboy"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "/tmp/carboy-erofs/out/mixed.sidecar"]
+
+[[cell]]
+name = "mixed-carboy-at-0"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "--at", "0", "--len", "128061440", "/tmp/carboy-erofs/out/mixed.sidecar"]
+
+[[cell]]
+name = "mixed-embedded"
+command = ["/tmp/carboy-erofs/bin/measure", "read", "--threads", "1", "--at", "16384", "--len", "128061440", "/tmp/carboy-erofs/out/mixed.embedded"]
+
+[conditions]
+machine = "Apple M5 Pro, 15 cores, 24 GiB, macOS 27.2"
+program = "carboy-fs example measure: read --by path, one thread"
+cache = "warm: total_ms is the second pass of each run"
+machine_load = "not quiet: other sessions compiled other products during the runs"
+
+[conditions_from]
+carboy_commit = ["git", "describe", "--always", "--dirty"]
+uptime_at_start = ["uptime"]

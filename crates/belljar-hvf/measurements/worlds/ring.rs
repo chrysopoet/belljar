@@ -20,10 +20,10 @@ const TICKS_20_US: &str = "480";
 fn image() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("belljar-ring-example-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
     let path = dir.join("tree.img");
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 

@@ -150,10 +150,10 @@ mod mac {
 
     /// A carboy image of one small file, in the temporary directory.
     pub fn small_image() -> PathBuf {
-        let mut tree = carboy_testkit::FakeTree::new();
+        let mut tree = belljar_testkit::image::FakeTree::new();
         tree.file(b"README.md", b"a world kept and cloned\n");
         let path = std::env::temp_dir().join(format!("belljar-clone-{}.img", std::process::id()));
-        std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write the image");
+        std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write the image");
         path
     }
 

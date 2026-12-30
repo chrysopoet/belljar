@@ -28,9 +28,9 @@ fn scratch() -> PathBuf {
 /// A sealed image of one file, which every world here reads as its root.
 fn image() -> PathBuf {
     let path = scratch().join("tree.img");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     path
 }
 

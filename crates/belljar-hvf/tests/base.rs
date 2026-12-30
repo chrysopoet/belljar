@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use belljar::{Error, Platform, World};
 use belljar_hvf::HvfPlatform;
-use carboy::build::{Previous, Refresh};
-use carboy_testkit::{FakeTree, MemSink};
+use belljar_image::build::{Previous, Refresh};
+use belljar_testkit::image::{FakeTree, MemSink};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -36,7 +36,7 @@ fn first() -> FakeTree {
 /// The image of `tree` at `dir/name`, and its bytes.
 fn write_image(dir: &Path, name: &str, tree: &FakeTree) -> (PathBuf, Vec<u8>) {
     let path = dir.join(name);
-    let bytes = carboy_testkit::image_of(tree, 1);
+    let bytes = belljar_testkit::image::image_of(tree, 1);
     std::fs::write(&path, &bytes).expect("write image");
     (path, bytes)
 }
@@ -48,9 +48,9 @@ fn image_on_base(dir: &Path) -> (PathBuf, PathBuf) {
     let mut next = first();
     next.file(b"README.md", b"changed\n")
         .file(b"new.txt", b"new\n");
-    let base = carboy::Image::open(&base_bytes).expect("the base opens");
+    let base = belljar_image::Image::open(&base_bytes).expect("the base opens");
     let sink = MemSink::new();
-    let done = carboy::build::refresh_with(
+    let done = belljar_image::build::refresh_with(
         Previous {
             image: &base,
             written: (i64::MAX / 2, 0),

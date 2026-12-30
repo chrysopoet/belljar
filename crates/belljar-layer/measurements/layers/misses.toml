@@ -1,0 +1,29 @@
+# See README.md for the guest build and the three sentry variants.
+spec = 1
+measurement = "carboy-repeated-misses"
+command = ["sh", "crates/carboy-fs/measurements/layers/misses.sh", "{tracking}"]
+group = "{tracking}"
+repeat = 5
+order = "interleaved"
+timeout = "60s"
+observe = [
+  {name = "status", pointer = "/status", unit = "code", equals = 0},
+  {name = "entries", pointer = "/reads/entries", unit = "entries"},
+  {name = "misses", pointer = "/reads/misses", unit = "slots"},
+  {name = "incomplete", pointer = "/reads/incomplete", kind = "flag"},
+]
+
+[grid]
+tracking = ["ordered", "larger", "distinct"]
+
+[conditions]
+item = "chrysopoet/carboy/read-set-repeated-misses"
+guest = "Belljar 01c0b09 with Carboy tracking variants, Linux arm64 Rust 1.100.1"
+workspace = "vendored Carboy 182da39, cargo test --no-run twice, no incremental"
+root = "d5b6e62b80dbea3105a2f9089c96c3970697c75c0f9ee0acfde40f52e36efb9f"
+
+[conditions_from]
+revision = ["git", "describe", "--always", "--dirty"]
+ordered = ["sh", "-c", "shasum -a 256 \"$D/ordered\" | cut -d' ' -f1"]
+larger = ["sh", "-c", "shasum -a 256 \"$D/larger\" | cut -d' ' -f1"]
+distinct = ["sh", "-c", "shasum -a 256 \"$D/distinct\" | cut -d' ' -f1"]

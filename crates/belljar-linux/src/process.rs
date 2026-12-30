@@ -464,7 +464,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// `sched_getaffinity`: one processor, the world's vCPU.
     fn affinity(&mut self, len: u64, mask: u64) -> i64 {
-        if len < 8 || len % 8 != 0 {
+        if len < 8 || !len.is_multiple_of(8) {
             return -errno::EINVAL;
         }
         let Some(out) = self.mem.bytes_mut(mask, 8) else {

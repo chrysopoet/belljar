@@ -39,14 +39,16 @@ impl Worker {
 
     pub fn decode(bytes: &[u8], reader: u32) -> Option<Vec<Self>> {
         let max = belljar_linux::MAX_THREADS;
-        if bytes.is_empty() || bytes.len() > (max - 1) * Self::SIZE || bytes.len() % Self::SIZE != 0
+        if bytes.is_empty()
+            || bytes.len() > (max - 1) * Self::SIZE
+            || !bytes.len().is_multiple_of(Self::SIZE)
         {
             return None;
         }
         let mut seen = [false; belljar_linux::MAX_THREADS];
         *seen.get_mut(reader as usize)? = true;
         let mut workers = Vec::new();
-        for record in bytes.chunks_exact(Self::SIZE) {
+        for record in bytes.as_chunks::<{ Self::SIZE }>().0 {
             let state = State::decode(&record[..LEN]).ok()?;
             let used = seen.get_mut(state.slot as usize)?;
             if *used {

@@ -21,9 +21,9 @@ fn world() -> World {
     let dir = std::env::temp_dir().join(format!("belljar-samples-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir");
     let path = dir.join("tree.img");
-    let mut tree = carboy_testkit::FakeTree::new();
+    let mut tree = belljar_testkit::image::FakeTree::new();
     tree.file(b"d0000/f000.txt", b"hello\n");
-    std::fs::write(&path, carboy_testkit::image_of(&tree, 1)).expect("write image");
+    std::fs::write(&path, belljar_testkit::image::image_of(&tree, 1)).expect("write image");
     World::new(belljar_testkit::BENCH_CALLS.to_vec())
         .image(path)
         .args(vec![b"bench_calls".to_vec()])

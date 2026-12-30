@@ -1,18 +1,19 @@
 [package]
 name = "belljar-linux"
-description = "The Linux system-call answers of belljar's sentry: the file calls on a carboy image, in no_std, with no allocation."
+description = "The Linux system-call answers of belljar's sentry: the file calls on a belljar image, in no_std, with no allocation."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
-carboy = { workspace = true }
+belljar-image = { workspace = true }
 
 [dev-dependencies]
-carboy-testkit = { workspace = true }
-carboy = { workspace = true, features = ["std"] }
+belljar-testkit = { workspace = true }
+belljar-image = { workspace = true, features = ["std"] }
 
 [features]
 # Keeps the sentry's counts of a run: off, every count compiles to nothing.

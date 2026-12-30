@@ -441,7 +441,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         if flags & THREAD_FLAGS != THREAD_FLAGS || flags & !(THREAD_FLAGS | THREAD_OPTIONS) != 0 {
             return Step::Return(-errno::ENOSYS);
         }
-        if stack == 0 || stack % 16 != 0 {
+        if stack == 0 || !stack.is_multiple_of(16) {
             return Step::Return(-errno::EINVAL);
         }
         let Some(slot) = self.threads.vacant() else {
@@ -645,12 +645,12 @@ impl<'a, M: Memory> Sentry<'a, M> {
             let Some(bytes) = self.mem.bytes(at, words * 8) else {
                 return Step::Return(-errno::EFAULT);
             };
-            for (w, b) in set.iter_mut().zip(bytes.chunks_exact(8)) {
-                *w = u64::from_le_bytes(b.try_into().unwrap_or_default());
+            for (w, b) in set.iter_mut().zip(bytes.as_chunks::<8>().0) {
+                *w = u64::from_le_bytes(*b);
             }
         }
         // Bits past `n` in the last word are not asked about.
-        if n % 64 != 0 {
+        if !n.is_multiple_of(64) {
             for set in asked.iter_mut() {
                 set[words - 1] &= (1u64 << (n % 64)) - 1;
             }
@@ -687,7 +687,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 let Some(out) = self.mem.bytes_mut(at, words * 8) else {
                     return Step::Return(-errno::EFAULT);
                 };
-                for (b, w) in out.chunks_exact_mut(8).zip(set) {
+                for (b, w) in out.as_chunks_mut::<8>().0.iter_mut().zip(set) {
                     b.copy_from_slice(&w.to_le_bytes());
                 }
             }
