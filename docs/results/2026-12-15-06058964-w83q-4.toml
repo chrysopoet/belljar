@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "0605896496eab6f139c9491bb0479490d8ed2de3"
+claim = "chrysopoet/belljar/rncn/c36"
+check = "test crates/belljar-hvf/tests/layer.rs::a_fifo_made_in_the_layer_joins_two_processes_that_open_it_at_its_path"
+status = "pass"

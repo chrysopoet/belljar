@@ -1,38 +1,5 @@
-commit = "b4a29de9ddf8e9f52915e42df911bc443ca8d39a"
-date = 2026-12-14
-
-[[result]]
+date = "2026-12-14"
+rev = "b4a29de9ddf8e9f52915e42df911bc443ca8d39a"
+claim = "chrysopoet/belljar/cp5n/c1"
 check = "test crates/belljar-linux/tests/processes.rs::waitid_reports_an_ended_child_in_a_siginfo_and_reaps_it"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/processes.rs::waitid_with_wnowait_leaves_the_child_to_be_waited_for_again"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/processes.rs::waitid_with_nohang_gives_zero_and_a_zeroed_siginfo"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/processes.rs::waitid_reports_a_child_killed_by_a_signal_as_cld_killed"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/processes.rs::waitid_refuses_what_linux_refuses"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/node.rs::node_spawns_a_missing_program_and_gets_its_error"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/node.rs::node_runs_a_scripted_turn_of_tool_calls"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/node.rs::node_gives_the_same_transcript_for_the_same_plan"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook compare --measurement belljar-step-6m-turn --observation wall_time --a world_turn --b docker_turn --require-better world_turn"
-verdict = "pass"
+status = "pass"

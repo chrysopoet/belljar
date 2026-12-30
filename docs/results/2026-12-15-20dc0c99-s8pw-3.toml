@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
+claim = "chrysopoet/belljar/kpw8/c9"
+check = "test crates/belljar-hvf/tests/shared.rs::a_layer_over_shared_images_goes_on_in_the_next_world"
+status = "pass"

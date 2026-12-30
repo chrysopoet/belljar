@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c50"
+check = "test crates/belljar-hvf/tests/signals.rs::a_handler_runs_on_a_frame_and_rt_sigreturn_restores_every_register"
+status = "pass"

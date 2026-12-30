@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "dc203b549d7b7209cfa7804bd61357d6670f2bc1"
+claim = "chrysopoet/belljar/kpw8/c1"
+check = "test crates/belljar-hvf/tests/base.rs::a_world_sees_one_tree_from_an_image_and_its_base"
+status = "pass"

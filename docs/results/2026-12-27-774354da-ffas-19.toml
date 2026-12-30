@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "774354da424fb1e09ae8800db46fbb8fe4dbbbdc"
+claim = "chrysopoet/belljar/pn7j/c18"
+check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_receives_once_after_validation_and_can_abandon_a_request"
+status = "pass"

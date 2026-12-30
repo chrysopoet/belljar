@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/hku3/c3"
+check = "test crates/belljar-hvf/src/termios.rs::linuxs_settings_read_back_through_darwins"
+status = "pass"

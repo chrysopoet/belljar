@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
+claim = "chrysopoet/belljar/dpam/c87"
+check = "test crates/belljar-linux/tests/inotify.rs::random_changes_under_random_watches_give_whole_valid_events"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c11"
+check = "test crates/belljar-hvf/src/crew.rs::a_changed_word_an_unmapped_word_and_a_timeout_do_not_sleep_forever"
+status = "pass"

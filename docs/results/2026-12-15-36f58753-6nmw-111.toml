@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "36f58753839e7491375500e473c1c027a3d03120"
+claim = "chrysopoet/belljar/2qux/c16"
+check = "test crates/belljar-hvf/tests/heap.rs::the_warm_reserve_of_a_world_is_64_mib"
+status = "pass"

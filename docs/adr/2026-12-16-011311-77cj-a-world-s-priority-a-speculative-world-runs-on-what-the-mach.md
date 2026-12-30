@@ -1,4 +1,44 @@
-# ADR chrysopoet/belljar/77cj: A world's priority: a speculative world runs on what the machine has spare
++++
+id = "chrysopoet/belljar/77cj"
+area = "design"
+needs = ["chrysopoet/belljar/pn7j"]
+
+[[claim]]
+id = "c1"
+text = "A world never runs above the thread that runs it: Normal keeps the caller's class, Utility takes the lower of utility and the caller's, Background takes background"
+check = "test crates/belljar-hvf/src/qos.rs::a_world_never_runs_above_the_thread_that_runs_it"
+
+[[claim]]
+id = "c2"
+text = "The thread that runs a world holds the world's class for the run, a thread it starts takes that class, and it gets its own class back after"
+check = "test crates/belljar-hvf/src/qos.rs::the_callers_thread_takes_the_worlds_class_for_the_run_and_its_own_after"
+
+[[claim]]
+id = "c3"
+text = "A world's vCPU threads and the thread that runs it run at the world's priority while it runs, a kept vCPU thread takes the next world's, and the caller's thread is back at its own after"
+check = "test crates/belljar-hvf/tests/priority.rs::a_worlds_threads_run_at_its_priority_and_a_kept_thread_takes_the_next_worlds"
+
+[[claim]]
+id = "c4"
+text = "Another product runs a clone at Background, and it gives the same answer as a clone at Normal"
+check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
+
+[[claim]]
+id = "c5"
+text = "With eight Background worlds spinning on two threads each, a real world at Normal takes at most 1.10 times its time alone, at the median"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-priority-gate --batch 20261216T012534-417f --group background-8 --observation slowdown --require-median-at-most slowdown=1.10"
+
+[[claim]]
+id = "c6"
+text = "Utility worlds also keep the real world within 1.10 times its time alone, at the median"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-priority-gate --batch 20261216T012534-417f --group utility-8 --observation slowdown --require-median-at-most slowdown=1.10"
+
+[[claim]]
+id = "c7"
+text = "Background worlds slow the real world less than the same worlds at Normal do"
+check = "command ledgerbook compare --measurement belljar-priority-gate --batch 20261216T012534-417f --observation slowdown --a normal-8 --b background-8 --require-better background-8"
++++
+# A world's priority: a speculative world runs on what the machine has spare
 
 ## Context
 
@@ -7,7 +47,7 @@
 - macOS ranks threads by quality-of-service class, per thread. At the background class a thread runs on the efficiency cores alone on Apple silicon, and its disk and network work are throttled. A process has no share of the CPU to cap, so there is no hard cap per world.
 - The bound was set before the work: with eight speculative worlds that spin without end, a real world's time stays within ×1.10 of its time alone.
 
-## Decision
+## Current State
 
 - **A world has a priority, `World::priority`,** one of `Priority::Normal` (the default), `Priority::Utility` and `Priority::Background`. A clone takes it as a fresh world does: `World::clone_of(path).priority(Priority::Background)`.
 - **A world never runs above the thread that runs it.** `Normal` keeps the caller's class; `Utility` takes the utility class, or the caller's when it is lower; `Background` takes the background class.

@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c71"
+check = "test crates/belljar-linux/tests/signals.rs::a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal"
+status = "pass"

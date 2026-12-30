@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "36f58753839e7491375500e473c1c027a3d03120"
+claim = "chrysopoet/belljar/rncn/c31"
+check = "test crates/belljar-hvf/tests/layer.rs::a_world_goes_on_from_an_earlier_runs_layer"
+status = "pass"

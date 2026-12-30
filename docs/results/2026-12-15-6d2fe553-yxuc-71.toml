@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
+claim = "chrysopoet/belljar/dpam/c64"
+check = "test crates/belljar-linux/tests/events.rs::an_entry_of_a_socket_reports_the_peers_close_as_asked"
+status = "pass"

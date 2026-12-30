@@ -1,6 +1,0 @@
-commit = "1c70a2cbdd4619725ee67831a92da5cb9da8c265"
-date = 2026-12-15
-
-[[result]]
-check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_refuses_a_device_and_leaves_a_fifo_to_the_host"
-verdict = "pass"

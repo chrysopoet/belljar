@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/as6z/c61"
+check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_that_fails_to_start_is_undone_with_its_space"
+status = "pass"

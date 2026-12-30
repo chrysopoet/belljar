@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c40"
+check = "test crates/belljar-hvf/tests/fork.rs::a_process_that_ends_with_a_thread_running_leaves_no_trace_in_the_memory_others_get"
+status = "pass"

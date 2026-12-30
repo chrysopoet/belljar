@@ -1,18 +1,5 @@
-commit = "0605896496eab6f139c9491bb0479490d8ed2de3"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "0605896496eab6f139c9491bb0479490d8ed2de3"
+claim = "chrysopoet/belljar/rncn/c24"
 check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/devices.rs::a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/devices.rs::a_fifo_of_a_sealed_world_is_opened_to_write_as_well_as_to_read"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/layer.rs::a_fifo_made_in_the_layer_joins_two_processes_that_open_it_at_its_path"
-verdict = "pass"
+status = "pass"

@@ -1,6 +1,5 @@
-commit = "20dc0c9953aec0b3531b7e57037746a548cd669e"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
+claim = "chrysopoet/belljar/dpam/c98"
 check = "test crates/belljar-linux/tests/events.rs::a_mount_and_an_unmount_are_refused_as_without_the_capability"
-verdict = "pass"
+status = "pass"

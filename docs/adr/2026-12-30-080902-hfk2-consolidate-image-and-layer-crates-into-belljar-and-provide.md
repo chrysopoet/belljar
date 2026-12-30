@@ -1,4 +1,24 @@
-# ADR chrysopoet/belljar/hfk2: Consolidate image and layer crates into belljar and provide a reusable macOS helper runner
++++
+id = "chrysopoet/belljar/hfk2"
+area = "design"
+needs = ["chrysopoet/belljar/4bc4"]
+
+[[claim]]
+id = "c1"
+text = "Every crate in belljar obeys the consolidated ADR kftc dependency rules with zero sibling relative paths or ampoule dependencies."
+check = "test crates/belljar-consumer/tests/architecture.rs::every_crate_depends_only_on_its_allowed_crates"
+
+[[claim]]
+id = "c2"
+text = "Consolidated image and layer crates (belljar-image, belljar-layer, belljar-erofs, belljar-fsevents) pass the end-to-end golden path consumer test inside belljar."
+check = "test crates/belljar-consumer/tests/image_golden_path.rs::the_golden_path_runs"
+
+[[claim]]
+id = "c3"
+text = "belljar-runner provides a reusable out-of-process HelperPlatform implementing belljar::Platform over the versioned runner protocol and macOS hypervisor entitlement helpers."
+check = "test crates/belljar-consumer/tests/runner.rs::helper_platform_runs_and_snapshots_over_the_runner_protocol"
++++
+# Consolidate image and layer crates into belljar and provide a reusable macOS helper runner
 
 ## Context
 
@@ -6,7 +26,7 @@
 
 Under project ADRs `chrysopoet/3rsm`, `chrysopoet/t82y`, and `chrysopoet/kftc`, `belljar` is a standalone Wave 1 building block dual-licensed under `MIT OR Apache-2.0`.
 
-## Decision
+## Current State
 
 1. **Consolidate `carboy` crates inside `belljar` under ADR `kftc` naming:**
    - `belljar-image` (formerly `carboy`): `no_std` snapshot image format, reader, path resolution, read set, diff, extents, and layers; `std` feature for building images. Depends only on optional `sha2` under `std`.

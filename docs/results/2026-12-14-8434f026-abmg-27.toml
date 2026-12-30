@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/x397/c17"
+check = "test crates/belljar-cli/tests/cli.rs::a_missing_image_is_refused_with_its_code_and_exit_2"
+status = "pass"

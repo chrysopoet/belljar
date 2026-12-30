@@ -1,4 +1,104 @@
-# ADR chrysopoet/belljar/jup3: A world is a reset of a kept platform, and carries nothing over
++++
+id = "chrysopoet/belljar/jup3"
+area = "data"
+needs = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/x397", "chrysopoet/belljar/2qux"]
+
+[[claim]]
+id = "c1"
+text = "A world on an image the platform has already checked runs with the same output"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_second_world_on_the_same_platform_runs_clean"
+
+[[claim]]
+id = "c2"
+text = "Damage made in place over a checked image is refused on the next world"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::an_image_damaged_in_place_after_a_passing_world_is_checked_again"
+
+[[claim]]
+id = "c3"
+text = "Damage put over a checked image by rename is refused on the next world"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_damaged_image_renamed_over_a_passing_one_is_checked_again"
+
+[[claim]]
+id = "c4"
+text = "A world leaves no memory behind for the next world on the same platform"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"
+
+[[claim]]
+id = "c5"
+text = "A world on another image reads that image, after a world on a kept image"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_on_another_image_after_a_kept_one_reads_its_own"
+
+[[claim]]
+id = "c6"
+text = "After a world faults, the platform runs the next world"
+check = "test crates/belljar-hvf/tests/threads.rs::a_thread_that_faults_ends_the_world_with_the_fault"
+
+[[claim]]
+id = "c7"
+text = "A world on another image unmaps the kept image and reads its own"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_on_another_image_after_a_kept_one_reads_its_own"
+
+[[claim]]
+id = "c8"
+text = "A clear zeroes every page that holds bytes and faults in no other page"
+check = "test crates/belljar-hvf/src/mac.rs::a_clear_zeroes_the_held_pages_and_faults_in_no_other"
+
+[[claim]]
+id = "c9"
+text = "A clear that fails is reported as a host error, and no panic reaches the caller"
+check = "test crates/belljar-hvf/src/mac.rs::a_failed_clear_is_a_host_error_and_not_a_panic"
+
+[[claim]]
+id = "c10"
+text = "A program starts with every register clear"
+check = "test crates/belljar-hvf/tests/start.rs::a_program_starts_with_every_register_clear"
+
+[[claim]]
+id = "c11"
+text = "A world after one that filled its registers starts clear, and so does a thread on a kept vCPU"
+check = "test crates/belljar-hvf/tests/start.rs::a_world_after_one_that_filled_its_registers_starts_clear"
+
+[[claim]]
+id = "c12"
+text = "A thread starts with its parent's SIMD registers"
+check = "test crates/belljar-hvf/tests/start.rs::a_thread_starts_with_its_parents_simd_registers"
+
+[[claim]]
+id = "c13"
+text = "Two programs in turn at the same addresses each run their own code"
+check = "test crates/belljar-hvf/tests/start.rs::programs_in_turn_at_the_same_addresses_each_run_their_own_code"
+
+[[claim]]
+id = "c14"
+text = "Jobs in turn reuse one kept vCPU"
+check = "test crates/belljar-hvf/src/spares.rs::jobs_in_turn_reuse_one_spare"
+
+[[claim]]
+id = "c15"
+text = "Jobs at once each get a vCPU, up to the limit"
+check = "test crates/belljar-hvf/src/spares.rs::jobs_at_once_make_a_spare_each_up_to_the_limit"
+
+[[claim]]
+id = "c16"
+text = "At the limit a job waits for a vCPU to come free"
+check = "test crates/belljar-hvf/src/spares.rs::at_the_limit_a_job_waits_for_a_spare_to_come_free"
+
+[[claim]]
+id = "c17"
+text = "At the limit a job is refused when no vCPU comes free"
+check = "test crates/belljar-hvf/src/spares.rs::at_the_limit_a_job_is_refused_when_no_spare_comes_free"
+
+[[claim]]
+id = "c18"
+text = "A vCPU that cannot be made is refused and not counted"
+check = "test crates/belljar-hvf/src/spares.rs::a_spare_that_cannot_be_made_refuses_and_is_not_counted"
+
+[[claim]]
+id = "c19"
+text = "A job that panics leaves its vCPU for the next job"
+check = "test crates/belljar-hvf/src/spares.rs::a_job_that_panics_leaves_its_spare_for_the_next"
++++
+# A world is a reset of a kept platform, and carries nothing over
 
 ## Context
 
@@ -15,7 +115,7 @@ A world on a kept platform should start as cheaply as the machine allows ([ADR z
 - A world that runs any program makes at least two VM exits, at about 0.7 us a round trip, and sets the vCPU's registers before every run.
 - An idle platform must cost nothing: [ADR 4bc4](2026-12-09-124338-4bc4-belljar-product.md) says so, and minimal memory is a core expectation.
 
-## Decision
+## Current State
 
 ### A world is a reset of a kept VM
 

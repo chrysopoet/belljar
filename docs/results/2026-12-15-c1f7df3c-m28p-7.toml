@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "c1f7df3c838db4bc9a51c8b353b27fb342764e28"
+claim = "chrysopoet/belljar/hf8d/c7"
+check = "test crates/belljar-hvf/tests/streams.rs::a_snapshot_or_a_clone_with_the_callers_streams_is_refused"
+status = "pass"

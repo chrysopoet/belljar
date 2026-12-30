@@ -1,10 +1,5 @@
-commit = "870e94a3dab7b8511acd88f57fcd6c526a48d631"
-date = 2026-12-27
-
-[[result]]
+date = "2026-12-27"
+rev = "870e94a3dab7b8511acd88f57fcd6c526a48d631"
+claim = "chrysopoet/belljar/pn7j/c18"
 check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_receives_once_after_validation_and_can_abandon_a_request"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-hvf/tests/clone.rs::waiting_clone_signals_readiness_after_mapping_and_before_guest_output"
-verdict = "pass"
+status = "pass"

@@ -1,4 +1,19 @@
-# ADR chrysopoet/belljar/peee: A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty
++++
+id = "chrysopoet/belljar/peee"
+area = "interfaces"
+needs = ["chrysopoet/belljar/hku3"]
+
+[[claim]]
+id = "c1"
+text = "A terminal's descriptor links to /dev/pts/0 under /proc/self/fd, its stat through the descriptor, an empty path and the name agree on device, inode and device number 136:0, statx gives that number, /dev/tty opens the terminal again, and with no terminal open neither name is there"
+check = "test crates/belljar-linux/tests/terminal.rs::a_terminal_is_named_dev_pts_0_and_its_name_is_its_descriptors"
+
+[[claim]]
+id = "c2"
+text = "On a pseudo-terminal of the host, a program finds its terminal's name as ttyname does, /dev/pts/0, and opens /dev/tty, on which TCGETS answers"
+check = "test crates/belljar-hvf/tests/terminal.rs::a_program_finds_its_terminals_name_and_opens_dev_tty"
++++
+# A terminal's name: /dev/pts/0 through /proc/self/fd, its stat the descriptor's, and /dev/tty
 
 ## Context
 
@@ -7,7 +22,7 @@
 - On Linux the first pseudo-terminal is `/dev/pts/0`: a character device of `devpts`, inode 3, device 136:0.
 - A world has no `/dev` of its own beyond the devices the sentry answers by name (`/dev/null` and the others), and no `/proc/self/fd`.
 
-## Decision
+## Current State
 
 - **A terminal the caller gives is `/dev/pts/0`,** whichever of the host's it is, and every terminal stream of the world has that one name.
 - **`/proc/self/fd/N` reads as `/dev/pts/0`** for a descriptor `N` that is a terminal. Any other descriptor's entry is left to the other calls, as before.

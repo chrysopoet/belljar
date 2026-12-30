@@ -1,6 +1,5 @@
-commit = "328489731008d6c0fe53f0545ba0b409f369e5f3"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "328489731008d6c0fe53f0545ba0b409f369e5f3"
+claim = "chrysopoet/belljar/hku3/c1"
 check = "test crates/belljar-hvf/tests/terminal.rs::a_programs_terminal_calls_are_answered_on_the_hosts_terminal"
-verdict = "pass"
+status = "pass"

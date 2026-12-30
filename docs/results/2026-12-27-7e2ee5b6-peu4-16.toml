@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c8"
+check = "test crates/belljar-hvf/tests/threads.rs::a_futex_hands_a_word_between_two_threads_and_a_thread_starts_again_in_a_freed_slot"
+status = "pass"

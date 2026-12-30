@@ -1,4 +1,64 @@
-# ADR chrysopoet/belljar/kpw8: An image with a base: a world maps an image and the base it keeps unchanged data in, one after the other, as one tree
++++
+id = "chrysopoet/belljar/kpw8"
+area = "data"
+needs = ["chrysopoet/belljar/x397", "chrysopoet/belljar/tu5k", "chrysopoet/belljar/rncn"]
+
+[[claim]]
+id = "c1"
+text = "A world over an image and its base reads a changed file from the image and an unchanged large file from the base whole, runs a program the base holds, maps the large file's pages, and a second world maps the pair again unchanged; the image holds less than the large file"
+check = "test crates/belljar-hvf/tests/base.rs::a_world_sees_one_tree_from_an_image_and_its_base"
+
+[[claim]]
+id = "c2"
+text = "An image that keeps data in a base is image_base_mismatch when given no base or another, and an image with no base reads as it is when given one"
+check = "test crates/belljar-hvf/tests/base.rs::an_image_given_no_base_or_another_is_refused"
+
+[[claim]]
+id = "c3"
+text = "A world over an image and its base writes a layer, and the next world goes on from it over the same pair and reads the base's file under it"
+check = "test crates/belljar-hvf/tests/base.rs::a_layer_over_an_image_and_its_base_goes_on_in_the_next_world"
+
+[[claim]]
+id = "c4"
+text = "run --base reads an image over its base, and without --base the image is refused with image_base_mismatch and exit 2"
+check = "test crates/belljar-cli/tests/cli.rs::a_run_over_an_image_and_its_base_with_base_and_refused_without"
+
+[[claim]]
+id = "c5"
+text = "A world's start on a kept platform over an image and its base of 64 MiB is within 25 % of the median over the same tree whole, and so is the platform's first world"
+check = "command ledgerbook compare --measurement belljar-base-start --batch 20261215T100709-f8d5 --observation median_ns --a whole --b over --require-not-worse over --tolerance 25 && ledgerbook compare --measurement belljar-base-start --batch 20261215T100709-f8d5 --observation first_ns --a whole --b over --require-not-worse over --tolerance 25"
+
+[[claim]]
+id = "c6"
+text = "A world over an image and its base is kept where it waits, a clone given the same pair goes on from it, and a clone given the image alone is image_base_mismatch"
+check = "test crates/belljar-hvf/tests/base.rs::a_clone_goes_on_over_the_snapshots_image_and_base"
+
+[[claim]]
+id = "c7"
+text = "A world whose image places a root and a toolchain as shared images runs a program of each, reads the toolchain's large file whole and maps its pages, and a second world maps the same images again unchanged; the world's image holds less than the large file"
+check = "test crates/belljar-hvf/tests/shared.rs::a_world_sees_one_tree_from_its_image_and_its_shared_images"
+
+[[claim]]
+id = "c8"
+text = "An image whose shared images are not all given, are given out of order, are others, or that is given more than it names, is image_shared_mismatch, before anything runs"
+check = "test crates/belljar-hvf/tests/shared.rs::an_image_not_given_its_shared_images_in_order_is_refused"
+
+[[claim]]
+id = "c9"
+text = "A world over shared images writes a layer, a file of a shared image copied up and changed, and the next world goes on from it over the same images"
+check = "test crates/belljar-hvf/tests/shared.rs::a_layer_over_shared_images_goes_on_in_the_next_world"
+
+[[claim]]
+id = "c10"
+text = "run --shared, repeated in the image's order, reads an image with its shared images, and a shared image missing is image_shared_mismatch with exit 2"
+check = "test crates/belljar-cli/tests/cli.rs::a_run_with_shared_images_with_shared_and_refused_without"
+
+[[claim]]
+id = "c11"
+text = "A world's start on a kept platform over an image with a root of 32 MiB and a toolchain of 256 MiB as shared images is within 25 % of the median over the same tree whole, and so is the platform's first world"
+check = "command ledgerbook compare --measurement belljar-shared-start --batch 20261215T120953-1b54 --observation median_ns --a whole --b shared --require-not-worse shared --tolerance 25 && ledgerbook compare --measurement belljar-shared-start --batch 20261215T120953-1b54 --observation first_ns --a whole --b shared --require-not-worse shared --tolerance 25"
++++
+# An image with a base: a world maps an image and the base it keeps unchanged data in, one after the other, as one tree
 
 ## Context
 
@@ -8,7 +68,7 @@
 - carboy also composes an image from whole images placed at paths, its shared images: a root at `/` and a toolchain at `/toolchains/<kind>`, with the caller's own files over them. Such an image keeps their files' bytes in them, names each by digest in its order, and holds only their tables (carboy's ADR k7qa, at most 16). A sandbox that roots every world in the same root and packs gives each world one small image, if a world can read it.
 - The image's range of the guest is 16 GiB.
 
-## Decision
+## Current State
 
 - **A world takes the image's base with `World::base`,** and the command with `run --base PATH`. An image that names no base reads as it is, a base given or not.
 - **A world takes the image's shared images with `World::shared`,** once for each in the image's order, and the command with `run --shared PATH`, repeated.

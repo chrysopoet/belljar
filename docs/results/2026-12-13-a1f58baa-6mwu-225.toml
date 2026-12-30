@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/x397/c29"
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_forks_and_each_side_sees_only_its_own_writes"
+status = "pass"

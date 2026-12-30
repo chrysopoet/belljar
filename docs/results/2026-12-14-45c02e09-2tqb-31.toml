@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/as6z/c23"
+check = "test crates/belljar-linux/tests/filemap.rs::a_loaders_fixed_and_runnable_mappings"
+status = "pass"

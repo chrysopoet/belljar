@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/tu5k/c4"
+check = "test crates/belljar-linux/tests/filemap.rs::a_large_file_whose_last_page_is_not_zero_is_a_copy"
+status = "pass"

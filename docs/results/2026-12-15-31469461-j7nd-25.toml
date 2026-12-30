@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/2qux/c20"
+check = "test crates/belljar-hvf/tests/heap.rs::a_world_maps_and_touches_one_gib_backed_on_first_touch"
+status = "pass"

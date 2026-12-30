@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/pn7j/c8"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+status = "pass"

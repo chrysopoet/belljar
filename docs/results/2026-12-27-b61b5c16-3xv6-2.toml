@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "b61b5c16a2607bbad4caaaa10fc44baa74b305dd"
+claim = "chrysopoet/belljar/h5d2/c2"
+check = "test crates/belljar-hvf/src/crew.rs::a_woken_thread_runs_after_the_one_that_woke_it_gives_up_its_turn"
+status = "pass"

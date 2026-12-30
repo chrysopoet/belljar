@@ -1,6 +1,5 @@
-commit = "e74d792a340bbbb8bea996147e1cb9406a66c231"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "e74d792a340bbbb8bea996147e1cb9406a66c231"
+claim = "chrysopoet/belljar/dpam/c97"
 check = "test crates/belljar-hvf/tests/events.rs::an_epoll_wait_ends_when_another_thread_adds_a_ready_entry_or_changes_one_to_ready"
-verdict = "pass"
+status = "pass"

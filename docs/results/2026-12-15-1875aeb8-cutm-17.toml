@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "1875aeb81772e54811cb9142c7d35a5008c88933"
+claim = "chrysopoet/belljar/rncn/c14"
+check = "test crates/belljar-hvf/tests/layer.rs::a_write_past_the_budget_spills_and_the_spilled_pages_cost_no_memory"
+status = "pass"

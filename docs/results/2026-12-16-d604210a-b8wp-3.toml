@@ -1,0 +1,5 @@
+date = "2026-12-16"
+rev = "d604210ad7c16802506d0eaa455e00df2efbda0f"
+claim = "chrysopoet/belljar/a9w2/c3"
+check = "test crates/belljar-hvf/tests/clone.rs::a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_unchanged"
+status = "pass"

@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/dpam/c90"
+check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_has_a_block_for_each_processor"
+status = "pass"

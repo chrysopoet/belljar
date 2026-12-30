@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "03310559b8a3b51f365166ce99a98a91736849b2"
+claim = "chrysopoet/belljar/x397/c46"
+check = "command ledgerbook compare --measurement belljar-go-1-hot-path-start --observation median_ns --a head --b work --require-not-worse work"
+status = "pass"

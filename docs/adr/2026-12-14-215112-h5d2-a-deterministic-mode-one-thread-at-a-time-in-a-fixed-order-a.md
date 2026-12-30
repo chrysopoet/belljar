@@ -1,4 +1,54 @@
-# ADR chrysopoet/belljar/h5d2: A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values
++++
+id = "chrysopoet/belljar/h5d2"
+area = "design"
+needs = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/srkc"]
+
+[[claim]]
+id = "c1"
+text = "Threads that take turns run in the order they were made ready, and sleeps end in the order of their limits on the turns' own clock, not the wall's"
+check = "test crates/belljar-hvf/src/crew.rs::turns_run_threads_in_the_order_they_were_made_ready_and_sleeps_on_their_own_clock"
+
+[[claim]]
+id = "c2"
+text = "A woken thread runs after the thread that woke it gives up its turn, before a wait whose limit has not been reached"
+check = "test crates/belljar-hvf/src/crew.rs::a_woken_thread_runs_after_the_one_that_woke_it_gives_up_its_turn"
+
+[[claim]]
+id = "c3"
+text = "The same deterministic world gives the same output five times, with threads that race on a counter losing no add; another seed gives other random bytes; the same program in a world that is not deterministic gives other random bytes each run"
+check = "test crates/belljar-hvf/tests/deterministic.rs::the_same_deterministic_world_gives_the_same_output_and_another_seed_other_random_bytes"
+
+[[claim]]
+id = "c4"
+text = "A deterministic world is told of one CPU and 4 GiB, its wall clock starts at 2000-01-01, and its monotonic clock counts the sleeps it made and little else"
+check = "test crates/belljar-hvf/tests/deterministic.rs::a_deterministic_world_is_told_of_fixed_values_and_its_clocks_count_its_own_time"
+
+[[claim]]
+id = "c5"
+text = "A deterministic clone preserves clock, generator, ordered sleepers and counter traps. The next ordinary world reads the counter again."
+check = "test crates/belljar-hvf/tests/deterministic.rs::deterministic_clones_preserve_clock_entropy_turns_and_counter_traps"
+
+[[claim]]
+id = "c8"
+text = "Replay supplies a recorded socket response without calling the live port and refuses a changed or incomplete request sequence."
+check = "test crates/belljar-hvf/tests/boundary.rs::replay_checks_the_request_and_never_opens_a_live_connection"
+
+[[claim]]
+id = "c9"
+text = "A spinning guest lets its sibling run after a repeatable number of iterations that increases with the instruction quantum."
+check = "test crates/belljar-hvf/tests/deterministic.rs::fixed_instruction_turns_repeat_and_release_a_sibling_without_calls"
+
+[[claim]]
+id = "c6"
+text = "The platform passes the contract, a deterministic world that gives the same output twice included"
+check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
+
+[[claim]]
+id = "c7"
+text = "Done: the same run twice gives the same output digest. Python 3.13 with threads, random numbers, a string hash, os.urandom, a uuid4 and the clocks gives one output digest in every deterministic run"
+check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-deterministic --group deterministic --observation output_sha256 --require-completed --require-one-value output_sha256"
++++
+# A deterministic mode: one thread at a time in a fixed order, a clock of the run's own, seeded entropy and fixed machine values
 
 ## Context
 
@@ -11,7 +61,7 @@ The product's ADR names a deterministic scheduler and replay as properties of th
 
 Every wait and sleep of a thread already happens on the host, in the crew of the world's threads, never inside the guest. A program may also read the counter register itself, without a call.
 
-## Decision
+## Current State
 
 1. **`World::deterministic(seed)` makes a world deterministic.** It is a mode, on demand, because it costs the threads' parallelism.
 2. **Its threads take turns.** One thread runs at a time. By default it hands over when it waits, sleeps or ends. With `HvfPlatform::with_instruction_quantum`, it also hands over after a fixed count of EL0 software steps while another thread is ready. The sentry reports each step to the host outside its lock. A handoff resets the count and does not advance virtual time. The next is the oldest thread made ready: started, woken or signalled by the thread that ran. When none is ready, the wait or sleep whose time limit is nearest ends, on a clock of the turns' own, as if its time ran out. Nothing that depends on real time decides the order. A stopped thread runs without the turn, only to where it leaves.

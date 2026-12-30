@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/srkc/c58"
+check = "test crates/belljar-linux/tests/signals.rs::a_signal_ends_another_process_at_once_and_its_parent_reads_the_signal_from_wait4"
+status = "pass"

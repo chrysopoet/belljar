@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "1875aeb81772e54811cb9142c7d35a5008c88933"
+claim = "chrysopoet/belljar/rncn/c15"
+check = "test crates/belljar-linux/tests/layer.rs::symlinks_are_made_read_and_followed_from_the_worlds_root"
+status = "pass"

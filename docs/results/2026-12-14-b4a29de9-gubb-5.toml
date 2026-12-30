@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "b4a29de9ddf8e9f52915e42df911bc443ca8d39a"
+claim = "chrysopoet/belljar/cp5n/c5"
+check = "test crates/belljar-linux/tests/processes.rs::waitid_refuses_what_linux_refuses"
+status = "pass"

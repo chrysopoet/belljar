@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c75"
+check = "test crates/belljar-linux/tests/devices.rs::a_descriptor_is_an_int_so_at_fdcwd_with_zero_upper_bits_is_still_the_working_folder"
+status = "pass"

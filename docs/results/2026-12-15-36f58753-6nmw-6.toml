@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "36f58753839e7491375500e473c1c027a3d03120"
+claim = "chrysopoet/belljar/rncn/c5"
+check = "test crates/belljar-linux/tests/layer.rs::rename_moves_a_file_and_noreplace_refuses_an_existing_one"
+status = "pass"

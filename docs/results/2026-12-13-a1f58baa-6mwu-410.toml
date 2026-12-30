@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/srkc/c76"
+check = "test crates/belljar-linux/tests/devices.rs::the_kernel_side_copies_are_not_carried_so_a_copy_falls_back_to_read_and_write"
+status = "pass"

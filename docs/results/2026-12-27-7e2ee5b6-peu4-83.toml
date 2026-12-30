@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c70"
+check = "test crates/belljar-linux/tests/signals.rs::sigsuspend_with_a_signal_its_mask_lets_through_ends_at_once"
+status = "pass"

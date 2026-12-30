@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
+claim = "chrysopoet/belljar/2qux/c11"
+check = "test crates/belljar-linux/src/heap.rs::munmap_refuses_a_misaligned_address_and_a_range_outside_the_window"
+status = "pass"

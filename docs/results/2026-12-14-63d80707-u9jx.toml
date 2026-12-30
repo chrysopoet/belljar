@@ -1,14 +1,5 @@
-commit = "63d80707e9675b974135252b1a803ae7d23f0e9c"
-date = 2026-12-14
-
-[[result]]
+date = "2026-12-14"
+rev = "63d80707e9675b974135252b1a803ae7d23f0e9c"
+claim = "chrysopoet/belljar/zyq4/c46"
 check = "command ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-carboy --b world-carboy --require-not-worse world-carboy --tolerance 25 && ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-fsworkload --b world-fsworkload --require-not-worse world-fsworkload --tolerance 25 && ledgerbook compare --measurement belljar-packs-build --observation wall_time --a host-prmerge --b world-prmerge --require-not-worse world-prmerge --tolerance 25"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook summary --measurement belljar-packs-reliability --require-passed"
-verdict = "pass"
-
-[[result]]
-check = "command ledgerbook summary --measurement belljar-packs-userland --require-passed"
-verdict = "pass"
+status = "pass"

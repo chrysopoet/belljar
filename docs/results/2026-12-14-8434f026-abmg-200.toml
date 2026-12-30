@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/as6z/c93"
+check = "test crates/belljar-linux/tests/groups.rs::setpgid_moves_the_caller_or_its_child_into_a_group_of_its_session"
+status = "pass"

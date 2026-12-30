@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/as6z/c5"
+check = "test crates/belljar-hvf/tests/dynamic.rs::an_interpreter_the_image_lacks_is_refused_by_name"
+status = "pass"

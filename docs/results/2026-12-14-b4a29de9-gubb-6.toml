@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "b4a29de9ddf8e9f52915e42df911bc443ca8d39a"
+claim = "chrysopoet/belljar/cp5n/c6"
+check = "test crates/belljar-hvf/tests/node.rs::node_spawns_a_missing_program_and_gets_its_error"
+status = "pass"

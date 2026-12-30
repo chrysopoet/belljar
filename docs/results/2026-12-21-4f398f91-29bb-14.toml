@@ -1,0 +1,5 @@
+date = "2026-12-21"
+rev = "4f398f916ec43dfcbdcb2caa481001410e3176e8"
+claim = "chrysopoet/belljar/srkc/c95"
+check = "test crates/belljar-hvf/tests/signals.rs::a_posix_timer_ends_a_sleeping_child_as_coreutils_timeout_does"
+status = "pass"

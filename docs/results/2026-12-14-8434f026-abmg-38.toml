@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "8434f02666520481bc04834f37d6e7b7724060d1"
+claim = "chrysopoet/belljar/x397/c28"
+check = "test crates/belljar-hvf/tests/low.rs::a_low_program_runs_threads_whose_sentry_stacks_are_in_the_sentry_area"
+status = "pass"

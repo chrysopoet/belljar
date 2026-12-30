@@ -1,0 +1,5 @@
+date = "2026-12-15"
+rev = "aec0893be4c0b6a5e8ed36454098f486eac74af7"
+claim = "chrysopoet/belljar/hku3/c4"
+check = "test crates/belljar-hvf/src/termios.rs::darwins_bits_linux_lacks_and_its_speeds_are_kept"
+status = "pass"

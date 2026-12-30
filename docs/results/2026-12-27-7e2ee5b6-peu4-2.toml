@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/hku3/c2"
+check = "test crates/belljar-hvf/tests/terminal.rs::signals_the_caller_sends_cut_short_a_wait_on_the_terminal"
+status = "pass"

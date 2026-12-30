@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c33"
+check = "test crates/belljar-linux/tests/locks.rs::a_lock_wait_is_cut_short_by_a_signal_and_flock_and_fcntl_restart_with_sa_restart"
+status = "pass"

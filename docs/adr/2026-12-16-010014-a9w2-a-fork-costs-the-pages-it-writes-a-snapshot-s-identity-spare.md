@@ -1,4 +1,59 @@
-# ADR chrysopoet/belljar/a9w2: A fork costs the pages it writes: a snapshot's identity spares a new platform the read of the whole file
++++
+id = "chrysopoet/belljar/a9w2"
+area = "design"
+needs = ["chrysopoet/belljar/pn7j"]
+
+[[claim]]
+id = "c1"
+text = "A snapshot's identity reads back from its text form as the same identity, and a text of another form is refused"
+check = "test crates/belljar/src/checked.rs::the_text_form_reads_back_as_the_same_identity_for_many_values"
+
+[[claim]]
+id = "c2"
+text = "A text that is empty, has a word of more than 16 digits, a digit that is not hexadecimal, or not seven words is refused"
+check = "test crates/belljar/src/checked.rs::a_text_of_another_form_is_refused"
+
+[[claim]]
+id = "c3"
+text = "A new platform told the identity of an unchanged snapshot runs a clone of it; told an old identity of a damaged file, or told nothing, it refuses the file as damaged"
+check = "test crates/belljar-hvf/tests/clone.rs::a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_unchanged"
+
+[[claim]]
+id = "c4"
+text = "A damaged snapshot or one of another image is still refused before anything maps"
+check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
+
+[[claim]]
+id = "c5"
+text = "Another product passes a snapshot's identity as text to a new platform, and its clone runs"
+check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
+
+[[claim]]
+id = "c6"
+text = "A clone in a process of its own, told its snapshot's identity, costs at most 2.5 MiB of footprint above the pages it wrote, with 64 such processes at once (4.17 MiB in all, 3.17 above, before the work)"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-fork-memory --batch 20261216T010607-0dc1 --group checked-64 --observation over_written_mib --require-median-at-most over_written_mib=2.5MiB"
+
+[[claim]]
+id = "c7"
+text = "Its first clone starts in at most 5 ms, where the check of a 76 MiB snapshot took over 100 ms"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-fork-memory --batch 20261216T010607-0dc1 --group checked-64 --observation first_ms --require-median-at-most first_ms=5"
+
+[[claim]]
+id = "c8"
+text = "A clone told its snapshot's identity costs less per process than one that checks the file, with 64 at once"
+check = "command ledgerbook compare --measurement belljar-fork-memory --batch 20261216T010607-0dc1 --observation per_clone_mib --a unchecked-64 --b checked-64 --require-better checked-64"
+
+[[claim]]
+id = "c9"
+text = "A clone cancelled while it writes 32 MiB ends in at most 1 ms"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-fork-discard --batch 20261216T010807-7da7 --group discard-32 --observation discard_ms --require-median-at-most discard_ms=1"
+
+[[claim]]
+id = "c10"
+text = "Its memory is back with the platform in at most 5 ms after it ends"
+check = "command bash crates/belljar-hvf/measurements/worlds/archive.sh --measurement belljar-fork-discard --batch 20261216T010807-7da7 --group discard-32 --observation released_ms --require-median-at-most released_ms=5"
++++
+# A fork costs the pages it writes: a snapshot's identity spares a new platform the read of the whole file
 
 ## Context
 
@@ -8,7 +63,7 @@
 - The digest lies inside the file it covers, so it shows damage, not who wrote the file. A platform that knows the file has not changed since it was checked learns nothing more from checking it again.
 - Discarding a clone already releases its pages at once: a cancelled clone that wrote 32 MiB ends in 0.09 ms, and its memory is back in 0.48 ms (measurement `belljar-fork-discard`). A clone's clean pages are the file's, which the host may drop, and are not charged to it.
 
-## Decision
+## Current State
 
 - **A snapshot has an identity, `Checked`,** seven words the platform reads from the file's metadata when it writes the snapshot or checks its digest. On macOS they are the device, the inode, the length, and the modification and change times in seconds and nanoseconds. `Snapshot::checked` gives it to the caller, with a text form (`Display`, `FromStr`) for passing it to another process.
 - **`World::checked(identity)` tells a clone's platform that the file was checked.** The platform reads the file's identity; when it equals the one told, the clone maps the extents without reading the whole file. When it differs, the file has changed since, and the platform checks the digest as before, refusing a damaged file as `Error::SnapshotDamaged`.

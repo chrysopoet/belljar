@@ -1,6 +1,5 @@
-commit = "01de769c76ec3d4cef1276738aeef7ea685aadf7"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "01de769c76ec3d4cef1276738aeef7ea685aadf7"
+claim = "chrysopoet/belljar/srkc/c85"
 check = "test crates/belljar-linux/tests/devices.rs::openat2_and_fchmodat2_are_not_there_so_a_program_falls_back"
-verdict = "pass"
+status = "pass"

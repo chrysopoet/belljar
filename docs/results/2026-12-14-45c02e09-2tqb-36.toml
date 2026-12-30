@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/as6z/c28"
+check = "test crates/belljar-linux/tests/exec.rs::every_refusal_leaves_the_old_program_as_it_was"
+status = "pass"

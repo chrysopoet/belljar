@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c22"
+check = "test crates/belljar-linux/tests/locks.rs::a_flock_lock_is_the_descriptions_so_a_forked_child_shares_it_until_the_last_close"
+status = "pass"

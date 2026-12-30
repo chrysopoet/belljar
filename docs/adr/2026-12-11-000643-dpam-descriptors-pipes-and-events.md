@@ -1,4 +1,499 @@
-# ADR chrysopoet/belljar/dpam: Descriptors, pipes and the calls that wait
++++
+id = "chrysopoet/belljar/dpam"
+area = "interfaces"
+needs = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/rncn", "chrysopoet/belljar/as6z", "chrysopoet/belljar/2qux", "chrysopoet/belljar/srkc", "chrysopoet/belljar/x397"]
+
+[[claim]]
+id = "c1"
+text = "Duplicates share the file offset and status flags, and a closed name leaves the others open"
+check = "test crates/belljar-linux/tests/pipes.rs::duplicates_share_the_offset_and_the_status_flags"
+
+[[claim]]
+id = "c2"
+text = "A layer file and a device can be duplicated"
+check = "test crates/belljar-linux/tests/pipes.rs::a_layer_file_and_a_device_are_duplicated_too"
+
+[[claim]]
+id = "c3"
+text = "dup3 answers its errors in Linux's order"
+check = "test crates/belljar-linux/tests/pipes.rs::dup3_follows_linux"
+
+[[claim]]
+id = "c4"
+text = "The standard streams close like any descriptor, the lowest free number is taken, and a write to a duplicate of a standard stream goes to the host as that stream's write"
+check = "test crates/belljar-linux/tests/pipes.rs::the_standard_streams_close_and_take_another_file"
+
+[[claim]]
+id = "c5"
+text = "A pipe carries bytes in order, its read end is a FIFO and not seekable, and a write with no reader is EPIPE"
+check = "test crates/belljar-linux/tests/pipes.rs::a_pipe_carries_bytes_and_ends_as_linux_says"
+
+[[claim]]
+id = "c6"
+text = "pipe2 accepts only its flags, and a pipe past the world's table is ENFILE"
+check = "test crates/belljar-linux/tests/pipes.rs::pipe2_checks_its_flags_and_its_limits"
+
+[[claim]]
+id = "c7"
+text = "An empty read waits, and a write wakes the waiter"
+check = "test crates/belljar-linux/tests/pipes.rs::a_read_of_an_empty_pipe_waits_for_a_write"
+
+[[claim]]
+id = "c8"
+text = "A blocking write waits for room and answers the whole count, in order"
+check = "test crates/belljar-linux/tests/pipes.rs::a_blocking_write_waits_for_room_and_answers_every_byte"
+
+[[claim]]
+id = "c9"
+text = "A small write is whole or waits"
+check = "test crates/belljar-linux/tests/pipes.rs::a_small_write_is_whole_or_waits"
+
+[[claim]]
+id = "c10"
+text = "A gathered write reaches a pipe in order"
+check = "test crates/belljar-linux/tests/pipes.rs::a_gathered_write_reaches_a_pipe_in_order"
+
+[[claim]]
+id = "c11"
+text = "ppoll reports a pipe's ends as they are"
+check = "test crates/belljar-linux/tests/pipes.rs::poll_reports_a_pipe_as_it_is"
+
+[[claim]]
+id = "c12"
+text = "Two threads pass bytes through a pipe, each waiting for the other"
+check = "test crates/belljar-hvf/tests/pipes.rs::bytes_cross_a_pipe_between_two_threads_that_wait_for_each_other"
+
+[[claim]]
+id = "c13"
+text = "A pipe takes the standard output and gives it back"
+check = "test crates/belljar-hvf/tests/pipes.rs::a_pipe_in_one_thread_and_standard_output_pointed_at_it"
+
+[[claim]]
+id = "c14"
+text = "A socket pair carries bytes both ways, as two pipes, for stream and seqpacket types"
+check = "test crates/belljar-linux/tests/pipes.rs::a_socket_pair_carries_bytes_both_ways_as_two_pipes"
+
+[[claim]]
+id = "c15"
+text = "socketpair checks its arguments and a sealed world without a port refuses socket"
+check = "test crates/belljar-linux/tests/pipes.rs::socketpair_checks_its_arguments_and_gives_its_flags"
+
+[[claim]]
+id = "c16"
+text = "A receive waits for the peer and ends with 0 when the peer closes"
+check = "test crates/belljar-linux/tests/pipes.rs::a_receive_waits_for_the_peer_and_ends_when_the_peer_closes"
+
+[[claim]]
+id = "c17"
+text = "A send to a closed peer is EPIPE and raises SIGPIPE unless MSG_NOSIGNAL is given"
+check = "test crates/belljar-linux/tests/pipes.rs::a_send_to_a_closed_peer_is_epipe_and_raises_sigpipe_unless_asked_not_to"
+
+[[claim]]
+id = "c18"
+text = "Flags a socket does not carry are refused, and socket calls on what is not a socket are ENOTSOCK"
+check = "test crates/belljar-linux/tests/pipes.rs::a_socket_refuses_what_it_does_not_carry_and_what_is_not_a_socket"
+
+[[claim]]
+id = "c19"
+text = "A socketpair end has a socket stat, no name, and is not seekable"
+check = "test crates/belljar-linux/tests/pipes.rs::a_socket_has_a_socket_stat_no_name_and_is_not_seekable"
+
+[[claim]]
+id = "c20"
+text = "A socket is readable with bytes or once its peer is gone, and a poll waits for it"
+check = "test crates/belljar-linux/tests/pipes.rs::poll_reports_a_socket_as_it_is"
+
+[[claim]]
+id = "c21"
+text = "A duplicate keeps a pair open until its last name closes"
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_waits_for_a_socket_and_a_duplicate_keeps_the_pair_open"
+
+[[claim]]
+id = "c22"
+text = "A pair uses two pipes and gives them back when closed"
+check = "test crates/belljar-linux/tests/pipes.rs::socket_pairs_use_two_pipes_each_and_give_them_back"
+
+[[claim]]
+id = "c23"
+text = "A socket pair ends when the child execs and carries what it sent"
+check = "test crates/belljar-hvf/tests/fork.rs::a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent"
+
+[[claim]]
+id = "c24"
+text = "Round trips over a socket pair complete"
+check = "test crates/belljar-hvf/tests/pipes.rs::round_trips_over_a_socket_pair_complete"
+
+[[claim]]
+id = "c25"
+text = "A world holds files open until its descriptor table is full, the next open is refused as too many open files, and closing one makes room for exactly one"
+check = "test crates/belljar-linux/tests/limits.rs::a_world_holds_fds_files_open_and_the_next_open_is_emfile"
+
+[[claim]]
+id = "c26"
+text = "Each descriptor's close-on-exec mark is kept and read back for every descriptor of the table, and a descriptor past the table is a bad descriptor"
+check = "test crates/belljar-linux/tests/limits.rs::the_close_on_exec_mark_is_kept_for_every_descriptor"
+
+[[claim]]
+id = "c27"
+text = "A child and its parent share the world's open descriptions, so a child's opens stop when the world's count of them is full"
+check = "test crates/belljar-linux/tests/limits.rs::the_worlds_descriptions_are_shared_by_its_processes_past_256"
+
+[[claim]]
+id = "c28"
+text = "Pipes in every block of their buffers keep the bytes written to each, read back whole"
+check = "test crates/belljar-hvf/tests/pipes.rs::pipes_in_every_block_of_their_buffers_keep_their_bytes"
+
+[[claim]]
+id = "c29"
+text = "A world holds 1,024 descriptors, and the open past the last is refused with EMFILE"
+check = "test crates/belljar-linux/tests/limits.rs::a_world_holds_fds_files_open_and_the_next_open_is_emfile"
+
+[[claim]]
+id = "c30"
+text = "Descriptions of a world are shared by its processes past 256 and run out together at the world's limit"
+check = "test crates/belljar-linux/tests/limits.rs::the_worlds_descriptions_are_shared_by_its_processes_past_256"
+
+[[claim]]
+id = "c31"
+text = "A process's end frees only the descriptions it named, and its parent's descriptions stay open"
+check = "test crates/belljar-linux/tests/limits.rs::the_worlds_descriptions_are_shared_by_its_processes_past_256"
+
+[[claim]]
+id = "c32"
+text = "A table of zeroes holds only free entries, so each new world starts with only the standard streams open"
+check = "test crates/belljar-linux/tests/limits.rs::a_table_of_zeroes_is_a_table_of_free_entries_for_one_sentry_after_another"
+
+[[claim]]
+id = "c33"
+text = "The close-on-exec mark given at each open is kept for every descriptor the world holds"
+check = "test crates/belljar-linux/tests/limits.rs::the_close_on_exec_mark_is_kept_for_every_descriptor"
+
+[[claim]]
+id = "c34"
+text = "A world holds 511 pipes at once, and the pipe past them is refused with ENFILE"
+check = "test crates/belljar-linux/tests/pipes.rs::pipe2_checks_its_flags_and_its_limits"
+
+[[claim]]
+id = "c35"
+text = "Waiters on the highest pipes and on the poll word are woken in order"
+check = "test crates/belljar-linux/tests/pipes.rs::waiters_on_the_last_pipes_and_on_the_poll_word_are_woken_in_order"
+
+[[claim]]
+id = "c36"
+text = "A socket pair takes two pipes, so 255 pairs fit, and closing a pair gives both pipes back"
+check = "test crates/belljar-linux/tests/pipes.rs::socket_pairs_use_two_pipes_each_and_give_them_back"
+
+[[claim]]
+id = "c37"
+text = "Pipes in each block of their buffers keep the bytes written to them"
+check = "test crates/belljar-hvf/tests/pipes.rs::pipes_in_every_block_of_their_buffers_keep_their_bytes"
+
+[[claim]]
+id = "c38"
+text = "The sentry's wait words lie in its own block below the tables and outside the program's memory"
+check = "test crates/belljar-hvf/src/layout.rs::the_wait_words_lie_in_free_words_of_the_sentrys_block"
+
+[[claim]]
+id = "c39"
+text = "A poll with nothing ready waits for a change of a pipe, and a write wakes it"
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_with_nothing_ready_waits_for_a_change_of_a_pipe"
+
+[[claim]]
+id = "c40"
+text = "A poll is woken by the close of the writer and reports the hang-up"
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_is_woken_by_the_close_of_the_writer"
+
+[[claim]]
+id = "c41"
+text = "A poll with a limit gives up at its time and keeps the time across wakes"
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_gives_up_at_its_time_and_keeps_it_across_wakes"
+
+[[claim]]
+id = "c42"
+text = "A poll that finds something ready forgets its time"
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_that_finds_something_ready_forgets_its_time"
+
+[[claim]]
+id = "c43"
+text = "A poll of no descriptors waits for its time or for none"
+check = "test crates/belljar-linux/tests/threads.rs::ppoll_finds_every_descriptor_ready_and_waits_only_when_asked_for_nothing"
+
+[[claim]]
+id = "c44"
+text = "A poll waits for a write and for a close, and gives up on time"
+check = "test crates/belljar-hvf/tests/pipes.rs::a_poll_waits_for_a_write_and_for_a_close_and_gives_up_on_time"
+
+[[claim]]
+id = "c45"
+text = "Round trips that wait in poll complete"
+check = "test crates/belljar-hvf/tests/pipes.rs::round_trips_that_wait_in_poll_complete"
+
+[[claim]]
+id = "c46"
+text = "pselect6 refuses a negative count, a time of a billion nanoseconds or more, and sets or times the program cannot read, and a named descriptor that is not open is EBADF"
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_refuses_what_linux_refuses"
+
+[[claim]]
+id = "c47"
+text = "pselect6 reports each set as poll does, writes back only the ready descriptors, and reports no descriptor as an exception"
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_reports_each_set_as_poll_does_and_writes_it_back"
+
+[[claim]]
+id = "c48"
+text = "A pselect6 with nothing ready keeps its sets while it waits and writes back the time left when a byte arrives"
+check = "test crates/belljar-linux/tests/pipes.rs::a_select_waits_keeps_its_sets_and_gives_back_the_time_left"
+
+[[claim]]
+id = "c49"
+text = "A poll writes back the time left when it returns, as pselect6 does"
+check = "test crates/belljar-linux/tests/pipes.rs::a_poll_gives_back_the_time_left_too"
+
+[[claim]]
+id = "c50"
+text = "A poll cut short by a signal ends with EINTR and forgets its time"
+check = "test crates/belljar-linux/tests/signals.rs::a_poll_cut_short_by_a_signal_is_eintr_and_forgets_its_time"
+
+[[claim]]
+id = "c51"
+text = "A pselect6 whose signal-mask pair has a size other than 8 is refused with EINVAL"
+check = "test crates/belljar-linux/tests/signals.rs::a_wait_mask_is_checked_and_given_back_when_the_call_returns_with_no_signal"
+
+[[claim]]
+id = "c52"
+text = "A pselect6 on a pipe waits for a writer and returns with its set and time as Linux gives them"
+check = "test crates/belljar-hvf/tests/pipes.rs::a_select_waits_with_its_mask_and_gives_its_sets_and_time_back"
+
+[[claim]]
+id = "c53"
+text = "A counter adds what is written to it and gives its count on read, a semaphore counter gives one at a time, and a write of all ones is refused"
+check = "test crates/belljar-linux/tests/events.rs::a_counter_adds_on_write_and_gives_its_count_on_read"
+
+[[claim]]
+id = "c54"
+text = "A counter refuses unsupported flags and answers fstat, lseek, mmap and ioctl as an event counter does, and at most 32 counters are open"
+check = "test crates/belljar-linux/tests/events.rs::a_counter_checks_its_flags_and_answers_as_a_file_with_no_name"
+
+[[claim]]
+id = "c55"
+text = "A read of an empty counter waits for a write from another thread"
+check = "test crates/belljar-linux/tests/events.rs::a_blocking_read_of_an_empty_counter_waits_for_a_write"
+
+[[claim]]
+id = "c56"
+text = "epoll_ctl refuses an unknown descriptor, a set in a set, a file and a set's own descriptor with Linux's errors"
+check = "test crates/belljar-linux/tests/events.rs::epoll_ctl_follows_linux"
+
+[[claim]]
+id = "c57"
+text = "A level-triggered entry is reported while ready, and a wait with nothing ready blocks until a write"
+check = "test crates/belljar-linux/tests/events.rs::a_level_triggered_entry_is_reported_while_ready_and_a_wait_blocks_until_a_change"
+
+[[claim]]
+id = "c58"
+text = "A wait with a time limit gives up at that time"
+check = "test crates/belljar-linux/tests/events.rs::a_wait_with_a_limit_gives_up_at_its_time"
+
+[[claim]]
+id = "c59"
+text = "An edge-triggered entry reports each change once"
+check = "test crates/belljar-linux/tests/events.rs::an_edge_triggered_entry_reports_each_change_once"
+
+[[claim]]
+id = "c60"
+text = "A one-shot entry reports once until it is changed again"
+check = "test crates/belljar-linux/tests/events.rs::a_one_shot_entry_reports_once_until_it_is_changed"
+
+[[claim]]
+id = "c61"
+text = "A wait reports no more events than it was asked for"
+check = "test crates/belljar-linux/tests/events.rs::a_wait_reports_at_most_max_events"
+
+[[claim]]
+id = "c62"
+text = "A description that closes leaves every set, a duplicate keeps the entry, and at most 32 sets exist"
+check = "test crates/belljar-linux/tests/events.rs::a_closed_description_leaves_every_set_and_a_closed_set_is_free_again"
+
+[[claim]]
+id = "c63"
+text = "ppoll reports a counter and a set as ready"
+check = "test crates/belljar-linux/tests/events.rs::ppoll_reports_a_counter_and_a_set"
+
+[[claim]]
+id = "c64"
+text = "An entry of a socket reports the peer's close when it is asked for"
+check = "test crates/belljar-linux/tests/events.rs::an_entry_of_a_socket_reports_the_peers_close_as_asked"
+
+[[claim]]
+id = "c65"
+text = "capget reports no capability to the program"
+check = "test crates/belljar-linux/tests/events.rs::capget_reports_no_capability"
+
+[[claim]]
+id = "c66"
+text = "io_uring calls are refused, so a program falls back to epoll"
+check = "test crates/belljar-linux/tests/events.rs::io_uring_is_not_there_so_a_program_falls_back"
+
+[[claim]]
+id = "c67"
+text = "getsockopt answers a socket pair's buffer sizes and a zero error"
+check = "test crates/belljar-linux/tests/events.rs::getsockopt_gives_a_pairs_buffers_and_no_error"
+
+[[claim]]
+id = "c68"
+text = "shutdown ends one side of a socket pair, and the close of the pair frees what is left"
+check = "test crates/belljar-linux/tests/events.rs::shutdown_ends_a_side_of_a_pair_and_its_close_frees_the_rest"
+
+[[claim]]
+id = "c69"
+text = "shutdown of a descriptor that is not a socket is ENOTSOCK"
+check = "test crates/belljar-linux/tests/events.rs::shutdown_of_what_is_not_a_socket_is_enotsock"
+
+[[claim]]
+id = "c70"
+text = "Code written at run time runs after the program reads the cache type register and cleans and invalidates caches by address"
+check = "test crates/belljar-hvf/tests/events.rs::code_written_at_run_time_runs_after_the_cache_instructions_a_jit_uses"
+
+[[claim]]
+id = "c71"
+text = "An epoll wait ends when another thread adds to a counter, and the edge is reported once"
+check = "test crates/belljar-hvf/tests/events.rs::an_epoll_wait_ends_when_another_thread_adds_to_a_counter_and_an_edge_is_reported_once"
+
+[[claim]]
+id = "c72"
+text = "Round trips between two threads that wait in epoll complete"
+check = "test crates/belljar-hvf/tests/events.rs::round_trips_that_wait_in_epoll_complete"
+
+[[claim]]
+id = "c73"
+text = "An inotify instance takes only the flags Linux accepts, and a world holds a limited number of instances, the next being refused with EMFILE"
+check = "test crates/belljar-linux/tests/inotify.rs::an_instance_takes_its_flags_and_has_a_limit"
+
+[[claim]]
+id = "c74"
+text = "Without a watch area an instance is refused with ENOMEM, and a world with no layer watches the image's files"
+check = "test crates/belljar-linux/tests/inotify.rs::a_memory_with_no_area_refuses_an_instance_and_a_world_with_no_layer_watches_the_image"
+
+[[claim]]
+id = "c75"
+text = "Adding a watch refuses a mask with no event bit and a missing path, and a folder-only watch of a file is refused with ENOTDIR"
+check = "test crates/belljar-linux/tests/inotify.rs::adding_a_watch_checks_its_mask_and_its_path"
+
+[[claim]]
+id = "c76"
+text = "Watching the same entry again, through a symlink too, gives the same watch number"
+check = "test crates/belljar-linux/tests/inotify.rs::adding_a_watch_checks_its_mask_and_its_path"
+
+[[claim]]
+id = "c77"
+text = "A watched file reports its own writes, mode change and close, and its removal ends the watch"
+check = "test crates/belljar-linux/tests/inotify.rs::a_watched_file_sees_its_own_changes_and_its_removal_ends_the_watch"
+
+[[claim]]
+id = "c78"
+text = "A rename gives its two folder events a shared link, and a watch on the entry follows it"
+check = "test crates/belljar-linux/tests/inotify.rs::a_rename_ties_its_two_events_and_a_watch_follows_the_entry"
+
+[[claim]]
+id = "c79"
+text = "A file made, written twice and closed in a watched folder reports a create, one merged modify and a close-write"
+check = "test crates/belljar-linux/tests/inotify.rs::a_file_made_written_and_closed_in_a_watched_folder"
+
+[[claim]]
+id = "c80"
+text = "A full queue ends with a single overflow event"
+check = "test crates/belljar-linux/tests/inotify.rs::a_full_queue_ends_with_one_overflow"
+
+[[claim]]
+id = "c81"
+text = "Removing a watch reports it ignored, and a one-shot watch ends after its first event"
+check = "test crates/belljar-linux/tests/inotify.rs::removing_a_watch_says_ignored_and_a_oneshot_ends_after_its_event"
+
+[[claim]]
+id = "c82"
+text = "A world takes 8,192 watches and refuses the next with ENOSPC"
+check = "test crates/belljar-linux/tests/inotify.rs::a_world_has_8192_watches"
+
+[[claim]]
+id = "c83"
+text = "A closed instance leaves no watch behind for a later instance"
+check = "test crates/belljar-linux/tests/inotify.rs::a_closed_instance_leaves_no_watch"
+
+[[claim]]
+id = "c84"
+text = "An epoll reports an instance readable while it holds an event"
+check = "test crates/belljar-linux/tests/inotify.rs::epoll_sees_an_instance_readable_once_it_holds_an_event"
+
+[[claim]]
+id = "c85"
+text = "A read of an instance without non-block waits while it holds no event"
+check = "test crates/belljar-linux/tests/inotify.rs::a_read_takes_whole_events_and_a_blocking_read_waits"
+
+[[claim]]
+id = "c86"
+text = "A folder made and removed is reported as a folder"
+check = "test crates/belljar-linux/tests/inotify.rs::a_folder_made_and_removed_says_it_is_a_folder"
+
+[[claim]]
+id = "c87"
+text = "Random changes under random watches give whole, valid events"
+check = "test crates/belljar-linux/tests/inotify.rs::random_changes_under_random_watches_give_whole_valid_events"
+
+[[claim]]
+id = "c88"
+text = "A blocking read ends with another thread's changes, in order"
+check = "test crates/belljar-hvf/tests/inotify.rs::a_blocking_read_ends_with_another_threads_changes_in_order"
+
+[[claim]]
+id = "c89"
+text = "/proc/stat has a summed cpu line, a line for each processor, and the boot time and process count"
+check = "test crates/belljar-linux/src/procfs.rs::proc_stat_has_a_line_for_each_processor_in_linuxs_format"
+
+[[claim]]
+id = "c90"
+text = "/proc/cpuinfo has one block for each processor, and the first block reports BogoMIPS 48.00"
+check = "test crates/belljar-linux/src/procfs.rs::proc_cpuinfo_has_a_block_for_each_processor"
+
+[[claim]]
+id = "c91"
+text = "A window of the text read in pieces keeps exactly the range the reader asked for"
+check = "test crates/belljar-linux/src/procfs.rs::a_window_keeps_the_asked_range_of_the_text"
+
+[[claim]]
+id = "c92"
+text = "Reading /proc/stat in small pieces gives each processor idle time for the time the world has run, and a read from the start or by pread gives the same text"
+check = "test crates/belljar-linux/tests/procfs.rs::proc_stat_and_cpuinfo_name_each_processor_of_the_world"
+
+[[claim]]
+id = "c93"
+text = "A file of /proc refuses a seek from its end and a write, and reports itself as a regular file anyone may read"
+check = "test crates/belljar-linux/tests/procfs.rs::proc_stat_and_cpuinfo_name_each_processor_of_the_world"
+
+[[claim]]
+id = "c94"
+text = "The files of /proc are read-only, and a path of /proc that the sentry does not make is not found"
+check = "test crates/belljar-linux/tests/procfs.rs::the_files_of_proc_are_read_only_and_other_paths_are_not_made"
+
+[[claim]]
+id = "c95"
+text = "/proc/meminfo gives the world's memory and what of it is free in Linux's format"
+check = "test crates/belljar-linux/src/procfs.rs::proc_meminfo_gives_the_worlds_memory_in_linuxs_format"
+
+[[claim]]
+id = "c96"
+text = "/proc/meminfo in a world gives its memory ceiling"
+check = "test crates/belljar-hvf/tests/heap.rs::proc_meminfo_gives_the_memory_ceiling"
+
+[[claim]]
+id = "c97"
+text = "A thread waiting in epoll_pwait wakes when another thread adds a ready entry to its set, or changes an entry with EPOLL_CTL_MOD to ask for what it is ready for"
+check = "test crates/belljar-hvf/tests/events.rs::an_epoll_wait_ends_when_another_thread_adds_a_ready_entry_or_changes_one_to_ready"
+
+[[claim]]
+id = "c98"
+text = "mount and umount2 are EPERM, whatever they name"
+check = "test crates/belljar-linux/tests/events.rs::a_mount_and_an_unmount_are_refused_as_without_the_capability"
++++
+# Descriptors, pipes and the calls that wait
 
 ## Context
 
@@ -14,7 +509,7 @@ A world runs Linux programs that share open files, talk through pipes and socket
 - carboy gives each entry a number, keeps it when the entry is renamed, and a number names an entry as Linux's inode does.
 - Wait words (counters the host waits on) lie in the sentry's block, below the tables and outside the program's memory.
 
-## Decision
+## Current State
 
 ### Descriptors and descriptions
 

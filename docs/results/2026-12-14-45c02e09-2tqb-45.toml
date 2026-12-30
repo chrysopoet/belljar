@@ -1,0 +1,5 @@
+date = "2026-12-14"
+rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
+claim = "chrysopoet/belljar/as6z/c37"
+check = "test crates/belljar-hvf/tests/exec.rs::a_chain_of_replacements_runs_to_its_end"
+status = "pass"

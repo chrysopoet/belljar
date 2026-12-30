@@ -1,0 +1,5 @@
+date = "2026-12-13"
+rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
+claim = "chrysopoet/belljar/qsu9/c9"
+check = "test crates/belljar/src/lib.rs::a_cancel_calls_each_watcher_once_and_a_watcher_after_it_at_once"
+status = "pass"

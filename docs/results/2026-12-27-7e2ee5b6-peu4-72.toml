@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c60"
+check = "test crates/belljar-hvf/tests/signals.rs::kill_ends_a_process_that_never_calls_the_sentry_and_a_signal_to_oneself_ends_a_child"
+status = "pass"

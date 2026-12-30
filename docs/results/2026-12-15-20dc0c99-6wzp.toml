@@ -1,14 +1,5 @@
-commit = "20dc0c9953aec0b3531b7e57037746a548cd669e"
-date = 2026-12-15
-
-[[result]]
+date = "2026-12-15"
+rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
+claim = "chrysopoet/belljar/as6z/c107"
 check = "test crates/belljar-linux/tests/selfinfo.rs::a_hard_link_is_a_copy_and_a_missing_file_is_enoent"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/layer.rs::a_link_is_a_copy_of_what_the_old_name_names"
-verdict = "pass"
-
-[[result]]
-check = "test crates/belljar-linux/tests/layer.rs::a_link_cut_short_by_a_spill_goes_on_when_asked_again"
-verdict = "pass"
+status = "pass"

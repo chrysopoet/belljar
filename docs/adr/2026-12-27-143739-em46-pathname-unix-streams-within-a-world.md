@@ -1,4 +1,19 @@
-# ADR chrysopoet/belljar/em46: Pathname Unix streams within a world
++++
+id = "chrysopoet/belljar/em46"
+area = "interfaces"
+needs = ["chrysopoet/belljar/dpam", "chrysopoet/belljar/nz4h"]
+
+[[claim]]
+id = "c1"
+text = "A pathname stream exchanges bytes and keeps its endpoint names through unlink and rebind"
+check = "test crates/belljar-linux/tests/layer.rs::pathname_streams_keep_their_names_and_exchange_bytes"
+
+[[claim]]
+id = "c2"
+text = "A listener bounds its queue, wakes epoll and drops pending streams on last close"
+check = "test crates/belljar-linux/tests/layer.rs::a_listener_wakes_epoll_and_drops_queued_ends_on_last_close"
++++
+# Pathname Unix streams within a world
 
 ## Context
 
@@ -7,7 +22,7 @@ The worker needs to find that stream after exec. An unnamed socket pair
 requires the parent to pass an open descriptor. A host listener would
 expose a connection outside the world.
 
-## Decision
+## Current State
 
 - In a world with a writable layer, `bind` creates an `S_IFSOCK` node
   under the usual path and write rules. A listener owns its node number

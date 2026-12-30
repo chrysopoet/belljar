@@ -1,0 +1,5 @@
+date = "2026-12-27"
+rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
+claim = "chrysopoet/belljar/srkc/c92"
+check = "test crates/belljar-linux/tests/timers.rs::expiries_while_a_timers_signal_is_pending_are_its_overrun"
+status = "pass"
