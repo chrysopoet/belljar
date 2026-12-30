@@ -1,5 +1,6 @@
 version = 1
 project = "belljar"
+product_type = "workspace"
 github = "chrysopoet/belljar"
 managed_pages = true
 
