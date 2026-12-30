@@ -517,6 +517,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             }
             nr::IOCTL => Step::Return(-ENOTTY),
             nr::WRITE | nr::WRITEV | nr::RECVFROM | nr::SENDTO => Step::Return(-errno::EINVAL),
+            nr::RECVMSG | nr::SENDMSG => Step::Return(-errno::ENOTSOCK),
             nr::GETSOCKNAME | nr::GETPEERNAME => Step::Return(-errno::ENOTSOCK),
             _ => return self.on_fifo(nr, a, 0, 0o600),
         })

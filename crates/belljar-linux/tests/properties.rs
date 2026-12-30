@@ -224,7 +224,7 @@ fn a_listing_gives_each_entry_once_whatever_the_buffer_size() {
             ReadSet::new(&bits, &misses),
             &mut table,
         );
-        let fd = match s.syscall(nr::OPENAT, [(-100i64) as u64, root, 0o200000, 0, 0, 0]) {
+        let fd = match s.syscall(nr::OPENAT, [(-100i64) as u64, root, 0o40000, 0, 0, 0]) {
             Step::Return(v) => v as u64,
             _ => unreachable!(),
         };
@@ -288,7 +288,7 @@ fn a_buffer_too_small_for_the_next_record_is_einval_not_the_end() {
     let fd = call(
         &mut s,
         nr::OPENAT,
-        [(-100i64) as u64, PROGRAM_BASE + 0x100, 0o200000, 0, 0, 0],
+        [(-100i64) as u64, PROGRAM_BASE + 0x100, 0o40000, 0, 0, 0],
     ) as u64;
     let buf = PROGRAM_BASE + 0x1000;
     // "." and ".." fit in 24 bytes each; the child needs 72, so 24 is refused, never read as the end.

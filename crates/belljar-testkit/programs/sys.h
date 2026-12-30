@@ -22,7 +22,7 @@ static inline i64 sc(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
 #define SYS_exit_group 94
 #define AT_FDCWD (-100)
 #define O_RDONLY 0
-#define O_DIRECTORY 0200000
+#define O_DIRECTORY 040000
 
 static inline i64 xwrite(int fd, const void *buf, u64 n) { return sc(SYS_write, fd, (i64)buf, (i64)n, 0, 0, 0); }
 static inline i64 xopen(i64 dirfd, const char *path, i64 flags) { return sc(SYS_openat, dirfd, (i64)path, flags, 0, 0, 0); }

@@ -7,7 +7,7 @@ mod rig;
 use belljar_linux::{Memory, Sentry, SliceMemory, Step, errno, nr};
 use rig::*;
 
-const O_DIRECTORY: u64 = 0o200000;
+const O_DIRECTORY: u64 = 0o40000;
 const FORK: u64 = 17;
 const ENOTDIR: i64 = 20;
 

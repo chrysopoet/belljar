@@ -4,6 +4,6 @@ Decisions about belljar.
 
 **Start here:** [ADR 4bc4](2026-12-09-124338-4bc4-belljar-product.md) says what belljar is.
 
-[Current solutions and plan](../MODEL.md) · `cr8ctl model show adr:ID` · `cr8ctl model history adr:ID`
+[Current state and plan](../STATE.md) · `cr8work adr show ID` · `cr8work graph show`
 
-Use `docs/pages.toml` for solution sections and the adjacent TOML records for claims. Refresh the views with `cr8ctl model sync`.
+Each living ADR is self-contained in `docs/adr/<topic>.md` with `+++` TOML frontmatter. Refresh `docs/STATE.md` with `cr8work state --write`.

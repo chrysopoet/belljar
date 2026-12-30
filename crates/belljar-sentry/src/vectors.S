@@ -122,10 +122,13 @@ sync_lower:
     hvc #9
     b 1f
 4:
-    mov x0, x9                  // an abort: a first touch is backed, else a fault
+    mov x0, x9                  // an abort: a first touch is backed, else a fault or SIGSEGV
     mrs x1, far_el1
-    bl sentry_abort             // 0: backed, run the instruction again; 1: the program's fault
+    mov x2, sp                  // saved register frame, in case a SIGSEGV handler catches it
+    bl sentry_abort             // 0: backed; 1: fault; 2: caught SIGSEGV, restore full frame
     cbz x0, 1f
+    cmp x0, #2
+    b.eq 3f
     b fault
 2:
     mov x0, sp

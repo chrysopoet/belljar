@@ -490,6 +490,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::READ => self.counter_read(c, nonblock, a[1], a[2]),
             nr::WRITE => self.counter_write(c, nonblock, a[1], a[2]),
             nr::WRITEV | nr::RECVFROM | nr::SENDTO => Step::Return(-errno::EINVAL),
+            nr::RECVMSG | nr::SENDMSG => Step::Return(-errno::ENOTSOCK),
             _ => return self.on_anon(nr, a),
         })
     }
@@ -500,6 +501,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::READ | nr::WRITE | nr::WRITEV | nr::RECVFROM | nr::SENDTO => {
                 Step::Return(-errno::EINVAL)
             }
+            nr::RECVMSG | nr::SENDMSG => Step::Return(-errno::ENOTSOCK),
             _ => return self.on_anon(nr, a),
         })
     }

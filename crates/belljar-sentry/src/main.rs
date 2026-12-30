@@ -3614,22 +3614,46 @@ fn give_back(release: Release) {
     }
 }
 
+/// Delivers a synchronous `SIGSEGV` for an unhandled memory abort when the process installed a
+/// handler; returns `2` so the vectors restore the full register frame into the handler, or `1`
+/// to terminate the world with `GuestFault`.
+#[inline(never)]
+fn deliver_fault(
+    sentry: &mut Sentry<'static, GuestMemory>,
+    f: &mut [u64],
+    far: u64,
+    accerr: bool,
+) -> u64 {
+    let mut regs = read_regs(f);
+    if sentry.deliver_sigsegv(&mut regs, far, accerr) {
+        save_vectors(sentry, regs.sp);
+        write_regs(f, &regs);
+        2
+    } else {
+        1
+    }
+}
+
 /// Called by the vectors for an abort from the program: a translation fault on an
 /// address the program has mapped is backed, and a write to a block a `fork` shares is given a
-/// block of its own or the block alone; the program goes on (0). Anything else is the
-/// program's fault, which ends the run (1).
+/// block of its own or the block alone; the program goes on (0). A memory fault with a caught
+/// `SIGSEGV` handler enters that handler (2). Anything else is the program's fault, which ends
+/// the run (1).
 #[unsafe(no_mangle)]
-extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
+extern "C" fn sentry_abort(esr: u64, far: u64, frame: *mut u64) -> u64 {
     let ec = esr >> 26;
     let is_exec = ec == 0x20;
     let is_data = ec == 0x24;
-    let is_write = is_data && esr & (1 << 6) != 0;
-    let translation = (esr & 0x3f) >> 2 == 1;
-    // A permission fault of any level, from a data access that writes (WnR).
-    let shared_write = is_write && (esr & 0x3f) >> 2 == 3;
-    if !(is_data || is_exec) || !(translation || shared_write) {
+    if !(is_data || is_exec) {
         return 1;
     }
+    // SAFETY: `frame` is the 32-word register frame saved on the sentry's stack by `vectors.S`.
+    let f = unsafe { core::slice::from_raw_parts_mut(frame, 32) };
+    let is_write = is_data && esr & (1 << 6) != 0;
+    let dfsc_class = (esr & 0x3f) >> 2;
+    let translation = dfsc_class == 1;
+    // A permission fault of any level, from a data access that writes (WnR).
+    let shared_write = is_write && dfsc_class == 3;
     let guard = lock();
     let state = STATE.0.get();
     // SAFETY: under the lock (see `Cell`).
@@ -3645,17 +3669,20 @@ extern "C" fn sentry_abort(esr: u64, far: u64) -> u64 {
         fault();
     }
     sentry.on_thread(slot);
+    if !(translation || shared_write) {
+        return deliver_fault(sentry, f, far, dfsc_class == 3);
+    }
     let Some(prot_bits) = sentry.prot_at(far).map(u64::from) else {
-        return 1;
+        return deliver_fault(sentry, f, far, false);
     };
     if prot_bits == 0 {
-        return 1;
+        return deliver_fault(sentry, f, far, true);
     }
     if is_exec && prot_bits & prot::EXEC == 0 {
-        return 1;
+        return deliver_fault(sentry, f, far, true);
     }
     if is_write && prot_bits & prot::WRITE == 0 {
-        return 1;
+        return deliver_fault(sentry, f, far, true);
     }
     let t0 = counts::now();
     let done = if translation {

@@ -126,7 +126,7 @@ fn the_files_of_proc_are_read_only_and_other_paths_are_not_made() {
         -errno::EACCES
     );
     assert_eq!(
-        ret(&mut s, nr::OPENAT, [AT_FDCWD, stat, 0o200000, 0, 0, 0]),
+        ret(&mut s, nr::OPENAT, [AT_FDCWD, stat, 0o40000, 0, 0, 0]),
         -errno::ENOTDIR
     );
     assert_eq!(

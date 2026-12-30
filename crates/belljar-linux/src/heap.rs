@@ -74,6 +74,10 @@ pub mod advice {
     pub const FREE: u64 = 8;
 }
 
+/// Flag bit in `Heap::prots` for a read-only `MAP_SHARED` mapping whose protection cannot be
+/// promoted to `PROT_WRITE` by `mprotect`.
+const NO_WRITE: u8 = 1 << 7;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Span {
     start_page: u32,
@@ -363,7 +367,7 @@ impl Heap {
             return self.spans[..self.count]
                 .iter()
                 .position(|s| (s.start()..s.end()).contains(&addr))
-                .map(|i| self.prots[i]);
+                .map(|i| self.prots[i] & prot::ALL as u8);
         }
         if let Some(r) = self.regions[..self.region_count]
             .iter()
@@ -412,7 +416,7 @@ impl Heap {
         };
         for i in 0..self.count {
             let s = self.spans[i];
-            if overlaps(s.start(), s.end()) && !merge(self.prots[i]) {
+            if overlaps(s.start(), s.end()) && !merge(self.prots[i] & prot::ALL as u8) {
                 return None;
             }
         }
@@ -599,14 +603,21 @@ impl Heap {
         after_remove < MAX_SPANS
     }
 
-    /// Sets the protection metadata of window range `[start, end)`, which is already mapped.
-    pub(crate) fn set_span_prot(&mut self, addr: u64, len: u64, prot_bits: u64) -> Result<(), i64> {
+    /// Sets the protection metadata of window range `[start, end)`, optionally marking it
+    /// non-promotable to `PROT_WRITE` (`no_write`).
+    pub(crate) fn set_span_prot_flags(
+        &mut self,
+        addr: u64,
+        len: u64,
+        prot_bits: u64,
+        no_write: bool,
+    ) -> Result<(), i64> {
         let span = page_span(len).ok_or(errno::ENOMEM)?;
         if span == 0 {
             return Ok(());
         }
         let end = addr.checked_add(span).ok_or(errno::ENOMEM)?;
-        let prot = (prot_bits & prot::ALL) as u8;
+        let prot = (prot_bits & prot::ALL) as u8 | if no_write { NO_WRITE } else { 0 };
         if !self.can_reprotect(addr, end, prot) {
             return Err(errno::ENOMEM);
         }
@@ -858,13 +869,32 @@ impl Heap {
             return -errno::ENOMEM;
         };
         if addr >= self.lo && end <= self.hi {
-            if !self.can_reprotect(addr, end, prot_bits as u8) {
+            let mut has_no_write = false;
+            let mut all_no_write = true;
+            for i in 0..self.count {
+                let s = self.spans[i];
+                if s.end() <= addr || s.start() >= end {
+                    continue;
+                }
+                if self.prots[i] & NO_WRITE != 0 {
+                    has_no_write = true;
+                } else {
+                    all_no_write = false;
+                }
+            }
+            if has_no_write && prot_bits & prot::WRITE != 0 {
+                return -errno::EACCES;
+            }
+            let keep_no_write = has_no_write && all_no_write;
+            let target_prot =
+                (prot_bits & prot::ALL) as u8 | if keep_no_write { NO_WRITE } else { 0 };
+            if !self.can_reprotect(addr, end, target_prot) {
                 return -errno::ENOMEM;
             }
             if mem.protect(addr, span, prot_bits).is_none() {
                 return -errno::ENOMEM;
             }
-            if let Err(e) = self.set_span_prot(addr, span, prot_bits) {
+            if let Err(e) = self.set_span_prot_flags(addr, span, prot_bits, keep_no_write) {
                 return -e;
             }
         } else {

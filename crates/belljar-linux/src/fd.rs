@@ -268,11 +268,17 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 } => {
                     self.socket_closed(rx, tx, shut);
                     if let Some(id) = local {
-                        self.release_local(id);
+                        self.release_local_peer(id);
                     }
                 }
                 Slot::Inotify(i) => self.inotify_closed(i),
                 Slot::Link { id, .. } => self.link_closed(id),
+                Slot::Node {
+                    path,
+                    number,
+                    folder: false,
+                    ..
+                } => self.release_unlinked_node(d, path, number),
                 _ => {}
             }
             // Its entries leave every epoll set; a counter or a set is free again. A
@@ -354,6 +360,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::WRITEV
             | nr::RECVFROM
             | nr::SENDTO
+            | nr::RECVMSG
+            | nr::SENDMSG
             | nr::CONNECT
             | nr::BIND
             | nr::LISTEN

@@ -16,10 +16,23 @@ pub(crate) const AF_UNIX: u64 = 1;
 const SOCK_STREAM: u64 = 1;
 const SOCK_SEQPACKET: u64 = 5;
 const SOCK_TYPE: u64 = 0xf;
-/// `recvfrom` and `sendto` flags this world carries: `MSG_DONTWAIT` and, for a send,
-/// `MSG_NOSIGNAL`.
+/// `recvfrom`, `sendto`, `recvmsg`, and `sendmsg` flags this world carries.
+const MSG_PEEK: u64 = 0x2;
 const MSG_DONTWAIT: u64 = 0x40;
 const MSG_NOSIGNAL: u64 = 0x4000;
+const MSG_CMSG_CLOEXEC: u64 = 0x4000_0000;
+/// Size of Linux aarch64 `struct msghdr`.
+pub(crate) const MSGHDR_SIZE: usize = 56;
+
+/// Parsed Linux aarch64 `struct msghdr`.
+#[derive(Clone, Copy)]
+pub(crate) struct MsgHdr {
+    pub(crate) name: u64,
+    pub(crate) namelen: u32,
+    pub(crate) iov: u64,
+    pub(crate) iovlen: u64,
+    pub(crate) controllen: u64,
+}
 /// A socket's `st_mode`: a socket every user may use, as Linux gives one with no file.
 const SOCKET_MODE: u32 = 0o140000 | 0o777;
 /// What `shutdown` closed of a socket: its reading side, its writing side.
@@ -29,9 +42,12 @@ pub(crate) const SHUT_WRITE: u8 = 2;
 const EPIPE: i64 = 32;
 /// `getsockopt`'s socket level and the options a pair answers.
 const SOL_SOCKET: u64 = 1;
+const SO_TYPE: u64 = 3;
 const SO_ERROR: u64 = 4;
 const SO_SNDBUF: u64 = 7;
 const SO_RCVBUF: u64 = 8;
+const SO_ACCEPTCONN: u64 = 30;
+const SO_DOMAIN: u64 = 39;
 /// Protocol not available: an option a pair does not answer.
 const ENOPROTOOPT: i64 = 92;
 /// What `getsockname` writes for a socket with no name: its family, `AF_UNIX`, and no path.
@@ -150,6 +166,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     a[3] & MSG_NOSIGNAL == 0,
                 )
             }
+            nr::RECVMSG => self.socket_recvmsg(rx, read_shut, nonblock, a[1], a[2]),
+            nr::SENDMSG => self.socket_sendmsg(tx, write_shut, nonblock, a[1], a[2]),
             nr::BIND | nr::LISTEN | nr::ACCEPT | nr::ACCEPT4 => Step::Return(-errno::EINVAL),
             nr::CONNECT => Step::Return(-errno::EISCONN),
             nr::GETSOCKNAME | nr::GETPEERNAME => {
@@ -159,11 +177,122 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 else {
                     return Some(Step::Return(self.unnamed(a[1], a[2])));
                 };
-                Step::Return(self.local_name(id, nr == nr::GETPEERNAME, a[1], a[2]))
+                Step::Return(self.peer_name(id, nr == nr::GETPEERNAME, a[1], a[2]))
             }
-            nr::GETSOCKOPT => Step::Return(self.getsockopt(a[1], a[2], a[3], a[4])),
+            nr::GETSOCKOPT => {
+                let local = match self.desc_at(d).map(|d| d.slot) {
+                    Some(Slot::Socket { local, .. }) => local,
+                    _ => None,
+                };
+                Step::Return(self.getsockopt(local, a[1], a[2], a[3], a[4]))
+            }
+            nr::SETSOCKOPT => match self.mem.bytes(a[3], a[4].min(16) as usize) {
+                Some(_) => Step::Return(0),
+                None => Step::Return(-errno::EFAULT),
+            },
             _ => return self.on_fifo(nr, a, self.pipes_waiting(rx), SOCKET_MODE),
         })
+    }
+
+    /// Reads a Linux aarch64 `struct msghdr` at `ptr`.
+    pub(crate) fn read_msghdr(&self, ptr: u64) -> Result<MsgHdr, i64> {
+        let b = self.mem.bytes(ptr, MSGHDR_SIZE).ok_or(errno::EFAULT)?;
+        let u64_at = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap_or_default());
+        let u32_at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap_or_default());
+        Ok(MsgHdr {
+            name: u64_at(0),
+            namelen: u32_at(8),
+            iov: u64_at(16),
+            iovlen: u64_at(24),
+            controllen: u64_at(40),
+        })
+    }
+
+    /// Writes the output fields of `struct msghdr` after a successful `recvmsg` with no peer
+    /// address and no ancillary control messages.
+    pub(crate) fn finish_recvmsg(&mut self, ptr: u64, hdr: MsgHdr) -> Result<(), i64> {
+        let out = self.mem.bytes_mut(ptr, MSGHDR_SIZE).ok_or(errno::EFAULT)?;
+        if hdr.name != 0 {
+            out[8..12].copy_from_slice(&0u32.to_le_bytes());
+        }
+        out[40..48].copy_from_slice(&0u64.to_le_bytes());
+        out[48..52].copy_from_slice(&0u32.to_le_bytes());
+        Ok(())
+    }
+
+    fn socket_recvmsg(
+        &mut self,
+        rx: usize,
+        read_shut: bool,
+        nonblock: bool,
+        msg_ptr: u64,
+        flags: u64,
+    ) -> Step {
+        if flags & !(MSG_PEEK | MSG_DONTWAIT | MSG_NOSIGNAL | MSG_CMSG_CLOEXEC) != 0 {
+            return Step::Return(-errno::ENOTSUP);
+        }
+        let hdr = match self.read_msghdr(msg_ptr) {
+            Ok(h) => h,
+            Err(e) => return Step::Return(-e),
+        };
+        if hdr.iovlen > UIO_MAXIOV {
+            return Step::Return(-errno::EINVAL);
+        }
+        if read_shut {
+            return match self.finish_recvmsg(msg_ptr, hdr) {
+                Ok(()) => Step::Return(0),
+                Err(e) => Step::Return(-e),
+            };
+        }
+        let step = self.pipe_read_pieces(
+            rx,
+            nonblock || flags & MSG_DONTWAIT != 0,
+            Pieces::Vector(hdr.iov, hdr.iovlen),
+            flags & MSG_PEEK != 0,
+        );
+        match step {
+            Step::Return(n) if n >= 0 => match self.finish_recvmsg(msg_ptr, hdr) {
+                Ok(()) => Step::Return(n),
+                Err(e) => Step::Return(-e),
+            },
+            other => other,
+        }
+    }
+
+    fn socket_sendmsg(
+        &mut self,
+        tx: usize,
+        write_shut: bool,
+        nonblock: bool,
+        msg_ptr: u64,
+        flags: u64,
+    ) -> Step {
+        if flags & !(MSG_DONTWAIT | MSG_NOSIGNAL) != 0 {
+            return Step::Return(-errno::ENOTSUP);
+        }
+        let hdr = match self.read_msghdr(msg_ptr) {
+            Ok(h) => h,
+            Err(e) => return Step::Return(-e),
+        };
+        if hdr.controllen != 0 {
+            return Step::Return(-errno::ENOTSUP);
+        }
+        if hdr.namelen != 0 {
+            return Step::Return(-errno::EISCONN);
+        }
+        if hdr.iovlen > UIO_MAXIOV {
+            return Step::Return(-errno::EINVAL);
+        }
+        let signal = flags & MSG_NOSIGNAL == 0;
+        if write_shut {
+            return self.write_shut(signal);
+        }
+        self.pipe_write(
+            tx,
+            nonblock || flags & MSG_DONTWAIT != 0,
+            Pieces::Vector(hdr.iov, hdr.iovlen),
+            signal,
+        )
     }
 
     /// A write after `shutdown` closed the writing side: `EPIPE`, after `SIGPIPE` when `signal`.
@@ -223,14 +352,27 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// `getsockopt` of a socket at the socket level: the buffer sizes, which are a
-    /// pipe's, and no pending error. Any other option is `ENOPROTOOPT`.
-    fn getsockopt(&mut self, level: u64, name: u64, value: u64, len: u64) -> i64 {
+    /// pipe's, and no pending error. Connected local streams also answer `SO_TYPE`, `SO_DOMAIN`,
+    /// and `SO_ACCEPTCONN`. Any other option is `ENOPROTOOPT`.
+    fn getsockopt(
+        &mut self,
+        local: Option<u8>,
+        level: u64,
+        name: u64,
+        value: u64,
+        len: u64,
+    ) -> i64 {
         if level != SOL_SOCKET {
             return -ENOPROTOOPT;
         }
         let answer: i32 = match name {
             SO_ERROR => 0,
             SO_SNDBUF | SO_RCVBUF => crate::PIPE_SIZE as i32,
+            SO_TYPE if local.is_some() => SOCK_STREAM as i32,
+            SO_DOMAIN if local.is_some() => {
+                i32::from(self.peers[local.unwrap_or(0) as usize].domain())
+            }
+            SO_ACCEPTCONN if local.is_some() => 0,
             _ => return -ENOPROTOOPT,
         };
         let Some(given) = self.mem.bytes(len, 4) else {

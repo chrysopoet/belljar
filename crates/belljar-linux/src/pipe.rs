@@ -414,7 +414,26 @@ impl<'a, M: Memory> Sentry<'a, M> {
 
     /// Reads up to `count` bytes of pipe `p` into `buf`.
     pub(crate) fn pipe_read(&mut self, p: usize, nonblock: bool, buf: u64, count: u64) -> Step {
-        if count == 0 {
+        self.pipe_read_pieces(p, nonblock, Pieces::One(buf, count), false)
+    }
+
+    /// Reads available bytes of pipe `p` into `pieces`; when `peek` is set, leaves the bytes in
+    /// the pipe.
+    pub(crate) fn pipe_read_pieces(
+        &mut self,
+        p: usize,
+        nonblock: bool,
+        pieces: Pieces,
+        peek: bool,
+    ) -> Step {
+        let mut total = 0u64;
+        for i in 0..pieces.count() {
+            match self.piece(pieces, i) {
+                Ok((_, len)) => total = total.saturating_add(len),
+                Err(e) => return Step::Return(-e),
+            }
+        }
+        if total == 0 {
             return Step::Return(0);
         }
         let pipe = self.pipes.pipes[p];
@@ -425,15 +444,38 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 _ => self.block_on(p),
             };
         }
-        let n = (pipe.len as usize).min(usize::try_from(count).unwrap_or(usize::MAX));
-        if self.copy(p, pipe.head as usize, buf, n, false).is_none() {
-            return Step::Return(-errno::EFAULT);
+        let mut head = pipe.head as usize;
+        let mut left = (pipe.len as usize).min(usize::try_from(total).unwrap_or(usize::MAX));
+        let mut done = 0usize;
+        for i in 0..pieces.count() {
+            if left == 0 {
+                break;
+            }
+            let (base, len) = match self.piece(pieces, i) {
+                Ok(piece) => piece,
+                Err(e) => return Step::Return(-e),
+            };
+            let n = left.min(usize::try_from(len).unwrap_or(usize::MAX));
+            if n == 0 {
+                continue;
+            }
+            if self.copy(p, head, base, n, false).is_none() {
+                if done > 0 {
+                    break;
+                }
+                return Step::Return(-errno::EFAULT);
+            }
+            head = (head + n) % PIPE_SIZE;
+            left -= n;
+            done += n;
         }
-        let pipe = &mut self.pipes.pipes[p];
-        pipe.head = ((pipe.head as usize + n) % PIPE_SIZE) as u32;
-        pipe.len -= n as u32;
-        self.changed(p);
-        Step::Return(n as i64)
+        if !peek && done > 0 {
+            let pipe = &mut self.pipes.pipes[p];
+            pipe.head = head as u32;
+            pipe.len -= done as u32;
+            self.changed(p);
+        }
+        Step::Return(done as i64)
     }
 
     /// Writes `pieces` to pipe `p` as `pipe(7)` says: up to `PIPE_BUF` whole, more in parts until
