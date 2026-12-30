@@ -148,6 +148,7 @@ static void cache_case(void) {
     __asm__ volatile("dsb ish" ::: "memory");
     __asm__ volatile("ic ivau, %0" ::"r"(code) : "memory");
     __asm__ volatile("dsb ish\nisb" ::: "memory");
+    if (xmprotect(code, 4096, PROT_READ | PROT_EXEC) != 0) xexit(19);
     int (*fn)(void) = (int (*)(void))(void *)code;
     if (fn() != 42) xexit(21);
     put("cache ok\n");

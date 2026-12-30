@@ -20,9 +20,15 @@ pub(crate) fn page_span(len: u64) -> Option<u64> {
 
 pub use crate::pool::BLOCK;
 
-/// The most spans a program's mappings take. Neighbouring spans are merged, so a program's
-/// libraries, arenas and thread stacks take a few each; past it, `mmap` is `ENOMEM`.
-pub const MAX_SPANS: usize = 512;
+/// The most spans a program's mappings take. Neighbouring spans with matching protections are
+/// merged, so a program's libraries, arenas and thread stacks take a few each; past it, `mmap` is
+/// `ENOMEM`.
+pub const MAX_SPANS: usize = 1536;
+/// Highest guest address representable in a page-granule [`Span`] (16 TiB, well above 39-bit VAs).
+const MAX_PAGE_ADDR: u64 = u32::MAX as u64 * PAGE;
+/// The most explicit protection regions outside the mappings window (loaded ELF segments plus
+/// `mprotect` updates on segments, `brk`, or stack).
+const MAX_REGIONS: usize = 64;
 
 /// `mmap` protection bits, as Linux has them.
 pub mod prot {
@@ -32,8 +38,7 @@ pub mod prot {
     pub const WRITE: u64 = 2;
     /// Run.
     pub const EXEC: u64 = 4;
-    /// Every protection a mapping may ask for. Each is accepted and none is enforced: the program's
-    /// memory is readable, writable and runnable by the program whatever it asks.
+    /// Every protection a mapping may ask for, enforced in hardware page tables.
     pub const ALL: u64 = READ | WRITE | EXEC;
 }
 /// `mmap` flags.
@@ -71,8 +76,37 @@ pub mod advice {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Span {
+    start_page: u32,
+    end_page: u32,
+}
+
+impl Span {
+    const EMPTY: Span = Span {
+        start_page: 0,
+        end_page: 0,
+    };
+
+    fn new(start: u64, end: u64) -> Span {
+        Span {
+            start_page: (start / PAGE) as u32,
+            end_page: (end / PAGE) as u32,
+        }
+    }
+
+    fn start(self) -> u64 {
+        u64::from(self.start_page) * PAGE
+    }
+
+    fn end(self) -> u64 {
+        u64::from(self.end_page) * PAGE
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProtRegion {
     start: u64,
     end: u64,
+    prot: u8,
 }
 
 /// The program's address space: where its break, its mappings and its stack are.
@@ -90,7 +124,13 @@ pub struct Heap {
     stack: Span,
     /// The mappings, sorted and apart.
     spans: [Span; MAX_SPANS],
+    /// The `PROT_*` bits of each mapping in `spans`, parallel to `spans`.
+    prots: [u8; MAX_SPANS],
     count: usize,
+    /// Explicit protection ranges outside the window (loaded ELF segments and `mprotect` on
+    /// segments, `brk`, or stack); later entries take precedence over earlier ones.
+    regions: [ProtRegion; MAX_REGIONS],
+    region_count: usize,
     /// The other place a program's segments and break may be, `[start, end)`, such as the low one
     /// for a program linked below the sentry's block: the current one is `[floor,
     /// brk_limit)`. Both are below 4 GiB, so it takes 8 bytes. `(0, 0)` is none.
@@ -106,11 +146,11 @@ impl Heap {
             Origin::Segment
         } else if (self.base..self.brk_end()).contains(&addr) {
             Origin::Break
-        } else if (self.stack.start..self.stack.end).contains(&addr) {
+        } else if (self.stack.start()..self.stack.end()).contains(&addr) {
             Origin::Stack
         } else if self.spans[..self.count]
             .iter()
-            .any(|s| (s.start..s.end).contains(&addr) && s.end - s.start < BLOCK)
+            .any(|s| (s.start()..s.end()).contains(&addr) && s.end() - s.start() < BLOCK)
         {
             Origin::SmallMapping
         } else {
@@ -126,9 +166,16 @@ impl Heap {
         brk_limit: 0,
         lo: 0,
         hi: 0,
-        stack: Span { start: 0, end: 0 },
-        spans: [Span { start: 0, end: 0 }; MAX_SPANS],
+        stack: Span::EMPTY,
+        spans: [Span::EMPTY; MAX_SPANS],
+        prots: [0; MAX_SPANS],
         count: 0,
+        regions: [ProtRegion {
+            start: 0,
+            end: 0,
+            prot: 0,
+        }; MAX_REGIONS],
+        region_count: 0,
         other: (0, 0),
     };
 
@@ -144,7 +191,10 @@ impl Heap {
         self.hi = src.hi;
         self.stack = src.stack;
         self.spans[..src.count].copy_from_slice(&src.spans[..src.count]);
+        self.prots[..src.count].copy_from_slice(&src.prots[..src.count]);
         self.count = src.count;
+        self.regions[..src.region_count].copy_from_slice(&src.regions[..src.region_count]);
+        self.region_count = src.region_count;
         self.other = src.other;
     }
 
@@ -157,7 +207,9 @@ impl Heap {
     /// An address space whose break grows in `[base, brk_limit)` and whose mappings are in the
     /// window `[lo, hi)`, above it. Every bound 4 KiB aligned.
     pub fn split(base: u64, brk_limit: u64, lo: u64, hi: u64) -> Option<Heap> {
-        let aligned = [base, brk_limit, lo, hi].iter().all(|v| v % PAGE == 0);
+        let aligned = [base, brk_limit, lo, hi]
+            .iter()
+            .all(|v| v % PAGE == 0 && *v <= MAX_PAGE_ADDR);
         let shared = lo == base && hi == brk_limit;
         if !aligned || base >= brk_limit || lo >= hi || !(shared || brk_limit <= lo) {
             return None;
@@ -185,10 +237,14 @@ impl Heap {
 
     /// The same address space with the stack at `[start, end)`, which is always mapped.
     pub fn with_stack(mut self, start: u64, end: u64) -> Option<Heap> {
-        if start >= end || !start.is_multiple_of(PAGE) || !end.is_multiple_of(PAGE) {
+        if start >= end
+            || !start.is_multiple_of(PAGE)
+            || !end.is_multiple_of(PAGE)
+            || end > MAX_PAGE_ADDR
+        {
             return None;
         }
-        self.stack = Span { start, end };
+        self.stack = Span::new(start, end);
         Some(self)
     }
 
@@ -243,14 +299,14 @@ impl Heap {
 
     /// The top of the stack.
     pub fn stack_end(&self) -> u64 {
-        self.stack.end
+        self.stack.end()
     }
 
     /// The free 2 MiB block between the mappings' window and the stack, which neither the program
     /// nor any mapping uses, if there is one: `execve` stages its arguments there.
     pub fn gap(&self) -> Option<u64> {
         let start = self.hi.div_ceil(BLOCK) * BLOCK;
-        (self.hi != 0 && start.checked_add(BLOCK)? <= self.stack.start).then_some(start)
+        (self.hi != 0 && start.checked_add(BLOCK)? <= self.stack.start()).then_some(start)
     }
 
     /// Gives up the whole address space, as `execve` does: every 2 MiB block that held
@@ -266,11 +322,108 @@ impl Heap {
         let mut release = |addr, len| mem.release(addr, len);
         out(&mut release, self.floor, self.brk_end());
         for s in self.spans[..self.count].iter() {
-            out(&mut release, s.start, s.end);
+            out(&mut release, s.start(), s.end());
         }
-        out(&mut release, self.stack.start, self.stack.end);
+        out(&mut release, self.stack.start(), self.stack.end());
         self.brk = self.base;
         self.count = 0;
+        self.region_count = 0;
+    }
+
+    /// Records the protection bits of a non-window range (a loaded ELF segment, or an `mprotect`
+    /// on segments, `brk`, or stack). Later entries override earlier ones; updating the exact same
+    /// range moves it to the end without consuming another slot.
+    pub fn add_region(&mut self, start: u64, end: u64, prot_bits: u64) {
+        let start = start / PAGE * PAGE;
+        let end = end.div_ceil(PAGE) * PAGE;
+        if start >= end {
+            return;
+        }
+        let prot = (prot_bits & prot::ALL) as u8;
+        if let Some(pos) = self.regions[..self.region_count]
+            .iter()
+            .position(|r| r.start == start && r.end == end)
+        {
+            self.regions.copy_within(pos + 1..self.region_count, pos);
+            self.regions[self.region_count - 1] = ProtRegion { start, end, prot };
+            return;
+        }
+        if self.region_count < MAX_REGIONS {
+            self.regions[self.region_count] = ProtRegion { start, end, prot };
+            self.region_count += 1;
+        } else {
+            self.regions.copy_within(1..MAX_REGIONS, 0);
+            self.regions[MAX_REGIONS - 1] = ProtRegion { start, end, prot };
+        }
+    }
+
+    /// The protection bits (`PROT_*`) at guest address `addr`, or `None` when `addr` is unmapped.
+    pub fn prot_at(&self, addr: u64) -> Option<u8> {
+        if (self.lo..self.hi).contains(&addr) {
+            return self.spans[..self.count]
+                .iter()
+                .position(|s| (s.start()..s.end()).contains(&addr))
+                .map(|i| self.prots[i]);
+        }
+        if let Some(r) = self.regions[..self.region_count]
+            .iter()
+            .rev()
+            .find(|r| (r.start..r.end).contains(&addr))
+        {
+            return Some(r.prot);
+        }
+        if (self.floor..self.brk_end()).contains(&addr)
+            || (self.stack.start()..self.stack.end()).contains(&addr)
+        {
+            return Some((prot::READ | prot::WRITE) as u8);
+        }
+        None
+    }
+
+    /// The uniform non-zero protection of the whole 2 MiB block at `block_va`, if every mapped
+    /// range intersecting that block shares the same non-zero protection and the block is safe to
+    /// back as a single level 2 block descriptor. Returns `None` when per-page level 3 entries are
+    /// needed (mixed protections, `PROT_NONE` guard pages, explicit segment/override regions, or
+    /// the low guard block at address 0).
+    pub fn block_prot(&self, block_va: u64) -> Option<u8> {
+        if block_va == 0 {
+            return None;
+        }
+        let block_end = block_va.checked_add(BLOCK)?;
+        let overlaps = |a: u64, b: u64| a < block_end && block_va < b;
+        if self.regions[..self.region_count]
+            .iter()
+            .any(|r| overlaps(r.start, r.end))
+        {
+            return None;
+        }
+        let mut uniform: Option<u8> = None;
+        let mut merge = |p: u8| -> bool {
+            if p == 0 {
+                return false;
+            }
+            match uniform {
+                Some(u) => u == p,
+                None => {
+                    uniform = Some(p);
+                    true
+                }
+            }
+        };
+        for i in 0..self.count {
+            let s = self.spans[i];
+            if overlaps(s.start(), s.end()) && !merge(self.prots[i]) {
+                return None;
+            }
+        }
+        let rw = (prot::READ | prot::WRITE) as u8;
+        if overlaps(self.floor, self.brk_end()) && !merge(rw) {
+            return None;
+        }
+        if overlaps(self.stack.start(), self.stack.end()) && !merge(rw) {
+            return None;
+        }
+        uniform
     }
 
     /// The same address space, empty, with its break starting at `base`: the window,
@@ -284,8 +437,8 @@ impl Heap {
         };
         let mut heap = Heap::split(base, self.brk_limit, lo, hi)?.with_floor(self.floor)?;
         heap.other = self.other;
-        if self.stack.end > self.stack.start {
-            heap.with_stack(self.stack.start, self.stack.end)
+        if self.stack.end() > self.stack.start() {
+            heap.with_stack(self.stack.start(), self.stack.end())
         } else {
             Some(heap)
         }
@@ -309,14 +462,14 @@ impl Heap {
         while at < end {
             let reach = if (self.floor..self.brk_end()).contains(&at) {
                 self.brk_end()
-            } else if (self.stack.start..self.stack.end).contains(&at) {
-                self.stack.end
+            } else if (self.stack.start()..self.stack.end()).contains(&at) {
+                self.stack.end()
             } else {
                 match self.spans[..self.count]
                     .iter()
-                    .find(|s| (s.start..s.end).contains(&at))
+                    .find(|s| (s.start()..s.end()).contains(&at))
                 {
-                    Some(s) => s.end,
+                    Some(s) => s.end(),
                     None => return false,
                 }
             };
@@ -329,10 +482,10 @@ impl Heap {
     fn in_use(&self, start: u64, end: u64) -> bool {
         let overlaps = |a: u64, b: u64| a < end && start < b;
         overlaps(self.floor, self.brk_end())
-            || overlaps(self.stack.start, self.stack.end)
+            || overlaps(self.stack.start(), self.stack.end())
             || self.spans[..self.count]
                 .iter()
-                .any(|s| overlaps(s.start, s.end))
+                .any(|s| overlaps(s.start(), s.end()))
     }
 
     /// The highest free range of `len` bytes in the window, above the break where they share it.
@@ -340,10 +493,10 @@ impl Heap {
         let floor = self.lo.max(self.brk_end());
         let mut top = self.hi;
         for s in self.spans[..self.count].iter().rev() {
-            if top >= s.end && top - s.end >= len && top - len >= floor {
+            if top >= s.end() && top - s.end() >= len && top - len >= floor {
                 return Some(top - len);
             }
-            top = top.min(s.start);
+            top = top.min(s.start());
         }
         (top >= floor && top - floor >= len).then(|| top - len)
     }
@@ -353,7 +506,7 @@ impl Heap {
     fn remove(&mut self, start: u64, end: u64) -> Result<(), i64> {
         let splits = self.spans[..self.count]
             .iter()
-            .any(|s| s.start < start && s.end > end);
+            .any(|s| s.start() < start && s.end() > end);
         if splits && self.count == MAX_SPANS {
             return Err(errno::ENOMEM);
         }
@@ -362,61 +515,103 @@ impl Heap {
         let mut tail = None;
         while i < self.count {
             let s = self.spans[i];
+            let p = self.prots[i];
             i += 1;
-            if s.end <= start || s.start >= end {
+            if s.end() <= start || s.start() >= end {
                 self.spans[out] = s;
+                self.prots[out] = p;
                 out += 1;
                 continue;
             }
-            if s.start < start {
-                self.spans[out] = Span {
-                    start: s.start,
-                    end: start,
-                };
+            if s.start() < start {
+                self.spans[out] = Span::new(s.start(), start);
+                self.prots[out] = p;
                 out += 1;
             }
-            if s.end > end {
-                tail = Some((
-                    out,
-                    Span {
-                        start: end,
-                        end: s.end,
-                    },
-                ));
+            if s.end() > end {
+                tail = Some((out, Span::new(end, s.end()), p));
             }
         }
         self.count = out;
-        if let Some((at, span)) = tail {
+        if let Some((at, span, prot)) = tail {
             self.spans.copy_within(at..self.count, at + 1);
+            self.prots.copy_within(at..self.count, at + 1);
             self.spans[at] = span;
+            self.prots[at] = prot;
             self.count += 1;
         }
         Ok(())
     }
 
-    /// Adds `[start, end)`, which overlaps no span, merging it with the spans it touches.
-    fn insert(&mut self, start: u64, end: u64) -> Result<(), i64> {
-        let at = self.spans[..self.count].partition_point(|s| s.end <= start);
-        let joins_left = at > 0 && self.spans[at - 1].end == start;
-        let joins_right = at < self.count && self.spans[at].start == end;
+    /// Adds `[start, end)` with `prot`, which overlaps no span, merging it with touching spans
+    /// that carry the same protection.
+    fn insert(&mut self, start: u64, end: u64, prot: u8) -> Result<(), i64> {
+        let at = self.spans[..self.count].partition_point(|s| s.end() <= start);
+        let joins_left = at > 0 && self.spans[at - 1].end() == start && self.prots[at - 1] == prot;
+        let joins_right =
+            at < self.count && self.spans[at].start() == end && self.prots[at] == prot;
         match (joins_left, joins_right) {
             (true, true) => {
-                self.spans[at - 1].end = self.spans[at].end;
+                self.spans[at - 1].end_page = self.spans[at].end_page;
                 self.spans.copy_within(at + 1..self.count, at);
+                self.prots.copy_within(at + 1..self.count, at);
                 self.count -= 1;
             }
-            (true, false) => self.spans[at - 1].end = end,
-            (false, true) => self.spans[at].start = start,
+            (true, false) => self.spans[at - 1].end_page = (end / PAGE) as u32,
+            (false, true) => self.spans[at].start_page = (start / PAGE) as u32,
             (false, false) => {
                 if self.count == MAX_SPANS {
                     return Err(errno::ENOMEM);
                 }
                 self.spans.copy_within(at..self.count, at + 1);
-                self.spans[at] = Span { start, end };
+                self.prots.copy_within(at..self.count, at + 1);
+                self.spans[at] = Span::new(start, end);
+                self.prots[at] = prot;
                 self.count += 1;
             }
         }
         Ok(())
+    }
+
+    /// Whether replacing the protection of window range `[start, end)` can fit in `MAX_SPANS`.
+    fn can_reprotect(&self, start: u64, end: u64, prot: u8) -> bool {
+        let mut removed = 0usize;
+        let mut split = false;
+        for i in 0..self.count {
+            let s = self.spans[i];
+            if s.end() <= start || s.start() >= end {
+                continue;
+            }
+            if s.start() <= start && s.end() >= end && self.prots[i] == prot {
+                return true;
+            }
+            if s.start() < start && s.end() > end {
+                split = true;
+            } else if s.start() >= start && s.end() <= end {
+                removed += 1;
+            }
+        }
+        let after_remove = if split {
+            self.count + 1
+        } else {
+            self.count - removed
+        };
+        after_remove < MAX_SPANS
+    }
+
+    /// Sets the protection metadata of window range `[start, end)`, which is already mapped.
+    pub(crate) fn set_span_prot(&mut self, addr: u64, len: u64, prot_bits: u64) -> Result<(), i64> {
+        let span = page_span(len).ok_or(errno::ENOMEM)?;
+        if span == 0 {
+            return Ok(());
+        }
+        let end = addr.checked_add(span).ok_or(errno::ENOMEM)?;
+        let prot = (prot_bits & prot::ALL) as u8;
+        if !self.can_reprotect(addr, end, prot) {
+            return Err(errno::ENOMEM);
+        }
+        self.remove(addr, end)?;
+        self.insert(addr, end, prot)
     }
 
     /// Gives the memory every whole 2 MiB block of `[start, end)` that nothing maps any more.
@@ -441,7 +636,7 @@ impl Heap {
         if new_end > old_end {
             let over = self.spans[..self.count]
                 .iter()
-                .any(|s| s.start < new_end && old_end < s.end);
+                .any(|s| s.start() < new_end && old_end < s.end());
             if over || mem.zero(old_end, (new_end - old_end) as usize).is_none() {
                 return self.brk;
             }
@@ -474,7 +669,7 @@ impl Heap {
             return Err(errno::EINVAL);
         }
         if flags & (map::FIXED | map::FIXED_NOREPLACE) != 0 {
-            return self.take_at(mem, addr, len, flags & map::FIXED != 0);
+            return self.take_at_prot(mem, addr, len, flags & map::FIXED != 0, prot_bits);
         }
         let span = page_span(len).ok_or(errno::ENOMEM)?;
         let mut at = self.find(span).ok_or(errno::ENOMEM)?;
@@ -485,12 +680,16 @@ impl Heap {
             }
         }
         mem.zero(at, span as usize).ok_or(errno::ENOMEM)?;
-        self.insert(at, at + span)?;
+        self.insert(at, at + span, prot_bits as u8)?;
+        if mem.protect(at, span, prot_bits).is_none() {
+            let _ = self.remove(at, at + span);
+            return Err(errno::ENOMEM);
+        }
         Ok(at)
     }
 
-    /// Maps `len` bytes at `addr`, in the window: with `replace`, over what was there; without
-    /// it, `EEXIST` if anything is.
+    /// Maps `len` bytes at `addr`, in the window, with read-write protection: with `replace`,
+    /// over what was there; without it, `EEXIST` if anything is.
     pub fn take_at(
         &mut self,
         mem: &mut impl Memory,
@@ -498,7 +697,19 @@ impl Heap {
         len: u64,
         replace: bool,
     ) -> Result<u64, i64> {
-        if !addr.is_multiple_of(PAGE) || len == 0 {
+        self.take_at_prot(mem, addr, len, replace, prot::READ | prot::WRITE)
+    }
+
+    /// Maps `len` bytes at `addr`, in the window, with `prot_bits`.
+    pub fn take_at_prot(
+        &mut self,
+        mem: &mut impl Memory,
+        addr: u64,
+        len: u64,
+        replace: bool,
+        prot_bits: u64,
+    ) -> Result<u64, i64> {
+        if !addr.is_multiple_of(PAGE) || len == 0 || prot_bits & !prot::ALL != 0 {
             return Err(errno::EINVAL);
         }
         let span = page_span(len).ok_or(errno::ENOMEM)?;
@@ -509,9 +720,16 @@ impl Heap {
         if !replace && self.in_use(addr, end) {
             return Err(errno::EEXIST);
         }
+        if !self.can_reprotect(addr, end, prot_bits as u8) {
+            return Err(errno::ENOMEM);
+        }
         self.remove(addr, end)?;
         mem.zero(addr, span as usize).ok_or(errno::ENOMEM)?;
-        self.insert(addr, end)?;
+        self.insert(addr, end, prot_bits as u8)?;
+        if mem.protect(addr, span, prot_bits).is_none() {
+            let _ = self.remove(addr, end);
+            return Err(errno::ENOMEM);
+        }
         Ok(addr)
     }
 
@@ -534,6 +752,7 @@ impl Heap {
             return -e;
         }
         self.release_unused(mem, addr, end);
+        mem.unmap(addr, end - addr);
         0
     }
 
@@ -573,16 +792,21 @@ impl Heap {
             if new_span < old_span {
                 self.remove(addr + new_span, old_end)?;
                 self.release_unused(mem, addr + new_span, old_end);
+                mem.unmap(addr + new_span, old_end - (addr + new_span));
             }
             return Ok(addr);
         }
+        let orig_prot = self
+            .prot_at(addr)
+            .unwrap_or((prot::READ | prot::WRITE) as u8);
         if let Some(new_end) = addr.checked_add(new_span)
             && new_end <= self.hi
             && !self.in_use(old_end, new_end)
         {
             mem.zero(old_end, (new_end - old_end) as usize)
                 .ok_or(errno::ENOMEM)?;
-            self.insert(old_end, new_end)?;
+            self.insert(old_end, new_end, orig_prot)?;
+            let _ = mem.protect(old_end, new_end - old_end, u64::from(orig_prot));
             return Ok(addr);
         }
         if flags & remap::MAYMOVE == 0 {
@@ -598,12 +822,14 @@ impl Heap {
                 .copy_from_slice(&page);
         }
         self.remove(addr, old_end)?;
-        if let Err(e) = self.insert(at, at + new_span) {
+        if let Err(e) = self.insert(at, at + new_span, orig_prot) {
             // Putting back what was just taken out needs no span more than there was.
-            let _ = self.insert(addr, old_end);
+            let _ = self.insert(addr, old_end, orig_prot);
             return Err(e);
         }
+        let _ = mem.protect(at, new_span, u64::from(orig_prot));
         self.release_unused(mem, addr, old_end);
+        mem.unmap(addr, old_end - addr);
         Ok(at)
     }
 
@@ -613,8 +839,8 @@ impl Heap {
         self.in_loaded(addr, len) || self.covers(addr, len)
     }
 
-    /// `mprotect`: every protection is accepted on mapped memory and none is enforced.
-    pub fn mprotect(&self, addr: u64, len: u64, prot_bits: u64) -> i64 {
+    /// `mprotect`: updates tracked protections and enforces them through `Memory::protect`.
+    pub fn mprotect(&mut self, mem: &mut impl Memory, addr: u64, len: u64, prot_bits: u64) -> i64 {
         if !addr.is_multiple_of(PAGE) {
             return -errno::EINVAL;
         }
@@ -622,11 +848,32 @@ impl Heap {
         if !self.maps(addr, span) {
             return -errno::ENOMEM;
         }
-        if prot_bits & !prot::ALL == 0 {
-            0
-        } else {
-            -errno::EINVAL
+        if prot_bits & !prot::ALL != 0 {
+            return -errno::EINVAL;
         }
+        if span == 0 {
+            return 0;
+        }
+        let Some(end) = addr.checked_add(span) else {
+            return -errno::ENOMEM;
+        };
+        if addr >= self.lo && end <= self.hi {
+            if !self.can_reprotect(addr, end, prot_bits as u8) {
+                return -errno::ENOMEM;
+            }
+            if mem.protect(addr, span, prot_bits).is_none() {
+                return -errno::ENOMEM;
+            }
+            if let Err(e) = self.set_span_prot(addr, span, prot_bits) {
+                return -e;
+            }
+        } else {
+            if mem.protect(addr, span, prot_bits).is_none() {
+                return -errno::ENOMEM;
+            }
+            self.add_region(addr, end, prot_bits);
+        }
+        0
     }
 
     /// `madvise`: `DONTNEED` and `FREE` leave the range mapped and reading as zero: its whole
@@ -876,7 +1123,9 @@ mod tests {
             Ok(at)
         );
         assert_eq!(mem.bytes(at, 1).unwrap(), &[0], "FIXED replaces");
-        assert_eq!(heap.count, 1, "the replaced range stays one span");
+        assert_eq!(heap.count, 2, "distinct protections keep separate spans");
+        assert_eq!(heap.prot_at(at), Some(3));
+        assert_eq!(heap.prot_at(at + PAGE), Some(5));
         assert!(heap.covers(at, 2 * PAGE));
     }
 
@@ -884,17 +1133,23 @@ mod tests {
     fn every_protection_is_accepted_and_none_is_refused_as_unsupported() {
         let (mut heap, mut mem) = arena();
         let at = heap.mmap(&mut mem, 0, PAGE, 0, anon()).unwrap();
+        assert_eq!(heap.prot_at(at), Some(0));
         for p in 0..=7 {
-            assert_eq!(heap.mprotect(at, PAGE, p), 0);
+            assert_eq!(heap.mprotect(&mut mem, at, PAGE, p), 0);
+            assert_eq!(heap.prot_at(at), Some(p as u8));
         }
-        assert_eq!(heap.mprotect(at, PAGE, 8), -errno::EINVAL);
+        assert_eq!(heap.mprotect(&mut mem, at, PAGE, 8), -errno::EINVAL);
     }
 
     #[test]
     fn the_loaded_segments_below_the_base_take_mprotect_and_munmap() {
         let (heap, mut mem) = arena();
         let mut heap = heap.with_floor(BASE - 8 * PAGE).unwrap();
-        assert_eq!(heap.mprotect(BASE - 4 * PAGE, 2 * PAGE, prot::READ), 0);
+        assert_eq!(
+            heap.mprotect(&mut mem, BASE - 4 * PAGE, 2 * PAGE, prot::READ),
+            0
+        );
+        assert_eq!(heap.prot_at(BASE - 4 * PAGE), Some(prot::READ as u8));
         assert_eq!(heap.munmap(&mut mem, BASE - 4 * PAGE, 2 * PAGE), 0);
         assert!(heap.covers(BASE - 4 * PAGE, PAGE), "and they stay mapped");
         assert!(heap.with_floor(BASE + PAGE).is_none());
@@ -1168,7 +1423,7 @@ mod tests {
     fn a_huge_length_is_an_errno_and_not_a_panic() {
         let (mut heap, mut mem) = arena();
         let a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
-        assert_eq!(heap.mprotect(a, u64::MAX, 3), -errno::ENOMEM);
+        assert_eq!(heap.mprotect(&mut mem, a, u64::MAX, 3), -errno::ENOMEM);
         assert_eq!(heap.munmap(&mut mem, a, u64::MAX), -errno::EINVAL);
         assert_eq!(
             heap.mmap(&mut mem, 0, u64::MAX, 3, anon()),
@@ -1185,10 +1440,16 @@ mod tests {
     fn mprotect_checks_the_range_is_mapped() {
         let (mut heap, mut mem) = arena();
         let a = heap.mmap(&mut mem, 0, PAGE, 3, anon()).unwrap();
-        assert_eq!(heap.mprotect(a, PAGE, prot::READ | prot::WRITE), 0);
-        assert_eq!(heap.mprotect(a + 1, PAGE, 3), -errno::EINVAL);
-        assert_eq!(heap.mprotect(a - PAGE, PAGE, 3), -errno::ENOMEM);
-        assert_eq!(heap.mprotect(BASE + SIZE, PAGE, 3), -errno::ENOMEM);
+        assert_eq!(
+            heap.mprotect(&mut mem, a, PAGE, prot::READ | prot::WRITE),
+            0
+        );
+        assert_eq!(heap.mprotect(&mut mem, a + 1, PAGE, 3), -errno::EINVAL);
+        assert_eq!(heap.mprotect(&mut mem, a - PAGE, PAGE, 3), -errno::ENOMEM);
+        assert_eq!(
+            heap.mprotect(&mut mem, BASE + SIZE, PAGE, 3),
+            -errno::ENOMEM
+        );
     }
 
     /// A record copied over one with more spans behaves as its source, and the spans

@@ -15,7 +15,8 @@ members = [
     "crates/belljar-consumer",
 ]
 # The guest's sentry is built for aarch64-unknown-none by belljar-hvf's build script, not by the workspace.
-exclude = ["crates/belljar-sentry"]
+# The libFuzzer crate is run with cargo-fuzz on a nightly toolchain, not by the default workspace build.
+exclude = ["crates/belljar-sentry", "fuzz"]
 
 [workspace.package]
 version = "0.1.0"

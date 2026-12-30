@@ -121,6 +121,10 @@ pub const PAUSE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pause.elf"));
 /// `determinism counter` reads the counter register itself (listed in `programs/determinism.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const DETERMINISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/determinism.elf"));
+/// Exercises hardware memory page protections (RO, NX, W^X) and `PROT_NONE`/thread/stack guard
+/// pages; its first argument selects the case (`programs/protections.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PROTECTIONS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/protections.elf"));
 
 /// Maps `MIB` MiB, touches each page, and prints the touch's ticks as JSON; `touch_big MIB u`
 /// reads an address nothing maps, which must fault.
@@ -284,6 +288,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("map_files", MAP_FILES),
     ("map_shift", MAP_SHIFT),
     ("copies", COPIES),
+    ("protections", PROTECTIONS),
     ("pie_interp", PIE_INTERP),
     ("pie_main", PIE_MAIN),
 ];

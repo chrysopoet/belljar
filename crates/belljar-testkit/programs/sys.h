@@ -61,8 +61,10 @@ __asm__(".global _start\n_start:\n  mov x0, sp\n  bl c_start\n  brk #0\n");
 #define SYS_getpid 172
 #define MADV_DONTNEED 4
 #define MADV_FREE 8
+#define PROT_NONE 0
 #define PROT_READ 1
 #define PROT_WRITE 2
+#define PROT_EXEC 4
 #define MAP_PRIVATE 0x02
 #define MAP_ANONYMOUS 0x20
 static inline i64 xmmap(u64 len, i64 prot, i64 flags, i64 fd) { return sc(SYS_mmap, 0, (i64)len, prot, flags, fd, 0); }

@@ -392,6 +392,15 @@ impl<'a, M: Memory> Sentry<'a, M> {
                     self.load_segment(*exe, interp_path.as_bytes(), seg, placed.interp_bias)?;
                 }
             }
+            // Apply ELF segment protections after all segment bytes are copied in.
+            for seg in main_elf.segments() {
+                self.protect_segment(seg, placed.bias)?;
+            }
+            if let Some((_, ielf)) = &interp {
+                for seg in ielf.segments() {
+                    self.protect_segment(seg, placed.interp_bias)?;
+                }
+            }
             self.copy_stack(stage + (IMAGE + image_at) as u64, stack.sp, image_len)
         })();
         self.mem.release_stage(stage);
@@ -546,6 +555,20 @@ impl<'a, M: Memory> Sentry<'a, M> {
         let n = read_exe(&self.image, self.layer.as_ref(), exe, path, seg.offset, out).ok()?;
         self.mem.sync_code(seg.vaddr + bias, len);
         (n == len).then_some(())
+    }
+
+    /// Records and enforces the hardware page protections of one loaded ELF segment.
+    fn protect_segment(&mut self, seg: &elf::Segment, bias: u64) -> Option<()> {
+        if seg.memsz == 0 {
+            return Some(());
+        }
+        let raw_start = seg.vaddr.checked_add(bias)?;
+        let raw_end = raw_start.checked_add(seg.memsz)?;
+        let start = raw_start / crate::heap::PAGE * crate::heap::PAGE;
+        let end = raw_end.div_ceil(crate::heap::PAGE) * crate::heap::PAGE;
+        let prot = seg.prot();
+        self.heap.add_region(start, end, prot);
+        self.mem.protect(start, end - start, prot)
     }
 
     /// Copies `len` bytes of the stack's image from `from` in the staging block to `to`.

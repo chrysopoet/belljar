@@ -5,7 +5,9 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use belljar::{Checked, Error, Snapshot, World};
-use belljar_runner::entitlement::stage_signed_copy;
+use belljar_runner::entitlement::{
+    SandboxGrants, stage_signed_copy, stage_signed_copy_with_grants,
+};
 use belljar_runner::protocol::{
     Request, Response, decode_response, encode_request, read_frame, write_frame,
 };
@@ -139,7 +141,9 @@ fn verify_macos_helper_binary(dir: &std::path::Path) {
     );
 
     let signed_runner = dir.join("belljar-runner-signed");
-    stage_signed_copy(&unsigned_copy, &signed_runner).expect("stage signed runner");
+    let grants = SandboxGrants::new().read_write(dir);
+    stage_signed_copy_with_grants(&unsigned_copy, &signed_runner, &grants)
+        .expect("stage signed runner");
 
     let project = dir.join("project");
     std::fs::create_dir_all(project.join("sub")).expect("project dir");

@@ -595,6 +595,18 @@ pub trait Memory {
     fn release(&mut self, addr: u64, len: u64) {
         let _ = self.zero(addr, len as usize);
     }
+    /// Applies Linux `PROT_*` bits (`prot_bits`) to the page-aligned range `[addr, addr + len)`
+    /// in hardware page tables. Returns `None` if page table allocation fails. The default does
+    /// nothing.
+    fn protect(&mut self, addr: u64, len: u64, prot_bits: u64) -> Option<()> {
+        let _ = (addr, len, prot_bits);
+        Some(())
+    }
+    /// Invalidates page-table entries for `[addr, addr + len)` after `munmap` or `mremap` when
+    /// surrounding pages keep the containing 2 MiB block alive. The default does nothing.
+    fn unmap(&mut self, addr: u64, len: u64) {
+        let _ = (addr, len);
+    }
     /// The sentry wrote code at `[addr, addr + len)` with data stores, such as an `execve`'s
     /// segments: the instruction cache must not run what was there before. The default,
     /// for memory no processor runs, does nothing.
@@ -651,6 +663,12 @@ pub trait Memory {
     /// Gives back the staging block at `at`.
     fn release_stage(&mut self, at: u64) {
         self.release(at, heap::BLOCK);
+    }
+    /// Address of a read-only, EL0-executable `rt_sigreturn` trampoline (`mov x8, #139; svc #0`),
+    /// when the platform provides one outside the guest's NX stack. `None` falls back to placing
+    /// the trampoline on the signal frame (used by unit-test memory rigs).
+    fn sigreturn_trampoline(&self) -> Option<u64> {
+        None
     }
     /// Makes an address space for a process, with the mappings every space shares,
     /// and gives the memory's name for it; `None` when no table or name is left. The default has
@@ -1240,6 +1258,22 @@ impl<'a, M: Memory> Sentry<'a, M> {
         self.heap.covers(addr, len)
     }
 
+    /// The `PROT_*` bits mapped at `addr`, or `None` when `addr` is unmapped.
+    pub fn prot_at(&self, addr: u64) -> Option<u8> {
+        self.heap.prot_at(addr)
+    }
+
+    /// The uniform non-zero protection of the whole 2 MiB block at `block_va`, or `None` when
+    /// per-page level 3 entries are needed.
+    pub fn block_prot(&self, block_va: u64) -> Option<u8> {
+        self.heap.block_prot(block_va)
+    }
+
+    /// Records a loaded ELF segment's virtual range and `PROT_*` bits on the active address space.
+    pub fn register_segment(&mut self, start: u64, end: u64, prot_bits: u64) {
+        self.heap.add_region(start, end, prot_bits);
+    }
+
     /// Allocation category for a covered translation fault.
     #[cfg(feature = "counts")]
     pub fn fault_origin(&self, addr: u64) -> pool::Origin {
@@ -1496,7 +1530,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 0 => self.image_range_call(args[0]),
                 _ => -errno::ENOSYS,
             },
-            nr::MPROTECT => self.heap.mprotect(args[0], args[1], args[2]),
+            nr::MPROTECT => self.heap.mprotect(&mut self.mem, args[0], args[1], args[2]),
             nr::MADVISE if self.in_image(args[0], args[1]) => self.image_range_call(args[0]),
             nr::MADVISE => self.heap_madvise(args[0], args[1], args[2]),
             nr::MINCORE => self.mincore(args[0], args[1], args[2]),

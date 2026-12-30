@@ -42,7 +42,7 @@ void c_main(i64 argc, char **argv) {
     check("MADV_FREE is accepted", xmadvise(b, 4096, MADV_FREE) == 0);
     check("an unknown advice is EINVAL", xmadvise(b, 4096, 99) == -22);
 
-    /* Every protection is accepted and none is enforced: the pages stay writable. */
+    /* mprotect updates hardware page protections and rejects unknown bits. */
     check("mprotect to read-write is accepted", xmprotect(b, 4096, PROT_READ | PROT_WRITE) == 0);
     check("mprotect to read-only is accepted", xmprotect(b, 4096, PROT_READ) == 0);
     check("mmap with read-only gives an address", xmmap(4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1) > 0);
