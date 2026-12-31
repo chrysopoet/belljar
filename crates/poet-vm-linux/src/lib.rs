@@ -67,6 +67,7 @@ pub mod pool;
 mod proc;
 mod process;
 mod procfs;
+mod pty;
 pub mod read_only;
 mod selfinfo;
 mod shared;
@@ -898,6 +899,13 @@ enum Slot {
         /// What `shutdown` closed of it: its reading side, its writing side, a bit each.
         shut: u8,
     },
+    /// One end of a guest pseudo-terminal pair (`/dev/ptmx` or `/dev/pts/N`).
+    Pty {
+        /// Index into the PTY table (`0..pty::MAX_PTYS`, exposed as `/dev/pts/<pty+1>`).
+        pty: u8,
+        /// `true` for the master end, `false` for the slave end.
+        master: bool,
+    },
 }
 
 /// The sentry's state for one world: the image, the descriptors and the read set.
@@ -927,6 +935,7 @@ pub struct Sentry<'a, M: Memory> {
     links: link::Links,
     unix: &'a mut [unix::Endpoint; link::LINKS],
     peers: &'a mut [unix::Peer; unix::LOCAL_PEERS],
+    ptys: &'a mut [pty::Pty; pty::MAX_PTYS],
     root: Number,
     heap: Heap,
     /// The guest counter at the call being answered, for the heap's hold times.
@@ -1159,7 +1168,9 @@ impl<'a, M: Memory> Sentry<'a, M> {
             pipes,
             unix,
             peers,
+            ptys,
         } = table;
+        ptys.fill(pty::Pty::FREE);
         let pipes = pipe::Pipes::new(pipes);
         sigs[0] = signal::Signals::NEW;
         let root = image.root().map(|e| e.number()).unwrap_or(0);
@@ -1180,6 +1191,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
             links: link::Links::new(),
             unix,
             peers,
+            ptys,
             root,
             heap: Heap::EMPTY,
             now: 0,
@@ -1896,7 +1908,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Link { .. }
             | Slot::Event(_)
             | Slot::Epoll(_)
-            | Slot::Inotify(_) => Err(errno::ENOTDIR),
+            | Slot::Inotify(_)
+            | Slot::Pty { .. } => Err(errno::ENOTDIR),
         }
     }
 
@@ -2258,7 +2271,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 | Slot::Link { .. }
                 | Slot::Event(_)
                 | Slot::Epoll(_)
-                | Slot::Inotify(_),
+                | Slot::Inotify(_)
+                | Slot::Pty { .. },
             ) => {
                 return -errno::EBADF;
             }
@@ -2387,7 +2401,11 @@ pub(crate) fn access_mode(slot: &Slot) -> u64 {
             (true, true) => 2,
             (_, write) => u64::from(write),
         },
-        Slot::Socket { .. } | Slot::Link { .. } | Slot::Event(_) | Slot::Epoll(_) => 2,
+        Slot::Socket { .. }
+        | Slot::Link { .. }
+        | Slot::Event(_)
+        | Slot::Epoll(_)
+        | Slot::Pty { .. } => 2,
         Slot::Inotify(_) => 0,
         Slot::Node {
             read,

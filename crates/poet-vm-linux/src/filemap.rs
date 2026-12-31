@@ -90,7 +90,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | Slot::Link { .. }
             | Slot::Event(_)
             | Slot::Epoll(_)
-            | Slot::Inotify(_) => {
+            | Slot::Inotify(_)
+            | Slot::Pty { .. } => {
                 return Err(errno::ENODEV);
             }
             Slot::Node { read: false, .. } => return Err(errno::EACCES),

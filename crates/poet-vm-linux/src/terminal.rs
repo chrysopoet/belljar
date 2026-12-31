@@ -214,7 +214,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
-    fn put_i32(&mut self, at: u64, value: i32) -> i64 {
+    pub(crate) fn put_i32(&mut self, at: u64, value: i32) -> i64 {
         match self.mem.bytes_mut(at, 4) {
             Some(out) => {
                 out.copy_from_slice(&value.to_le_bytes());
@@ -225,7 +225,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
     }
 
     /// The running processes in group `group`, as a bit each.
-    fn procs_in_group(&self, group: i64) -> u64 {
+    pub(crate) fn procs_in_group(&self, group: i64) -> u64 {
         let mut found = 0;
         for (p, proc) in self.procs.procs.iter().enumerate() {
             if proc.state == crate::proc::State::Running && proc.pgid == group {

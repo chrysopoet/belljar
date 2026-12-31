@@ -651,6 +651,18 @@ impl<'a, M: Memory> Sentry<'a, M> {
         }
     }
 
+    /// Re-opens a closed end of an active pipe `p` (used when a PTY slave is re-opened while its
+    /// master remains open).
+    pub(crate) fn pipe_reopen_end(&mut self, p: usize, write: bool) {
+        let pipe = &mut self.pipes.pipes[p];
+        if write {
+            pipe.writers = pipe.writers.saturating_add(1);
+        } else {
+            pipe.readers = pipe.readers.saturating_add(1);
+        }
+        self.changed(p);
+    }
+
     /// The bytes waiting in pipe `p`.
     pub(crate) fn pipes_waiting(&self, p: usize) -> u32 {
         self.pipes.pipes[p].waiting()

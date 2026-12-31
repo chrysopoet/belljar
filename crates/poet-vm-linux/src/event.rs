@@ -245,7 +245,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 | Slot::Socket { .. }
                 | Slot::Link { .. }
                 | Slot::Event(_)
-                | Slot::Inotify(_),
+                | Slot::Inotify(_)
+                | Slot::Pty { .. },
             ) => {}
             Some(Slot::Epoll(_)) => return -errno::EINVAL,
             _ => return -errno::EPERM,
@@ -459,6 +460,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 Some(false) => 0,
                 None => self.link_events(id, connected, shut, asked),
             },
+            Slot::Pty { pty, master } => self.pty_poll_events(pty, master, asked),
             // A file, a folder or a device reads and writes at once.
             _ => read | write,
         }
@@ -474,6 +476,10 @@ impl<'a, M: Memory> Sentry<'a, M> {
             Slot::Event(c) => self.events.counters[usize::from(c)].seq,
             Slot::Inotify(i) => self.inotify_seq(i),
             Slot::Link { id, .. } => self.link_seq(id),
+            Slot::Pty { pty, master } => {
+                let (rx, tx) = self.pty_pipes(pty, master);
+                self.pipe_seq(rx).wrapping_add(self.pipe_seq(tx))
+            }
             _ => 0,
         }
     }

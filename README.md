@@ -41,9 +41,9 @@ Add `poet-vm` to your `Cargo.toml` using a pinned Git tag:
 
 ```toml
 [dependencies]
-poet-vm = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.0" }
-poet-vm-layer = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.0" }
-poet-vm-runner = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.0" }
+poet-vm = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.1" }
+poet-vm-layer = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.1" }
+poet-vm-runner = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.1" }
 ```
 
 Or clone and build locally:

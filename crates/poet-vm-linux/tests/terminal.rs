@@ -177,3 +177,205 @@ fn a_terminal_is_named_dev_pts_0_and_its_name_is_its_descriptors() {
         10
     );
 }
+
+#[test]
+fn guest_pty_open_unlock_io_termios_and_close_semantics() {
+    const TIOCGPTN: u64 = 0x8004_5430;
+    const TIOCSPTLCK: u64 = 0x4004_5431;
+    const TIOCGPTLCK: u64 = 0x8004_5439;
+    const TIOCGPTPEER: u64 = 0x5441;
+    const TCSETS: u64 = 0x5402;
+    const TCGETS2: u64 = 0x802c_542a;
+    const TIOCGWINSZ: u64 = 0x5413;
+    const TIOCSWINSZ: u64 = 0x5414;
+    const FIONREAD: u64 = 0x541b;
+    const EIO: i64 = 5;
+    const DEVPTS_SUPER_MAGIC: u64 = 0x1cd1;
+
+    let mut rig = Rig::new();
+    let ptmx = rig.cstr(b"/dev/ptmx");
+    let pts1 = rig.cstr(b"/dev/pts/1");
+    let pts_dir = rig.cstr(b"/dev/pts");
+    let n_buf = rig.put(&0i32.to_le_bytes());
+    let zero = rig.put(&0i32.to_le_bytes());
+    let termios = rig.put(&[0u8; 44]);
+    let winsize = rig.put(&[0u8; 8]);
+    let new_winsize = rig.put(&[40u16, 120u16, 0, 0].map(u16::to_le_bytes).concat());
+    let stat_m = rig.put(&[0u8; 128]);
+    let stat_s = rig.put(&[0u8; 128]);
+    let stat_name = rig.put(&[0u8; 128]);
+    let statfs = rig.put(&[0u8; 120]);
+    let tx = rig.put(b"hello-pty");
+    let rx = rig.put(&[0u8; 32]);
+    let link_buf = rig.put(&[0u8; 32]);
+    let fd3_path = rig.cstr(b"/proc/self/fd/3");
+    let fd4_path = rig.cstr(b"/proc/self/fd/4");
+
+    let mut s = rig.sentry();
+    s.on_thread(0);
+
+    // Before opening /dev/ptmx, /dev/pts/1 does not exist.
+    assert_eq!(
+        ret(&mut s, nr::NEWFSTATAT, [AT_FDCWD, pts1, stat_name, 0, 0, 0]),
+        -ENOENT
+    );
+
+    // Open master via /dev/ptmx.
+    let master = ret(&mut s, nr::OPENAT, [AT_FDCWD, ptmx, O_RDWR, 0, 0, 0]);
+    assert_eq!(master, 3);
+    assert_eq!(
+        ret(&mut s, nr::IOCTL, [master as u64, TIOCGPTN, n_buf, 0, 0, 0]),
+        0
+    );
+    assert_eq!(s.memory().bytes(n_buf, 4).unwrap(), 1i32.to_le_bytes());
+
+    // Slave starts locked: opening /dev/pts/1 returns -EIO until TIOCSPTLCK(0).
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::IOCTL,
+            [master as u64, TIOCGPTLCK, n_buf, 0, 0, 0]
+        ),
+        0
+    );
+    assert_eq!(s.memory().bytes(n_buf, 4).unwrap(), 1i32.to_le_bytes());
+    assert_eq!(
+        ret(&mut s, nr::OPENAT, [AT_FDCWD, pts1, O_RDWR, 0, 0, 0]),
+        -EIO
+    );
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::IOCTL,
+            [master as u64, TIOCSPTLCK, zero, 0, 0, 0]
+        ),
+        0
+    );
+
+    // Open slave via /dev/pts/1.
+    let slave = ret(&mut s, nr::OPENAT, [AT_FDCWD, pts1, O_RDWR, 0, 0, 0]);
+    assert_eq!(slave, 4);
+
+    // stat, statfs (DEVPTS_SUPER_MAGIC), fchmod/fchown, and /proc/self/fd links.
+    assert_eq!(
+        ret(&mut s, nr::FSTAT, [master as u64, stat_m, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(&mut s, nr::FSTAT, [slave as u64, stat_s, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(&mut s, nr::NEWFSTATAT, [AT_FDCWD, pts1, stat_name, 0, 0, 0]),
+        0
+    );
+    assert_eq!(identity(&s, stat_s), identity(&s, stat_name));
+    assert_eq!(identity(&s, stat_s).3, (136 << 8) | 1);
+    assert_eq!(ret(&mut s, nr::STATFS, [pts_dir, statfs, 0, 0, 0, 0]), 0);
+    assert_eq!(
+        u64::from_le_bytes(s.memory().bytes(statfs, 8).unwrap().try_into().unwrap()),
+        DEVPTS_SUPER_MAGIC
+    );
+    assert_eq!(
+        ret(&mut s, nr::FSTATFS, [slave as u64, statfs, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        u64::from_le_bytes(s.memory().bytes(statfs, 8).unwrap().try_into().unwrap()),
+        DEVPTS_SUPER_MAGIC
+    );
+    assert_eq!(
+        ret(&mut s, nr::FCHMOD, [slave as u64, 0o620, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(ret(&mut s, nr::FCHOWN, [slave as u64, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::READLINKAT,
+            [AT_FDCWD, fd3_path, link_buf, 32, 0, 0]
+        ),
+        9
+    );
+    assert_eq!(s.memory().bytes(link_buf, 9).unwrap(), b"/dev/ptmx");
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::READLINKAT,
+            [AT_FDCWD, fd4_path, link_buf, 32, 0, 0]
+        ),
+        10
+    );
+    assert_eq!(s.memory().bytes(link_buf, 10).unwrap(), b"/dev/pts/1");
+
+    // termios & winsize shared across master and slave.
+    assert_eq!(
+        ret(&mut s, nr::IOCTL, [slave as u64, TCGETS2, termios, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(&mut s, nr::IOCTL, [master as u64, TCSETS, termios, 0, 0, 0]),
+        0
+    );
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::IOCTL,
+            [master as u64, TIOCSWINSZ, new_winsize, 0, 0, 0]
+        ),
+        0
+    );
+    assert_eq!(
+        ret(
+            &mut s,
+            nr::IOCTL,
+            [slave as u64, TIOCGWINSZ, winsize, 0, 0, 0]
+        ),
+        0
+    );
+    assert_eq!(s.memory().bytes(winsize, 4).unwrap(), [40, 0, 120, 0]);
+
+    // Master -> slave and slave -> master data flow + FIONREAD.
+    assert_eq!(ret(&mut s, nr::WRITE, [master as u64, tx, 9, 0, 0, 0]), 9);
+    assert_eq!(
+        ret(&mut s, nr::IOCTL, [slave as u64, FIONREAD, n_buf, 0, 0, 0]),
+        0
+    );
+    assert_eq!(s.memory().bytes(n_buf, 4).unwrap(), 9u32.to_le_bytes());
+    assert_eq!(ret(&mut s, nr::READ, [slave as u64, rx, 32, 0, 0, 0]), 9);
+    assert_eq!(s.memory().bytes(rx, 9).unwrap(), b"hello-pty");
+
+    assert_eq!(ret(&mut s, nr::WRITE, [slave as u64, tx, 5, 0, 0, 0]), 5);
+    assert_eq!(ret(&mut s, nr::CLOSE, [slave as u64, 0, 0, 0, 0, 0]), 0);
+    // Master drains buffered bytes written before slave closed, then gets -EIO.
+    assert_eq!(ret(&mut s, nr::READ, [master as u64, rx, 32, 0, 0, 0]), 5);
+    assert_eq!(s.memory().bytes(rx, 5).unwrap(), b"hello");
+    assert_eq!(
+        ret(&mut s, nr::READ, [master as u64, rx, 32, 0, 0, 0]),
+        -EIO
+    );
+
+    // Re-open slave via TIOCGPTPEER while master is still open and verify data flows again.
+    let peer = ret(
+        &mut s,
+        nr::IOCTL,
+        [master as u64, TIOCGPTPEER, O_RDWR, 0, 0, 0],
+    );
+    assert!(peer >= 0, "TIOCGPTPEER failed: {peer}");
+    assert_eq!(ret(&mut s, nr::WRITE, [peer as u64, tx, 4, 0, 0, 0]), 4);
+    assert_eq!(ret(&mut s, nr::READ, [master as u64, rx, 32, 0, 0, 0]), 4);
+    assert_eq!(s.memory().bytes(rx, 4).unwrap(), b"hell");
+
+    // Closing master first yields EOF on slave read and -EIO on slave write; closing slave frees slot.
+    assert_eq!(ret(&mut s, nr::CLOSE, [master as u64, 0, 0, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::READ, [peer as u64, rx, 32, 0, 0, 0]), 0);
+    assert_eq!(ret(&mut s, nr::WRITE, [peer as u64, tx, 4, 0, 0, 0]), -EIO);
+    assert_eq!(ret(&mut s, nr::CLOSE, [peer as u64, 0, 0, 0, 0, 0]), 0);
+
+    // Verify zero slot/pipe leak across 24 sequential open/close cycles (> MAX_PTYS = 16).
+    for _ in 0..24 {
+        let m = ret(&mut s, nr::OPENAT, [AT_FDCWD, ptmx, O_RDWR, 0, 0, 0]);
+        assert!(m >= 0, "PTY leak detected: {m}");
+        assert_eq!(ret(&mut s, nr::CLOSE, [m as u64, 0, 0, 0, 0, 0]), 0);
+    }
+}

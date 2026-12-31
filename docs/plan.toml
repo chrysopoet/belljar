@@ -32,7 +32,7 @@ design = "Time from \"fork this world\" to its first instruction. Move work out 
 id = "chrysopoet/vm/more-processes"
 horizon = "later"
 title = "More than 64 processes in a world"
-design = "64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.\n"
+design = "64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.\n\n2026-12-31: Observed in live dogfooding of `cr8work`'s 81-test integration suite (`tests/cr8work.rs`): 4 `libtest` threads × 4 `adr verify` worker threads (each spawning a subprocess + 2 stdio reader threads) exceed 64 concurrent threads and hit `EAGAIN` unless `libtest` concurrency is bounded (`--test-threads`).\n"
 
 [[item]]
 id = "chrysopoet/vm/kvm-windows-platforms"

@@ -66,6 +66,20 @@ impl<'a, M: Memory> Sentry<'a, M> {
         {
             return Some(Step::Return(answer));
         }
+        // Guest pseudo-terminals: `/dev/ptmx`, `/dev/pts`, and `/dev/pts/1..=MAX_PTYS`.
+        if matches!(
+            nr,
+            nr::OPENAT
+                | nr::NEWFSTATAT
+                | nr::FACCESSAT
+                | nr::FACCESSAT2
+                | nr::STATFS
+                | nr::FCHMODAT
+                | nr::FCHOWNAT
+        ) && let Some(answer) = self.pty_by_name(nr, a)
+        {
+            return Some(Step::Return(answer));
+        }
         match nr {
             nr::OPENAT => {
                 if let Some(file) = self.proc_path(a[0], a[1]) {

@@ -64,7 +64,8 @@ impl<'a, M: Memory> Sentry<'a, M> {
             nr::READLINKAT => {
                 return self
                     .readlink_exe(a[1], a[2], a[3])
-                    .or_else(|| self.readlink_terminal_fd(a[1], a[2], a[3]));
+                    .or_else(|| self.readlink_terminal_fd(a[1], a[2], a[3]))
+                    .or_else(|| self.readlink_pty_fd(a[1], a[2], a[3]));
             }
             nr::GETRUSAGE => self.getrusage(a[0], a[1]),
             nr::STATX => self.statx(a[0], a[1], a[2], a[4]),

@@ -4,22 +4,22 @@ version = 4
 
 [[package]]
 name = "poet-vm-image"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "poet-vm-linux"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "poet-vm-image",
 ]
 
 [[package]]
 name = "poet-vm-ring"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "poet-vm-sentry"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "poet-vm-image",
  "poet-vm-linux",

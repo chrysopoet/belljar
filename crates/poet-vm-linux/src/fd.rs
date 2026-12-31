@@ -273,6 +273,7 @@ impl<'a, M: Memory> Sentry<'a, M> {
                 }
                 Slot::Inotify(i) => self.inotify_closed(i),
                 Slot::Link { id, .. } => self.link_closed(id),
+                Slot::Pty { pty, master } => self.pty_closed(pty, master),
                 Slot::Node {
                     path,
                     number,
@@ -382,12 +383,20 @@ impl<'a, M: Memory> Sentry<'a, M> {
             | nr::FADVISE64
             | nr::FSYNC
             | nr::FDATASYNC
-            | nr::FTRUNCATE => {
+            | nr::FTRUNCATE
+            | nr::FSTATFS
+            | nr::FCHMOD
+            | nr::FCHOWN => {
                 // Only the slot's kind is looked at, in place: a file's call goes on to the
                 // ordinary paths with nothing copied.
                 let d = self.desc_index(a[0])?;
                 let desc = self.desc_at(d)?;
                 return match desc.slot {
+                    Slot::Pty { pty, master } => {
+                        let nonblock = desc.nonblock;
+                        self.on_pty(pty, master, nonblock, nr, a)
+                    }
+                    _ if matches!(nr, nr::FSTATFS | nr::FCHMOD | nr::FCHOWN) => None,
                     Slot::Stream(n) => self.on_stream(n, nr, a),
                     Slot::Pipe { pipe, read, write } => {
                         let nonblock = desc.nonblock;

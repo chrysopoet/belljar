@@ -28,7 +28,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.89"
 publish = true
@@ -36,17 +36,17 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/chrysopoet/vm"
 
 [workspace.dependencies]
-poet-vm = { version = "0.2.0", path = "crates/poet-vm" }
+poet-vm = { version = "0.2.1", path = "crates/poet-vm" }
 # The image core is no_std and allocates nothing; the guest uses it with default-features off.
-poet-vm-image = { version = "0.2.0", path = "crates/poet-vm-image", default-features = false }
-poet-vm-layer = { version = "0.2.0", path = "crates/poet-vm-layer" }
-poet-vm-erofs = { version = "0.2.0", path = "crates/poet-vm-erofs" }
-poet-vm-fsevents = { version = "0.2.0", path = "crates/poet-vm-fsevents" }
-poet-vm-linux = { version = "0.2.0", path = "crates/poet-vm-linux" }
-poet-vm-ring = { version = "0.2.0", path = "crates/poet-vm-ring" }
-poet-vm-testkit = { version = "0.2.0", path = "crates/poet-vm-testkit" }
-poet-vm-hvf = { version = "0.2.0", path = "crates/poet-vm-hvf" }
-poet-vm-runner = { version = "0.2.0", path = "crates/poet-vm-runner" }
+poet-vm-image = { version = "0.2.1", path = "crates/poet-vm-image", default-features = false }
+poet-vm-layer = { version = "0.2.1", path = "crates/poet-vm-layer" }
+poet-vm-erofs = { version = "0.2.1", path = "crates/poet-vm-erofs" }
+poet-vm-fsevents = { version = "0.2.1", path = "crates/poet-vm-fsevents" }
+poet-vm-linux = { version = "0.2.1", path = "crates/poet-vm-linux" }
+poet-vm-ring = { version = "0.2.1", path = "crates/poet-vm-ring" }
+poet-vm-testkit = { version = "0.2.1", path = "crates/poet-vm-testkit" }
+poet-vm-hvf = { version = "0.2.1", path = "crates/poet-vm-hvf" }
+poet-vm-runner = { version = "0.2.1", path = "crates/poet-vm-runner" }
 # SHA-256 of each file, Merkle trees, and the sentry's digest.
 sha2 = { version = "0.10.9", default-features = false }
 # Mapping an image or layer file on macOS, Linux and Windows.
