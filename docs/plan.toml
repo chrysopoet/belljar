@@ -2,12 +2,6 @@ namespace = "chrysopoet/vm"
 
 # ---- next
 
-[[item]]
-id = "chrysopoet/vm/snapshot-in-command"
-horizon = "next"
-title = "Snapshots, clones and the deterministic mode in poet-vm's command"
-design = "The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `World::deterministic`; the command has none of them. Added by a decision when a person or a script needs them: flags or a `snapshot` verb, their `--json` outputs, error codes and the schema.\n"
-
 # ---- later
 
 [[item]]
