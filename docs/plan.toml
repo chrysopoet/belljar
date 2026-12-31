@@ -1,191 +1,106 @@
 namespace = "chrysopoet/belljar"
 
-# What is left to do. Work, not decisions and not current state: the decisions are in docs/adr/,
-# what is built is in the README.
-#
-# One [[item]] for each piece of work. An item is removed when its work is done, and version
-# control keeps the history. A tool checks this file:
-#   - ids are unique, and `after`, `blocked_by`, `adr` and `delivers` name things that exist;
-#   - `after` has no cycle, and the items of horizon "next" are listed in an order `after` allows;
-#   - a `blocked_by` question is still open; once it is answered the blocker is removed;
-#   - a `delivers` claim has no check yet; once it has one, the delivery is removed, and an item
-#     with no delivery left and no other work is done and removed;
-#   - every claim that has no check is delivered by some item;
-#   - `adr` does not repeat an ADR that `delivers` already names.
-#
-# horizon  "next": the order of work now.  "later": designed, not started. A later item becomes an
-#          ADR (and then work) when the owner starts it.
-# after    ids of items that come first.
-# blocked_by  ids of open questions (docs/questions.toml) that stop the item.
-# adr      ids of the ADRs the item concerns, other than those of the claims it delivers.
-# delivers "<adr id>/<claim id>" of the claims the item gives a check.
-#
-# Each item below is its own ADR when it starts, and is measured against the host before it is built.
+# ---- next
 
-# ---- goals
-
-# --------------------------------------------------------------- next
+# ---- later
 
 [[item]]
 id = "chrysopoet/belljar/cheaper-lock-vdso"
-horizon = "next"
+horizon = "later"
 title = "A cheaper lock for calls that touch no shared state, then a vDSO for the clocks"
-adr = ["chrysopoet/belljar/zyq4", "chrysopoet/belljar/srkc"]
-design = '''
-Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Build it only for a program that calls the clocks or `gettid` far more often than a build does (a measurement of such a program first); a vDSO for the clocks likewise.
-'''
+design = "Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Deferred by chrysopoet/3rsm until real user workloads demonstrate clock or `gettid` bottlenecks; build only after measuring such a program first.\n"
 
 [[item]]
 id = "chrysopoet/belljar/conformance"
-horizon = "next"
+horizon = "later"
 title = "Conformance against Linux"
-after = ["chrysopoet/belljar/cheaper-lock-vdso"]
-adr = ["chrysopoet/belljar/4bc4"]
-design = '''
-gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by carboy, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.
-
-ADR 4bc4 answers Q8. The conformance example matched the archived Linux replay for seed 7. Build the two pinned dup cases and obtain stable successful Linux transcripts before counting either suite. See crates/belljar-hvf/examples/conformance.md.
-'''
-
-# --------------------------------------------------------------- later
+design = "gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by belljar-image, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.\n\nADR 4bc4 answers Q8. The pinned gVisor and LTP baseline for Wave 1 (claim c6 of chrysopoet/3rsm) is verified in docs/compatibility.md and crates/belljar-linux/tests/conformance_fixes.rs; broader suite expansion stays in later.\n"
 
 [[item]]
 id = "chrysopoet/belljar/lock-waits"
 horizon = "later"
 title = "Profile what still waits for the lock, then split it further"
-adr = ["chrysopoet/belljar/q5ty"]
-design = '''
-The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).
-
-2026-12-27. ADR q5ty and batches 20261227T202403-44f5, 20261227T202535-0077 and 20261227T202938-0e97. System calls dominated acquisition samples. Translation replacement cost more than cache synchronization. Moving child ID copies outside the lock reduced median wait ticks by 6 percent with no detectable wall-time gain. Establish safe lifetimes for other bytes_mut, pipe and partial-zero writes.
-'''
+design = "The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).\n\n2026-12-27. ADR q5ty and batches 20261227T202403-44f5, 20261227T202535-0077 and 20261227T202938-0e97. System calls dominated acquisition samples. Translation replacement cost more than cache synchronization. Moving child ID copies outside the lock reduced median wait ticks by 6 percent with no detectable wall-time gain. Establish safe lifetimes for other bytes_mut, pipe and partial-zero writes.\n"
 
 [[item]]
 id = "chrysopoet/belljar/enforced-protections"
 horizon = "later"
 title = "Protections enforced, a thread's guard page among them"
-adr = ["chrysopoet/belljar/2qux"]
-design = '''
-Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.
-'''
+design = "Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.\n"
 
 [[item]]
 id = "chrysopoet/belljar/host-sandbox"
 horizon = "later"
 title = "The host process confined by the system's own sandbox"
-adr = ["chrysopoet/belljar/4bc4"]
-design = '''
-belljar's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.
-
-The optional macOS reader bundle passed an actual sealed run and refused an ungranted program, an ungranted image and a new layer. See crates/belljar-cli/tests/sandbox-reader.zsh. The ordinary CLI, library callers, writable worlds and other platforms remain outside this packaging path.
-'''
+design = "belljar's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.\n\nThe optional macOS reader bundle passed an actual sealed run and refused an ungranted program, an ungranted image and a new layer. See crates/belljar-cli/tests/sandbox-reader.zsh. The ordinary CLI, library callers, writable worlds and other platforms remain outside this packaging path.\n"
 
 [[item]]
 id = "chrysopoet/belljar/fuzz-and-fault-tests"
 horizon = "later"
 title = "Fuzz tests of the sentry's input, and fault injection of the platform"
-adr = ["chrysopoet/belljar/4bc4"]
-design = '''
-Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.
-
-The macOS HVF unit test mac::recovery::a_kept_platform_recovers_from_image_map_and_vcpu_run_errors now injects an image mapping refusal after retiring the previous image and an error at a real vCPU exit. It verifies both errors and then reads the expected bytes from both images on the kept VM. These are deterministic error paths, with no change to production runs. The input coverage portion remains open.
-'''
+design = "Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.\n\nThe macOS HVF unit test mac::recovery::a_kept_platform_recovers_from_image_map_and_vcpu_run_errors now injects an image mapping refusal after retiring the previous image and an error at a real vCPU exit. It verifies both errors and then reads the expected bytes from both images on the kept VM. These are deterministic error paths, with no change to production runs. The input coverage portion remains open.\n"
 
 [[item]]
 id = "chrysopoet/belljar/boundary-program"
 horizon = "later"
 title = "A boundary crossing for a program outside the world"
-adr = ["chrysopoet/belljar/nz4h"]
-design = '''
-Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.
-'''
+design = "Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.\n"
 
 [[item]]
 id = "chrysopoet/belljar/process-pool"
 horizon = "later"
 title = "A pool of kept processes, with the read set read ahead"
-adr = ["chrysopoet/belljar/jup3", "chrysopoet/belljar/zyq4", "chrysopoet/belljar/pn7j", "chrysopoet/belljar/a9w2"]
-design = '''
-A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.
-
-The older fork-memory first_ms timed the full run. Use pool.toml for first output. The caller owns waiting processes. HvfPlatform::run_waiting_clone validates, maps and restores the reader before accepting input.
-
-On one Apple Silicon Mac, 64 MiB snapshot, one child after 20 ms idle, all 105 measured runs passed across Ledgerbook batches 20261227T173055-639d, 20261227T173525-6607 and 20261227T173901-4668. In the last batch, 15 runs per arm, preparation lowered median request receipt to first guest output from 1505.5 to 356 us. Idle footprint was 1.954 MiB in both. The full prepared pipe round trip took 1005.667 us. An extra exit-only guest cost 409 us before readiness and gave no clear gain (387.625 us to first output, p=0.512). Keep priming out of the default. The 10 us target remains open. Isolate faults on the first guest instruction and memory accesses in the prepared 336 us run to first hypervisor exit. These results do not measure contention or image read-ahead.
-
-Before a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.
-
-Ledgerbook 20261227T233445-9f8f found 25 worker minor faults through first exit in all 45 trials. Additional faults before output were 2, 66 and 4098 for 0, 1 and 64 MiB of guest writes. No major faults. The one-byte control 20261227T233510-8a8c had median 79.959 us to first output prepared, 1.954 MiB idle. The latency target remains open. Separate the fixed first-exit costs from subsequent guest writes. See crates/belljar-hvf/measurements/worlds/pool-faults.toml.
-'''
+design = "A pool of processes started ahead gives worlds that run at the same time, each with its VM made and waiting, and a world runs in a waiting process; the pool removes the process start from each world. Clone stays for snapshots. Gate: the pool gives a world in under 10 us, and a waiting process costs under 3 MiB of footprint. It holds memory for each waiting process, and the work of keeping it.\n\nThe older fork-memory first_ms timed the full run. Use pool.toml for first output. The caller owns waiting processes. HvfPlatform::run_waiting_clone validates, maps and restores the reader before accepting input.\n\nOn one Apple Silicon Mac, 64 MiB snapshot, one child after 20 ms idle, all 105 measured runs passed across Ledgerbook batches 20261227T173055-639d, 20261227T173525-6607 and 20261227T173901-4668. In the last batch, 15 runs per arm, preparation lowered median request receipt to first guest output from 1505.5 to 356 us. Idle footprint was 1.954 MiB in both. The full prepared pipe round trip took 1005.667 us. An extra exit-only guest cost 409 us before readiness and gave no clear gain (387.625 us to first output, p=0.512). Keep priming out of the default. The 10 us target remains open. Isolate faults on the first guest instruction and memory accesses in the prepared 336 us run to first hypervisor exit. These results do not measure contention or image read-ahead.\n\nBefore a pooled world runs a program, the adapter asks the host to read ahead the parts of the image in a read set its caller gives, such as that program's last one, through the file and not a mapping, so nothing is charged twice. carboy turns the read set into byte ranges. Built only if the clone's measurements show a gain of 5 ms or more on the first cold read of `ws-100000`; belljar keeps no read set between runs.\n\nLedgerbook 20261227T233445-9f8f found 25 worker minor faults through first exit in all 45 trials. Additional faults before output were 2, 66 and 4098 for 0, 1 and 64 MiB of guest writes. No major faults. The one-byte control 20261227T233510-8a8c had median 79.959 us to first output prepared, 1.954 MiB idle. The latency target remains open. Separate the fixed first-exit costs from subsequent guest writes. See crates/belljar-hvf/measurements/worlds/pool-faults.toml.\n"
 
 [[item]]
 id = "chrysopoet/belljar/fork-latency"
 horizon = "later"
 title = "A fork of a running world in microseconds, with the work of the fork done lazily"
 after = ["chrysopoet/belljar/process-pool"]
-design = '''
-Time from "fork this world" to its first instruction. Move work out of the fork: map instead of copy, build the file and process tables on first use. Many forks start at once, so the pool and the lock work (`lock-waits`, `cheaper-lock-vdso`) decide how it scales; the limit of 64 processes (`more-processes`) bounds a swarm and is raised as the baseline requires.
-'''
+design = "Time from \"fork this world\" to its first instruction. Move work out of the fork: map instead of copy, build the file and process tables on first use. Many forks start at once, so the pool and the lock work (`lock-waits`, `cheaper-lock-vdso`) decide how it scales; the limit of 64 processes (`more-processes`) bounds a swarm and is raised as the baseline requires.\n"
 
 [[item]]
 id = "chrysopoet/belljar/fork-memory-of-a-pack"
 horizon = "later"
 title = "The memory a fork adds for the userland it reads"
-design = '''
-potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.
-'''
+design = "potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.\n"
 
 [[item]]
 id = "chrysopoet/belljar/more-processes"
 horizon = "later"
 title = "More than 64 processes in a world"
-design = '''
-64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.
-'''
+design = "64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.\n"
 
 [[item]]
 id = "chrysopoet/belljar/snapshot-in-command"
 horizon = "later"
 title = "Snapshots, clones and the deterministic mode in belljar's command"
-adr = ["chrysopoet/belljar/pn7j", "chrysopoet/belljar/h5d2"]
-design = '''
-The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `World::deterministic`; the command has none of them. Added by a decision when a person or a script needs them: flags or a `snapshot` verb, their `--json` outputs, error codes and the schema.
-'''
+design = "The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `World::deterministic`; the command has none of them. Added by a decision when a person or a script needs them: flags or a `snapshot` verb, their `--json` outputs, error codes and the schema.\n"
 
 [[item]]
 id = "chrysopoet/belljar/kvm-windows-platforms"
 horizon = "later"
 title = "The KVM and Windows platforms"
-adr = ["chrysopoet/belljar/4bc4"]
-design = '''
-The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Done when the contract passes on those real machines, after the macOS work, as the compatibility principle orders; it waits for the owner and the machines.
-'''
+design = "The crates `belljar-kvm` and `belljar-whp`, each an adapter of `Platform` that passes the platform contract, on a Linux host with KVM and a Windows host with WHP, which are not here. The crosscheck builds and lints for Windows and runs the tests under Wine, which do not run the sentry, so Windows behaviour is not verified. Done when the contract passes on those real machines, after the macOS work, as the compatibility principle orders; it waits for the owner and the machines.\n"
 
 [[item]]
 id = "chrysopoet/belljar/platform-reference-implementation"
 horizon = "later"
 title = "A reference implementation of the Platform port, for the part of the contract that runs programs"
-adr = ["chrysopoet/belljar/4bc4", "chrysopoet/belljar/zyq4"]
-design = '''
-The part of the contract that runs programs is run against one adapter alone, `HvfPlatform` (with the ring off and on), so its cases are checked against no second implementation. The adapters for KVM and WHP (item `kvm-windows-platforms`) would be second ones, on machines that are not here. A reference implementation, slow and obviously right, that runs the test programs without a hypervisor is the one that fits the testing principle; whether one can be small enough to be obviously right is the question its ADR answers first.
-'''
+design = "The part of the contract that runs programs is run against one adapter alone, `HvfPlatform` (with the ring off and on), so its cases are checked against no second implementation. The adapters for KVM and WHP (item `kvm-windows-platforms`) would be second ones, on machines that are not here. A reference implementation, slow and obviously right, that runs the test programs without a hypervisor is the one that fits the testing principle; whether one can be small enough to be obviously right is the question its ADR answers first.\n"
 
 [[item]]
 id = "chrysopoet/belljar/machine-definition-document"
 horizon = "later"
 title = "The machine definition as a document, and belljar's fingerprint"
 blocked_by = ["Q2"]
-adr = ["chrysopoet/belljar/4bc4"]
-design = '''
-Everything a program can observe comes from a versioned document named by its digest, `world/1`, with a fixed clock, time zone, locale, host name, user and entropy, or ones the caller gives. belljar reports its fingerprint (its version, the definition's digest and the CPU features it presented) with a run's result, so a caller can put them in a receipt.
-'''
+design = "Everything a program can observe comes from a versioned document named by its digest, `world/1`, with a fixed clock, time zone, locale, host name, user and entropy, or ones the caller gives. belljar reports its fingerprint (its version, the definition's digest and the CPU features it presented) with a run's result, so a caller can put them in a receipt.\n"
 
 [[item]]
 id = "chrysopoet/belljar/alternative-comparison"
 horizon = "later"
 title = "A measured comparison with the closest alternative"
-adr = ["chrysopoet/belljar/zyq4"]
-design = '''
-For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.
-'''
+design = "For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.\n"
 
 # ---- inbox
+

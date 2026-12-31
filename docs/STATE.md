@@ -34,10 +34,6 @@ Stage: public.
 - `chrysopoet/belljar/hfk2` [design]: Consolidate image and layer crates into belljar and provide a reusable macOS helper runner — 1. **Consolidate `carboy` crates inside `belljar` under ADR `kftc` naming:** `belljar-image` (formerly `carboy`): `no_std` snapshot image format, reader, path resolution, read s...
 - `chrysopoet/belljar/trbk` [design]: Harden belljar with fuzz targets, enforced page protections, default App Sandbox runner, and a threat model — 1. **Continuous fuzz targets and deterministic seeded property suites**: Add standard libFuzzer/`cargo-fuzz` targets under `fuzz/fuzz_targets/` covering all four untrusted surfa...
 
-## Plan
-- Ready: chrysopoet/belljar/cheaper-lock-vdso
-- Blocked: chrysopoet/belljar/conformance
-
 ## Open Questions
 - Q1, Q2, Q8
 
