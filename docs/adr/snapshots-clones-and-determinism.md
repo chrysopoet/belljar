@@ -32,6 +32,11 @@ check = "test crates/poet-vm-hvf/tests/deterministic.rs::the_same_deterministic_
 id = "c6"
 text = "A world's threads run at its configured QoS priority and never above the calling thread's priority"
 check = "test crates/poet-vm-hvf/tests/priority.rs::a_worlds_threads_run_at_its_priority_and_a_kept_thread_takes_the_next_worlds"
+
+[[claim]]
+id = "c7"
+text = "poet-vm CLI exposes snapshot creation, clone execution with --checked and --input/--input-file, and --deterministic mode with reviewed JSON Schema validation"
+check = "command cargo test --quiet -p poet-vm-cli --test cli snapshot_clone_input_and_checked_round_trip_match_schema && cargo test --quiet -p poet-vm-cli --test cli deterministic_flag_repeats_identically_and_varies_with_seed && cargo test --quiet -p poet-vm-cli --test cli the_schema_is_the_reviewed_snapshot"
 +++
 
 # Snapshots, Copy-on-Write Clones, Determinism, and World Priority
@@ -50,6 +55,10 @@ check = "test crates/poet-vm-hvf/tests/priority.rs::a_worlds_threads_run_at_its_
   - Opt-in deterministic mode runs guest threads one at a time in deterministic ready order (yielding on waits, sleeps, exits, or an optional EL0 instruction quantum via `HvfPlatform::with_instruction_quantum`), replaces host wall-clock/entropy with a virtual clock and seeded PRNG, and fixes reported machine values.
 - **World scheduling priority (`World::priority`):**
   - Supports `Priority::Normal` (default), `Priority::Utility`, and `Priority::Background`. On macOS, maps to QoS classes for every thread in the world (including kept threads on reuse) and is strictly capped so a world never runs above its caller's thread priority.
+- **CLI surface (`poet-vm snapshot`, `poet-vm run --clone`, `--checked`, `--input`/`--input-file`, `--deterministic`):**
+  - `poet-vm snapshot --image PATH --out PATH [...] -- PROGRAM [ARGS...]` captures a paused world into `PATH` and prints `outputs.snapshot` (`path`, `digest`, `checked`, `memory_bytes`, `output`, `output_len`) under `--json`.
+  - `poet-vm run --clone PATH [--checked TOKEN] --image PATH [...] [--input TEXT | --input-file PATH]` resumes the saved snapshot without re-specifying a program; `--deterministic SEED` selects deterministic mode on fresh runs and snapshots (and returns `snapshot_refused` if passed on `--clone`).
+  - All snapshot error codes (`not_paused`, `snapshot_refused`, `snapshot_unwritable`, `snapshot_unreadable`, `snapshot_damaged`, `snapshot_mismatch`, `snapshot_outdated`) and `outputs.snapshot` are published in `poet-vm schema` and pinned by `crates/poet-vm-cli/tests/snapshots/schema.json`.
 
 ## Rationale & Trade-offs
 
@@ -63,3 +72,4 @@ check = "test crates/poet-vm-hvf/tests/priority.rs::a_worlds_threads_run_at_its_
 - Private mappings, clones, `Checked` identity, and prepared clones: `cargo test -p poet-vm --lib checked && cargo test -p poet-vm-hvf --test private_map --test clone`
 - Deterministic mode: `cargo test -p poet-vm-hvf --lib crew && cargo test -p poet-vm-hvf --test deterministic`
 - Priority / QoS enforcement: `cargo test -p poet-vm-hvf --lib qos && cargo test -p poet-vm-hvf --test priority`
+- CLI snapshots, clones, input, deterministic mode, and schema: `cargo test -p poet-vm-cli`

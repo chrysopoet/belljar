@@ -56,12 +56,12 @@ mod qos;
 mod ring;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod termios;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub use mac::{HvfPlatform, WARM_RESERVE};
 /// The processor features a world tells its programs of.
 pub use poet_vm_linux::caps::Caps;
 /// The names and units of the sentry's counts, which a counts build reports.
 pub use poet_vm_linux::counts::COUNTERS as COUNT_NAMES;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub use mac::{HvfPlatform, WARM_RESERVE};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use ring::{Guest, Responder, Stats};
 
