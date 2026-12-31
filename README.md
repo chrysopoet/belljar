@@ -1,6 +1,6 @@
-# Chrysopoet VM (`poet-vm`)
+![vm — A separate plot for each Linux process.](docs/banner.png)
 
-<p align="center"><img src="docs/emblem.svg" alt="Chrysopoet VM" width="84"></p>
+# Chrysopoet VM (`poet-vm`)
 
 No-guest-kernel Linux process VM and snapshot-image toolkit in Rust. Runs an untrusted aarch64 Linux program in a hardware-isolated VM on Apple silicon without booting a guest kernel: the program reads a sealed read-only image of a folder, keeps its writes in a copy-on-write layer file beside it, and reaches nothing else.
 
