@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "36f58753839e7491375500e473c1c027a3d03120"
-claim = "chrysopoet/belljar/x397/c6"
-check = "test crates/belljar-linux/tests/answers.rs::getdents_lists_dot_dotdot_then_the_children_in_image_order"
-status = "pass"

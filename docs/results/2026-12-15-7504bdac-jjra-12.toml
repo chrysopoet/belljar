@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7504bdacdded385a63a347a554a696920bf260fb"
-claim = "chrysopoet/belljar/nz4h/c12"
-check = "test crates/belljar-hvf/src/links.rs::a_unix_path_ends_at_its_first_zero_and_an_abstract_name_keeps_its_bytes"
-status = "pass"

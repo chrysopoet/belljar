@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/srkc/c49"
-check = "test crates/belljar-linux/tests/signals.rs::a_signal_to_oneself_runs_its_handler_on_a_frame_and_sigreturn_undoes_it"
-status = "pass"

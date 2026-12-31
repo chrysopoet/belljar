@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "a89cde63014d2f8506f1e5b093ef907b4e54f1bc"
-claim = "chrysopoet/belljar/hf8d/c12"
-check = "test crates/belljar-linux/tests/stdio.rs::a_scripts_line_is_read_as_linux_reads_it"
-status = "pass"

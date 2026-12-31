@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/zyq4/c28"
-check = "test crates/belljar-hvf/tests/ring.rs::the_host_thread_parks_when_idle_and_the_calls_still_arrive"
-status = "pass"

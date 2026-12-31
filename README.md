@@ -18,7 +18,7 @@ It is verified in behaviour on macOS on Apple silicon only; Linux and Windows ar
 
 ### How it works
 
-Each program runs in its own machine with no guest kernel: a small sentry runs at kernel privilege and answers system calls directly from the [snapshot image](crates/belljar-image/README.md) and copy-on-write [layer](crates/belljar-layer/README.md). The [macOS platform](crates/belljar-hvf/README.md) runs the machine, the [sentry](crates/belljar-linux/README.md) handles file calls and [in-world Unix sockets](docs/adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md), and any unsupported call ends the run with an error rather than being guessed.
+Each program runs in its own machine with no guest kernel: a small sentry runs at kernel privilege and answers system calls directly from the [snapshot image](crates/belljar-image/README.md) and copy-on-write [layer](crates/belljar-layer/README.md). The [macOS platform](crates/belljar-hvf/README.md) runs the machine, the [sentry](crates/belljar-linux/README.md) handles file calls and [in-world Unix sockets](docs/adr/linux-runtime-and-boundary.md), and any unsupported call ends the run with an error rather than being guessed.
 
 Before a run, the host verifies the image once and maps it read-only from the host's page cache. The [core](crates/belljar/README.md) defines the run and platform port; downstream callers run in-process or confine `com.apple.security.hypervisor` to the out-of-process [`belljar-runner`](crates/belljar-runner/README.md) helper, while the CLI and [consumer tests](crates/belljar-consumer/README.md) use the same libraries.
 
@@ -84,10 +84,10 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["run"]["st
 
 - **Commands and formats:** `belljar --help` and `belljar schema` describe usage, `--json`/`--json-details`, exit codes (0 completed, 1 platform failure, 2 invalid request, 130 cancelled, 141 closed pipe) and error codes; see [`belljar-cli`](crates/belljar-cli/README.md) for [layer lifecycle](crates/belljar-cli/README.md#layer-lifecycle) and [App Sandbox host-reader confinement](crates/belljar-cli/README.md#confine-the-host-reader-on-macos).
 - **Embedding without signing your host binary:** [`belljar-runner`](crates/belljar-runner/README.md#embedding-from-an-unsigned-host-binary-on-macos) runs VMs in an out-of-process App-Sandboxed helper.
-- **Security:** [Threat Model](docs/threat-model.md), [ADR trbk](docs/adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md), and libFuzzer harnesses in [`fuzz/`](fuzz).
+- **Security:** [Threat Model](docs/threat-model.md), [security hardening ADR](docs/adr/security-hardening.md), and libFuzzer harnesses in [`fuzz/`](fuzz).
 - **Compatibility:** [Linux Compatibility & Conformance Boundaries](docs/compatibility.md) (pinned LTP/gVisor baselines, 20-repo OSS gauntlet results, and explicit unsupported kernel features).
 - **Measurements:** product benchmarks and historical spikes live in [`measurements/belljar/`](measurements/belljar/README.md) and [`measurements/carboy/`](measurements/carboy/README.md).
-- **Decisions:** the design is in [`docs/adr/`](docs/adr), starting with [ADR 4bc4](docs/adr/2026-12-09-124338-4bc4-belljar-product.md), [ADR hfk2](docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md), and [ADR trbk](docs/adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md).
+- **Decisions & state:** current state is in [`docs/STATE.md`](docs/STATE.md); architecture decisions live in [`docs/adr/`](docs/adr), starting with [process VM architecture](docs/adr/process-vm-architecture.md), [memory, layers, and resets](docs/adr/memory-layers-and-resets.md), and [security hardening](docs/adr/security-hardening.md).
 - **Parts:** each crate in [`crates/`](crates) has its own README.
 
 ## License

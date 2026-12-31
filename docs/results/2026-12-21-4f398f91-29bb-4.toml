@@ -1,5 +1,0 @@
-date = "2026-12-21"
-rev = "4f398f916ec43dfcbdcb2caa481001410e3176e8"
-claim = "chrysopoet/belljar/srkc/c82"
-check = "test crates/belljar-hvf/tests/signals.rs::a_timer_cuts_short_a_read_a_sleep_and_a_futex_wait_and_runs_again_by_its_interval"
-status = "pass"

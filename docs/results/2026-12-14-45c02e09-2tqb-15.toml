@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
-claim = "chrysopoet/belljar/as6z/c11"
-check = "test crates/belljar-linux/tests/answers.rs::a_signal_handler_is_accepted_and_the_old_one_reads_as_the_default"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "1875aeb81772e54811cb9142c7d35a5008c88933"
-claim = "chrysopoet/belljar/rncn/c4"
-check = "test crates/belljar-linux/tests/layer.rs::folders_are_made_listed_and_removed"
-status = "pass"

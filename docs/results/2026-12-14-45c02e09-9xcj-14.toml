@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
-claim = "chrysopoet/belljar/rncn/c11"
-check = "test crates/belljar-hvf/tests/layer.rs::a_program_writes_a_tree_and_the_layer_file_holds_it"
-status = "pass"

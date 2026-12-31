@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7504bdacdded385a63a347a554a696920bf260fb"
-claim = "chrysopoet/belljar/nz4h/c6"
-check = "test crates/belljar-hvf/tests/boundary.rs::a_non_blocking_link_waits_in_ppoll_until_its_answer_comes"
-status = "pass"

@@ -2,8 +2,8 @@
 
 This document describes the trust boundaries, protected assets, adversary capabilities, concrete
 mitigations, verification coverage, and residual risks for `belljar` on Apple silicon macOS.
-Design choices are recorded in [ADR trbk](adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md)
-and [ADR hfk2](adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md).
+Design choices are recorded in [security hardening ADR](adr/security-hardening.md)
+and [process VM architecture ADR](adr/process-vm-architecture.md).
 
 ## 1. Architecture and trust boundaries
 
@@ -168,9 +168,9 @@ untrusted byte streams validated before use.
 
 | Security property | ADR claim | Verification command |
 |---|---|---|
-| Syscall decoding & ELF loading fuzzing (zero panics) | `trbk/c1` | `cargo test -p belljar-linux --test fuzz_surfaces` |
-| Image & layer parsing fuzzing (zero panics) | `trbk/c2` | `cargo test -p belljar-image --test fuzz_image` |
-| Ring memory fuzzing (zero panics) | `trbk/c2` | `cargo test -p belljar-ring --test fuzz_ring` |
-| Hardware page protections, W^X, guard pages, NX signal trampoline | `trbk/c3` | `cargo test -p belljar-hvf --test protections && cargo test -p belljar-hvf --test signals` |
-| Default macOS App Sandbox enforcement & confinement | `trbk/c4` | `cargo test -p belljar-runner --test sandbox && cargo test -p belljar-runner --test helper` |
-| Continuous libFuzzer targets (nightly) | `trbk/c1`, `trbk/c2` | `cargo +nightly fuzz run <target>` in `fuzz/` |
+| Syscall decoding & ELF loading fuzzing (zero panics) | `security-hardening/c1` | `cargo test -p belljar-linux --test fuzz_surfaces` |
+| Image & layer parsing fuzzing (zero panics) | `security-hardening/c2` | `cargo test -p belljar-image --test fuzz_image` |
+| Ring memory fuzzing (zero panics) | `security-hardening/c2` | `cargo test -p belljar-ring --test fuzz_ring` |
+| Hardware page protections, W^X, guard pages, NX signal trampoline | `security-hardening/c3` | `cargo test -p belljar-hvf --test protections && cargo test -p belljar-hvf --test signals` |
+| Default macOS App Sandbox enforcement & confinement | `security-hardening/c4` | `cargo test -p belljar-runner --test sandbox && cargo test -p belljar-runner --test helper` |
+| Continuous libFuzzer targets (nightly) | `security-hardening/c1`, `security-hardening/c2` | `cargo +nightly fuzz run <target>` in `fuzz/` |

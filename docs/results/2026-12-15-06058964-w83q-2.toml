@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "0605896496eab6f139c9491bb0479490d8ed2de3"
-claim = "chrysopoet/belljar/rncn/c27"
-check = "test crates/belljar-linux/tests/devices.rs::a_node_of_the_image_is_stated_listed_and_opened_as_linux_opens_it"
-status = "pass"

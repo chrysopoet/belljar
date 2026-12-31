@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "1875aeb81772e54811cb9142c7d35a5008c88933"
-claim = "chrysopoet/belljar/rncn/c12"
-check = "test crates/belljar-hvf/tests/layer.rs::a_run_that_fails_leaves_no_layer_file"
-status = "pass"

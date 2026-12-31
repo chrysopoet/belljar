@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "689826dad1202c15f14b48df91bfd635f92f298a"
-claim = "chrysopoet/belljar/bc8e/c1"
-check = "test crates/belljar-hvf/src/mac.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
-status = "pass"

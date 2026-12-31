@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "029f1e62c9bb99a4bb5ddb4a5bdbea49468626ea"
-claim = "chrysopoet/belljar/rncn/c25"
-check = "test crates/belljar-hvf/src/mac.rs::a_worlds_layer_holds_a_toolchains_tree_unpacked_and_moved_into_place"
-status = "pass"

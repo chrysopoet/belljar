@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/tu5k/c43"
-check = "test crates/belljar-hvf/tests/map_shift.rs::a_copy_mapped_over_written_memory_shows_the_file_with_threads"
-status = "pass"

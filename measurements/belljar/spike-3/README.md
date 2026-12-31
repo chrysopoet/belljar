@@ -1,6 +1,6 @@
 # belljar spike 3
 
-Step 3 of [belljar ADR 4bc4](../../../docs/adr/2026-12-09-124338-4bc4-belljar-product.md), recorded as [belljar ADR x397](../../../docs/adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md). It is a copy of spike 1's program and sentry, changed for the probe, and it is thrown away when belljar starts the real crates.
+Step 3 of [belljar ADR 4bc4](../../../docs/adr/process-vm-architecture.md), recorded as [belljar ADR x397](../../../docs/adr/process-vm-architecture.md). It is a copy of spike 1's program and sentry, changed for the probe, and it is thrown away when belljar starts the real crates.
 
 | Part | Is |
 |---|---|

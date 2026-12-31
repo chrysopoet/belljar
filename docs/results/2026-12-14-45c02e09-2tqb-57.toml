@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
-claim = "chrysopoet/belljar/as6z/c48"
-check = "test crates/belljar-hvf/src/layout.rs::translation_follows_the_space_of_the_vcpu_that_asked"
-status = "pass"

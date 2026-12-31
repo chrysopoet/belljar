@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "495672c00aec12a03c48881a67341e92e8701840"
-claim = "chrysopoet/belljar/pn7j/c15"
-check = "test crates/belljar-hvf/tests/clone.rs::a_snapshot_another_build_made_is_refused_as_outdated"
-status = "pass"

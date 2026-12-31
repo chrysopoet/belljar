@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "b61b5c16a2607bbad4caaaa10fc44baa74b305dd"
-claim = "chrysopoet/belljar/4bc4/c7"
-check = "test crates/belljar-hvf/tests/hypervisor.rs::the_platform_passes_the_contract"
-status = "pass"

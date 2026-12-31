@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/dpam/c47"
-check = "test crates/belljar-linux/tests/pipes.rs::a_select_reports_each_set_as_poll_does_and_writes_it_back"
-status = "pass"

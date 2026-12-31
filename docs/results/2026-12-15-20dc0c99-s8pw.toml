@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
-claim = "chrysopoet/belljar/kpw8/c7"
-check = "test crates/belljar-hvf/tests/shared.rs::a_world_sees_one_tree_from_its_image_and_its_shared_images"
-status = "pass"

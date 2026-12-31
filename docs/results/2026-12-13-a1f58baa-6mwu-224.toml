@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/x397/c20"
-check = "test crates/belljar-linux/src/elf.rs::a_fixed_program_goes_in_the_range_of_its_lowest_segment_and_a_movable_one_in_the_first"
-status = "pass"

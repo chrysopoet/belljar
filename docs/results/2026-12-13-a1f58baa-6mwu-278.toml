@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/dpam/c16"
-check = "test crates/belljar-linux/tests/pipes.rs::a_receive_waits_for_the_peer_and_ends_when_the_peer_closes"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/as6z/c47"
-check = "test crates/belljar-hvf/src/layout.rs::the_physmap_maps_each_gib_of_the_pool_for_the_sentry_alone"
-status = "pass"

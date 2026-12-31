@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/srkc/c96"
-check = "test crates/belljar-hvf/tests/signals.rs::a_posix_timer_whose_signal_is_not_caught_ends_the_world_with_128_plus_sigalrm"
-status = "pass"

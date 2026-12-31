@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/x397/c7"
-check = "test crates/belljar-linux/tests/answers.rs::a_small_buffer_gives_every_entry_once_across_calls"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/as6z/c67"
-check = "test crates/belljar-hvf/tests/fork.rs::the_child_has_its_own_id_and_its_id_word_is_written_in_its_memory_alone"
-status = "pass"

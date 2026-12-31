@@ -2,9 +2,9 @@
 
 Reusable out-of-process helper runner with default macOS App Sandbox confinement and
 `com.apple.security.hypervisor` entitlement isolation for `belljar`, decided in
-[ADR hfk2](../../docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md)
+[ADR hfk2](../../docs/adr/process-vm-architecture.md)
 and hardened in
-[ADR trbk](../../docs/adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md).
+[ADR trbk](../../docs/adr/security-hardening.md).
 
 ## Why
 

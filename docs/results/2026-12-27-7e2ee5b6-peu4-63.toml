@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/srkc/c51"
-check = "test crates/belljar-linux/tests/signals.rs::a_frame_sets_no_mask_for_nodefer_and_resets_the_action_for_resethand"
-status = "pass"

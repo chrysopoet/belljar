@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "774354da424fb1e09ae8800db46fbb8fe4dbbbdc"
-claim = "chrysopoet/belljar/h5d2/c5"
-check = "test crates/belljar-hvf/tests/deterministic.rs::deterministic_clones_preserve_clock_entropy_turns_and_counter_traps"
-status = "pass"

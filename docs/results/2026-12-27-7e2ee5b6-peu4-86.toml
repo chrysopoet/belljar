@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/srkc/c72"
-check = "test crates/belljar-hvf/tests/signals.rs::sigsuspend_waits_with_its_mask_until_a_signal_or_a_childs_end_as_a_shells_wait_does"
-status = "pass"

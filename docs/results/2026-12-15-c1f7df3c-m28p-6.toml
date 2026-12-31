@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "c1f7df3c838db4bc9a51c8b353b27fb342764e28"
-claim = "chrysopoet/belljar/hf8d/c6"
-check = "test crates/belljar-hvf/tests/streams.rs::a_folder_given_as_a_stream_is_refused_before_the_run"
-status = "pass"

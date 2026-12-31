@@ -9,8 +9,8 @@ Verified on macOS on Apple silicon (`aarch64` host and guest). Linux and Windows
 verified.
 
 Related documents: [README](../README.md), [Threat Model](threat-model.md),
-[in-world Unix sockets ADR](adr/2026-12-27-143739-em46-pathname-unix-streams-within-a-world.md),
-and [hardening ADR](adr/2026-12-30-095301-trbk-harden-belljar-with-fuzz-targets-enforced-page-protections-d.md).
+[Linux runtime and boundary ADR](adr/linux-runtime-and-boundary.md),
+and [security hardening ADR](adr/security-hardening.md).
 
 ## 1. Supported Linux aarch64 Surface
 

@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
-claim = "chrysopoet/belljar/as6z/c56"
-check = "test crates/belljar-linux/tests/processes.rs::glibcs_fork_writes_the_child_id_word_in_the_child_and_the_parent_one_in_the_parent"
-status = "pass"

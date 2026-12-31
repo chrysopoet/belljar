@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/2qux/c31"
-check = "test crates/belljar-linux/src/pool.rs::a_block_used_before_is_zeroed_when_handed_out_again"
-status = "pass"

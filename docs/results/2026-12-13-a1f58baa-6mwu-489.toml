@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/srkc/c54"
-check = "test crates/belljar-hvf/tests/signals.rs::a_read_cut_short_starts_again_with_sa_restart"
-status = "pass"

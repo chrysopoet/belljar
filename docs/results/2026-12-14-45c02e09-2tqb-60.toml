@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
-claim = "chrysopoet/belljar/as6z/c51"
-check = "test crates/belljar-hvf/tests/processes.rs::a_child_that_ends_stops_its_threads_in_the_program_and_in_a_wait"
-status = "pass"

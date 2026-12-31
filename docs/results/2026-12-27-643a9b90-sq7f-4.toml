@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "643a9b903d7b22f8ddd7663fbe4206bd59e88160"
-claim = "chrysopoet/belljar/zyq4/c35"
-check = "test crates/belljar-linux/src/counts.rs::the_names_are_unique_and_fit_the_result_block"
-status = "pass"

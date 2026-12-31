@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/as6z/c111"
-check = "test crates/belljar-hvf/tests/exec.rs::a_program_is_told_the_vcpus_features_at_its_start_and_after_execve"
-status = "pass"

@@ -8,19 +8,19 @@ namespace = "chrysopoet/belljar"
 id = "chrysopoet/belljar/cheaper-lock-vdso"
 horizon = "later"
 title = "A cheaper lock for calls that touch no shared state, then a vDSO for the clocks"
-design = "Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Deferred by chrysopoet/3rsm until real user workloads demonstrate clock or `gettid` bottlenecks; build only after measuring such a program first.\n"
+design = "Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Deferred by chrysopoet/composable-building-blocks until real user workloads demonstrate clock or `gettid` bottlenecks; build only after measuring such a program first.\n"
 
 [[item]]
 id = "chrysopoet/belljar/conformance"
 horizon = "later"
 title = "Conformance against Linux"
-design = "gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by belljar-image, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.\n\nADR 4bc4 answers Q8. The pinned gVisor and LTP baseline for Wave 1 (claim c6 of chrysopoet/3rsm) is verified in docs/compatibility.md and crates/belljar-linux/tests/conformance_fixes.rs; broader suite expansion stays in later.\n"
+design = "gVisor's system-call tests and the Linux Test Project are built as aarch64 Linux programs, packed by belljar-image, and run by the `conformance` tool with Linux as the reference. Each later step reports the tests it makes pass. A signal frame, `epoll` and the rest are read against Linux's behaviour, not translated from another sentry.\n\nADR process-vm-architecture answers Q8. The pinned gVisor and LTP baseline for Wave 1 (claim c6 of chrysopoet/composable-building-blocks) is verified in docs/compatibility.md and crates/belljar-linux/tests/conformance_fixes.rs; broader suite expansion stays in later.\n"
 
 [[item]]
 id = "chrysopoet/belljar/lock-waits"
 horizon = "later"
 title = "Profile what still waits for the lock, then split it further"
-design = "The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).\n\n2026-12-27. ADR q5ty and batches 20261227T202403-44f5, 20261227T202535-0077 and 20261227T202938-0e97. System calls dominated acquisition samples. Translation replacement cost more than cache synchronization. Moving child ID copies outside the lock reduced median wait ticks by 6 percent with no detectable wall-time gain. Establish safe lifetimes for other bytes_mut, pipe and partial-zero writes.\n"
+design = "The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).\n\n2026-12-27. ADR linux-runtime-and-boundary and batches 20261227T202403-44f5, 20261227T202535-0077 and 20261227T202938-0e97. System calls dominated acquisition samples. Translation replacement cost more than cache synchronization. Moving child ID copies outside the lock reduced median wait ticks by 6 percent with no detectable wall-time gain. Establish safe lifetimes for other bytes_mut, pipe and partial-zero writes.\n"
 
 [[item]]
 id = "chrysopoet/belljar/enforced-protections"
@@ -44,7 +44,7 @@ design = "Fuzz tests of the system-call decoder and of every structure the progr
 id = "chrysopoet/belljar/boundary-program"
 horizon = "later"
 title = "A boundary crossing for a program outside the world"
-design = "Starting a program outside the world is a crossing of the boundary port (ADR nz4h names it as a later crossing). Today exec outside the world is refused. Needs its own decision.\n"
+design = "Starting a program outside the world is a crossing of the boundary port (ADR linux-runtime-and-boundary names it as a later crossing). Today exec outside the world is refused. Needs its own decision.\n"
 
 [[item]]
 id = "chrysopoet/belljar/process-pool"

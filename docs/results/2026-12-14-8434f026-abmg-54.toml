@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/x397/c43"
-check = "test crates/belljar-hvf/tests/low.rs::a_read_below_64_kib_is_the_programs_fault_and_its_own_first_page_reads"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/dpam/c95"
-check = "test crates/belljar-linux/src/procfs.rs::proc_meminfo_gives_the_worlds_memory_in_linuxs_format"
-status = "pass"

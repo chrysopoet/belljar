@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/srkc/c38"
-check = "test crates/belljar-hvf/tests/locks.rs::a_record_lock_goes_with_the_process_that_held_it"
-status = "pass"

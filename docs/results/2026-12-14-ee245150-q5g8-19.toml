@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "ee2451509edb0baf1728ce080f0cf4849880c6d2"
-claim = "chrysopoet/belljar/pn7j/c10"
-check = "test crates/belljar-linux/tests/answers.rs::the_standard_streams_are_pipes_and_the_working_folder_is_the_root"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/dpam/c23"
-check = "test crates/belljar-hvf/tests/fork.rs::a_socket_pair_ends_when_the_child_execs_and_carries_what_it_sent"
-status = "pass"

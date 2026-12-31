@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/hku3/c6"
-check = "test crates/belljar-linux/tests/terminal.rs::a_signal_from_outside_goes_to_the_foreground_group_at_the_next_call"
-status = "pass"

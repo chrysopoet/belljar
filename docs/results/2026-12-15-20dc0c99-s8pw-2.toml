@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
-claim = "chrysopoet/belljar/kpw8/c8"
-check = "test crates/belljar-hvf/tests/shared.rs::an_image_not_given_its_shared_images_in_order_is_refused"
-status = "pass"

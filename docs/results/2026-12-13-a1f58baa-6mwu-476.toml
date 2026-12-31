@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/srkc/c61"
-check = "test crates/belljar-linux/tests/signals.rs::a_child_that_ends_signals_its_parent_only_when_it_has_a_handler"
-status = "pass"

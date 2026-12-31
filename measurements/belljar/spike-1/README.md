@@ -1,6 +1,6 @@
 # belljar spike 1
 
-The program and specs of [belljar ADR x397](../../../docs/adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md); the result is [ADR x397](../../../docs/adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md). It is thrown away when belljar's step 4 starts the real crates. It is not a crate of belljar.
+The program and specs of [belljar ADR x397](../../../docs/adr/process-vm-architecture.md); the result is [ADR x397](../../../docs/adr/process-vm-architecture.md). It is thrown away when belljar's step 4 starts the real crates. It is not a crate of belljar.
 
 ## The program
 

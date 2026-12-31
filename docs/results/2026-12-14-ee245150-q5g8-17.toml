@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "ee2451509edb0baf1728ce080f0cf4849880c6d2"
-claim = "chrysopoet/belljar/77cj/c4"
-check = "test crates/belljar-consumer/tests/consumer.rs::a_caller_keeps_a_running_world_and_starts_clones_of_it"
-status = "pass"

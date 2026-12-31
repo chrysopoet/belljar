@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "495672c00aec12a03c48881a67341e92e8701840"
-claim = "chrysopoet/belljar/pn7j/c14"
-check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" compare --measurement belljar-clone-python --observation run_ms --a fresh --b clone --require-better clone"
-status = "pass"

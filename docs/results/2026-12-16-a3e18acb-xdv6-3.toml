@@ -1,5 +1,0 @@
-date = "2026-12-16"
-rev = "a3e18acbc7058abb7822e9bf21c76d0d9d6a96b0"
-claim = "chrysopoet/belljar/77cj/c3"
-check = "test crates/belljar-hvf/tests/priority.rs::a_worlds_threads_run_at_its_priority_and_a_kept_thread_takes_the_next_worlds"
-status = "pass"

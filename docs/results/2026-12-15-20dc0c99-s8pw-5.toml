@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "20dc0c9953aec0b3531b7e57037746a548cd669e"
-claim = "chrysopoet/belljar/kpw8/c11"
-check = "command ledgerbook compare --measurement belljar-shared-start --batch 20261215T120953-1b54 --observation median_ns --a whole --b shared --require-not-worse shared --tolerance 25 && ledgerbook compare --measurement belljar-shared-start --batch 20261215T120953-1b54 --observation first_ns --a whole --b shared --require-not-worse shared --tolerance 25"
-status = "pass"

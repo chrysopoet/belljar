@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/srkc/c42"
-check = "test crates/belljar-linux/tests/processes.rs::a_process_ended_while_its_thread_is_being_started_ends_when_that_thread_has_stopped"
-status = "pass"

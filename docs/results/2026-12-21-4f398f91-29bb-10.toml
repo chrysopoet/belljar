@@ -1,5 +1,0 @@
-date = "2026-12-21"
-rev = "4f398f916ec43dfcbdcb2caa481001410e3176e8"
-claim = "chrysopoet/belljar/srkc/c91"
-check = "test crates/belljar-linux/tests/timers.rs::a_sigevent_timer_or_clock_that_linux_refuses_is_refused_as_linux_refuses_it"
-status = "pass"

@@ -1,6 +1,6 @@
 # carboy spike 0
 
-The program and specs of [carboy ADR k7qa](../../../docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md). It is thrown away when carboy's step 1 decides the real image format. It is not a crate of carboy.
+The program and specs of [carboy ADR k7qa](../../../docs/adr/process-vm-architecture.md). It is thrown away when carboy's step 1 decides the real image format. It is not a crate of carboy.
 
 ## The program
 

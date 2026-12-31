@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "5cfc007980219ecf661a31607075493cba576a05"
-claim = "chrysopoet/belljar/pn7j/c7"
-check = "test crates/belljar-hvf/src/snapshot.rs::a_state_reads_back_as_written_and_damage_is_refused"
-status = "pass"

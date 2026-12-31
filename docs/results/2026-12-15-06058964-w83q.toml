@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "0605896496eab6f139c9491bb0479490d8ed2de3"
-claim = "chrysopoet/belljar/rncn/c24"
-check = "test crates/belljar-linux/tests/devices.rs::mknodat_makes_a_regular_file_a_fifo_and_a_socket_and_refuses_a_device"
-status = "pass"

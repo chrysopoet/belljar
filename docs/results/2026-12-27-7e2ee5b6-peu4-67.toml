@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/srkc/c55"
-check = "test crates/belljar-hvf/tests/signals.rs::a_thread_blocked_in_read_is_cut_short_by_tgkill_as_cargos_jobserver_needs"
-status = "pass"

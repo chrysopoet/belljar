@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "36f58753839e7491375500e473c1c027a3d03120"
-claim = "chrysopoet/belljar/2qux/c29"
-check = "test crates/belljar-hvf/src/layout.rs::translation_follows_the_tables_into_the_pool_and_refuses_anything_else"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "edf02595fa6488cd57e9a5048b56ed96d108c4db"
-claim = "chrysopoet/belljar/2qux/c36"
-check = "test crates/belljar-linux/tests/mincore.rs::every_page_of_a_mapping_reads_as_resident_touched_or_not"
-status = "pass"
