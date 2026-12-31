@@ -159,7 +159,7 @@ fn schema_part(part: &str) -> serde_json::Value {
     let mut schema: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("schema is JSON");
     let mut one = match part {
-        "run" | "run_details" | "preflight" => schema["outputs"][part].take(),
+        "run" | "run_details" | "preflight" | "snapshot" => schema["outputs"][part].take(),
         other => schema[other].take(),
     };
     assert!(one.is_object(), "the schema has a part `{part}`");
@@ -861,4 +861,298 @@ fn documented_status_and_layer_scripts_run() {
             assert!(String::from_utf8_lossy(&result.stdout).contains("hello, layer"));
         }
     }
+}
+
+#[test]
+fn snapshot_and_clone_usage_errors_return_exit_2_and_json_code() {
+    for args in [
+        vec!["snapshot", "--json", "--image", "x.img", "--", "prog"],
+        vec!["snapshot", "--json", "--out", "s.snap", "--", "prog"],
+        vec![
+            "snapshot",
+            "--json",
+            "--image",
+            "x.img",
+            "--out",
+            "s.snap",
+            "--resume-layer",
+            "l",
+            "--",
+            "prog",
+        ],
+        vec![
+            "run",
+            "--json",
+            "--image",
+            "x.img",
+            "--checked",
+            "1:2:3:4:5:6:7",
+            "--",
+            "prog",
+        ],
+        vec![
+            "run",
+            "--json",
+            "--clone",
+            "s.snap",
+            "--checked",
+            "bad-token",
+            "--image",
+            "x.img",
+        ],
+        vec![
+            "run", "--json", "--clone", "s.snap", "--image", "x.img", "--", "prog",
+        ],
+        vec![
+            "run",
+            "--json",
+            "--image",
+            "x.img",
+            "--deterministic",
+            "not-a-number",
+            "--",
+            "prog",
+        ],
+        vec![
+            "run",
+            "--json",
+            "--image",
+            "x.img",
+            "--input",
+            "a",
+            "--input-file",
+            "b",
+            "--",
+            "prog",
+        ],
+    ] {
+        let out = poet_vm(&args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert_eq!(stderr_json(&out)["code"], "usage", "{args:?}");
+    }
+}
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn snapshot_clone_input_and_checked_round_trip_match_schema() {
+    let dir = scratch("snapshot-clone");
+    let image = image_with_readme();
+    let pause = program(poet_vm_testkit::PAUSE, "pause.elf");
+    let exit_prog = program(poet_vm_testkit::EXIT_STATUS, "exit.elf");
+    let snap_path = dir.join("warm.snapshot");
+    let input_path = dir.join("payload.bin");
+    std::fs::write(&input_path, b"w 1 r").unwrap();
+
+    // Create a snapshot at the pause program's stdin wait.
+    let out = poet_vm(&[
+        "snapshot",
+        "--json",
+        "--image",
+        image.to_str().unwrap(),
+        "--out",
+        snap_path.to_str().unwrap(),
+        "--",
+        pause.to_str().unwrap(),
+        "4",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let snap_json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("snapshot json");
+    check_against("snapshot", &snap_json);
+    assert_eq!(snap_json["output"], "ready 4\n");
+    assert_eq!(snap_json["output_len"], 8);
+    assert!(snap_json["memory_bytes"].as_u64().unwrap() >= 4 << 20);
+    let checked = snap_json["checked"].as_str().unwrap().to_string();
+
+    // Clone 1: inline --input with verified --checked token writes 2 MiB and reads checksum.
+    let clone1 = poet_vm(&[
+        "run",
+        "--json",
+        "--clone",
+        snap_path.to_str().unwrap(),
+        "--checked",
+        &checked,
+        "--image",
+        image.to_str().unwrap(),
+        "--input",
+        "w 2 r",
+    ]);
+    assert_eq!(
+        clone1.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&clone1.stderr)
+    );
+    let v1 = stdout_json(&clone1);
+    assert_eq!(v1["status"], 0);
+    assert!(v1["output"].as_str().unwrap().contains("read 5\n"));
+
+    // Clone 2: --input-file writes 1 MiB from the clean snapshot (different checksum from clone 1).
+    let clone2 = poet_vm(&[
+        "run",
+        "--json",
+        "--clone",
+        snap_path.to_str().unwrap(),
+        "--image",
+        image.to_str().unwrap(),
+        "--input-file",
+        input_path.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        clone2.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&clone2.stderr)
+    );
+    let v2 = stdout_json(&clone2);
+    assert_eq!(v2["status"], 0);
+    assert_ne!(
+        v1["output"], v2["output"],
+        "isolated clones must not observe each other's writes"
+    );
+
+    // Clone 3: read-only clone matches fresh run after pause.
+    let clone3 = poet_vm(&[
+        "run",
+        "--json",
+        "--clone",
+        snap_path.to_str().unwrap(),
+        "--image",
+        image.to_str().unwrap(),
+        "--input",
+        "r",
+    ]);
+    assert_eq!(clone3.status.code(), Some(0));
+    let v3 = stdout_json(&clone3);
+    assert_ne!(v3["output"], v1["output"]);
+    assert_ne!(v3["output"], v2["output"]);
+
+    // Error paths: program exits before reading stdin -> not_paused (exit 2).
+    let unpaused_snap = dir.join("unpaused.snapshot");
+    let unpaused = poet_vm(&[
+        "snapshot",
+        "--json",
+        "--image",
+        image.to_str().unwrap(),
+        "--out",
+        unpaused_snap.to_str().unwrap(),
+        "--",
+        exit_prog.to_str().unwrap(),
+    ]);
+    assert_eq!(unpaused.status.code(), Some(2));
+    assert_eq!(stderr_json(&unpaused)["code"], "not_paused");
+
+    // Passing --deterministic with --clone -> snapshot_refused (exit 2).
+    let refused = poet_vm(&[
+        "run",
+        "--json",
+        "--clone",
+        snap_path.to_str().unwrap(),
+        "--image",
+        image.to_str().unwrap(),
+        "--deterministic",
+        "7",
+    ]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(stderr_json(&refused)["code"], "snapshot_refused");
+
+    // Missing snapshot -> snapshot_unreadable (exit 2).
+    let missing = poet_vm(&[
+        "run",
+        "--json",
+        "--clone",
+        dir.join("missing.snapshot").to_str().unwrap(),
+        "--image",
+        image.to_str().unwrap(),
+    ]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert_eq!(stderr_json(&missing)["code"], "snapshot_unreadable");
+
+    // Damaged snapshot -> snapshot_damaged (exit 2).
+    let damaged_path = dir.join("damaged.snapshot");
+    std::fs::write(&damaged_path, b"not-a-snapshot").unwrap();
+    let damaged = poet_vm(&[
+        "run",
+        "--json",
+        "--clone",
+        damaged_path.to_str().unwrap(),
+        "--image",
+        image.to_str().unwrap(),
+    ]);
+    assert_eq!(damaged.status.code(), Some(2));
+    assert_eq!(stderr_json(&damaged)["code"], "snapshot_damaged");
+}
+
+#[test]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn deterministic_flag_repeats_identically_and_varies_with_seed() {
+    let dir = scratch("deterministic-cli");
+    let image = image_with_readme();
+    let det = program(poet_vm_testkit::DETERMINISM, "det.elf");
+    let pause = program(poet_vm_testkit::PAUSE, "pause.elf");
+
+    let run_det = |seed: &str| {
+        let out = poet_vm(&[
+            "run",
+            "--json",
+            "--image",
+            image.to_str().unwrap(),
+            "--deterministic",
+            seed,
+            "--",
+            det.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        stdout_json(&out)["output"].as_str().unwrap().to_string()
+    };
+
+    let first = run_det("7");
+    let second = run_det("7");
+    let other = run_det("8");
+    assert_eq!(first, second, "same seed must produce identical output");
+    assert_ne!(first, other, "different seed must vary random output");
+
+    // Deterministic snapshot + two clones produce identical deterministic output.
+    let snap = dir.join("det.snapshot");
+    let created = poet_vm(&[
+        "snapshot",
+        "--json",
+        "--image",
+        image.to_str().unwrap(),
+        "--out",
+        snap.to_str().unwrap(),
+        "--deterministic",
+        "99",
+        "--",
+        pause.to_str().unwrap(),
+        "2",
+    ]);
+    assert_eq!(created.status.code(), Some(0));
+    let snap_json: serde_json::Value = serde_json::from_slice(&created.stdout).unwrap();
+    check_against("snapshot", &snap_json);
+
+    let clone_run = || {
+        let out = poet_vm(&[
+            "run",
+            "--json",
+            "--clone",
+            snap.to_str().unwrap(),
+            "--image",
+            image.to_str().unwrap(),
+            "--input",
+            "w 1 r",
+        ]);
+        assert_eq!(out.status.code(), Some(0));
+        stdout_json(&out)["output"].as_str().unwrap().to_string()
+    };
+    assert_eq!(clone_run(), clone_run());
 }

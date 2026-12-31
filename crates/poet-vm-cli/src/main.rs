@@ -4,10 +4,12 @@
 //! Errors go to standard error as one line, `poet-vm: <message>`; with `--json` as an object.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
+use std::path::Path;
 use std::process::ExitCode;
+use std::str::FromStr;
 
-use poet_vm::{Cancel, Error, Outcome, Platform, World};
+use poet_vm::{Cancel, Checked, Error, Outcome, Platform, Snapshot, World};
 use poet_vm_hvf::{COUNT_NAMES, HvfPlatform};
 
 const USAGE: &str = "\
@@ -16,15 +18,18 @@ unless the run writes a layer.
 
 Usage:
   poet-vm preflight [--json] [-- PROGRAM]
-  poet-vm run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH | --resume-layer PATH] [--json | --json-details] -- PROGRAM [ARGS...]
+  poet-vm run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH | --resume-layer PATH] [--deterministic SEED] [--input TEXT | --input-file PATH] [--json | --json-details] -- PROGRAM [ARGS...]
+  poet-vm run --clone PATH [--checked TOKEN] --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH] [--input TEXT | --input-file PATH] [--json | --json-details]
+  poet-vm snapshot --image PATH --out PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH] [--deterministic SEED] [--input TEXT | --input-file PATH] [--json] -- PROGRAM [ARGS...]
   poet-vm schema
   poet-vm --help | --version
 
   preflight  checks for macOS on Apple silicon and hypervisor access, optionally
              checking an aarch64 Linux ELF without running it or opening an image.
-  run     runs PROGRAM with the image as its root. Output is the program's combined output;
-          with --json, one object (see `poet-vm schema`). The program's status is in the output,
-          and poet-vm exits 0 even for a nonzero guest status when delivery succeeds.
+  run     runs PROGRAM with the image as its root, or resumes a saved snapshot with --clone PATH.
+          Output is the program's combined output; with --json, one object (see `poet-vm schema`).
+          The program's status is in the output, and poet-vm exits 0 even for a nonzero guest
+          status when delivery succeeds.
           --json-details wraps the run with guest_success and output_lossy.
           For exact guest bytes use raw mode, without either JSON option.
           A delivery failure after completion reports the guest status on stderr.
@@ -39,12 +44,23 @@ Usage:
               1 MiB of paths, 256 MiB of data, a 4 MiB spill threshold and no warm reserve.
           --resume-layer PATH: the run goes on from the layer file an earlier run wrote at PATH
           over the same image, and adds its writes to it; a failed run leaves it as it was.
-  schema  prints the JSON Schema of the --json output and of the errors.
+          --clone PATH: resumes a world saved by `poet-vm snapshot` at PATH without specifying a
+          PROGRAM; pass --input or --input-file to feed its waiting stdin read.
+          --checked TOKEN: the `checked` file identity printed by `poet-vm snapshot --json`; skips
+          re-hashing the snapshot file while its metadata is unchanged (requires --clone).
+          --deterministic SEED: runs with a deterministic single-turn scheduler, virtual clock,
+          fixed machine values and seeded PRNG from 64-bit integer SEED.
+          --input TEXT: passes UTF-8 TEXT as the program's standard input, followed by EOF.
+          --input-file PATH: passes exact bytes from PATH (or `-` for standard input) as stdin.
+  snapshot runs PROGRAM until it blocks reading standard input with none left and writes a
+          reusable snapshot file to --out PATH; with --json, prints its digest, checked token,
+          memory size and output before the pause.
+  schema  prints the JSON Schema of the --json outputs and of the errors.
 
 Exit codes: 0 done; 1 output delivery failed or the run failed (the program faulted or made a call poet-vm does not answer,
 or the platform failed); 2 the request was wrong or refused (a damaged or missing image, a
 program that is missing or is not an aarch64 Linux executable, an image given no base or another, or not its shared images, an interpreter the image lacks, a
-layer file that already exists, or one to resume that is not a layer over the image); 130 interrupted by Ctrl-C, which leaves no layer file (a second
+layer file that already exists, or one to resume that is not a layer over the image, or a refused, missing, damaged or unpaused snapshot); 130 interrupted by Ctrl-C, which leaves no layer file (a second
 Ctrl-C ends poet-vm at once); 141 the output was closed. `poet-vm schema` lists every error code.
 ";
 
@@ -57,7 +73,9 @@ image of the project, and nothing outside the image is reachable.
   poet-vm run --image project.img -- ./program arg       run it; its output and status come back
   poet-vm run --json --image project.img -- ./program    the same, as one JSON object
   poet-vm run --image project.img --layer run.layer -- ./program   its writes kept in a layer
-  poet-vm schema                                         the --json output and the error codes
+  poet-vm snapshot --image project.img --out warm.snap -- ./program   pause at stdin into a snapshot
+  poet-vm run --clone warm.snap --image project.img --input hello   resume a clone with its own stdin
+  poet-vm schema                                         the --json outputs and the error codes
 ";
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -87,7 +105,20 @@ const SCHEMA: &str = r#"{
         "run": __RUN__
       }
     },
-    "run": __RUN__
+    "run": __RUN__,
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "digest", "checked", "memory_bytes", "output", "output_len"],
+      "properties": {
+        "path": {"type": "string", "description": "The snapshot file written"},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 hex digest of the snapshot file"},
+        "checked": {"type": "string", "description": "File identity token accepted by `run --clone --checked`"},
+        "memory_bytes": {"type": "integer", "minimum": 0, "description": "Guest memory bytes stored in the snapshot"},
+        "output": {"type": "string", "description": "Output the program wrote before waiting for stdin, as UTF-8 with invalid bytes replaced"},
+        "output_len": {"type": "integer", "minimum": 0, "description": "Length of that output in bytes"}
+      }
+    }
   },
   "errors": {
     "type": "object",
@@ -385,6 +416,52 @@ fn run_json(outcome: &Outcome) -> String {
     out
 }
 
+fn hex_digest(bytes: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn snapshot_json(snap: &Snapshot) -> String {
+    format!(
+        "{{\"path\":{},\"digest\":{},\"checked\":{},\"memory_bytes\":{},\"output\":{},\"output_len\":{}}}",
+        json_string(&snap.path.to_string_lossy()),
+        json_string(&hex_digest(&snap.digest)),
+        json_string(&snap.checked.to_string()),
+        snap.memory,
+        json_string(&String::from_utf8_lossy(&snap.output)),
+        snap.output.len(),
+    )
+}
+
+fn report_snapshot(
+    out: &mut impl Write,
+    err: &mut impl Write,
+    snap: &Snapshot,
+    json: bool,
+) -> ExitCode {
+    let text;
+    let bytes = if json {
+        text = snapshot_json(snap);
+        text.as_bytes()
+    } else {
+        snap.output.as_slice()
+    };
+    let exit = deliver(out, err, bytes, json, json, None);
+    if !json && exit == ExitCode::SUCCESS {
+        let _ = writeln!(
+            err,
+            "poet-vm: snapshot written to {} ({} bytes)",
+            snap.path.display(),
+            snap.memory
+        );
+    }
+    exit
+}
+
 #[derive(Clone, Copy)]
 enum LayerMode {
     New,
@@ -392,23 +469,47 @@ enum LayerMode {
     Resume,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum InputSource {
+    Inline(String),
+    File(String),
+}
+
+struct RunOptions {
+    image: String,
+    base: Option<String>,
+    /// The shared images, in the image's order.
+    shared: Vec<String>,
+    layer: Option<String>,
+    mode: LayerMode,
+    clone: Option<String>,
+    checked: Option<Checked>,
+    deterministic: Option<u64>,
+    input: Option<InputSource>,
+    format: Format,
+    program: Option<String>,
+    args: Vec<String>,
+}
+
+struct SnapshotOptions {
+    image: String,
+    out: String,
+    base: Option<String>,
+    shared: Vec<String>,
+    layer: Option<String>,
+    mode: LayerMode,
+    deterministic: Option<u64>,
+    input: Option<InputSource>,
+    json: bool,
+    program: String,
+    args: Vec<String>,
+}
+
 /// What the command was asked to do.
 enum Request {
-    Preflight {
-        program: Option<String>,
-        json: bool,
-    },
-    Run {
-        image: String,
-        base: Option<String>,
-        /// The shared images, in the image's order.
-        shared: Vec<String>,
-        layer: Option<String>,
-        mode: LayerMode,
-        format: Format,
-        program: String,
-        args: Vec<String>,
-    },
+    Preflight { program: Option<String>, json: bool },
+    Run(RunOptions),
+    Snapshot(SnapshotOptions),
     Schema,
     Help,
     Version,
@@ -447,10 +548,38 @@ fn parse(args: &[String]) -> Result<Request, Usage> {
             Ok(Request::Preflight { program, json })
         }
         Some("run") => parse_run(&args[1..]),
+        Some("snapshot") => parse_snapshot(&args[1..]),
         Some(other) => Err(Usage(format!(
             "unknown command `{other}`; try `poet-vm --help`"
         ))),
     }
+}
+
+fn parse_u64_flag(flag: &str, value: Option<&String>) -> Result<u64, Usage> {
+    let raw = value.ok_or_else(|| Usage(format!("{flag} needs an integer seed")))?;
+    raw.parse::<u64>().map_err(|_| {
+        Usage(format!(
+            "{flag} expects a non-negative 64-bit integer, not `{raw}`"
+        ))
+    })
+}
+
+fn parse_input_flag(
+    input: &mut Option<InputSource>,
+    flag: &str,
+    value: Option<&String>,
+) -> Result<(), Usage> {
+    if input.is_some() {
+        return Err(Usage("choose one of --input and --input-file".into()));
+    }
+    let raw = value
+        .ok_or_else(|| Usage(format!("{flag} needs a value")))?
+        .clone();
+    *input = Some(match flag {
+        "--input" => InputSource::Inline(raw),
+        _ => InputSource::File(raw),
+    });
+    Ok(())
 }
 
 fn parse_run(args: &[String]) -> Result<Request, Usage> {
@@ -459,7 +588,12 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut shared = Vec::new();
     let mut layer = None;
     let mut mode = LayerMode::New;
+    let mut clone = None;
+    let mut checked = None;
+    let mut deterministic = None;
+    let mut input = None;
     let mut format = Format::Raw;
+    let mut saw_separator = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -505,10 +639,37 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                     _ => LayerMode::New,
                 };
             }
+            "--clone" => {
+                i += 1;
+                clone = Some(
+                    args.get(i)
+                        .ok_or(Usage("--clone needs a snapshot path".into()))?
+                        .clone(),
+                );
+            }
+            "--checked" => {
+                i += 1;
+                let token = args
+                    .get(i)
+                    .ok_or(Usage("--checked needs a file identity token".into()))?;
+                checked = Some(
+                    Checked::from_str(token)
+                        .map_err(|e| Usage(format!("invalid --checked token: {e}")))?,
+                );
+            }
+            "--deterministic" => {
+                i += 1;
+                deterministic = Some(parse_u64_flag("--deterministic", args.get(i))?);
+            }
+            flag @ ("--input" | "--input-file") => {
+                i += 1;
+                parse_input_flag(&mut input, flag, args.get(i))?;
+            }
             "--json" if format != Format::Details => format = Format::Json,
             "--json-details" if format != Format::Json => format = Format::Details,
             "--json" | "--json-details" => return Err(Usage("choose one JSON format".into())),
             "--" => {
+                saw_separator = true;
                 i += 1;
                 break;
             }
@@ -524,20 +685,168 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let image = image.ok_or(Usage(
         "run needs --image PATH, the carboy image of the project".into(),
     ))?;
-    let program = args
-        .get(i)
-        .ok_or(Usage("run needs a PROGRAM after `--`".into()))?
-        .clone();
-    Ok(Request::Run {
+    if checked.is_some() && clone.is_none() {
+        return Err(Usage("--checked requires --clone PATH".into()));
+    }
+    let (program, prog_args) = if clone.is_some() {
+        if saw_separator || i < args.len() {
+            return Err(Usage(
+                "--clone takes no PROGRAM; it resumes the snapshot's program".into(),
+            ));
+        }
+        (None, Vec::new())
+    } else {
+        let program = args
+            .get(i)
+            .ok_or(Usage("run needs a PROGRAM after `--`".into()))?
+            .clone();
+        (Some(program), args[i + 1..].to_vec())
+    };
+    Ok(Request::Run(RunOptions {
         image,
         base,
         shared,
         layer,
         mode,
+        clone,
+        checked,
+        deterministic,
+        input,
         format,
         program,
+        args: prog_args,
+    }))
+}
+
+fn parse_snapshot(args: &[String]) -> Result<Request, Usage> {
+    let mut image = None;
+    let mut out = None;
+    let mut base = None;
+    let mut shared = Vec::new();
+    let mut layer = None;
+    let mut mode = LayerMode::New;
+    let mut deterministic = None;
+    let mut input = None;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--image" => {
+                i += 1;
+                image = Some(
+                    args.get(i)
+                        .ok_or(Usage("--image needs a path".into()))?
+                        .clone(),
+                );
+            }
+            "--out" => {
+                i += 1;
+                out = Some(
+                    args.get(i)
+                        .ok_or(Usage("--out needs a path".into()))?
+                        .clone(),
+                );
+            }
+            "--base" => {
+                i += 1;
+                base = Some(
+                    args.get(i)
+                        .ok_or(Usage("--base needs a path".into()))?
+                        .clone(),
+                );
+            }
+            "--shared" => {
+                i += 1;
+                shared.push(
+                    args.get(i)
+                        .ok_or(Usage("--shared needs a path".into()))?
+                        .clone(),
+                );
+            }
+            flag @ ("--layer" | "--compact-layer") => {
+                if layer.is_some() {
+                    return Err(Usage("choose one of --layer and --compact-layer".into()));
+                }
+                i += 1;
+                layer = Some(
+                    args.get(i)
+                        .ok_or(Usage(format!("{flag} needs a path")))?
+                        .clone(),
+                );
+                mode = if flag == "--compact-layer" {
+                    LayerMode::Compact
+                } else {
+                    LayerMode::New
+                };
+            }
+            "--resume-layer" => {
+                return Err(Usage(
+                    "snapshot cannot resume an existing layer; use --layer or --compact-layer"
+                        .into(),
+                ));
+            }
+            "--deterministic" => {
+                i += 1;
+                deterministic = Some(parse_u64_flag("--deterministic", args.get(i))?);
+            }
+            flag @ ("--input" | "--input-file") => {
+                i += 1;
+                parse_input_flag(&mut input, flag, args.get(i))?;
+            }
+            "--json" => json = true,
+            "--" => {
+                i += 1;
+                break;
+            }
+            flag if flag.starts_with('-') => {
+                return Err(Usage(format!(
+                    "unknown flag `{flag}`; try `poet-vm --help`"
+                )));
+            }
+            _ => break,
+        }
+        i += 1;
+    }
+    let image = image.ok_or(Usage(
+        "snapshot needs --image PATH, the carboy image of the project".into(),
+    ))?;
+    let out = out.ok_or(Usage(
+        "snapshot needs --out PATH, the file to write the snapshot to".into(),
+    ))?;
+    let program = args
+        .get(i)
+        .ok_or(Usage("snapshot needs a PROGRAM after `--`".into()))?
+        .clone();
+    Ok(Request::Snapshot(SnapshotOptions {
+        image,
+        out,
+        base,
+        shared,
+        layer,
+        mode,
+        deterministic,
+        input,
+        json,
+        program,
         args: args[i + 1..].to_vec(),
-    })
+    }))
+}
+
+fn read_input(source: Option<&InputSource>) -> Result<Vec<u8>, Usage> {
+    match source {
+        None => Ok(Vec::new()),
+        Some(InputSource::Inline(text)) => Ok(text.as_bytes().to_vec()),
+        Some(InputSource::File(path)) if path == "-" => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .read_to_end(&mut bytes)
+                .map_err(|e| Usage(format!("cannot read stdin for --input-file -: {e}")))?;
+            Ok(bytes)
+        }
+        Some(InputSource::File(path)) => {
+            fs::read(path).map_err(|e| Usage(format!("cannot read --input-file `{path}`: {e}")))
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -553,34 +862,22 @@ fn main() -> ExitCode {
         Ok(Request::Preflight { program, json }) => {
             preflight(program.as_deref(), json, HvfPlatform::new().map(drop))
         }
-        Ok(Request::Run {
-            image,
-            base,
-            shared,
-            layer,
-            mode,
-            format,
-            program,
-            args,
-        }) => run(
-            (&image, base.as_deref(), &shared),
-            layer.as_deref().map(|l| (l, mode)),
-            format,
-            &program,
-            args,
-        ),
-        Err(Usage(message)) => {
-            if json_requested {
-                eprintln!(
-                    "{{\"code\":\"usage\",\"message\":{}}}",
-                    json_string(&message)
-                );
-            } else {
-                eprintln!("poet-vm: {message}");
-            }
-            ExitCode::from(2)
-        }
+        Ok(Request::Run(opts)) => run(opts),
+        Ok(Request::Snapshot(opts)) => snapshot(opts),
+        Err(Usage(message)) => emit_usage(&message, json_requested),
     }
+}
+
+fn emit_usage(message: &str, json: bool) -> ExitCode {
+    if json {
+        eprintln!(
+            "{{\"code\":\"usage\",\"message\":{}}}",
+            json_string(message)
+        );
+    } else {
+        eprintln!("poet-vm: {message}");
+    }
+    ExitCode::from(2)
 }
 
 fn preflight(program: Option<&str>, json: bool, host: Result<(), Error>) -> ExitCode {
@@ -623,16 +920,11 @@ fn preflight(program: Option<&str>, json: bool, host: Result<(), Error>) -> Exit
     }
 }
 
-/// Run over the selected image, base and optional layer.
-fn run(
-    (image, base, shared): (&str, Option<&str>, &[String]),
-    layer: Option<(&str, LayerMode)>,
-    format: Format,
-    program_path: &str,
-    args: Vec<String>,
-) -> ExitCode {
+/// Run a fresh program or a clone from a snapshot over the selected image, base and optional layer.
+fn run(opts: RunOptions) -> ExitCode {
+    let json = opts.format != Format::Raw;
     let fail = |e: Error| {
-        if format != Format::Raw {
+        if json {
             eprintln!(
                 "{{\"code\":\"{}\",\"message\":{}}}",
                 code(&e),
@@ -643,16 +935,10 @@ fn run(
         }
         ExitCode::from(exit_of(&e))
     };
-    let program = match fs::read(program_path) {
+    let input_bytes = match read_input(opts.input.as_ref()) {
         Ok(bytes) => bytes,
-        Err(_) => {
-            return fail(Error::ProgramUnreadable {
-                path: program_path.into(),
-            });
-        }
+        Err(Usage(message)) => return emit_usage(&message, json),
     };
-    let mut argv = vec![program_path.as_bytes().to_vec()];
-    argv.extend(args.into_iter().map(String::into_bytes));
     // Ctrl-C cancels the run, which then leaves no layer file.
     let cancel = Cancel::new();
     if ctrl_c::cancel_on(&cancel).is_err() {
@@ -660,23 +946,48 @@ fn run(
             call: "the Ctrl-C handler",
         });
     }
-    let mut world = World::new(program)
-        .image(image)
-        .args(argv)
-        .cancelled_by(&cancel);
-    if let Some(base) = base {
+    let mut world = if let Some(snapshot_path) = opts.clone.as_deref() {
+        let mut w = World::clone_of(snapshot_path);
+        if let Some(checked) = opts.checked {
+            w = w.checked(checked);
+        }
+        w
+    } else {
+        let program_path = opts.program.as_deref().expect("validated by parse_run");
+        let program = match fs::read(program_path) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return fail(Error::ProgramUnreadable {
+                    path: program_path.into(),
+                });
+            }
+        };
+        let mut argv = vec![program_path.as_bytes().to_vec()];
+        argv.extend(opts.args.into_iter().map(String::into_bytes));
+        World::new(program).args(argv)
+    };
+    world = world.image(&opts.image).cancelled_by(&cancel);
+    if !input_bytes.is_empty() {
+        world = world.input(input_bytes);
+    }
+    if let Some(seed) = opts.deterministic {
+        world = world.deterministic(seed);
+    }
+    if let Some(base) = opts.base.as_deref() {
         world = world.base(base);
     }
-    for path in shared {
+    for path in &opts.shared {
         world = world.shared(path);
     }
-    world = match layer {
-        Some((path, LayerMode::Resume)) => world.resume_layer(path),
-        Some((path, _)) => world.layer(path),
+    world = match opts.layer.as_deref() {
+        Some(path) if matches!(opts.mode, LayerMode::Resume) => world.resume_layer(path),
+        Some(path) => world.layer(path),
         None => world,
     };
     let mut platform = match HvfPlatform::new() {
-        Ok(p) if matches!(layer, Some((_, LayerMode::Compact))) => p.with_compact_build(),
+        Ok(p) if opts.layer.is_some() && matches!(opts.mode, LayerMode::Compact) => {
+            p.with_compact_build()
+        }
         Ok(p) => p,
         Err(e) => return fail(e),
     };
@@ -688,7 +999,79 @@ fn run(
         &mut io::stdout().lock(),
         &mut io::stderr().lock(),
         &outcome,
-        format,
+        opts.format,
+    )
+}
+
+/// Run a program until it pauses on stdin and save a reusable snapshot file.
+fn snapshot(opts: SnapshotOptions) -> ExitCode {
+    let fail = |e: Error| {
+        if opts.json {
+            eprintln!(
+                "{{\"code\":\"{}\",\"message\":{}}}",
+                code(&e),
+                json_string(&e.to_string())
+            );
+        } else {
+            eprintln!("poet-vm: {e}");
+        }
+        ExitCode::from(exit_of(&e))
+    };
+    let input_bytes = match read_input(opts.input.as_ref()) {
+        Ok(bytes) => bytes,
+        Err(Usage(message)) => return emit_usage(&message, opts.json),
+    };
+    let program = match fs::read(&opts.program) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return fail(Error::ProgramUnreadable {
+                path: opts.program.into(),
+            });
+        }
+    };
+    let mut argv = vec![opts.program.into_bytes()];
+    argv.extend(opts.args.into_iter().map(String::into_bytes));
+    let cancel = Cancel::new();
+    if ctrl_c::cancel_on(&cancel).is_err() {
+        return fail(Error::Host {
+            call: "the Ctrl-C handler",
+        });
+    }
+    let mut world = World::new(program)
+        .image(&opts.image)
+        .args(argv)
+        .cancelled_by(&cancel);
+    if !input_bytes.is_empty() {
+        world = world.input(input_bytes);
+    }
+    if let Some(seed) = opts.deterministic {
+        world = world.deterministic(seed);
+    }
+    if let Some(base) = opts.base.as_deref() {
+        world = world.base(base);
+    }
+    for path in &opts.shared {
+        world = world.shared(path);
+    }
+    if let Some(path) = opts.layer.as_deref() {
+        world = world.layer(path);
+    }
+    let mut platform = match HvfPlatform::new() {
+        Ok(p) if opts.layer.is_some() && matches!(opts.mode, LayerMode::Compact) => {
+            p.with_compact_build()
+        }
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    let snap = match platform.snapshot(&world, Path::new(&opts.out)) {
+        Ok(s) => s,
+        Err(e) => return fail(e),
+    };
+    report_snapshot(
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+        &snap,
+        opts.json,
     )
 }
 
@@ -765,14 +1148,55 @@ mod tests {
         let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
         assert!(matches!(
             parse_run(&args("--image i --compact-layer l -- tool")),
-            Ok(Request::Run {
+            Ok(Request::Run(RunOptions {
                 mode: LayerMode::Compact,
                 ..
-            })
+            }))
         ));
         for flag in ["--layer", "--compact-layer", "--resume-layer"] {
             let line = format!("--image i --compact-layer l {flag} other -- tool");
             assert!(parse_run(&args(&line)).is_err());
+        }
+    }
+
+    #[test]
+    fn snapshot_clone_input_and_deterministic_flags_parse_and_validate() {
+        let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert!(matches!(
+            parse(&args(
+                "snapshot --image i --out warm.snap --deterministic 42 --input hi --json -- ./p a"
+            )),
+            Ok(Request::Snapshot(SnapshotOptions {
+                deterministic: Some(42),
+                input: Some(InputSource::Inline(ref t)),
+                json: true,
+                ..
+            })) if t == "hi"
+        ));
+        assert!(matches!(
+            parse(&args(
+                "run --clone warm.snap --image i --input-file payload.bin --json"
+            )),
+            Ok(Request::Run(RunOptions {
+                clone: Some(ref c),
+                input: Some(InputSource::File(ref f)),
+                program: None,
+                ..
+            })) if c == "warm.snap" && f == "payload.bin"
+        ));
+        // Invalid combinations.
+        for bad in [
+            "snapshot --image i -- ./p",
+            "snapshot --out s -- ./p",
+            "snapshot --image i --out s --resume-layer l -- ./p",
+            "snapshot --image i --out s --deterministic nope -- ./p",
+            "run --image i --checked 1:2:3:4:5:6:7 -- ./p",
+            "run --clone s --checked invalid --image i",
+            "run --clone s --image i -- ./p",
+            "run --image i --input a --input-file b -- ./p",
+            "run --image i --deterministic -1 -- ./p",
+        ] {
+            assert!(parse(&args(bad)).is_err(), "expected usage error: {bad}");
         }
     }
 
@@ -968,10 +1392,10 @@ mod tests {
                 command.split_whitespace().map(String::from).collect()
             })
             .collect();
-        assert_eq!(commands.len(), 4, "the start-here text names four commands");
+        assert_eq!(commands.len(), 6, "the start-here text names six commands");
         for args in commands {
             match parse(&args) {
-                Ok(Request::Run { .. }) | Ok(Request::Schema) => {}
+                Ok(Request::Run { .. }) | Ok(Request::Snapshot(_)) | Ok(Request::Schema) => {}
                 Ok(_) => panic!("`poet-vm {}` is not a command", args.join(" ")),
                 Err(Usage(m)) => panic!("`poet-vm {}` does not parse: {m}", args.join(" ")),
             }

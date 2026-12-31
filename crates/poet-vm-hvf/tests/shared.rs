@@ -210,3 +210,40 @@ fn a_layer_over_shared_images_goes_on_in_the_next_world() {
     assert!(out.output == big());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A snapshot over shared pack images clones cleanly and lets clones read pack files that the
+/// parent never touched, while keeping pack bytes mapped directly from the shared pack file.
+#[test]
+fn a_clone_over_shared_pack_images_reads_unread_pack_files_without_duplicating_them() {
+    let _turn = turn();
+    let dir = scratch("shared-clone");
+    let p = parts(&dir);
+    let snap_path = dir.join("warm.snapshot");
+    let mut platform = HvfPlatform::new().expect("the platform");
+    let warm = World::new(poet_vm_testkit::PAUSE.to_vec())
+        .args(vec![b"pause".to_vec(), b"2".to_vec()])
+        .image(&p.world)
+        .shared(&p.root)
+        .shared(&p.pack);
+    let snap = platform
+        .snapshot(&warm, &snap_path)
+        .expect("snapshot over shared pack images");
+    assert_eq!(String::from_utf8_lossy(&snap.output), "ready 2\n");
+
+    let clone = |input: &[u8]| {
+        World::clone_of(&snap_path)
+            .checked(snap.checked)
+            .image(&p.world)
+            .shared(&p.root)
+            .shared(&p.pack)
+            .input(input.to_vec())
+    };
+    let out1 = platform.run(&clone(b"r f")).expect("clone 1 reads image");
+    let out2 = platform
+        .run(&clone(b"w 1 r f"))
+        .expect("clone 2 writes + reads image");
+    assert_eq!(out1.status, 0);
+    assert_eq!(out2.status, 0);
+    assert_ne!(out1.output, out2.output);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -10,11 +10,11 @@ mod modes;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
+use modes::WithModes;
 use poet_vm::{Platform, World};
 use poet_vm_hvf::HvfPlatform;
 use poet_vm_testkit::image::{FakeTree, MemSink};
 use poet_vm_testkit::{ARGS, EXEC, EXIT_STATUS, low};
-use modes::WithModes;
 
 static TURN: Mutex<()> = Mutex::new(());
 
