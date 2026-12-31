@@ -9,6 +9,9 @@ Stage: public.
 - `chrysopoet/vm/security-hardening` [design]: Security Hardening: Fuzzing, Hardware Page Protections, App Sandbox Runner, and Threat Model — **Continuous fuzz targets and deterministic regression suites:** `cargo-fuzz` / libFuzzer targets under `fuzz/fuzz_targets/` cover all four untrusted input boundaries: `fuzz_sys...
 - `chrysopoet/vm/snapshots-clones-and-determinism` [design]: Snapshots, Copy-on-Write Clones, Determinism, and World Priority — **Running-world snapshots and private CoW clones:** `Platform::snapshot(world, path)` runs a world until it blocks reading `stdin` with no input remaining, then serializes its e...
 
+## Plan
+- Ready: chrysopoet/vm/fork-memory-of-a-pack, chrysopoet/vm/snapshot-in-command
+
 ## Open Questions
 - Q1, Q2, Q8
 

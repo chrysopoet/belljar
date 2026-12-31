@@ -2,13 +2,19 @@ namespace = "chrysopoet/vm"
 
 # ---- next
 
-# ---- later
+[[item]]
+id = "chrysopoet/vm/fork-memory-of-a-pack"
+horizon = "next"
+title = "The memory a fork adds for the userland it reads"
+design = "potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.\n"
 
 [[item]]
-id = "chrysopoet/vm/cheaper-lock-vdso"
-horizon = "later"
-title = "A cheaper lock for calls that touch no shared state, then a vDSO for the clocks"
-design = "Measured 2026-12-15 (a counts build of carboy's cold build in a world over potion's packs, two runs): the calls that touch no shared state (`getpid`, `getppid`, `gettid`, `clock_gettime`, `gettimeofday`) are 5,774 and 5,764 of 125,258 and 125,426 sentry calls, 4.6 %, while the lock's waits are 3.8 M and 3.2 M ticks (about 0.14 s over all threads, in a build of 1.4 s). Skipping the lock for them would remove under 5 % of those waits and holds, a few milliseconds that a 10-run comparison cannot tell from noise, and it needs a per-thread table of ids the sentry keeps without the lock. Not worth building for the build. Deferred by chrysopoet/composable-building-blocks until real user workloads demonstrate clock or `gettid` bottlenecks; build only after measuring such a program first.\n"
+id = "chrysopoet/vm/snapshot-in-command"
+horizon = "next"
+title = "Snapshots, clones and the deterministic mode in poet-vm's command"
+design = "The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `World::deterministic`; the command has none of them. Added by a decision when a person or a script needs them: flags or a `snapshot` verb, their `--json` outputs, error codes and the schema.\n"
+
+# ---- later
 
 [[item]]
 id = "chrysopoet/vm/conformance"
@@ -21,24 +27,6 @@ id = "chrysopoet/vm/lock-waits"
 horizon = "later"
 title = "Profile what still waits for the lock, then split it further"
 design = "The waits are 5.6 to 6.1 M ticks against about 2.8 M held. Profile the waits by caller (`pcprofile report DIR --addresses`, with a link-register build), then decide the next split by a new ADR. Also find why a file page's copy is slower in a world (`page_copy_ticks` +5 % while the same copy is 20 % faster on the host): the cache clean for code, or the TLB invalidation. And copy after the lock for the sentry's own writes (`bytes_mut`, a pipe's copy, a zeroing).\n\n2026-12-27. ADR linux-runtime-and-boundary and batches 20261227T202403-44f5, 20261227T202535-0077 and 20261227T202938-0e97. System calls dominated acquisition samples. Translation replacement cost more than cache synchronization. Moving child ID copies outside the lock reduced median wait ticks by 6 percent with no detectable wall-time gain. Establish safe lifetimes for other bytes_mut, pipe and partial-zero writes.\n"
-
-[[item]]
-id = "chrysopoet/vm/enforced-protections"
-horizon = "later"
-title = "Protections enforced, a thread's guard page among them"
-design = "Only if a caller needs them, with their cost measured. Among them, a page shared by two ELF segments: it gets both their rights, where Linux gives the later segment's.\n"
-
-[[item]]
-id = "chrysopoet/vm/host-sandbox"
-horizon = "later"
-title = "The host process confined by the system's own sandbox"
-design = "poet-vm's host process is confined by the system's own sandbox (App Sandbox, Landlock, AppContainer), so a world sits behind three layers: the hardware boundary, the sentry and the system's sandbox.\n\nThe optional macOS reader bundle passed an actual sealed run and refused an ungranted program, an ungranted image and a new layer. See crates/poet-vm-cli/tests/sandbox-reader.zsh. The ordinary CLI, library callers, writable worlds and other platforms remain outside this packaging path.\n"
-
-[[item]]
-id = "chrysopoet/vm/fuzz-and-fault-tests"
-horizon = "later"
-title = "Fuzz tests of the sentry's input, and fault injection of the platform"
-design = "Fuzz tests of the system-call decoder and of every structure the program can write that the sentry reads, as both are untrusted input. Fault injection of a vCPU that stops and of a page that cannot be mapped.\n\nThe macOS HVF unit test mac::recovery::a_kept_platform_recovers_from_image_map_and_vcpu_run_errors now injects an image mapping refusal after retiring the previous image and an error at a real vCPU exit. It verifies both errors and then reads the expected bytes from both images on the kept VM. These are deterministic error paths, with no change to production runs. The input coverage portion remains open.\n"
 
 [[item]]
 id = "chrysopoet/vm/boundary-program"
@@ -60,22 +48,10 @@ after = ["chrysopoet/vm/process-pool"]
 design = "Time from \"fork this world\" to its first instruction. Move work out of the fork: map instead of copy, build the file and process tables on first use. Many forks start at once, so the pool and the lock work (`lock-waits`, `cheaper-lock-vdso`) decide how it scales; the limit of 64 processes (`more-processes`) bounds a swarm and is raised as the baseline requires.\n"
 
 [[item]]
-id = "chrysopoet/vm/fork-memory-of-a-pack"
-horizon = "later"
-title = "The memory a fork adds for the userland it reads"
-design = "potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.\n"
-
-[[item]]
 id = "chrysopoet/vm/more-processes"
 horizon = "later"
 title = "More than 64 processes in a world"
 design = "64 is a world's limit of commands at once (`hv_vm_get_max_vcpu_count`). More needs threads that share vCPUs. A new ADR.\n"
-
-[[item]]
-id = "chrysopoet/vm/snapshot-in-command"
-horizon = "later"
-title = "Snapshots, clones and the deterministic mode in poet-vm's command"
-design = "The library has `Platform::snapshot`, `World::clone_of`, `World::input` and `World::deterministic`; the command has none of them. Added by a decision when a person or a script needs them: flags or a `snapshot` verb, their `--json` outputs, error codes and the schema.\n"
 
 [[item]]
 id = "chrysopoet/vm/kvm-windows-platforms"
@@ -95,12 +71,6 @@ horizon = "later"
 title = "The machine definition as a document, and poet-vm's fingerprint"
 blocked_by = ["Q2"]
 design = "Everything a program can observe comes from a versioned document named by its digest, `world/1`, with a fixed clock, time zone, locale, host name, user and entropy, or ones the caller gives. poet-vm reports its fingerprint (its version, the definition's digest and the CPU features it presented) with a run's result, so a caller can put them in a receipt.\n"
-
-[[item]]
-id = "chrysopoet/vm/alternative-comparison"
-horizon = "later"
-title = "A measured comparison with the closest alternative"
-design = "For the product's positioning, recorded with ledgerbook. Its scope and timing are the owner's.\n"
 
 # ---- inbox
 
