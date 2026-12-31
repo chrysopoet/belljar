@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "03310559b8a3b51f365166ce99a98a91736849b2"
-claim = "chrysopoet/belljar/x397/c45"
-check = "command ledgerbook compare --measurement belljar-go-1-hot-path-gate --observation wall_time --a head-carboy --b work-carboy --require-not-worse work-carboy"
-status = "pass"

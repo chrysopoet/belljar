@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/dpam/c76"
-check = "test crates/belljar-linux/tests/inotify.rs::adding_a_watch_checks_its_mask_and_its_path"
-status = "pass"

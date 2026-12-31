@@ -1,6 +1,6 @@
 # belljar tuning 1
 
-Probes that choose the speed and memory improvements after spike 1 ([belljar ADR x397](../../../docs/adr/2026-12-09-135446-x397-sentry-machine-and-image-file-calls.md)); the choices are [ADR zyq4](../../../docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md). Like spike 1, it is a program of measurements, not a crate of belljar, and it is thrown away when step 4 starts the real crates. It uses spike 1's loader and page tables (a path dependency on [`spike-1`](../spike-1/README.md)), and adds its own sentry and guest.
+Probes that choose the speed and memory improvements after spike 1 ([belljar ADR x397](../../../docs/adr/process-vm-architecture.md)); the choices are [ADR zyq4](../../../docs/adr/process-vm-architecture.md). Like spike 1, it is a program of measurements, not a crate of belljar, and it is thrown away when step 4 starts the real crates. It uses spike 1's loader and page tables (a path dependency on [`spike-1`](../spike-1/README.md)), and adds its own sentry and guest.
 
 ## The program
 
@@ -47,6 +47,6 @@ The footprint tests run one at a time: the footprint is the whole process's.
 | `pool-spec.toml` | `belljar-tuning-1-pool` | `processes` (1, 4, 16) started with their VMs, then 200 worlds through them in turn |
 | `share-spec.toml` | `belljar-tuning-1-share` | `processes` (1, 4, 8), each a VM, reading one 64 MiB image: `file-private`, or an `anon-copy` each as the control |
 
-These four are ADR 0004's [third sitting](../../../docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md).
+These four are ADR 0004's [third sitting](../../../docs/adr/process-vm-architecture.md).
 
 How to run a spec is in [the folder's README](../README.md). The image files are made once in `/tmp/belljar-tuning-1`.

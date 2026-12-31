@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/srkc/c66"
-check = "test crates/belljar-linux/tests/signals.rs::rt_sigreturn_refuses_a_stack_that_is_not_a_frame"
-status = "pass"

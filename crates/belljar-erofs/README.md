@@ -1,6 +1,6 @@
 # belljar-erofs
 
-The EROFS sidecar of a `belljar-image` snapshot: the EROFS metadata a Linux kernel mounts, written from the image, with the image as the sidecar's extra device. It is a library with no command, and its only output is the sidecar it writes. Consolidated into belljar in [ADR hfk2](../../docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md) (formerly `carboy-erofs`).
+The EROFS sidecar of a `belljar-image` snapshot: the EROFS metadata a Linux kernel mounts, written from the image, with the image as the sidecar's extra device. It is a library with no command, and its only output is the sidecar it writes. Consolidated into belljar in [ADR hfk2](../../docs/adr/process-vm-architecture.md) (formerly `carboy-erofs`).
 
 It depends on `belljar-image` alone. It is not `belljar-layer`: it does not map or name files, and the caller gives the output path.
 

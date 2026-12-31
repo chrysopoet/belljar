@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "495672c00aec12a03c48881a67341e92e8701840"
-claim = "chrysopoet/belljar/pn7j/c12"
-check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-clone-gate --observation charge_over_written_mib --require-completed --require-median-at-most charge_over_written_mib=1MiB"
-status = "pass"

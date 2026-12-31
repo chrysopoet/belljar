@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/dpam/c33"
-check = "test crates/belljar-linux/tests/limits.rs::the_close_on_exec_mark_is_kept_for_every_descriptor"
-status = "pass"

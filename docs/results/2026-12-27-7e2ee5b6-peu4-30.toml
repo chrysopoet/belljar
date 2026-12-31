@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/srkc/c19"
-check = "test crates/belljar-linux/tests/locks.rs::flock_keeps_two_processes_apart_and_a_waiter_takes_the_lock_once_it_is_let_go"
-status = "pass"

@@ -2,7 +2,7 @@
 
 The image and layer core: the snapshot image format, its reader, path resolution and the read set, with no standard library and no allocation; and, behind the `std` feature, building an image through the `Source` and `Sink` ports. It depends on no other workspace crate; with `std` it takes `sha2`.
 
-Consolidated into belljar in [ADR hfk2](../../docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md) (formerly `carboy`).
+Consolidated into belljar in [ADR hfk2](../../docs/adr/process-vm-architecture.md) (formerly `carboy`).
 
 ## Interface
 

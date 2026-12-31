@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/jup3/c4"
-check = "test crates/belljar-hvf/tests/hypervisor.rs::a_world_leaves_no_memory_for_the_next_one"
-status = "pass"

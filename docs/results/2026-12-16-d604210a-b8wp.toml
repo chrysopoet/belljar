@@ -1,5 +1,0 @@
-date = "2026-12-16"
-rev = "d604210ad7c16802506d0eaa455e00df2efbda0f"
-claim = "chrysopoet/belljar/a9w2/c1"
-check = "test crates/belljar/src/checked.rs::the_text_form_reads_back_as_the_same_identity_for_many_values"
-status = "pass"

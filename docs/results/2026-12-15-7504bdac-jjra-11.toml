@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "7504bdacdded385a63a347a554a696920bf260fb"
-claim = "chrysopoet/belljar/nz4h/c11"
-check = "test crates/belljar/tests/boundary.rs::a_link_carries_the_hosts_stream_it_was_made_from"
-status = "pass"

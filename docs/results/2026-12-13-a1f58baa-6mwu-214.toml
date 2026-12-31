@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/srkc/c74"
-check = "test crates/belljar-linux/tests/devices.rs::a_device_on_descriptor_0_does_not_take_the_calls_that_start_with_an_address"
-status = "pass"

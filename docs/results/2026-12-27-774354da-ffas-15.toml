@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "774354da424fb1e09ae8800db46fbb8fe4dbbbdc"
-claim = "chrysopoet/belljar/pn7j/c1"
-check = "test crates/belljar-hvf/tests/private_map.rs::a_private_file_mapping_is_one_memory_for_host_and_guest_and_the_file_stays"
-status = "pass"

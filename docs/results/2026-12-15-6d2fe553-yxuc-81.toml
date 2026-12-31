@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/dpam/c74"
-check = "test crates/belljar-linux/tests/inotify.rs::a_memory_with_no_area_refuses_an_instance_and_a_world_with_no_layer_watches_the_image"
-status = "pass"

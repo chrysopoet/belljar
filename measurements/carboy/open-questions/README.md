@@ -1,6 +1,6 @@
 # carboy open-question measurements
 
-The ledgerbook specs behind what the open questions of carboy's [ADRs 0004 to 0009](../../../docs/adr/) found, and the decisions of [ADR k7qa](../../../docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md). The program is carboy's `crates/carboy-fs/measurements/layers/measure.rs`, built by each spec's setup; `make-trees.sh` makes the extra trees and images, and `remount.sh` detaches and attaches the disk image of the cold specs. Run them as [the folder above](../README.md#running-one) says. The results are in the ADRs.
+The ledgerbook specs behind what the open questions of carboy's [ADRs 0004 to 0009](../../../docs/adr/) found, and the decisions of [ADR k7qa](../../../docs/adr/process-vm-architecture.md). The program is carboy's `crates/carboy-fs/measurements/layers/measure.rs`, built by each spec's setup; `make-trees.sh` makes the extra trees and images, and `remount.sh` detaches and attaches the disk image of the cold specs. Run them as [the folder above](../README.md#running-one) says. The results are in the ADRs.
 
 | Spec | Measurement | Question |
 |---|---|---|

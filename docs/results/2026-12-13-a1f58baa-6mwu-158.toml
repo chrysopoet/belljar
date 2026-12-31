@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/tu5k/c14"
-check = "test crates/belljar-hvf/tests/map_shift.rs::a_mapping_that_needs_more_tables_than_are_free_takes_a_new_table_block"
-status = "pass"

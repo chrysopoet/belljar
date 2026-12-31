@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "36f58753839e7491375500e473c1c027a3d03120"
-claim = "chrysopoet/belljar/2qux/c37"
-check = "test crates/belljar-linux/tests/mincore.rs::an_address_off_a_page_an_unmapped_page_and_a_bad_vector_are_refused"
-status = "pass"

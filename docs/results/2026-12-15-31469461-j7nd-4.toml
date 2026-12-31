@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/2qux/c15"
-check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
-status = "pass"

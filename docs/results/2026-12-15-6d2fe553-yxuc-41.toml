@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/as6z/c76"
-check = "test crates/belljar-hvf/src/layout.rs::the_wait_words_lie_in_free_words_of_the_sentrys_block"
-status = "pass"

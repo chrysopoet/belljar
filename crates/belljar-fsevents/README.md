@@ -1,6 +1,6 @@
 # belljar-fsevents
 
-macOS FSEvents change journal for `belljar-image`: `FsEvents`, an adapter of `belljar-image`'s `Journal` port (formerly `carboy-fsevents`, consolidated in [ADR hfk2](../../docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md)). It replays FSEvents from a stored event ID and answers with the folders that changed under one root, or a walk with its reason. It depends on `belljar-image` alone, and links CoreServices and CoreFoundation; its `unsafe` is those calls.
+macOS FSEvents change journal for `belljar-image`: `FsEvents`, an adapter of `belljar-image`'s `Journal` port (formerly `carboy-fsevents`, consolidated in [ADR hfk2](../../docs/adr/process-vm-architecture.md)). It replays FSEvents from a stored event ID and answers with the folders that changed under one root, or a walk with its reason. It depends on `belljar-image` alone, and links CoreServices and CoreFoundation; its `unsafe` is those calls.
 
 | Item | Does |
 |---|---|

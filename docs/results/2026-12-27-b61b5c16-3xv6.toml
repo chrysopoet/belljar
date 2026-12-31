@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "b61b5c16a2607bbad4caaaa10fc44baa74b305dd"
-claim = "chrysopoet/belljar/h5d2/c1"
-check = "test crates/belljar-hvf/src/crew.rs::turns_run_threads_in_the_order_they_were_made_ready_and_sleeps_on_their_own_clock"
-status = "pass"

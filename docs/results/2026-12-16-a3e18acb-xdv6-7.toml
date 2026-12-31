@@ -1,5 +1,0 @@
-date = "2026-12-16"
-rev = "a3e18acbc7058abb7822e9bf21c76d0d9d6a96b0"
-claim = "chrysopoet/belljar/77cj/c7"
-check = "command ledgerbook compare --measurement belljar-priority-gate --batch 20261216T012534-417f --observation slowdown --a normal-8 --b background-8 --require-better background-8"
-status = "pass"

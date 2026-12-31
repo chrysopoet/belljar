@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "643a9b903d7b22f8ddd7663fbe4206bd59e88160"
-claim = "chrysopoet/belljar/q5ty/c1"
-check = "test crates/belljar-hvf/tests/fork.rs::threads_fork_and_exec_at_once_and_each_child_gets_its_own_arguments"
-status = "pass"

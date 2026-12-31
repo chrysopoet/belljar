@@ -4,18 +4,18 @@
 
 [[question]]
 id = "Q1"
-adr = "chrysopoet/belljar/4bc4"
+adr = "chrysopoet/belljar/process-vm-architecture"
 state = "open"
 text = '''
-**Whether macOS programs must run** (Swift, Xcode, programs that link Apple frameworks), through a Darwin interface on the same core. The owner decides; if they must, a spike first measures the system-call surface of `clang --version` and a small `cargo build`. Whether running the host's macOS programs under a sentry is allowed by Apple's licence is a question for a lawyer. (From ADR 4bc4.)
+**Whether macOS programs must run** (Swift, Xcode, programs that link Apple frameworks), through a Darwin interface on the same core. The owner decides; if they must, a spike first measures the system-call surface of `clang --version` and a small `cargo build`. Whether running the host's macOS programs under a sentry is allowed by Apple's licence is a question for a lawyer.
 '''
 
 [[question]]
 id = "Q2"
-adr = "chrysopoet/belljar/4bc4"
+adr = "chrysopoet/belljar/process-vm-architecture"
 state = "open"
 text = '''
-**Whether a world is a machine belljar defines** (`world/1`) in full, or only the rows spike 3 shows cheap. The owner decides after the spike. (From ADR 4bc4.)
+**Whether a world is a machine belljar defines** (`world/1`) in full, or only the rows spike 3 shows cheap. The owner decides after the spike.
 '''
 
 [[question]]
@@ -23,7 +23,7 @@ id = "Q8"
 item = "chrysopoet/belljar/conformance"
 state = "answered"
 answered = 2026-12-28
-answer_in = "chrysopoet/belljar/4bc4"
+answer_in = "chrysopoet/belljar/process-vm-architecture"
 text = '''
 How are gVisor's system-call tests and the Linux Test Project to be built as aarch64 Linux programs and packed for the `conformance` tool?
 '''

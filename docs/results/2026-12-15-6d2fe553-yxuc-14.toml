@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/dpam/c13"
-check = "test crates/belljar-hvf/tests/pipes.rs::a_pipe_in_one_thread_and_standard_output_pointed_at_it"
-status = "pass"

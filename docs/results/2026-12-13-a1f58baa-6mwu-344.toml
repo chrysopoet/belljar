@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/zyq4/c36"
-check = "test crates/belljar-linux/src/counts.rs::a_build_without_the_feature_keeps_nothing"
-status = "pass"

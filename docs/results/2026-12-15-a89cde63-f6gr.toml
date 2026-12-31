@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "a89cde63014d2f8506f1e5b093ef907b4e54f1bc"
-claim = "chrysopoet/belljar/hf8d/c1"
-check = "test crates/belljar-hvf/tests/streams.rs::the_first_program_gets_its_environment_and_its_working_folder"
-status = "pass"

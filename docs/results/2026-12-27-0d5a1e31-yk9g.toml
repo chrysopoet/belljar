@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "0d5a1e312e5127d25377f71527cc8850262c1ba1"
-claim = "chrysopoet/belljar/mujc/c1"
-check = "test crates/belljar-hvf/tests/clone.rs::prepared_clones_discard_private_writes_and_switch_snapshots_and_worlds"
-status = "pass"

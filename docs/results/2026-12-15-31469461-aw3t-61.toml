@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/srkc/c57"
-check = "test crates/belljar-linux/tests/signals.rs::a_signal_whose_default_ends_the_world_gives_128_plus_its_number"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
-claim = "chrysopoet/belljar/as6z/c85"
-check = "test crates/belljar-linux/tests/cwd.rs::a_fork_child_has_its_parents_working_folder_and_umask_and_changes_its_own"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "f1ed25e4e1c53b0f6d9246cb4372cc6d99372223"
-claim = "chrysopoet/belljar/nz4h/c1"
-check = "test crates/belljar/tests/boundary.rs::closed_refuses_every_crossing_with_eacces"
-status = "pass"

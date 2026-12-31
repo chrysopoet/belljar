@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "6d2fe5536243dbd565c257fbc8d73c064b4f5a5c"
-claim = "chrysopoet/belljar/dpam/c54"
-check = "test crates/belljar-linux/tests/events.rs::a_counter_checks_its_flags_and_answers_as_a_file_with_no_name"
-status = "pass"

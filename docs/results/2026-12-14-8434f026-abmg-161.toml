@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/as6z/c54"
-check = "test crates/belljar-linux/tests/processes.rs::a_fork_child_has_a_copy_of_its_parents_space_and_the_parent_goes_on"
-status = "pass"

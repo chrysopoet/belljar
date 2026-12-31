@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "1875aeb81772e54811cb9142c7d35a5008c88933"
-claim = "chrysopoet/belljar/rncn/c13"
-check = "test crates/belljar-cli/tests/cli.rs::a_run_with_a_layer_writes_the_layer_file"
-status = "pass"

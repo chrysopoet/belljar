@@ -1,6 +1,0 @@
-date = "2026-12-15"
-rev = "029f1e62c9bb99a4bb5ddb4a5bdbea49468626ea"
-claim = "chrysopoet/belljar/rncn/c26"
-check = "measurement belljar-layer-start median_ns layer-128k-rows-only layer-128k"
-status = "pass"
-note = "median_ns gains 29.0%, the bound is 25%"

@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/srkc/c36"
-check = "test crates/belljar-hvf/tests/locks.rs::a_child_waits_for_its_parents_record_lock_and_f_getlk_names_the_parent"
-status = "pass"

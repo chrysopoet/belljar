@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "ee2451509edb0baf1728ce080f0cf4849880c6d2"
-claim = "chrysopoet/belljar/pn7j/c2"
-check = "test crates/belljar-hvf/tests/clone.rs::clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes"
-status = "pass"

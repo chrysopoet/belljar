@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/as6z/c6"
-check = "test crates/belljar-hvf/tests/dynamic.rs::a_position_independent_program_without_an_interpreter_runs_where_it_is_placed"
-status = "pass"

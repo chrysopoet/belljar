@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/x397/c26"
-check = "test crates/belljar-hvf/tests/low.rs::a_program_linked_at_0x10000_runs_and_ends_with_its_status"
-status = "pass"

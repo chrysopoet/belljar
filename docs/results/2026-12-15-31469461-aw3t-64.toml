@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/srkc/c60"
-check = "test crates/belljar-hvf/tests/signals.rs::kill_ends_a_process_that_never_calls_the_sentry_and_a_signal_to_oneself_ends_a_child"
-status = "pass"

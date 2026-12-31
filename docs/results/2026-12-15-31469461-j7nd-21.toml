@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "3146946144923eab7bde42bc7f9f09020d0af5ef"
-claim = "chrysopoet/belljar/2qux/c14"
-check = "test crates/belljar-linux/src/heap.rs::mmap_refuses_what_is_not_supported_with_its_own_error"
-status = "pass"

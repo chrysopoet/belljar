@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "7e2ee5b6cbeecf99d760a85ed4e70b4f9fc8567a"
-claim = "chrysopoet/belljar/srkc/c56"
-check = "test crates/belljar-linux/tests/signals.rs::an_ignored_signal_is_discarded_and_a_blocked_one_waits_until_it_is_not"
-status = "pass"

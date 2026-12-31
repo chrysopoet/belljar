@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "45c02e09d03e38fe3a690aa92587ab03e6de7ac6"
-claim = "chrysopoet/belljar/as6z/c22"
-check = "test crates/belljar-linux/src/heap.rs::the_loaded_segments_below_the_base_take_mprotect_and_munmap"
-status = "pass"

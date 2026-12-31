@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/as6z/c87"
-check = "test crates/belljar-linux/tests/cwd.rs::umask_returns_the_old_mask_keeps_nine_bits_and_shapes_new_modes"
-status = "pass"

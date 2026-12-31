@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "bd403787f08b91b5ce444c0e8fe846fd3c5463e0"
-claim = "chrysopoet/belljar/srkc/c80"
-check = "test crates/belljar-linux/tests/timers.rs::a_timer_signals_its_process_at_the_first_call_after_its_time_and_runs_again_by_its_interval"
-status = "pass"

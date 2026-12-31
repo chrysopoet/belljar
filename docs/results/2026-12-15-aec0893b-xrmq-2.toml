@@ -1,5 +1,0 @@
-date = "2026-12-15"
-rev = "aec0893be4c0b6a5e8ed36454098f486eac74af7"
-claim = "chrysopoet/belljar/hku3/c2"
-check = "test crates/belljar-hvf/tests/terminal.rs::signals_the_caller_sends_cut_short_a_wait_on_the_terminal"
-status = "pass"

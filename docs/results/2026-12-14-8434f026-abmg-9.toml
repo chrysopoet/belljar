@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "8434f02666520481bc04834f37d6e7b7724060d1"
-claim = "chrysopoet/belljar/x397/c8"
-check = "test crates/belljar-linux/tests/answers.rs::a_buffer_too_small_for_one_record_is_einval"
-status = "pass"

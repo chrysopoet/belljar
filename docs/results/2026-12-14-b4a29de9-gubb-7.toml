@@ -1,5 +1,0 @@
-date = "2026-12-14"
-rev = "b4a29de9ddf8e9f52915e42df911bc443ca8d39a"
-claim = "chrysopoet/belljar/5gzn/c1"
-check = "test crates/belljar-hvf/tests/node.rs::node_runs_a_scripted_turn_of_tool_calls"
-status = "pass"

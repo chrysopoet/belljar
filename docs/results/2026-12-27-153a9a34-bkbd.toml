@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "153a9a346526851984e09e40472b2cfe0c917469"
-claim = "chrysopoet/belljar/kpw8/c3"
-check = "test crates/belljar-hvf/tests/base.rs::a_layer_over_an_image_and_its_base_goes_on_in_the_next_world"
-status = "pass"

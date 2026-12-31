@@ -1,5 +1,0 @@
-date = "2026-12-13"
-rev = "a1f58baa29c96489eb0d7b1606e8a416c8d4468f"
-claim = "chrysopoet/belljar/as6z/c30"
-check = "test crates/belljar-linux/tests/exec.rs::the_close_on_exec_mark_is_kept_set_and_cleared"
-status = "pass"

@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "0d5a1e312e5127d25377f71527cc8850262c1ba1"
-claim = "chrysopoet/belljar/mujc/c2"
-check = "command ledgerbook --db \"$HOME/.chrysopoet/workspaces/chrysopoet/ledgerbook/ledgerbook.db\" summary --measurement belljar-clone-idle --batch 20261227T164409-f8ae --group gap-20-probe-0-prepare-1 --observation total_us --require-completed --require-median-at-most total_us=1000"
-status = "pass"

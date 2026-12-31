@@ -1,6 +1,6 @@
 # carboy spike 0b
 
-The program and specs of [carboy ADR k7qa](../../../docs/adr/2026-12-30-080902-hfk2-consolidate-image-and-layer-crates-into-belljar-and-provide.md). It reuses spike 0's image format and `pack` (path dependency on [`spike-0`](../spike-0/README.md)) and is thrown away when carboy's step 1 decides the real format. It is not a crate of carboy.
+The program and specs of [carboy ADR k7qa](../../../docs/adr/process-vm-architecture.md). It reuses spike 0's image format and `pack` (path dependency on [`spike-0`](../spike-0/README.md)) and is thrown away when carboy's step 1 decides the real format. It is not a crate of carboy.
 
 ## The program
 

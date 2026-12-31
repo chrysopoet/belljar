@@ -1,5 +1,0 @@
-date = "2026-12-27"
-rev = "5cfc007980219ecf661a31607075493cba576a05"
-claim = "chrysopoet/belljar/a9w2/c4"
-check = "test crates/belljar-hvf/tests/clone.rs::a_damaged_snapshot_or_another_image_is_refused_before_anything_maps"
-status = "pass"

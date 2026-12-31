@@ -1,6 +1,6 @@
 # belljar workloads
 
-Real programs, traced in a Linux container, for the last open questions of [belljar ADR zyq4](../../../docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md): how many file calls a shim for fused calls would save (decision 10), and how soon programs take back the memory they free, which sizes the warm reserve (decision 5). The traces are read by `fsworkload` (`calls` and `memory`), and recorded with ledgerbook.
+Real programs, traced in a Linux container, for the last open questions of [belljar ADR zyq4](../../../docs/adr/process-vm-architecture.md): how many file calls a shim for fused calls would save (decision 10), and how soon programs take back the memory they free, which sizes the warm reserve (decision 5). The traces are read by `fsworkload` (`calls` and `memory`), and recorded with ledgerbook.
 
 ## The parts
 
@@ -11,7 +11,7 @@ Real programs, traced in a Linux container, for the last open questions of [bell
 
 | Workload | Does | Input |
 |---|---|---|
-| `read` | `find . -type f \| xargs cat` | `/tmp/belljar-gvx/ws100k`, the 100,000 files of spike 2 ([ADR zyq4](../../../docs/adr/2026-12-09-180331-zyq4-speed-ring-host-touched-memory-and-gates.md)) |
+| `read` | `find . -type f \| xargs cat` | `/tmp/belljar-gvx/ws100k`, the 100,000 files of spike 2 ([ADR zyq4](../../../docs/adr/process-vm-architecture.md)) |
 | `git` | `git status` | a clone of `repos/ledgerbook/src` |
 | `rg` | `rg -c fn .` | the same clone |
 | `build` | `cargo build --release --offline` | `tools/fsworkload`, without its test-only dependency |

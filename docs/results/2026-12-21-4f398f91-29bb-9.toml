@@ -1,5 +1,0 @@
-date = "2026-12-21"
-rev = "4f398f916ec43dfcbdcb2caa481001410e3176e8"
-claim = "chrysopoet/belljar/srkc/c90"
-check = "test crates/belljar-linux/tests/timers.rs::a_sigevent_names_the_signal_its_value_a_thread_or_no_signal"
-status = "pass"
