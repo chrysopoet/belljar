@@ -3,12 +3,6 @@ namespace = "chrysopoet/vm"
 # ---- next
 
 [[item]]
-id = "chrysopoet/vm/fork-memory-of-a-pack"
-horizon = "next"
-title = "The memory a fork adds for the userland it reads"
-design = "potion's part is met (potion ADR f4mr, decision 5): a thousand worlds that take one kept pack add no disk, no install and no copy. A guest adds its own memory: a file of the pack read after a fork lands in that fork's guest page cache. Measure, with ledgerbook, the memory a thousandth fork adds when it reads a toolchain its parent had not read, and, if it grows per fork, map the pack image so the host's file cache holds one copy for every fork. ampoule mounts the pack, so a change of how it is given to the world is ampoule's work too.\n"
-
-[[item]]
 id = "chrysopoet/vm/snapshot-in-command"
 horizon = "next"
 title = "Snapshots, clones and the deterministic mode in poet-vm's command"
