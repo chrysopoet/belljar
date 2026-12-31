@@ -1,7 +1,7 @@
 [package]
 name = "poet-vm-sentry"
 description = "poet-vm's sentry, the guest's kernel privilege: the vectors and the entry that call poet-vm-linux. Built for aarch64-unknown-none-softfloat by poet-vm-hvf's build script, not by the workspace."
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
