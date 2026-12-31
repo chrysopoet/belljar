@@ -26,6 +26,7 @@ pub mod call;
 pub mod crew;
 pub mod elf;
 pub mod layout;
+pub mod readahead;
 pub mod sample;
 pub mod snapshot;
 pub mod spares;

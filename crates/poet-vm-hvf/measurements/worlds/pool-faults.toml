@@ -1,7 +1,7 @@
 # One worker per run. Budget 1 GiB and 3 minutes.
 spec = 1
 measurement = "belljar-pool-faults"
-setup = ["sh", "-ec", "cargo build --offline --locked --release -q -p belljar-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone"]
+setup = ["sh", "-ec", "cargo build --offline --locked --release -q -p poet-vm-hvf --example clone && codesign -s - -f --entitlements .cargo/hypervisor.entitlements target/release/examples/clone"]
 command = ["target/release/examples/clone", "pool", "--prepare", "{mode}"]
 group = "mode-{mode}"
 repeat = 15
@@ -20,12 +20,12 @@ observe = [
   {name="total_us", pointer="/total", unit="us", better="lower"},
 ]
 [conditions]
-item = "chrysopoet/belljar/process-pool"
+item = "chrysopoet/vm/process-pool"
 world_mib = "64"
 idle_ms = "20"
 write_mib = "mode-3 0, mode-4 1, mode-5 64"
 [conditions_from]
 commit = ["git", "rev-parse", "HEAD"]
-driver = ["git", "hash-object", "crates/belljar-hvf/measurements/worlds/clone.rs"]
+driver = ["git", "hash-object", "crates/poet-vm-hvf/measurements/worlds/clone.rs"]
 [grid]
 mode = [3, 4, 5]

@@ -3111,6 +3111,51 @@ impl HvfPlatform {
         self
     }
 
+    /// Asks the host to read ahead the caller-supplied read-set byte ranges of `world`'s images
+    /// through their file descriptors (`F_RDADVISE`), never through a mapping, so nothing is
+    /// charged twice to the process's physical footprint. `HvfPlatform` retains no read set
+    /// between runs.
+    ///
+    /// Pass ranges obtained from `poet_vm_image::ReadSet::ranges(&image)`. Returns the total
+    /// number of advisory calls issued across the image, its base, and its shared images.
+    pub fn read_ahead_image(
+        &self,
+        world: &World,
+        ranges: &[(poet_vm_image::Holder, u64, u64)],
+    ) -> Result<usize, Error> {
+        let mut main_ranges = Vec::new();
+        let mut base_ranges = Vec::new();
+        let mut shared_ranges: Vec<Vec<(u64, u64)>> = vec![Vec::new(); world.shared.len()];
+        for &(holder, off, len) in ranges {
+            match holder {
+                poet_vm_image::Holder::Image => main_ranges.push((off, len)),
+                poet_vm_image::Holder::Base => base_ranges.push((off, len)),
+                poet_vm_image::Holder::Shared(idx) => {
+                    if let Some(slot) = shared_ranges.get_mut(usize::from(idx)) {
+                        slot.push((off, len));
+                    }
+                }
+            }
+        }
+        let mut calls = 0usize;
+        if !main_ranges.is_empty()
+            && let Some(path) = world.image.as_deref()
+        {
+            calls += crate::readahead::read_ahead_file(path, &main_ranges)?;
+        }
+        if !base_ranges.is_empty()
+            && let Some(path) = world.base.as_deref()
+        {
+            calls += crate::readahead::read_ahead_file(path, &base_ranges)?;
+        }
+        for (path, spans) in world.shared.iter().zip(&shared_ranges) {
+            if !spans.is_empty() {
+                calls += crate::readahead::read_ahead_file(path, spans)?;
+            }
+        }
+        Ok(calls)
+    }
+
     /// Prepare clean private mappings after successful read-only clones. Use for
     /// repeated clones of a stable snapshot. Keep the file immutable for the
     /// lifetime of the platform. A different file or fresh world discards the
