@@ -2,14 +2,14 @@
 
 use std::sync::atomic::AtomicU64;
 
-use belljar_image::extents::{self, Extents};
-use belljar_image::layer::{FileHeader, LayerView};
-use belljar_image::{Image, Last, ReadSet, resolve};
+use poet_vm_image::extents::{self, Extents};
+use poet_vm_image::layer::{FileHeader, LayerView};
+use poet_vm_image::{Image, Last, ReadSet, resolve};
 use libfuzzer_sys::fuzz_target;
 
 fn exercise_image(image: &Image<'_>) {
     let _ = image.verify();
-    let _ = belljar_image::diff(image, image, &mut |_, _| {});
+    let _ = poet_vm_image::diff(image, image, &mut |_, _| {});
     let words = ReadSet::words_for(image.number_space().min(1 << 16));
     let bits: Vec<AtomicU64> = (0..words).map(|_| AtomicU64::new(0)).collect();
     let misses: Vec<AtomicU64> = (0..16).map(|_| AtomicU64::new(0)).collect();

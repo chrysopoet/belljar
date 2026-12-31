@@ -1,0 +1,22 @@
+[package]
+name = "poet-vm-runner"
+description = "Reusable out-of-process macOS helper runner and hypervisor-entitlement confinement for poet-vm, so downstream projects can embed poet-vm without signing their main binary."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "poet-vm-runner"
+path = "src/bin/poet-vm-runner.rs"
+
+[dependencies]
+poet-vm = { workspace = true }
+poet-vm-hvf = { workspace = true }
+
+[dev-dependencies]
+poet-vm-testkit = { workspace = true }
+poet-vm-image = { workspace = true, features = ["std"] }
+poet-vm-layer = { workspace = true }

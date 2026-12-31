@@ -2,9 +2,9 @@
 
 use std::sync::atomic::AtomicU64;
 
-use belljar_image::build::{Sink, Source, snapshot};
-use belljar_image::{DEFAULT_MISSES, Image, ReadSet};
-use belljar_linux::{PIPE_SIZE, PIPES, Processes, Sentry, SliceMemory, Step};
+use poet_vm_image::build::{Sink, Source, snapshot};
+use poet_vm_image::{DEFAULT_MISSES, Image, ReadSet};
+use poet_vm_linux::{PIPE_SIZE, PIPES, Processes, Sentry, SliceMemory, Step};
 use libfuzzer_sys::fuzz_target;
 
 const PROGRAM_BASE: u64 = 0x4020_0000;
@@ -18,7 +18,7 @@ impl Source for EmptySource {
     fn list(
         &self,
         _folder: &[u8],
-        _f: &mut dyn FnMut(&[u8], belljar_image::Kind, u32, u64, (i64, u32), u64, (i64, u32)),
+        _f: &mut dyn FnMut(&[u8], poet_vm_image::Kind, u32, u64, (i64, u32), u64, (i64, u32)),
     ) -> Result<(), Self::Error> {
         Ok(())
     }
@@ -74,7 +74,7 @@ fuzz_target!(|data: &[u8]| {
     let split = (data.len() / 2).min(program.len());
     program[..split].copy_from_slice(&data[..split]);
     let mut pipes = vec![0u8; PIPES * PIPE_SIZE];
-    let mut watches = vec![0u8; belljar_linux::inotify::INOTIFY_AREA];
+    let mut watches = vec![0u8; poet_vm_linux::inotify::INOTIFY_AREA];
     let mut sentry = Sentry::new(
         image,
         SliceMemory::new(PROGRAM_BASE, &mut program, IMAGE_BASE, image_bytes)

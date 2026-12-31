@@ -1,0 +1,20 @@
+[package]
+name = "poet-vm-linux"
+description = "The Linux system-call answers of poet-vm's sentry: the file calls on a poet-vm image, in no_std, with no allocation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+poet-vm-image = { workspace = true }
+
+[dev-dependencies]
+poet-vm-testkit = { workspace = true }
+poet-vm-image = { workspace = true, features = ["std"] }
+
+[features]
+# Keeps the sentry's counts of a run: off, every count compiles to nothing.
+counts = []

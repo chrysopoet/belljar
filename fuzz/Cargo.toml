@@ -1,5 +1,5 @@
 [package]
-name = "belljar-fuzz"
+name = "poet-vm-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -9,9 +9,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-belljar-image = { path = "../crates/belljar-image" }
-belljar-linux = { path = "../crates/belljar-linux" }
-belljar-ring = { path = "../crates/belljar-ring" }
+poet-vm-image = { path = "../crates/poet-vm-image" }
+poet-vm-linux = { path = "../crates/poet-vm-linux" }
+poet-vm-ring = { path = "../crates/poet-vm-ring" }
 
 [[bin]]
 name = "fuzz_syscall_decoding"

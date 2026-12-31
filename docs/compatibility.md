@@ -1,9 +1,9 @@
-# belljar Linux Compatibility & Conformance Boundaries
+# poet-vm Linux Compatibility & Conformance Boundaries
 
 This document records the verified Linux aarch64 syscall and filesystem compatibility surface of
-`belljar`, the pinned upstream conformance baselines (LTP and gVisor), the resolved Go `cmd/gofmt`
+`poet-vm`, the pinned upstream conformance baselines (LTP and gVisor), the resolved Go `cmd/gofmt`
 build-digest investigation, the 20-repository real-world OSS gauntlet run through `ampoule`, and
-the explicit kernel and userland features that `belljar` intentionally does not emulate.
+the explicit kernel and userland features that `poet-vm` intentionally does not emulate.
 
 Verified on macOS on Apple silicon (`aarch64` host and guest). Linux and Windows hosts are not
 verified.
@@ -14,9 +14,9 @@ and [security hardening ADR](adr/security-hardening.md).
 
 ## 1. Supported Linux aarch64 Surface
 
-`belljar` executes unmodified static and dynamically linked aarch64 Linux binaries inside an
+`poet-vm` executes unmodified static and dynamically linked aarch64 Linux binaries inside an
 Apple Hypervisor.framework VM without booting a guest kernel. The in-VM EL1 sentry
-(`belljar-linux` / `belljar-sentry`) implements the Linux aarch64 ABI needed by real compilers,
+(`poet-vm-linux` / `poet-vm-sentry`) implements the Linux aarch64 ABI needed by real compilers,
 linkers, package managers, and test runners:
 
 - **Filesystems & descriptors:** read-only snapshot image + copy-on-write layer overlay,
@@ -44,7 +44,7 @@ linkers, package managers, and test runners:
 
 Conformance cases were compiled for Linux aarch64 and compared directly against native Linux
 aarch64 reference transcripts. Regression tests for every fix landed during this baseline live in
-[`crates/belljar-linux/tests/conformance_fixes.rs`](../crates/belljar-linux/tests/conformance_fixes.rs).
+[`crates/poet-vm-linux/tests/conformance_fixes.rs`](../crates/poet-vm-linux/tests/conformance_fixes.rs).
 
 ### 2.1 LTP Syscall Baseline
 
@@ -57,7 +57,7 @@ aarch64 reference transcripts. Regression tests for every fix landed during this
   `TPASS` and `0` failures/broken/warnings, plus `fcntl01` matching the reference `exit 0`
   transcript verbatim).
 - **Remaining 3 documented boundaries:**
-  - `mmap01` — tests `MAP_SHARED` file visibility across a `fork()` child; `belljar`'s
+  - `mmap01` — tests `MAP_SHARED` file visibility across a `fork()` child; `poet-vm`'s
     copy-on-write layer flushes `MAP_SHARED` pages to the layer on `msync`/`munmap`/exit rather
     than live-sharing writable file mappings across processes.
   - `mmap04` — requests `MAP_SHARED | MAP_ANONYMOUS` (`flags = 0x21`), which returns `-ENOSYS`.
@@ -88,17 +88,17 @@ aarch64 reference transcripts. Regression tests for every fix landed during this
 ### 2.3 Go `cmd/gofmt` Digest Divergence (Resolved)
 
 Earlier `ampoule` target-receipts runs observed a Go `cmd/gofmt` build-output digest divergence
-inside `belljar` compared to native Linux/macOS toolchains.
+inside `poet-vm` compared to native Linux/macOS toolchains.
 
-- **Root cause:** `belljar-linux/src/shared.rs` flushed and tracked `MAP_SHARED` file mappings at
+- **Root cause:** `poet-vm-linux/src/shared.rs` flushed and tracked `MAP_SHARED` file mappings at
   exact byte lengths rather than rounding up to 4 KiB page boundaries during `munmap`,
   `mmap(MAP_FIXED)`, `msync`, and `mremap`. When Go's linker (`cmd/link`) wrote its output binary
   via `MAP_SHARED` and unmapped a sub-page tail, trailing bytes could be lost or left stale in the
   copy-on-write layer.
 - **Fix:** Aligned `MAP_SHARED` span tracking, splitting, and flushing to page granularity and
-  retained unlinked `MAP_SHARED` backing buffers until unmap (`crates/belljar-linux/src/shared.rs`).
+  retained unlinked `MAP_SHARED` backing buffers until unmap (`crates/poet-vm-linux/src/shared.rs`).
 - **Verification:** Rebuilding `cmd/gofmt` (`go@1.27.4`) produces bit-for-bit identical SHA-256
-  receipts across macOS host, ARM64 Docker Linux, and `belljar`:
+  receipts across macOS host, ARM64 Docker Linux, and `poet-vm`:
   - `deps`: `6da01e1e...`
   - `normal`: `a4d419d2...`
   - `changed`: `d397fd3d...`
@@ -106,7 +106,7 @@ inside `belljar` compared to native Linux/macOS toolchains.
 ## 3. 20-Repository Real-World OSS Gauntlet (via `ampoule`)
 
 Twenty real-world open-source repositories (5 Rust, 5 Go, 5 Node/TypeScript, 5 Python) were built
-and tested inside `ampoule` using `belljar` on Apple silicon macOS. A run counts as **PASS** only
+and tested inside `ampoule` using `poet-vm` on Apple silicon macOS. A run counts as **PASS** only
 when `ampoule` exits `0` AND reports a strict guest `ampoule: exit code 0;` line.
 
 **Overall result: 18 / 20 PASS (90%)** — Rust 5/5, Node/TS 5/5, Python 5/5, Go 3/5.
@@ -137,11 +137,11 @@ when `ampoule` exits `0` AND reports a strict guest `ampoule: exit code 0;` line
 *Additional userland observation:* `pallets/click` (`fb0a8e1a6283`) was also exercised during
 diagnostics and passed `2,675 / 2,699` tests under default `pytest -q` (263.1 MiB peak RAM), with
 all 24 failures in `test_echo_via_pager.py` caused solely by the minimal `ampoule` userland
-(`userland@2026.12.22`) omitting `/usr/bin/less` rather than a `belljar` syscall or filesystem gap.
+(`userland@2026.12.22`) omitting `/usr/bin/less` rather than a `poet-vm` syscall or filesystem gap.
 
 ## 4. Explicit Compatibility Boundaries & Unsupported Features
 
-`belljar` is a deterministic, single-tenant process sandbox rather than a general-purpose Linux
+`poet-vm` is a deterministic, single-tenant process sandbox rather than a general-purpose Linux
 kernel. Unimplemented system calls fail fast (`ENOSYS` or run termination) rather than being
 silently guessed. Callers should expect the following explicit boundaries:
 
@@ -175,7 +175,7 @@ silently guessed. Callers should expect the following explicit boundaries:
    - `SCM_RIGHTS` file-descriptor passing over `AF_UNIX`, raw/packet/netlink sockets, and UDP
      sockets.
    - Ambient outbound network access (blocked by default; explicit host-mediated TCP/egress uses
-     `belljar`'s `Boundary` port).
+     `poet-vm`'s `Boundary` port).
 8. **Host path portability (`ampoule` integration):** When exporting guest writes back to macOS
    host directories, workspace paths under `/work` and explicit grants must be valid UTF-8.
    Ephemeral non-UTF-8 scratch paths created under root `/tmp` are skipped on export rather than

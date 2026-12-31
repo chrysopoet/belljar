@@ -38,122 +38,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "belljar"
-version = "0.1.0"
-
-[[package]]
-name = "belljar-cli"
-version = "0.1.0"
-dependencies = [
- "belljar",
- "belljar-hvf",
- "belljar-image",
- "belljar-testkit",
- "jsonschema",
- "libc",
- "serde_json",
-]
-
-[[package]]
-name = "belljar-consumer"
-version = "0.1.0"
-dependencies = [
- "belljar",
- "belljar-erofs",
- "belljar-fsevents",
- "belljar-hvf",
- "belljar-image",
- "belljar-layer",
- "belljar-runner",
- "belljar-testkit",
-]
-
-[[package]]
-name = "belljar-erofs"
-version = "0.1.0"
-dependencies = [
- "belljar-image",
- "belljar-layer",
- "belljar-testkit",
-]
-
-[[package]]
-name = "belljar-fsevents"
-version = "0.1.0"
-dependencies = [
- "belljar-image",
- "belljar-layer",
- "belljar-testkit",
-]
-
-[[package]]
-name = "belljar-hvf"
-version = "0.1.0"
-dependencies = [
- "belljar",
- "belljar-image",
- "belljar-layer",
- "belljar-linux",
- "belljar-ring",
- "belljar-testkit",
- "libc",
- "sha2",
-]
-
-[[package]]
-name = "belljar-image"
-version = "0.1.0"
-dependencies = [
- "belljar-layer",
- "belljar-testkit",
- "sha2",
- "siphasher",
-]
-
-[[package]]
-name = "belljar-layer"
-version = "0.1.0"
-dependencies = [
- "belljar-erofs",
- "belljar-fsevents",
- "belljar-image",
- "belljar-testkit",
- "libc",
- "memmap2",
-]
-
-[[package]]
-name = "belljar-linux"
-version = "0.1.0"
-dependencies = [
- "belljar-image",
- "belljar-testkit",
-]
-
-[[package]]
-name = "belljar-ring"
-version = "0.1.0"
-
-[[package]]
-name = "belljar-runner"
-version = "0.1.0"
-dependencies = [
- "belljar",
- "belljar-hvf",
- "belljar-image",
- "belljar-layer",
- "belljar-testkit",
-]
-
-[[package]]
-name = "belljar-testkit"
-version = "0.1.0"
-dependencies = [
- "belljar",
- "belljar-image",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -519,6 +403,122 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "poet-vm"
+version = "0.2.0"
+
+[[package]]
+name = "poet-vm-cli"
+version = "0.2.0"
+dependencies = [
+ "jsonschema",
+ "libc",
+ "poet-vm",
+ "poet-vm-hvf",
+ "poet-vm-image",
+ "poet-vm-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "poet-vm-consumer"
+version = "0.2.0"
+dependencies = [
+ "poet-vm",
+ "poet-vm-erofs",
+ "poet-vm-fsevents",
+ "poet-vm-hvf",
+ "poet-vm-image",
+ "poet-vm-layer",
+ "poet-vm-runner",
+ "poet-vm-testkit",
+]
+
+[[package]]
+name = "poet-vm-erofs"
+version = "0.2.0"
+dependencies = [
+ "poet-vm-image",
+ "poet-vm-layer",
+ "poet-vm-testkit",
+]
+
+[[package]]
+name = "poet-vm-fsevents"
+version = "0.2.0"
+dependencies = [
+ "poet-vm-image",
+ "poet-vm-layer",
+ "poet-vm-testkit",
+]
+
+[[package]]
+name = "poet-vm-hvf"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "poet-vm",
+ "poet-vm-image",
+ "poet-vm-layer",
+ "poet-vm-linux",
+ "poet-vm-ring",
+ "poet-vm-testkit",
+ "sha2",
+]
+
+[[package]]
+name = "poet-vm-image"
+version = "0.2.0"
+dependencies = [
+ "poet-vm-layer",
+ "poet-vm-testkit",
+ "sha2",
+ "siphasher",
+]
+
+[[package]]
+name = "poet-vm-layer"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "poet-vm-erofs",
+ "poet-vm-fsevents",
+ "poet-vm-image",
+ "poet-vm-testkit",
+]
+
+[[package]]
+name = "poet-vm-linux"
+version = "0.2.0"
+dependencies = [
+ "poet-vm-image",
+ "poet-vm-testkit",
+]
+
+[[package]]
+name = "poet-vm-ring"
+version = "0.2.0"
+
+[[package]]
+name = "poet-vm-runner"
+version = "0.2.0"
+dependencies = [
+ "poet-vm",
+ "poet-vm-hvf",
+ "poet-vm-image",
+ "poet-vm-layer",
+ "poet-vm-testkit",
+]
+
+[[package]]
+name = "poet-vm-testkit"
+version = "0.2.0"
+dependencies = [
+ "poet-vm",
+ "poet-vm-image",
+]
 
 [[package]]
 name = "proc-macro2"

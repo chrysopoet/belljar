@@ -1,0 +1,11 @@
+[package]
+name = "poet-vm-ring"
+description = "The ring of poet-vm's host crossings: its layout, the claim rule and the checks of a write request, shared by the sentry and the host, in no_std with no allocation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

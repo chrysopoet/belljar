@@ -1,0 +1,16 @@
+[package]
+name = "poet-vm-erofs"
+description = "poet-vm EROFS sidecar: the EROFS metadata a Linux kernel mounts, written from a poet-vm image, with the image as its extra device."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+poet-vm-image = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+poet-vm-layer = { workspace = true }
+poet-vm-testkit = { workspace = true }

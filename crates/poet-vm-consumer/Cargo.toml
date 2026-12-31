@@ -1,0 +1,19 @@
+[package]
+name = "poet-vm-consumer"
+description = "A consumer of poet-vm's libraries: tests that use only the library crates, as another product would. Has no code of its own."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+poet-vm = { workspace = true }
+poet-vm-hvf = { workspace = true }
+poet-vm-testkit = { workspace = true }
+poet-vm-image = { workspace = true, features = ["std"] }
+poet-vm-layer = { workspace = true }
+poet-vm-erofs = { workspace = true }
+poet-vm-fsevents = { workspace = true }
+poet-vm-runner = { workspace = true }

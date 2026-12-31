@@ -1,52 +1,52 @@
 +++
-id = "chrysopoet/belljar/memory-layers-and-resets"
+id = "chrysopoet/vm/memory-layers-and-resets"
 area = "data"
-needs = ["chrysopoet/belljar/process-vm-architecture"]
+needs = ["chrysopoet/vm/process-vm-architecture"]
 
 [[claim]]
 id = "c1"
 text = "Fresh guest memory mappings read as zero even when reusing previously written blocks"
-check = "test crates/belljar-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
+check = "test crates/poet-vm-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
 
 [[claim]]
 id = "c2"
 text = "Pool blocks returned to the host read as zero when mapped again"
-check = "test crates/belljar-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
+check = "test crates/poet-vm-hvf/tests/heap.rs::a_block_given_back_reads_as_zero_when_it_is_mapped_again"
 
 [[claim]]
 id = "c3"
 text = "Outcome::peak_memory accurately tracks the highest count of simultaneously held 2 MiB pool blocks"
-check = "test crates/belljar-hvf/tests/heap.rs::a_world_reports_the_most_memory_it_held_at_once"
+check = "test crates/poet-vm-hvf/tests/heap.rs::a_world_reports_the_most_memory_it_held_at_once"
 
 [[claim]]
 id = "c4"
 text = "A second world on a kept platform runs clean with no state carried over"
-check = "test crates/belljar-hvf/tests/hypervisor.rs::a_second_world_on_the_same_platform_runs_clean"
+check = "test crates/poet-vm-hvf/tests/hypervisor.rs::a_second_world_on_the_same_platform_runs_clean"
 
 [[claim]]
 id = "c5"
 text = "Adaptive dirty-set clearing erases all program bytes across both small and large dirty sets"
-check = "test crates/belljar-hvf/src/mac.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
+check = "test crates/poet-vm-hvf/src/mac.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
 
 [[claim]]
 id = "c6"
 text = "The copy-on-write layer zone is mapped EL1-only and never accessible or executable from EL0"
-check = "test crates/belljar-hvf/src/layout.rs::the_layer_is_the_sentrys_alone"
+check = "test crates/poet-vm-hvf/src/layout.rs::the_layer_is_the_sentrys_alone"
 
 [[claim]]
 id = "c7"
 text = "Layer file writes, creation, truncation, and append follow Linux semantics and read back cleanly"
-check = "test crates/belljar-linux/tests/layer.rs::a_new_file_is_written_and_read_back"
+check = "test crates/poet-vm-linux/tests/layer.rs::a_new_file_is_written_and_read_back"
 
 [[claim]]
 id = "c8"
 text = "Read-only file mappings point directly at the sealed image pages without copying"
-check = "test crates/belljar-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
+check = "test crates/poet-vm-linux/tests/filemap.rs::a_read_only_mapping_of_a_large_file_is_its_bytes_in_the_image"
 
 [[claim]]
 id = "c9"
 text = "An image with a base and shared images maps as one read-only tree in guest memory"
-check = "test crates/belljar-hvf/tests/base.rs::a_world_sees_one_tree_from_an_image_and_its_base"
+check = "test crates/poet-vm-hvf/tests/base.rs::a_world_sees_one_tree_from_an_image_and_its_base"
 +++
 
 # Guest Memory Pool, Copy-on-Write Layers, File Mappings, and Kept-Platform Resets
@@ -77,6 +77,6 @@ check = "test crates/belljar-hvf/tests/base.rs::a_world_sees_one_tree_from_an_im
 
 ## Verification
 
-- Memory pool, give-back, and peak reporting: `cargo test -p belljar-linux --lib heap && cargo test -p belljar-hvf --test heap`
-- Kept-platform isolation and dirty-set clearing: `cargo test -p belljar-hvf --test hypervisor && cargo test -p belljar-hvf --lib mac::`
-- Layer semantics, file mappings, and base/shared images: `cargo test -p belljar-linux --test layer --test filemap && cargo test -p belljar-hvf --test base`
+- Memory pool, give-back, and peak reporting: `cargo test -p poet-vm-linux --lib heap && cargo test -p poet-vm-hvf --test heap`
+- Kept-platform isolation and dirty-set clearing: `cargo test -p poet-vm-hvf --test hypervisor && cargo test -p poet-vm-hvf --lib mac::`
+- Layer semantics, file mappings, and base/shared images: `cargo test -p poet-vm-linux --test layer --test filemap && cargo test -p poet-vm-hvf --test base`

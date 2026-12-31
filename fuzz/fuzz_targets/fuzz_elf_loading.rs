@@ -1,7 +1,7 @@
 #![no_main]
 
-use belljar_linux::elf::{self, Aux, Elf, PAGE};
-use belljar_linux::script;
+use poet_vm_linux::elf::{self, Aux, Elf, PAGE};
+use poet_vm_linux::script;
 use libfuzzer_sys::fuzz_target;
 
 const MEMORY: (u64, u64) = (0x4020_0000, 0x4400_0000);

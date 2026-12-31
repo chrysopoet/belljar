@@ -1,37 +1,37 @@
 +++
-id = "chrysopoet/belljar/snapshots-clones-and-determinism"
+id = "chrysopoet/vm/snapshots-clones-and-determinism"
 area = "design"
-needs = ["chrysopoet/belljar/memory-layers-and-resets", "chrysopoet/belljar/linux-runtime-and-boundary"]
+needs = ["chrysopoet/vm/memory-layers-and-resets", "chrysopoet/vm/linux-runtime-and-boundary"]
 
 [[claim]]
 id = "c1"
 text = "A private file mapping shares backing pages between host and guest while leaving the snapshot file untouched"
-check = "test crates/belljar-hvf/tests/private_map.rs::a_private_file_mapping_is_one_memory_for_host_and_guest_and_the_file_stays"
+check = "test crates/poet-vm-hvf/tests/private_map.rs::a_private_file_mapping_is_one_memory_for_host_and_guest_and_the_file_stays"
 
 [[claim]]
 id = "c2"
 text = "Clones resume from a snapshot in complete isolation so no clone sees another clone's writes"
-check = "test crates/belljar-hvf/tests/clone.rs::clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes"
+check = "test crates/poet-vm-hvf/tests/clone.rs::clones_go_on_from_the_snapshot_and_none_sees_another_clones_writes"
 
 [[claim]]
 id = "c3"
 text = "A clone given a verified Snapshot::checked identity skips full re-hashing only while the file metadata is unchanged"
-check = "test crates/belljar-hvf/tests/clone.rs::a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_unchanged"
+check = "test crates/poet-vm-hvf/tests/clone.rs::a_clone_told_its_snapshot_was_checked_skips_the_check_only_while_the_file_is_unchanged"
 
 [[claim]]
 id = "c4"
 text = "Prepared clones discard private writes cleanly between repeated clones and handle snapshot or world switches safely"
-check = "test crates/belljar-hvf/tests/clone.rs::prepared_clones_discard_private_writes_and_switch_snapshots_and_worlds"
+check = "test crates/poet-vm-hvf/tests/clone.rs::prepared_clones_discard_private_writes_and_switch_snapshots_and_worlds"
 
 [[claim]]
 id = "c5"
 text = "Deterministic worlds produce identical output for the same seed and different entropy for another seed"
-check = "test crates/belljar-hvf/tests/deterministic.rs::the_same_deterministic_world_gives_the_same_output_and_another_seed_other_random_bytes"
+check = "test crates/poet-vm-hvf/tests/deterministic.rs::the_same_deterministic_world_gives_the_same_output_and_another_seed_other_random_bytes"
 
 [[claim]]
 id = "c6"
 text = "A world's threads run at its configured QoS priority and never above the calling thread's priority"
-check = "test crates/belljar-hvf/tests/priority.rs::a_worlds_threads_run_at_its_priority_and_a_kept_thread_takes_the_next_worlds"
+check = "test crates/poet-vm-hvf/tests/priority.rs::a_worlds_threads_run_at_its_priority_and_a_kept_thread_takes_the_next_worlds"
 +++
 
 # Snapshots, Copy-on-Write Clones, Determinism, and World Priority
@@ -60,6 +60,6 @@ check = "test crates/belljar-hvf/tests/priority.rs::a_worlds_threads_run_at_its_
 
 ## Verification
 
-- Private mappings, clones, `Checked` identity, and prepared clones: `cargo test -p belljar --lib checked && cargo test -p belljar-hvf --test private_map --test clone`
-- Deterministic mode: `cargo test -p belljar-hvf --lib crew && cargo test -p belljar-hvf --test deterministic`
-- Priority / QoS enforcement: `cargo test -p belljar-hvf --lib qos && cargo test -p belljar-hvf --test priority`
+- Private mappings, clones, `Checked` identity, and prepared clones: `cargo test -p poet-vm --lib checked && cargo test -p poet-vm-hvf --test private_map --test clone`
+- Deterministic mode: `cargo test -p poet-vm-hvf --lib crew && cargo test -p poet-vm-hvf --test deterministic`
+- Priority / QoS enforcement: `cargo test -p poet-vm-hvf --lib qos && cargo test -p poet-vm-hvf --test priority`

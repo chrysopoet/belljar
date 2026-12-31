@@ -1,0 +1,17 @@
+[package]
+name = "poet-vm-testkit"
+description = "Test doubles for poet-vm: test programs, a fake platform that fails on demand, image fakes and contracts, and the contract every platform passes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+poet-vm = { workspace = true }
+poet-vm-image = { workspace = true, features = ["std"] }
+
+[[example]]
+name = "programs"
+path = "measurements/guest-programs/programs.rs"

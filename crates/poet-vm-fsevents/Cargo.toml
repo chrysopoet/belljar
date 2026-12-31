@@ -1,0 +1,16 @@
+[package]
+name = "poet-vm-fsevents"
+description = "poet-vm change journal on macOS: FSEvents replayed from a stored event ID, with a walk wherever it cannot vouch for a change."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+poet-vm-image = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+poet-vm-testkit = { workspace = true }
+poet-vm-layer = { workspace = true }

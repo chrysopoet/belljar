@@ -3,4 +3,4 @@
 runner = ".cargo/sign-and-run.sh"
 
 [alias]
-test-remap = "test --locked --offline -p belljar-hvf --test remap -- --ignored --test-threads=1"
+test-remap = "test --locked --offline -p poet-vm-hvf --test remap -- --ignored --test-threads=1"

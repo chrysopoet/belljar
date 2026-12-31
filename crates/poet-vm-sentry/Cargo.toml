@@ -1,0 +1,26 @@
+[package]
+name = "poet-vm-sentry"
+description = "poet-vm's sentry, the guest's kernel privilege: the vectors and the entry that call poet-vm-linux. Built for aarch64-unknown-none-softfloat by poet-vm-hvf's build script, not by the workspace."
+version = "0.2.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# Not a member of the workspace: it is built for the guest, and its own lock file is kept here.
+[workspace]
+
+[dependencies]
+poet-vm-linux = { path = "../poet-vm-linux" }
+poet-vm-ring = { path = "../poet-vm-ring" }
+poet-vm-image = { path = "../poet-vm-image", default-features = false }
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+debug = false
+lto = true
+codegen-units = 1
+
+[features]
+# The sentry's counts of a run, for a counts build of poet-vm.
+counts = ["poet-vm-linux/counts"]

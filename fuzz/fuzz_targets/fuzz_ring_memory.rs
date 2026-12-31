@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use belljar_ring::{RING_LEN, Words, claim, request, write_call};
+use poet_vm_ring::{RING_LEN, Words, claim, request, write_call};
 use libfuzzer_sys::fuzz_target;
 
 const WORDS: usize = (RING_LEN / 8) as usize;
@@ -48,13 +48,13 @@ fuzz_target!(|data: &[u8]| {
     let (nr, fd, buf, len) = request(&ring);
     let program = (0x4020_0000u64, 0x4400_0000u64);
     if let Ok(call) = write_call(nr, fd, buf, len, program) {
-        assert_eq!(nr, belljar_ring::WRITE);
+        assert_eq!(nr, poet_vm_ring::WRITE);
         assert!(call.fd == 1 || call.fd == 2);
         assert!(call.buf >= program.0);
         assert!(call.buf.checked_add(call.len).is_some_and(|e| e <= program.1));
-        assert!(call.len <= belljar_ring::MAX_WRITE);
+        assert!(call.len <= poet_vm_ring::MAX_WRITE);
     }
-    let seq = ring.load(belljar_ring::SEQ);
+    let seq = ring.load(poet_vm_ring::SEQ);
     if claim(&ring, seq) {
         assert!(!claim(&ring, seq));
     }

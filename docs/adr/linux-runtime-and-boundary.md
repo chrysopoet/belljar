@@ -1,52 +1,52 @@
 +++
-id = "chrysopoet/belljar/linux-runtime-and-boundary"
+id = "chrysopoet/vm/linux-runtime-and-boundary"
 area = "interfaces"
-needs = ["chrysopoet/belljar/process-vm-architecture", "chrysopoet/belljar/memory-layers-and-resets"]
+needs = ["chrysopoet/vm/process-vm-architecture", "chrysopoet/vm/memory-layers-and-resets"]
 
 [[claim]]
 id = "c1"
 text = "The shared no_std ELF loader places static, PIE, and dynamically linked programs with their interpreter"
-check = "test crates/belljar-linux/src/elf.rs::a_dynamic_program_gets_its_interpreter_after_it"
+check = "test crates/poet-vm-linux/src/elf.rs::a_dynamic_program_gets_its_interpreter_after_it"
 
 [[claim]]
 id = "c2"
 text = "A world runs up to 64 concurrent threads on dedicated vCPUs and refuses the 65th cleanly"
-check = "test crates/belljar-hvf/tests/threads.rs::a_world_runs_up_to_64_threads_and_refuses_the_next"
+check = "test crates/poet-vm-hvf/tests/threads.rs::a_world_runs_up_to_64_threads_and_refuses_the_next"
 
 [[claim]]
 id = "c3"
 text = "File descriptors share open file descriptions across dup/dup3 and support pipes, poll, epoll, eventfd, and inotify"
-check = "test crates/belljar-linux/tests/pipes.rs::duplicates_share_the_offset_and_the_status_flags"
+check = "test crates/poet-vm-linux/tests/pipes.rs::duplicates_share_the_offset_and_the_status_flags"
 
 [[claim]]
 id = "c4"
 text = "waitid reports exited children via siginfo, honors WNOWAIT and WNOHANG, and matches Linux refusals"
-check = "test crates/belljar-linux/tests/processes.rs::waitid_reports_an_ended_child_in_a_siginfo_and_reaps_it"
+check = "test crates/poet-vm-linux/tests/processes.rs::waitid_reports_an_ended_child_in_a_siginfo_and_reaps_it"
 
 [[claim]]
 id = "c5"
 text = "Concurrent forks copy the child ID block outside the sentry lock without corrupting parent or sibling memory"
-check = "test crates/belljar-hvf/tests/fork.rs::threads_fork_and_exec_at_once_and_each_child_gets_its_own_arguments"
+check = "test crates/poet-vm-hvf/tests/fork.rs::threads_fork_and_exec_at_once_and_each_child_gets_its_own_arguments"
 
 [[claim]]
 id = "c6"
 text = "A closed boundary port refuses every outbound connection attempt with EACCES"
-check = "test crates/belljar/tests/boundary.rs::closed_refuses_every_crossing_with_eacces"
+check = "test crates/poet-vm/tests/boundary.rs::closed_refuses_every_crossing_with_eacces"
 
 [[claim]]
 id = "c7"
 text = "A connection permitted by the caller's Boundary port carries full-duplex traffic between guest and host"
-check = "test crates/belljar-hvf/tests/boundary.rs::a_connection_the_port_allows_is_carried_both_ways"
+check = "test crates/poet-vm-hvf/tests/boundary.rs::a_connection_the_port_allows_is_carried_both_ways"
 
 [[claim]]
 id = "c8"
 text = "A caller-provided terminal answers Linux termios/ioctl calls on the host terminal and exposes /dev/pts/0 and /dev/tty"
-check = "test crates/belljar-hvf/tests/terminal.rs::a_program_finds_its_terminals_name_and_opens_dev_tty"
+check = "test crates/poet-vm-hvf/tests/terminal.rs::a_program_finds_its_terminals_name_and_opens_dev_tty"
 
 [[claim]]
 id = "c9"
 text = "Pathname AF_UNIX stream sockets work within a writable world and integrate with epoll"
-check = "test crates/belljar-linux/tests/layer.rs::pathname_streams_keep_their_names_and_exchange_bytes"
+check = "test crates/poet-vm-linux/tests/layer.rs::pathname_streams_keep_their_names_and_exchange_bytes"
 +++
 
 # Linux Runtime, Concurrency, Terminals, In-World Sockets, and Boundary Port
@@ -54,7 +54,7 @@ check = "test crates/belljar-linux/tests/layer.rs::pathname_streams_keep_their_n
 ## Current State
 
 - **Programs, ELF loading, and processes:**
-  - A single `no_std`, zero-allocation ELF loader (`belljar-linux/src/elf.rs`) serves both the host (initial launch) and the sentry (`execve`/`execveat`), supporting `ET_EXEC`, `ET_DYN` (PIE + dynamic linker), up to 16 loadable segments, and `#!` scripts.
+  - A single `no_std`, zero-allocation ELF loader (`poet-vm-linux/src/elf.rs`) serves both the host (initial launch) and the sentry (`execve`/`execveat`), supporting `ET_EXEC`, `ET_DYN` (PIE + dynamic linker), up to 16 loadable segments, and `#!` scripts.
   - Process lifecycle supports `clone`/`fork`/`vfork`, `wait4`, and `waitid` (`P_ALL`, `P_PID`, `P_PGID`, `WEXITED`, `WNOHANG`, `WNOWAIT`, `__WNOTHREAD`, `__WALL`, `__WCLONE`).
   - For a fork requiring only the child ID write in a shared block, the sentry pins the source block and copies it into a reserved private block outside the sentry lock before launching the child, reducing lock hold contention.
 - **Threads, locks, and signals:**
@@ -75,5 +75,5 @@ check = "test crates/belljar-linux/tests/layer.rs::pathname_streams_keep_their_n
 
 ## Verification
 
-- ELF, processes, pipes, and in-world Unix sockets: `cargo test -p belljar-linux --lib elf && cargo test -p belljar-linux --test processes --test pipes --test layer`
-- Threads, forks, boundary port, and terminal: `cargo test -p belljar --test boundary && cargo test -p belljar-hvf --test threads --test fork --test boundary --test terminal`
+- ELF, processes, pipes, and in-world Unix sockets: `cargo test -p poet-vm-linux --lib elf && cargo test -p poet-vm-linux --test processes --test pipes --test layer`
+- Threads, forks, boundary port, and terminal: `cargo test -p poet-vm --test boundary && cargo test -p poet-vm-hvf --test threads --test fork --test boundary --test terminal`
