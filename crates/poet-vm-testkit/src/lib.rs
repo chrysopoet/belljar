@@ -125,6 +125,10 @@ pub const DETERMINISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/determi
 /// pages; its first argument selects the case (`programs/protections.c`).
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub const PROTECTIONS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/protections.elf"));
+/// Measures post-trap L1D/L2/DTLB recovery and serialized trap latency across `pure`, `sentry`,
+/// and `vmexit` modes with deterministic pointer-chase checksums (`programs/recovery_probe.c`).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const RECOVERY_PROBE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/recovery_probe.elf"));
 
 /// Maps `MIB` MiB, touches each page, and prints the touch's ticks as JSON; `touch_big MIB u`
 /// reads an address nothing maps, which must fault.
@@ -289,6 +293,7 @@ pub const PROGRAMS: &[(&str, &[u8])] = &[
     ("map_shift", MAP_SHIFT),
     ("copies", COPIES),
     ("protections", PROTECTIONS),
+    ("recovery_probe", RECOVERY_PROBE),
     ("pie_interp", PIE_INTERP),
     ("pie_main", PIE_MAIN),
 ];
