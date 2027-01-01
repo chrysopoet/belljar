@@ -70,18 +70,7 @@ fn the_golden_path_of_the_readme_runs() {
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn scratch(name: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    loop {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
-        let dir = std::env::temp_dir().join(format!("poet-vm-cli-{pid}-{id}-{name}"));
-        match std::fs::create_dir(&dir) {
-            Ok(()) => return dir,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => panic!("cannot create scratch folder {}: {e}", dir.display()),
-        }
-    }
+    poet_vm_testkit::scratch_dir("poet-vm-cli", name)
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -906,6 +895,26 @@ fn snapshot_and_clone_usage_errors_return_exit_2_and_json_code() {
         vec![
             "run",
             "--json",
+            "--clone",
+            "s.snap",
+            "--image",
+            "x.img",
+            "--resume-layer",
+            "l",
+        ],
+        vec![
+            "run",
+            "--json",
+            "--clone",
+            "s.snap",
+            "--image",
+            "x.img",
+            "--deterministic",
+            "7",
+        ],
+        vec![
+            "run",
+            "--json",
             "--image",
             "x.img",
             "--deterministic",
@@ -1046,7 +1055,7 @@ fn snapshot_clone_input_and_checked_round_trip_match_schema() {
     assert_eq!(unpaused.status.code(), Some(2));
     assert_eq!(stderr_json(&unpaused)["code"], "not_paused");
 
-    // Passing --deterministic with --clone -> snapshot_refused (exit 2).
+    // Passing --deterministic or --resume-layer with --clone -> usage error (exit 2).
     let refused = poet_vm(&[
         "run",
         "--json",
@@ -1058,7 +1067,20 @@ fn snapshot_clone_input_and_checked_round_trip_match_schema() {
         "7",
     ]);
     assert_eq!(refused.status.code(), Some(2));
-    assert_eq!(stderr_json(&refused)["code"], "snapshot_refused");
+    assert_eq!(stderr_json(&refused)["code"], "usage");
+
+    let refused_resume = poet_vm(&[
+        "run",
+        "--json",
+        "--clone",
+        snap_path.to_str().unwrap(),
+        "--image",
+        image.to_str().unwrap(),
+        "--resume-layer",
+        dir.join("prior.layer").to_str().unwrap(),
+    ]);
+    assert_eq!(refused_resume.status.code(), Some(2));
+    assert_eq!(stderr_json(&refused_resume)["code"], "usage");
 
     // Missing snapshot -> snapshot_unreadable (exit 2).
     let missing = poet_vm(&[

@@ -17,9 +17,7 @@ fn turn() -> MutexGuard<'static, ()> {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("poet-vm-inotify-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let dir = poet_vm_testkit::scratch_dir("poet-vm-inotify", name);
     let mut tree = poet_vm_testkit::image::FakeTree::new();
     tree.file(b"README.md", b"hello\n");
     std::fs::write(

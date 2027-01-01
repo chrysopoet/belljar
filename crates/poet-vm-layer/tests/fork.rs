@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use poet_vm_image::Image;
 use poet_vm_image::build::SourceErrorKind;
@@ -20,15 +19,7 @@ const CAP: Capacity = Capacity {
 };
 
 fn scratch(name: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "carboy-fork-{}-{}-{name}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    poet_vm_testkit::scratch_dir("poet-vm-fork", name)
 }
 
 /// An image of a small tree, at `dir/i.img`.

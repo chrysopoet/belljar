@@ -426,7 +426,6 @@ name = "poet-vm-consumer"
 version = "0.2.1"
 dependencies = [
  "poet-vm",
- "poet-vm-erofs",
  "poet-vm-fsevents",
  "poet-vm-hvf",
  "poet-vm-image",
@@ -507,8 +506,6 @@ version = "0.2.1"
 dependencies = [
  "poet-vm",
  "poet-vm-hvf",
- "poet-vm-image",
- "poet-vm-layer",
  "poet-vm-testkit",
 ]
 

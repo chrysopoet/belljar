@@ -2,7 +2,7 @@
 
 This document records the verified Linux aarch64 syscall and filesystem compatibility surface of
 `poet-vm`, the pinned upstream conformance baselines (LTP and gVisor), the resolved Go `cmd/gofmt`
-build-digest investigation, the 20-repository real-world OSS gauntlet run through `ampoule`, and
+build-digest investigation, the 20-repository real-world OSS gauntlet run through `poet-sandbox`, and
 the explicit kernel and userland features that `poet-vm` intentionally does not emulate.
 
 Verified on macOS on Apple silicon (`aarch64` host and guest). Linux and Windows hosts are not
@@ -87,7 +87,7 @@ aarch64 reference transcripts. Regression tests for every fix landed during this
 
 ### 2.3 Go `cmd/gofmt` Digest Divergence (Resolved)
 
-Earlier `ampoule` target-receipts runs observed a Go `cmd/gofmt` build-output digest divergence
+Earlier `poet-sandbox` target-receipts runs observed a Go `cmd/gofmt` build-output digest divergence
 inside `poet-vm` compared to native Linux/macOS toolchains.
 
 - **Root cause:** `poet-vm-linux/src/shared.rs` flushed and tracked `MAP_SHARED` file mappings at
@@ -103,11 +103,11 @@ inside `poet-vm` compared to native Linux/macOS toolchains.
   - `normal`: `a4d419d2...`
   - `changed`: `d397fd3d...`
 
-## 3. 20-Repository Real-World OSS Gauntlet (via `ampoule`)
+## 3. 20-Repository Real-World OSS Gauntlet (via `poet-sandbox`)
 
 Twenty real-world open-source repositories (5 Rust, 5 Go, 5 Node/TypeScript, 5 Python) were built
-and tested inside `ampoule` using `poet-vm` on Apple silicon macOS. A run counts as **PASS** only
-when `ampoule` exits `0` AND reports a strict guest `ampoule: exit code 0;` line.
+and tested inside `poet-sandbox` using `poet-vm` on Apple silicon macOS. A run counts as **PASS** only
+when `poet-sandbox` exits `0` AND reports a strict guest exit code `0` line.
 
 **Overall result: 18 / 20 PASS (90%)** — Rust 5/5, Node/TS 5/5, Python 5/5, Go 3/5.
 
@@ -136,7 +136,7 @@ when `ampoule` exits `0` AND reports a strict guest `ampoule: exit code 0;` line
 
 *Additional userland observation:* `pallets/click` (`fb0a8e1a6283`) was also exercised during
 diagnostics and passed `2,675 / 2,699` tests under default `pytest -q` (263.1 MiB peak RAM), with
-all 24 failures in `test_echo_via_pager.py` caused solely by the minimal `ampoule` userland
+all 24 failures in `test_echo_via_pager.py` caused solely by the minimal `poet-sandbox` userland
 (`userland@2026.12.22`) omitting `/usr/bin/less` rather than a `poet-vm` syscall or filesystem gap.
 
 ## 4. Explicit Compatibility Boundaries & Unsupported Features
@@ -176,7 +176,7 @@ silently guessed. Callers should expect the following explicit boundaries:
      sockets.
    - Ambient outbound network access (blocked by default; explicit host-mediated TCP/egress uses
      `poet-vm`'s `Boundary` port).
-8. **Host path portability (`ampoule` integration):** When exporting guest writes back to macOS
+8. **Host path portability (`poet-sandbox` integration):** When exporting guest writes back to macOS
    host directories, workspace paths under `/work` and explicit grants must be valid UTF-8.
    Ephemeral non-UTF-8 scratch paths created under root `/tmp` are skipped on export rather than
    failing a passing run.

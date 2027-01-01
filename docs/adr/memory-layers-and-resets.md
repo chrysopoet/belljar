@@ -6,7 +6,7 @@ needs = ["chrysopoet/vm/process-vm-architecture"]
 [[claim]]
 id = "c1"
 text = "Fresh guest memory mappings read as zero even when reusing previously written blocks"
-check = "test crates/poet-vm-linux/src/heap.rs::a_new_mapping_is_zero_even_over_old_bytes"
+check = "test crates/poet-vm-linux/src/heap/tests.rs::a_new_mapping_is_zero_even_over_old_bytes"
 
 [[claim]]
 id = "c2"
@@ -26,7 +26,7 @@ check = "test crates/poet-vm-hvf/tests/hypervisor.rs::a_second_world_on_the_same
 [[claim]]
 id = "c5"
 text = "Adaptive dirty-set clearing erases all program bytes across both small and large dirty sets"
-check = "test crates/poet-vm-hvf/src/mac.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
+check = "test crates/poet-vm-hvf/src/mac/tests.rs::clearing_eight_or_nine_dirty_blocks_leaves_no_program_bytes"
 
 [[claim]]
 id = "c6"

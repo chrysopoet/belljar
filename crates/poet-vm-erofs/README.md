@@ -30,4 +30,4 @@ It depends on `poet-vm-image` alone. It is not `poet-vm-layer`: it does not map 
 
 ## Measurements
 
-The spike's program, `carboy-fs`'s example `erofs`, times the writer on the three trees; its ledgerbook specs are beside it. The figures are the evidence of ADR cswv.
+The spike's program, `poet-vm-layer`'s example `erofs`, times the writer on the three trees; its ledgerbook specs are beside it. The figures are the evidence of ADR cswv.

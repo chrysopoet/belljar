@@ -18,5 +18,3 @@ poet-vm-hvf = { workspace = true }
 
 [dev-dependencies]
 poet-vm-testkit = { workspace = true }
-poet-vm-image = { workspace = true, features = ["std"] }
-poet-vm-layer = { workspace = true }

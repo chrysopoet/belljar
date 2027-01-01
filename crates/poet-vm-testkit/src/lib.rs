@@ -10,6 +10,23 @@
 /// Fakes, generators and contracts for `poet-vm-image` and `poet-vm-layer`.
 pub mod image;
 
+/// Creates a fresh, unique temporary scratch directory under `std::env::temp_dir()` named with
+/// `prefix`, the current process ID, a monotonic counter, and `name`.
+pub fn scratch_dir(prefix: &str, name: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("{prefix}-{pid}-{id}-{name}"));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => panic!("cannot create scratch folder {}: {e}", dir.display()),
+        }
+    }
+}
+
 /// Reads every file under the working directory, the whole of each, and prints the file count,
 /// the bytes and a checksum: `files=N bytes=N sum=N`.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

@@ -9,10 +9,7 @@ use poet_vm_layer::walk::{DirSource, list_by_stat_for_tests};
 use poet_vm_testkit::image::{Cases, Node, check_source};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("carboy-walk-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    poet_vm_testkit::scratch_dir("poet-vm-walk", name)
 }
 
 fn portable_tree(seed: u64) -> poet_vm_testkit::image::FakeTree {

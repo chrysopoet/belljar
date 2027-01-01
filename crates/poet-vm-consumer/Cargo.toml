@@ -14,6 +14,5 @@ poet-vm-hvf = { workspace = true }
 poet-vm-testkit = { workspace = true }
 poet-vm-image = { workspace = true, features = ["std"] }
 poet-vm-layer = { workspace = true }
-poet-vm-erofs = { workspace = true }
 poet-vm-fsevents = { workspace = true }
 poet-vm-runner = { workspace = true }

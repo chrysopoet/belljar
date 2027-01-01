@@ -156,7 +156,7 @@ untrusted byte streams validated before use.
 - **Trusted-host secret reflection and boundary ports**: `poet-vm` does not broker secrets on its
   own. Any bytes placed into guest memory, stdin, environment variables, snapshot images, or an
   attached boundary port are observable by the untrusted guest. Callers that inject credentials at
-  a host proxy (such as `ampoule`'s secret broker) remain responsible for preventing secret
+  a host proxy (such as `poet-sandbox`'s secret broker) remain responsible for preventing secret
   reflection back into guest-visible HTTP responses, logs, or error bodies.
 - **Resource exhaustion**: Guest memory is bounded by the configured pool and layer write budget,
   and callers can enforce wall-clock deadlines via `poet_vm::Cancel`. Without caller-supplied
