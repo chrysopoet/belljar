@@ -20,9 +20,7 @@ fn turn() -> MutexGuard<'static, ()> {
 }
 
 fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bj-link-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+    poet_vm_testkit::scratch_dir("poet-vm-link", "run")
 }
 
 /// A sealed image of one file, which every world here reads as its root.

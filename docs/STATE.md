@@ -10,5 +10,5 @@ Stage: public.
 - `chrysopoet/vm/snapshots-clones-and-determinism` [design]: Snapshots, Copy-on-Write Clones, Determinism, and World Priority — **Running-world snapshots and private CoW clones:** `Platform::snapshot(world, path)` runs a world until it blocks reading `stdin` with no input remaining, then serializes its e...
 
 ## Open Questions
-- Q1, Q2, Q8
+- Q1, Q2
 

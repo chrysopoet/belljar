@@ -3,7 +3,7 @@
 The guest program: runs `poet-vm-linux` at EL1 for the `aarch64-unknown-none-softfloat` target. Outside the workspace, with its own `[workspace]`, because it is built for the guest and not the host. `poet-vm-hvf`'s build script builds it with the rustup toolchain.
 
 - Built for the soft-float target, so its code uses the general registers only and a system call keeps the program's SIMD registers ([ADR zyq4](../../docs/adr/process-vm-architecture.md)).
-- Built with `-C target-feature=+lse,-strict-align`: the read set's atomics are about 5× slower as load-exclusive loops in the guest ([ADR zyq4](../../docs/adr/process-vm-architecture.md)), and carboy's tables are read with unaligned loads ([ADR zyq4](../../docs/adr/process-vm-architecture.md)).
+- Built with `-C target-feature=+lse,-strict-align`: the read set's atomics are about 5× slower as load-exclusive loops in the guest ([ADR zyq4](../../docs/adr/process-vm-architecture.md)), and `poet-vm-image`'s tables are read with unaligned loads ([ADR zyq4](../../docs/adr/process-vm-architecture.md)).
 - Changes of address space follow the register write with `isb`. A call's entry and return do not synchronize context ([ADR zyq4](../../docs/adr/process-vm-architecture.md)).
 - A child-only ID write can copy a shared block outside the lock. The source stays pinned while copying and the child cannot start until its word is written ([ADR q5ty](../../docs/adr/linux-runtime-and-boundary.md)).
 - `sentry.ld` puts the vector table at 0x0 and the start code at 0x800; `build.rs` in `poet-vm-hvf` asserts the start code's address.

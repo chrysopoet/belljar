@@ -78,10 +78,7 @@ fn image_on_base(dir: &Path) -> (PathBuf, PathBuf) {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bj-base-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+    poet_vm_testkit::scratch_dir("poet-vm-base", name)
 }
 
 /// A world over an image and its base reads the changed file from the image, the unchanged large

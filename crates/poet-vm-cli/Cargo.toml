@@ -16,8 +16,7 @@ path = "src/main.rs"
 poet-vm = { workspace = true }
 poet-vm-hvf = { workspace = true }
 
-# The Ctrl-C handler: `sigaction`, `pipe` and `write`, whose types differ by system. Already
-# in the build on macOS, through carboy's hash.
+# The Ctrl-C handler: `sigaction`, `pipe` and `write`, whose types differ by system.
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", default-features = false }
 

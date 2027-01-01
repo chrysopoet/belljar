@@ -3,7 +3,6 @@
 
 use std::fs::{self, File};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use poet_vm_image::Image;
 use poet_vm_layer::walk::DirSource;
@@ -26,15 +25,7 @@ fn snapshot_with(
 use poet_vm_testkit::image::{Cases, FakeTree, check_sink, image_of};
 
 fn scratch(name: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "carboy-fs-{}-{}-{name}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    poet_vm_testkit::scratch_dir("poet-vm-fs", name)
 }
 
 #[test]

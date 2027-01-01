@@ -24,10 +24,7 @@ fn probe(step: &'static str, bytes: u64) {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("poet-vm-layer-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+    poet_vm_testkit::scratch_dir("poet-vm-layer", name)
 }
 
 fn image(dir: &Path) -> PathBuf {

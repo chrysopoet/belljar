@@ -17,9 +17,7 @@ fn turn() -> MutexGuard<'static, ()> {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("poet-vm-hvf-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
+    poet_vm_testkit::scratch_dir("poet-vm-hvf", name)
 }
 
 fn write_image(tree: &poet_vm_testkit::image::FakeTree, name: &str) -> PathBuf {
