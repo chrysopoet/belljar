@@ -56,6 +56,7 @@ const PROGRAMS: &[&str] = &[
     "pause",
     "determinism",
     "protections",
+    "recovery_probe",
 ];
 
 /// The programs built a second time, linked at 0x10000 (`programs/low.ld`) to `<name>_low.elf`:

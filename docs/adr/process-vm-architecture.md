@@ -51,6 +51,11 @@ check = "test crates/poet-vm-hvf/tests/streams.rs::the_first_program_gets_its_en
 id = "c10"
 text = "Image file calls read bytes directly from the sealed snapshot image inside the sentry"
 check = "test crates/poet-vm-linux/tests/answers.rs::openat_and_read_give_the_file_bytes"
+
+[[claim]]
+id = "c11"
+text = "Guest recovery probes cleanly separate EL1 sentry traps from host VM exits with identical deterministic checksums"
+check = "test crates/poet-vm-hvf/tests/recovery_profile.rs::recovery_probe_separates_sentry_traps_from_vm_exits_with_exact_checksum_parity"
 +++
 
 # Process VM Architecture, Sentry Ring, Consolidated Image Crates, and Runner
