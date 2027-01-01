@@ -2,15 +2,6 @@ namespace = "chrysopoet/vm"
 
 # ---- next
 
-[[item]]
-id = "chrysopoet/vm/exit-and-syscall-recovery-profile"
-horizon = "next"
-title = "Separate VM-exit, Stage-2 TLB walk, and post-syscall IPC recovery overhead from bare-metal CPU costs"
-depends_on = ["materith/cpu/syscall-ipc-recovery"]
-category = "experiment"
-design = "Grounded on materith/cpu/syscall-ipc-recovery bare-metal baselines, measure VM-exit latency, Stage-2/EPT nested TLB-walk penalties, and post-syscall L1/L2/DTLB IPC recovery inside poet-vm guests on macOS Virtualization.framework (and portable harness hooks for future Linux KVM/Windows hosts). Controls: bare-metal host probe, guest in-VM probe without exits, guest syscall/trap exit probe, and working-set sweep across L1/L2/DTLB knees. Output: archived poet-eval batch and v2 finding in docs/model.toml."
-acceptance = "Interleaved guest-vs-host poet-eval batch passes 100% output parity, cleanly separates bare-metal syscall recovery from VM-exit and nested-TLB overhead, and publishes a verified v2 finding passing cr8work model check and cr8work graph check."
-
 # ---- later
 
 [[item]]
