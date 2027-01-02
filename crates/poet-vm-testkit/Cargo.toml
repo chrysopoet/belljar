@@ -11,7 +11,3 @@ repository.workspace = true
 [dependencies]
 poet-vm = { workspace = true }
 poet-vm-image = { workspace = true, features = ["std"] }
-
-[[example]]
-name = "programs"
-path = "measurements/guest-programs/programs.rs"

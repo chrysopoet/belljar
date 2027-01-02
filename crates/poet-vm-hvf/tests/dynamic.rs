@@ -84,8 +84,7 @@ fn a_position_independent_program_without_an_interpreter_runs_where_it_is_placed
     assert!(out.status > 10, "it stops on its failed checks");
 }
 
-/// The Debian 13 arm64 root that `measurements/belljar/step-5b/make-root.sh` of the organisation
-/// repository builds, pinned by its carboy digest: dynamically linked programs of glibc 2.41.
+/// A pinned Debian 13 arm64 root image for dynamically linked glibc 2.41 checks.
 const DEBIAN_ROOT: &str = "/tmp/poet-vm-5b/root.img";
 const DEBIAN_ROOT_DIGEST: &str = "c94fa645bc910636a060c64407c6f382709d2d9ac39fb31cdc51ef03befc815b";
 
@@ -107,12 +106,12 @@ fn run_in_debian(
 
 /// Real glibc programs run through the real dynamic loader. Opt-in: needs the pinned root image.
 #[test]
-#[ignore = "local 30 min: needs the pinned Debian root of step-5b's make-root.sh"]
+#[ignore = "local 30 min: needs the pinned Debian root image at /tmp/poet-vm-5b/root.img"]
 fn real_dynamically_linked_programs_run() {
     let _turn = turn();
     let image = PathBuf::from(DEBIAN_ROOT);
     let Ok(bytes) = std::fs::read(&image) else {
-        panic!("no {DEBIAN_ROOT}: run make-root.sh first");
+        panic!("no {DEBIAN_ROOT}: provide the pinned Debian root image first");
     };
     let digest: String = poet_vm_image::Image::open(&bytes)
         .expect("the image opens")
@@ -161,21 +160,20 @@ fn real_dynamically_linked_programs_run() {
     assert!(text.starts_with("git version "), "{text}");
 }
 
-/// The userland pack that potion installs (version 2026.12.14, Wolfi's glibc 2.44, coreutils and
-/// gcc), pinned by its carboy digest, which is also its file name in potion's store.
-const USERLAND: &str = "/tmp/potion-step-4b/store/65f44f315a3867509cb3dd01115a1b5ec6f2e1e51f87e988c0f9c16676b16967.img";
+/// A pinned Wolfi userland pack image (glibc 2.44, coreutils, bash, git, and gcc).
+const USERLAND: &str = "/tmp/poet-vm-userland/userland.img";
 const USERLAND_DIGEST: &str = "65f44f315a3867509cb3dd01115a1b5ec6f2e1e51f87e988c0f9c16676b16967";
 
 /// coreutils and bash from a userland pack: `sort` blocks signals and sizes its buffer with
 /// `sysinfo`; it once stopped on its stack guard, because the old mask of `rt_sigprocmask` was
 /// written as a whole `struct sigaction`. bash runs one command by replacing itself with it.
-/// Opt-in: needs potion's pinned userland image.
+/// Opt-in: needs a pinned userland image.
 #[test]
-#[ignore = "local 30 min: needs potion's pinned userland image 2026.12.14"]
+#[ignore = "local 30 min: needs a pinned userland image at /tmp/poet-vm-userland/userland.img"]
 fn coreutils_and_bash_from_a_userland_pack_run() {
     let _turn = turn();
     let Ok(bytes) = std::fs::read(USERLAND) else {
-        panic!("no {USERLAND}: install potion's userland pack 2026.12.14 first");
+        panic!("no {USERLAND}: provide the pinned userland image first");
     };
     let image = poet_vm_image::Image::open(&bytes).expect("the image opens");
     let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
@@ -231,13 +229,13 @@ fn coreutils_and_bash_from_a_userland_pack_run() {
 
 /// git and gcc from a userland pack, in a world rooted in it with a layer: git makes a repository
 /// and a commit, and gcc builds a C program that then runs.
-/// Opt-in: needs potion's pinned userland image.
+/// Opt-in: needs a pinned userland image.
 #[test]
-#[ignore = "local 30 min: needs potion's pinned userland image 2026.12.14"]
+#[ignore = "local 30 min: needs a pinned userland image at /tmp/poet-vm-userland/userland.img"]
 fn git_and_gcc_from_a_userland_pack_run() {
     let _turn = turn();
     let Ok(bytes) = std::fs::read(USERLAND) else {
-        panic!("no {USERLAND}: install potion's userland pack 2026.12.14 first");
+        panic!("no {USERLAND}: provide the pinned userland image first");
     };
     let image = poet_vm_image::Image::open(&bytes).expect("the image opens");
     let digest: String = image.digest().iter().map(|b| format!("{b:02x}")).collect();
@@ -247,7 +245,7 @@ fn git_and_gcc_from_a_userland_pack_run() {
         .expect("a lookup")
         .expect("bash in the pack");
     let program = image.content(&bash).expect("its bytes").to_vec();
-    let dir = std::env::temp_dir().join(format!("bj-userland-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("poet-vm-userland-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     let script = "export PATH=/usr/bin:/bin HOME=/tmp; cd /tmp && mkdir p && cd p \

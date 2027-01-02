@@ -41,9 +41,9 @@ Add `poet-vm` to your `Cargo.toml` using a pinned Git tag:
 
 ```toml
 [dependencies]
-poet-vm = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.1" }
-poet-vm-layer = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.1" }
-poet-vm-runner = { git = "https://github.com/chrysopoet/vm", tag = "v0.2.1" }
+poet-vm = { git = "https://github.com/chrysopoet/vm", tag = "v0.3.0" }
+poet-vm-layer = { git = "https://github.com/chrysopoet/vm", tag = "v0.3.0" }
+poet-vm-runner = { git = "https://github.com/chrysopoet/vm", tag = "v0.3.0" }
 ```
 
 Or clone and build locally:
@@ -76,19 +76,19 @@ hello from the image
 poet-vm: the program exited with status 0
 ```
 
-`poet-vm` exits 0 when a run completes even if the guest exits non-zero; pass `--json-details` to check `guest_success` separately:
+`poet-vm` exits 0 when a run completes even if the guest exits non-zero; pass `--json` to inspect `status` separately:
 
 ```sh
-"${POET_VM:-target/debug/poet-vm}" run --json-details --image "$demo/project.img" -- "$demo/programs/exit_status.elf" > "$demo/result.json" &&
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["run"]["status"] == 42 and not d["guest_success"]' "$demo/result.json"
+"${POET_VM:-target/debug/poet-vm}" run --json --image "$demo/project.img" -- "$demo/programs/exit_status.elf" > "$demo/result.json" &&
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"] == 42' "$demo/result.json"
 ```
 
 ## Explore further
 
 - **Go further:** agent sandboxing in [chrysopoet/sandbox](https://github.com/chrysopoet/sandbox), unified CLI in [chrysopoet/poet](https://github.com/chrysopoet/poet), and runnable workflows in [chrysopoet/examples](https://github.com/chrysopoet/examples).
-- **Commands and formats:** `poet-vm --help` and `poet-vm schema` describe usage, `--json`/`--json-details`, exit codes and error codes; see [`poet-vm-cli`](crates/poet-vm-cli/README.md) and [`poet-vm-runner`](crates/poet-vm-runner/README.md#embedding-from-an-unsigned-host-binary-on-macos).
+- **Commands and formats:** `poet-vm --help` and `poet-vm schema` describe usage, `--json`, exit codes and error codes; see [`poet-vm-cli`](crates/poet-vm-cli/README.md) and [`poet-vm-runner`](crates/poet-vm-runner/README.md#embedding-from-an-unsigned-host-binary-on-macos).
 - **Security & compatibility:** [Threat Model](docs/threat-model.md), [Linux Compatibility & Conformance Boundaries](docs/compatibility.md), and libFuzzer harnesses in [`fuzz/`](fuzz).
-- **Decisions, measurements & crates:** [`docs/STATE.md`](docs/STATE.md), [`docs/adr/`](docs/adr), historical spikes in [`measurements/`](measurements/belljar/README.md), and per-crate READMEs in [`crates/`](crates).
+- **Decisions & crates:** [`docs/STATE.md`](docs/STATE.md), [`docs/adr/`](docs/adr), and per-crate READMEs in [`crates/`](crates).
 
 ## License
 

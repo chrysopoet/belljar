@@ -2,7 +2,7 @@
 //! default: they need Docker, and the container runs privileged to mount. Run them with
 //!
 //! ```text
-//! cargo test -p carboy-erofs --test mount -- --ignored
+//! cargo test -p poet-vm-erofs --test mount -- --ignored
 //! ```
 //!
 //! The container's tools are pinned in `tests/container/Dockerfile`, built on first use.
@@ -17,7 +17,7 @@ use std::process::{Command, Output};
 use poet_vm_testkit::image::mixed_tree;
 
 /// The image the container tests run, built from `tests/container` when it is missing.
-const TAG: &str = "carboy-erofs-check:1";
+const TAG: &str = "poet-vm-erofs-check:1";
 
 fn docker(args: &[&str]) -> Output {
     Command::new("docker")
@@ -54,7 +54,7 @@ struct Case {
 impl Case {
     fn new(name: &str) -> Case {
         let dir =
-            std::env::temp_dir().join(format!("carboy-erofs-mount-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("poet-vm-erofs-mount-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch folder");
         let tree = dir.join("tree");

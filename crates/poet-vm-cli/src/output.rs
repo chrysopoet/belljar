@@ -6,8 +6,6 @@ use std::process::ExitCode;
 use poet_vm::{Error, Outcome, Snapshot};
 use poet_vm_hvf::COUNT_NAMES;
 
-use crate::args::Format;
-
 include!("../../../shared/error_codes.rs");
 
 /// Every CLI error, with its stable `--json` code and exit status generated from one table.
@@ -64,16 +62,6 @@ const SCHEMA: &str = r#"{
         "host": {"const": "available"},
         "guest_format": {"const": "aarch64 Linux ELF"},
         "program_checked": {"type": "boolean"}
-      }
-    },
-    "run_details": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["guest_success", "output_lossy", "run"],
-      "properties": {
-        "guest_success": {"type": "boolean", "description": "True when the guest status is zero"},
-        "output_lossy": {"type": "boolean", "description": "True when invalid guest bytes were replaced for display"},
-        "run": __RUN__
       }
     },
     "run": __RUN__,
@@ -247,26 +235,15 @@ pub(crate) fn report(
     out: &mut impl Write,
     err: &mut impl Write,
     outcome: &Outcome,
-    format: Format,
+    json: bool,
 ) -> ExitCode {
     let text;
-    let bytes = match format {
-        Format::Raw => outcome.output.as_slice(),
-        Format::Json | Format::Details => {
-            text = if format == Format::Details {
-                format!(
-                    "{{\"guest_success\":{},\"output_lossy\":{},\"run\":{}}}",
-                    outcome.status == 0,
-                    std::str::from_utf8(&outcome.output).is_err(),
-                    run_json(outcome),
-                )
-            } else {
-                run_json(outcome)
-            };
-            text.as_bytes()
-        }
+    let bytes = if json {
+        text = run_json(outcome);
+        text.as_bytes()
+    } else {
+        outcome.output.as_slice()
     };
-    let json = format != Format::Raw;
     let exit = deliver(out, err, bytes, json, json, Some(outcome.status));
     if !json && exit == ExitCode::SUCCESS {
         let _ = writeln!(
@@ -391,9 +368,9 @@ mod tests {
     }
 
     #[test]
-    fn display_loss_is_independent_of_character_count_and_guest_success() {
+    fn raw_and_json_output_preserve_bytes_and_match_schema() {
         let document: serde_json::Value = serde_json::from_str(&schema()).unwrap();
-        let validator = jsonschema::validator_for(&document["outputs"]["run_details"]).unwrap();
+        let validator = jsonschema::validator_for(&document["outputs"]["run"]).unwrap();
         for bytes in ["é".as_bytes(), b"\xff", b"\0", b"", "\u{fffd}".as_bytes()] {
             let mut outcome = completed(bytes);
             if bytes.is_empty() {
@@ -402,23 +379,19 @@ mod tests {
             let mut raw = Vec::new();
             let mut text = Vec::new();
             assert_eq!(
-                report(&mut raw, &mut io::sink(), &outcome, Format::Raw),
+                report(&mut raw, &mut io::sink(), &outcome, false),
                 ExitCode::SUCCESS
             );
             assert_eq!(raw, bytes);
             assert_eq!(
-                report(&mut text, &mut io::sink(), &outcome, Format::Details),
+                report(&mut text, &mut io::sink(), &outcome, true),
                 ExitCode::SUCCESS
             );
-            let details: serde_json::Value = serde_json::from_slice(&text).unwrap();
-            assert!(validator.is_valid(&details));
-            assert_eq!(details["guest_success"], bytes.is_empty());
-            assert_eq!(details["output_lossy"], bytes == b"\xff");
-            assert_eq!(details["run"]["output_len"], bytes.len());
-            assert_eq!(
-                details["run"]["output"],
-                String::from_utf8_lossy(bytes).as_ref()
-            );
+            let run: serde_json::Value = serde_json::from_slice(&text).unwrap();
+            assert!(validator.is_valid(&run));
+            assert_eq!(run["status"], outcome.status);
+            assert_eq!(run["output_len"], bytes.len());
+            assert_eq!(run["output"], String::from_utf8_lossy(bytes).as_ref());
         }
     }
 
@@ -443,7 +416,7 @@ mod tests {
 
     #[test]
     fn delivery_errors_keep_the_completed_guest_status() {
-        for format in [Format::Raw, Format::Json, Format::Details] {
+        for json in [false, true] {
             for flush_only in [true, false] {
                 for (kind, exit) in [
                     (io::ErrorKind::BrokenPipe, 141),
@@ -451,10 +424,10 @@ mod tests {
                 ] {
                     let mut writer = Broken { flush_only, kind };
                     let mut err = Vec::new();
-                    let result = report(&mut writer, &mut err, &completed(b"ok"), format);
+                    let result = report(&mut writer, &mut err, &completed(b"ok"), json);
                     assert_eq!(result, ExitCode::from(exit));
                     assert!(String::from_utf8_lossy(&err).contains("completed with status 42"));
-                    if format != Format::Raw {
+                    if json {
                         let error: serde_json::Value = serde_json::from_slice(&err).unwrap();
                         assert_eq!(error["code"], "host");
                     }

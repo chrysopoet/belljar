@@ -1,4 +1,4 @@
-//! carboy packs a folder into one immutable image, read in place by every reader that maps it.
+//! `poet-vm-image` packs a folder into one immutable image, read in place by every reader that maps it.
 //!
 //! An image holds the folder's paths, kinds, modes and file contents, a SHA-256 for each file and a
 //! Merkle root over the tree. Each entry has an entry number, the handle a reader opens, reads and
@@ -10,7 +10,7 @@
 //! Reading needs no standard library and allocates nothing, so the same code reads an image on the
 //! host and inside another product's guest; build it with `default-features = false`. Making an
 //! image needs the `std` feature, on by default: [`build::snapshot`] lists a folder through the
-//! [`build::Source`] port and writes through the [`build::Sink`] port. The crate `carboy-fs`
+//! [`build::Source`] port and writes through the [`build::Sink`] port. The crate `poet-vm-layer`
 //! implements both on the machine, and maps an image file.
 //!
 //! # Start here
@@ -19,7 +19,7 @@
 //!
 //! ```
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let folder = std::env::temp_dir().join(format!("carboy-doc-{}", std::process::id()));
+//! # let folder = std::env::temp_dir().join(format!("poet-vm-doc-{}", std::process::id()));
 //! # std::fs::create_dir_all(folder.join("src"))?;
 //! # std::fs::write(folder.join("src/main.rs"), "fn main() {}\n")?;
 //! # let image_path = folder.with_extension("img");
@@ -65,7 +65,9 @@ pub mod workspace;
 
 pub use diff::diff;
 pub use error::{Error, Part};
-pub use format::{Kind, Layout, MAX_LINKS, MAX_SHARED, PAGE, VERSION, slots_for};
+pub use format::{
+    HEADER_SIZE, Kind, Layout, MAGIC, MAX_LINKS, MAX_SHARED, PAGE, VERSION, slots_for,
+};
 pub use image::{Children, Entry, Holder, Image, Number, valid_name};
 pub use readset::{Access, DEFAULT_MISSES, ReadSet, miss_hash};
 pub use resolve::{Last, Stop, resolve};

@@ -18,7 +18,7 @@ pub(crate) struct Sip {
 
 /// The key of a hash that a read set records for a path that was not found. It is fixed, not the
 /// image's, so a miss can be checked against a later image of the same folder.
-pub(crate) const MISS_KEY: [u8; 16] = *b"carboy-miss-key1";
+pub(crate) const MISS_KEY: [u8; 16] = *b"poet-vm-misskey1";
 
 impl Sip {
     /// A state keyed with `key`.

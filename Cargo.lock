@@ -406,11 +406,11 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "poet-vm"
-version = "0.2.1"
+version = "0.3.0"
 
 [[package]]
 name = "poet-vm-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "libc",
@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-consumer"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "poet-vm",
  "poet-vm-fsevents",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-erofs"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "poet-vm-image",
  "poet-vm-layer",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-fsevents"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "poet-vm-image",
  "poet-vm-layer",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-hvf"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "libc",
  "poet-vm",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-image"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "poet-vm-layer",
  "poet-vm-testkit",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-layer"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "libc",
  "memmap2",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-linux"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "poet-vm-image",
  "poet-vm-testkit",
@@ -498,11 +498,11 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-ring"
-version = "0.2.1"
+version = "0.3.0"
 
 [[package]]
 name = "poet-vm-runner"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "poet-vm",
  "poet-vm-hvf",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "poet-vm-testkit"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "poet-vm",
  "poet-vm-image",

@@ -1,8 +1,7 @@
 /* Reads every file under the working directory, the whole of each, and prints what it read.
  * Walks by listing each folder and opens each file by its name in its folder.
  *
- * Arguments: the passes (default 1), then a part of the walk, so a measurement can take the walk
- * apart (measurements/belljar/step-4a/parts.toml): 0 the whole walk (the default), 1 one read of
+ * Arguments: the passes (default 1), then a part of the walk: 0 the whole walk (the default), 1 one read of
  * each file and no read at its end, 2 each file opened and closed and not read, 3 the folders
  * only, listed and opened, and no file opened. */
 #include "sys.h"

@@ -148,7 +148,7 @@ fn schema_part(part: &str) -> serde_json::Value {
     let mut schema: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("schema is JSON");
     let mut one = match part {
-        "run" | "run_details" | "preflight" | "snapshot" => schema["outputs"][part].take(),
+        "run" | "preflight" | "snapshot" => schema["outputs"][part].take(),
         other => schema[other].take(),
     };
     assert!(one.is_object(), "the schema has a part `{part}`");
@@ -268,20 +268,6 @@ fn json_output_matches_the_schema_it_names() {
     assert_eq!(v["status"], 42);
     assert_eq!(v["output"], "exiting\n");
     assert_eq!(v["output_len"], 8);
-    let detailed = poet_vm(&[
-        "run",
-        "--json-details",
-        "--image",
-        image.to_str().unwrap(),
-        "--",
-        program.to_str().unwrap(),
-    ]);
-    assert_eq!(detailed.status.code(), Some(0));
-    let details: serde_json::Value = serde_json::from_slice(&detailed.stdout).unwrap();
-    check_against("run_details", &details);
-    assert_eq!(details["run"]["status"], 42);
-    assert_eq!(details["guest_success"], false);
-    assert_eq!(details["output_lossy"], false);
     for key in ["entries", "misses", "incomplete"] {
         assert!(v["reads"].get(key).is_some(), "reads.{key}");
     }
