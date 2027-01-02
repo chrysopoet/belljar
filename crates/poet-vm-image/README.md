@@ -8,6 +8,7 @@ Consolidated into poet-vm in [ADR hfk2](../../docs/adr/process-vm-architecture.m
 
 | Item | Does |
 |---|---|
+| `Layout::from_header(header)` | Parses and validates a 256-byte image header without reading the rest of the file |
 | `Image::open(bytes)` | Reads the header and checks where every region lies, in constant time |
 | `Image::verify()` | Checks every entry, table and reference, once, in time proportional to the image |
 | `Image::find(path)`, `find_child(folder, name)` | A normalised path, or a name in a folder, through the stored path index |
@@ -44,7 +45,7 @@ All integers little-endian; every position an offset from the image's start. The
 
 | Region | Holds |
 |---|---|
-| Header, 256 bytes | `CARBOYIM`, version 2, flags 0, entry count, number count, path bytes, index slots, data bytes, root digest (32), index key (16), base root digest (32, zeros for none), base data bytes, shared images (4, at most 16), zeros |
+| Header, 256 bytes | `POETVMIM`, version 2, flags 0, entry count, number count, path bytes, index slots, data bytes, root digest (32), index key (16), base root digest (32, zeros for none), base data bytes, shared images (4, at most 16), zeros |
 | Entries, 64 bytes a row | number, kind (1 file, 2 folder, 3 symlink, 4 FIFO, 5 socket's node), flags (1: data in the base, 2: data in a shared image), the shared image's index (2), mode, parent row, first entry row, entry count, path offset and length, size, data offset, modification time |
 | Numbers, 4 bytes each | the row of each entry number, or `u32::MAX` for none; 8-byte aligned end |
 | Digests, 32 bytes a row | each row's digest |
@@ -55,8 +56,8 @@ All integers little-endian; every position an offset from the image's start. The
 | Data, from a 16 KiB boundary | file contents and symlink targets in row order; a file of 16 KiB or more starts on a 16 KiB boundary, and the next file starts on a 4 KiB boundary after it, so the rest of its last 4 KiB is zero. An entry flagged in base points into the base's data instead, and one flagged in a shared image into that image's |
 
 - **Rows** are breadth first from the root, row 0, so each folder's entries are together and sorted by name bytes.
-- **Digests:** a file's is the SHA-256 of its bytes; a symlink's is the SHA-256 of `carboy-symlink-1\0` and its target; a node's (a FIFO or a socket's node, which holds no data) is the SHA-256 of `carboy-node-1\0` and its kind's byte; a folder's is the SHA-256 of `carboy-folder-1\0` and, for each entry, its kind, mode, name length, name and digest. The root digest is the root folder's. Times are not in any digest.
-- **The index key** is the first 16 bytes of the SHA-256 of `carboy-index-key-1\0` and the root digest.
+- **Digests:** a file's is the SHA-256 of its bytes; a symlink's is the SHA-256 of `poet-vm-symlink-1\0` and its target; a node's (a FIFO or a socket's node, which holds no data) is the SHA-256 of `poet-vm-node-1\0` and its kind's byte; a folder's is the SHA-256 of `poet-vm-folder-1\0` and, for each entry, its kind, mode, name length, name and digest. The root digest is the root folder's. Times are not in any digest.
+- **The index key** is the first 16 bytes of the SHA-256 of `poet-vm-index-key-1\0` and the root digest.
 - **A shared image** is whole: no base and no shared image of its own. A file of a composed image has the digest it has anywhere, so the root digest is a copy's.
 - **A base** has no base of its own, so a reader opens at most two files.
 - **One format on every host:** names are bytes, case-sensitive; a symlink's mode is stored as 0777 and the root's as 0755.
@@ -67,7 +68,7 @@ Every region starts on a 16 KiB page; the sizes come from the `Capacity` in the 
 
 | Region | Holds |
 |---|---|
-| Header, page 0 | `CARBOYLY`, version 2, the image's root digest, the capacity, the counts used, the shared page, the next entry number, the pages spilled, the generation, where the tables are, the pages frozen by a checkpoint |
+| Header, page 0 | `POETVMLY`, version 2, the image's root digest, the capacity, the counts used, the shared page, the next entry number, the pages spilled, the generation, where the tables are, the pages frozen by a checkpoint |
 | Rows, 64 bytes | number, kind, flags (whiteout, base, small), mode, path offset and length, first extent, size, base length, base entry number, small slot (page, 2-byte offset, 2-byte room), the next row of the same folder plus one, modification time in nanoseconds |
 | Paths | the rows' paths |
 | Path index, 4 bytes a slot | row + 1, keyed SipHash-1-3 of the path with the image digest's first 16 bytes; 0 when empty |
@@ -83,11 +84,11 @@ Named runs of bytes another product keeps, such as a snapshot of memory; `poet-v
 
 | Region | Holds |
 |---|---|
-| Header, 64 bytes | `CARBOYXT`, version 1, 4 zero bytes, the count of extents, the file's length, the SHA-256 |
+| Header, 64 bytes | `POETVMXT`, version 1, 4 zero bytes, the count of extents, the file's length, the SHA-256 |
 | Table, 16 bytes a row | the extent's name (a `u64` its caller chooses) and its length; names in strictly rising order |
 | Extents | each at the first 16 KiB boundary after the table or the extent before; the bytes between are zero |
 
-The digest is the SHA-256 of the line `carboy extents 1`, the header's first 32 bytes, the table and every extent's bytes in order. No offset is stored: the reader works each one out from the lengths.
+The digest is the SHA-256 of the line `poet-vm extents 1`, the header's first 32 bytes, the table and every extent's bytes in order. No offset is stored: the reader works each one out from the lengths.
 
 ## Building for a guest
 

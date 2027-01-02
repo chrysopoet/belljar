@@ -176,33 +176,11 @@ impl<'a> Image<'a> {
     }
 
     fn open_any(bytes: &'a [u8]) -> Result<Image<'a>, Error> {
-        let header = bytes.get(..HEADER_LEN as usize).ok_or(Error::NotAnImage)?;
-        if header[..8] != MAGIC {
-            return Err(Error::NotAnImage);
-        }
-        let version = u32_at(header, H_VERSION);
-        if version != VERSION {
-            return Err(Error::UnsupportedVersion { found: version });
-        }
-        if u32_at(header, H_FLAGS) != 0 || header[H_RESERVED..].iter().any(|&b| b != 0) {
-            return Err(damaged(Part::Header));
-        }
-        let count = u64::from(u32_at(header, H_COUNT));
-        let numbers = u64::from(u32_at(header, H_NUMBERS));
-        let paths_len = u64_at(header, H_PATHS_LEN);
-        let slots = u64_at(header, H_SLOTS);
-        let data_len = u64_at(header, H_DATA_LEN);
-        let shared = u64::from(u32_at(header, H_SHARED));
-        if count == 0
-            || shared > MAX_SHARED as u64
-            || numbers < count
-            || numbers > u64::from(MAX_NUMBERS)
-            || Some(slots) != slots_for(count)
-        {
-            return Err(damaged(Part::Header));
-        }
-        let layout = Layout::new(count, numbers, paths_len, slots, data_len, shared)
-            .ok_or(damaged(Part::Header))?;
+        let header: &[u8; HEADER_SIZE] = bytes
+            .get(..HEADER_SIZE)
+            .and_then(|s| s.try_into().ok())
+            .ok_or(Error::NotAnImage)?;
+        let layout = Layout::from_header(header)?;
         if layout.total != bytes.len() as u64 {
             return Err(damaged(Part::Header));
         }
@@ -213,18 +191,35 @@ impl<'a> Image<'a> {
         let mut base = [0u8; 32];
         base.copy_from_slice(&header[H_BASE..H_BASE + 32]);
         let base_data_len = u64_at(header, H_BASE_DATA);
-        if base == [0; 32] && base_data_len != 0 {
-            return Err(damaged(Part::Header));
-        }
         Ok(Image {
             layout,
-            entries: region(bytes, layout.entries_off, count * ENTRY_LEN, Part::Entries)?,
-            numbers: region(bytes, layout.numbers_off, numbers * 4, Part::Numbers)?,
-            digests: region(bytes, layout.digests_off, count * DIGEST_LEN, Part::Digests)?,
-            stats: region(bytes, layout.stats_off, count * STAT_LEN, Part::Stats)?,
-            paths: region(bytes, layout.paths_off, paths_len, Part::Paths)?,
-            index: region(bytes, layout.index_off, slots * SLOT_LEN, Part::Index)?,
-            data: region(bytes, layout.data_off, data_len, Part::Data)?,
+            entries: region(
+                bytes,
+                layout.entries_off,
+                layout.count * ENTRY_LEN,
+                Part::Entries,
+            )?,
+            numbers: region(bytes, layout.numbers_off, layout.numbers * 4, Part::Numbers)?,
+            digests: region(
+                bytes,
+                layout.digests_off,
+                layout.count * DIGEST_LEN,
+                Part::Digests,
+            )?,
+            stats: region(
+                bytes,
+                layout.stats_off,
+                layout.count * STAT_LEN,
+                Part::Stats,
+            )?,
+            paths: region(bytes, layout.paths_off, layout.paths_len, Part::Paths)?,
+            index: region(
+                bytes,
+                layout.index_off,
+                layout.slots * SLOT_LEN,
+                Part::Index,
+            )?,
+            data: region(bytes, layout.data_off, layout.data_len, Part::Data)?,
             data_off: layout.data_off,
             key,
             root,
@@ -232,7 +227,12 @@ impl<'a> Image<'a> {
             base_data_len,
             base_data: &[],
             base_data_off: 0,
-            shared_table: region(bytes, layout.shared_off, shared * SHARED_LEN, Part::Shared)?,
+            shared_table: region(
+                bytes,
+                layout.shared_off,
+                layout.shared * SHARED_LEN,
+                Part::Shared,
+            )?,
             shared: [NO_REGION; MAX_SHARED],
         })
     }

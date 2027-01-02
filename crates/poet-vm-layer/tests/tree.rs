@@ -253,7 +253,7 @@ fn forks_count_the_pages_they_share_once() {
 #[cfg(target_os = "macos")]
 #[test]
 fn fork_failure_controls() {
-    if std::env::var_os("CARBOY_LIMIT_FORK").is_none() {
+    if std::env::var_os("POET_VM_LIMIT_FORK").is_none() {
         let out = std::process::Command::new("sh")
             .args([
                 "-c",
@@ -261,7 +261,7 @@ fn fork_failure_controls() {
                 "sh",
             ])
             .arg(std::env::current_exe().unwrap())
-            .env("CARBOY_LIMIT_FORK", "1")
+            .env("POET_VM_LIMIT_FORK", "1")
             .output()
             .unwrap();
         assert!(

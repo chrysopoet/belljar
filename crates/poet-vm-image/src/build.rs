@@ -581,7 +581,7 @@ fn list_one(source: &dyn Source, folder: &[u8]) -> Result<Listing, BuildError> {
 
 fn symlink_digest(target: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
-    h.update(b"carboy-symlink-1\0");
+    h.update(b"poet-vm-symlink-1\0");
     h.update(target);
     h.finalize().into()
 }
@@ -589,7 +589,7 @@ fn symlink_digest(target: &[u8]) -> [u8; 32] {
 /// A node's digest: of its kind alone, since it holds no data; its mode is in its folder's.
 fn node_digest(kind: Kind) -> [u8; 32] {
     let mut h = Sha256::new();
-    h.update(b"carboy-node-1\0");
+    h.update(b"poet-vm-node-1\0");
     h.update([kind.to_byte()]);
     h.finalize().into()
 }
@@ -953,7 +953,7 @@ fn make(
             continue;
         }
         let mut h = Sha256::new();
-        h.update(b"carboy-folder-1\0");
+        h.update(b"poet-vm-folder-1\0");
         let (first, count) = (nodes[r].first as usize, nodes[r].count as usize);
         for c in &nodes[first..first + count] {
             let name = match c.path.iter().rposition(|&b| b == b'/') {
@@ -1084,7 +1084,7 @@ fn copy_kept(
 /// decision 2), so the same folder gives the same image.
 pub fn index_key(root: &[u8; 32]) -> [u8; 16] {
     let mut h = Sha256::new();
-    h.update(b"carboy-index-key-1\0");
+    h.update(b"poet-vm-index-key-1\0");
     h.update(root);
     let d: [u8; 32] = h.finalize().into();
     let mut key = [0u8; 16];

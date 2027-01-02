@@ -27,7 +27,3 @@ It depends on `poet-vm-image` alone. It is not `poet-vm-layer`: it does not map 
 
   They are in the local 5 min group: about ten seconds on a Mac with the image built. The container image is `tests/container/Dockerfile`, pinned to Alpine 3.23.8, erofs-utils 1.8.10 and losetup 2.41.6, built on first use. The container runs privileged, to mount.
 - Not verified: the kernel of the Docker Desktop VM is the only one that mounts a sidecar here; Linux and Windows hosts are not checked beyond that container; a guest VM's kernel and block device are not.
-
-## Measurements
-
-The spike's program, `poet-vm-layer`'s example `erofs`, times the writer on the three trees; its ledgerbook specs are beside it. The figures are the evidence of ADR cswv.

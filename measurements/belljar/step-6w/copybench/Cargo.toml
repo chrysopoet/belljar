@@ -1,7 +1,0 @@
-[package]
-name = "copybench"
-version = "0.0.0"
-edition = "2024"
-[workspace]
-[profile.release]
-opt-level = 3

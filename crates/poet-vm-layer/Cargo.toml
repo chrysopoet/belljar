@@ -19,27 +19,3 @@ libc.workspace = true
 poet-vm-erofs = { workspace = true }
 poet-vm-testkit = { workspace = true }
 poet-vm-fsevents = { workspace = true }
-
-[[example]]
-name = "erofs"
-path = "measurements/erofs/main.rs"
-
-[[example]]
-name = "fork"
-path = "measurements/layers/fork.rs"
-
-[[example]]
-name = "measure"
-path = "measurements/layers/measure.rs"
-
-[[example]]
-name = "image_index"
-path = "measurements/layers/image_index.rs"
-
-[[example]]
-name = "session"
-path = "measurements/layers/session.rs"
-
-[[example]]
-name = "tree"
-path = "measurements/layers/tree.rs"

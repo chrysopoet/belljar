@@ -68,7 +68,7 @@ check = "test crates/poet-vm-hvf/tests/recovery_profile.rs::recovery_probe_separ
   - `poet-vm-hvf` implements `Platform` on Apple silicon macOS via `Hypervisor.framework` (verified platform; KVM and WHP adapters are separate future ports).
   - `poet-vm-image` (`no_std` snapshot image format, reader, path resolution, read set, diff, extents, and layers), `poet-vm-layer` (host walker, atomic snapshot writer, `MappedImage`, `LayerFile`, `LayerTree`), `poet-vm-erofs` (EROFS sidecar image builder), and `poet-vm-fsevents` (macOS FSEvents watcher) live inside the `poet-vm` workspace.
   - `poet-vm-runner` provides an out-of-process `HelperPlatform` over a versioned framed stdio protocol so unsigned host applications can run VMs in a dedicated, entitlement-bearing helper process.
-  - `poet-vm-cli` is the thin CLI adapter (`preflight`, `run`, `schema`) with consistent exit codes (`0` completed, `1` platform failure, `2` invalid request, `130` cancelled, `141` closed pipe), `--json`/`--json-details`, and `schema` validation.
+  - `poet-vm-cli` is the thin CLI adapter (`preflight`, `run`, `schema`) with consistent exit codes (`0` completed, `1` platform failure, `2` invalid request, `130` cancelled, `141` closed pipe), `--json`, and `schema` validation.
   - `poet-vm-consumer` verifies architecture dependency rules and end-to-end library isolation.
 - **Machine layout and ring transport:**
   - Guest stage-1 uses 4 KiB pages on the hypervisor's default 16 KiB stage-2 granule (all host mappings aligned to 16 KiB). CPU feature fields are masked before first instruction; SME is disabled.

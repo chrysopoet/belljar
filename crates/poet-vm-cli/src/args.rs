@@ -5,13 +5,6 @@ use std::str::FromStr;
 use poet_vm::Checked;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Format {
-    Raw,
-    Json,
-    Details,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LayerMode {
     New,
     Compact,
@@ -40,7 +33,7 @@ pub(crate) struct RunOptions {
     pub world: WorldOptions,
     pub clone: Option<String>,
     pub checked: Option<Checked>,
-    pub format: Format,
+    pub json: bool,
     pub program: Option<String>,
     pub args: Vec<String>,
 }
@@ -237,7 +230,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
     let mut world = WorldOptionsBuilder::default();
     let mut clone = None;
     let mut checked = None;
-    let mut format = Format::Raw;
+    let mut json = false;
     let mut saw_separator = false;
     let mut i = 0;
     while i < args.len() {
@@ -264,9 +257,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
                         .map_err(|e| Usage(format!("invalid --checked token: {e}")))?,
                 );
             }
-            "--json" if format != Format::Details => format = Format::Json,
-            "--json-details" if format != Format::Json => format = Format::Details,
-            "--json" | "--json-details" => return Err(Usage("choose one JSON format".into())),
+            "--json" => json = true,
             "--" => {
                 saw_separator = true;
                 i += 1;
@@ -314,7 +305,7 @@ fn parse_run(args: &[String]) -> Result<Request, Usage> {
         world,
         clone,
         checked,
-        format,
+        json,
         program,
         args: prog_args,
     }))

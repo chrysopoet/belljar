@@ -1,8 +1,8 @@
-//! Node in a world (the sandbox design's step 6): Node 26 from Wolfi, on the root that
-//! the organisation's `measurements/belljar/step-6h/make-root.sh` builds, pinned by its carboy
-//! digest. A harness on Node uses an event loop (epoll and event counters), V8's code written at
-//! run time, the thread pool, worker threads, child processes over socket pairs, process groups,
-//! git, files in a layer, and `fs.watch`. Opt-in: local 30-minute group. Runs on macOS on Apple silicon.
+//! Node in a world: Node 26 from Wolfi on a pinned root image (`POET_VM_NODE_IMAGE` or
+//! `/tmp/poet-vm-6h/node.img`). A harness on Node uses an event loop (epoll and event counters),
+//! V8's code written at run time, the thread pool, worker threads, child processes over socket
+//! pairs, process groups, git, files in a layer, and `fs.watch`. Opt-in: local 30-minute group.
+//! Runs on macOS on Apple silicon.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard};
 const TURN_JS: &str = include_str!("harness/turn.js");
 const PLAN: &str = r#"{"turns":[{"calls":[{"sh":"echo hi"},{"sh":"echo a; exit 3"},{"argv":["/usr/bin/nope"]}]},{"repeat":2,"calls":[{"argv":["/usr/bin/true"]}]}]}"#;
 
-/// The root with Node, and its digest, which `make-root.sh` prints.
+/// The root with Node, and its pinned digest.
 const ROOT: &str = "/tmp/poet-vm-6h/node.img";
 const ROOT_DIGEST: &str = "52d5ebbae6dc3924ef3fb82d0910426316799aa6c56fd916a231978d2bc2e0cc";
 
@@ -73,7 +73,7 @@ fn node_program() -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+#[ignore = "local 30 min: needs the pinned Node root image (POET_VM_NODE_IMAGE)"]
 fn node_runs_what_a_harness_needs() {
     let _turn = turn();
     let program = node_program();
@@ -160,7 +160,7 @@ fn node_runs_what_a_harness_needs() {
 /// A spawn of a program the root does not hold: libuv's child fails its `execve`, and libuv reaps
 /// it with `waitid`, so the spawn answers `ENOENT` and the world goes on.
 #[test]
-#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+#[ignore = "local 30 min: needs the pinned Node root image (POET_VM_NODE_IMAGE)"]
 fn node_spawns_a_missing_program_and_gets_its_error() {
     let _turn = turn();
     let program = node_program();
@@ -175,7 +175,7 @@ fn node_spawns_a_missing_program_and_gets_its_error() {
 /// A scripted turn runs its calls in a world: each call's status, signal, error and output are
 /// recorded, the calls after a failed one run, and the run exits 1 because a call failed.
 #[test]
-#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+#[ignore = "local 30 min: needs the pinned Node root image (POET_VM_NODE_IMAGE)"]
 fn node_runs_a_scripted_turn_of_tool_calls() {
     let _turn = turn();
     let program = node_program();
@@ -200,7 +200,7 @@ fn node_runs_a_scripted_turn_of_tool_calls() {
 
 /// The same plan gives the same transcript on each run.
 #[test]
-#[ignore = "local 30 min: needs the Node root of measurements/belljar/step-6h/make-root.sh"]
+#[ignore = "local 30 min: needs the pinned Node root image (POET_VM_NODE_IMAGE)"]
 fn node_gives_the_same_transcript_for_the_same_plan() {
     let _turn = turn();
     let program = node_program();

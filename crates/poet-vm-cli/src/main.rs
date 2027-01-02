@@ -22,8 +22,8 @@ unless the run writes a layer.
 
 Usage:
   poet-vm preflight [--json] [-- PROGRAM]
-  poet-vm run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH | --resume-layer PATH] [--deterministic SEED] [--input TEXT | --input-file PATH] [--json | --json-details] -- PROGRAM [ARGS...]
-  poet-vm run --clone PATH [--checked TOKEN] --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH] [--input TEXT | --input-file PATH] [--json | --json-details]
+  poet-vm run --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH | --resume-layer PATH] [--deterministic SEED] [--input TEXT | --input-file PATH] [--json] -- PROGRAM [ARGS...]
+  poet-vm run --clone PATH [--checked TOKEN] --image PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH] [--input TEXT | --input-file PATH] [--json]
   poet-vm snapshot --image PATH --out PATH [--base PATH] [--shared PATH]... [--layer PATH | --compact-layer PATH] [--deterministic SEED] [--input TEXT | --input-file PATH] [--json] -- PROGRAM [ARGS...]
   poet-vm schema
   poet-vm --help | --version
@@ -34,8 +34,7 @@ Usage:
           Output is the program's combined output; with --json, one object (see `poet-vm schema`).
           The program's status is in the output, and poet-vm exits 0 even for a nonzero guest
           status when delivery succeeds.
-          --json-details wraps the run with guest_success and output_lossy.
-          For exact guest bytes use raw mode, without either JSON option.
+          For exact guest bytes use raw mode, without --json.
           A delivery failure after completion reports the guest status on stderr.
           --base PATH: the base poet-vm image this image keeps its unchanged files' data in, when
           refreshed from an earlier image; an image that needs a base is refused without it.
@@ -89,7 +88,7 @@ fn main() -> ExitCode {
     let json_requested = args
         .iter()
         .take_while(|a| *a != "--")
-        .any(|a| a == "--json" || a == "--json-details");
+        .any(|a| a == "--json");
     match parse(&args) {
         Ok(Request::Help) => emit(&format!("{USAGE}\n{START_HERE}")),
         Ok(Request::Version) => emit(&format!("poet-vm {VERSION}")),

@@ -1,4 +1,4 @@
-//! carboy on the machine: [`FileSink`] writes an image file, [`snapshot`] makes one atomically, [`MappedImage`] maps an image file (with its base) and
+//! `poet-vm-layer` on the machine: [`FileSink`] writes an image file, [`snapshot`] makes one atomically, [`MappedImage`] maps an image file (with its base) and
 //! checks it once before anything reads it, [`Line`] keeps the images of one folder over time,
 //! refreshed by walk, [`LayerFile`] keeps a layer in its file and forks a kept one
 //! ([`LayerFile::fork`]), [`LayerTree`] keeps a folder of layers as a tree, and [`ExtentFile`]
@@ -28,12 +28,12 @@ use poet_vm_image::build::{
     self, BuildError, Sink, SinkError, SinkErrorKind, Snapshot, Source, SourceErrorKind,
 };
 
-/// Why a carboy operation on the machine failed.
+/// Why a `poet-vm-layer` operation on the machine failed.
 #[derive(Debug)]
 pub enum FsError {
     /// Making the image failed.
     Build(BuildError),
-    /// The image file is not a carboy image, or is damaged.
+    /// The image file is not a poet-vm image, or is damaged.
     Image(poet_vm_image::Error),
     /// The image file could not be opened, written, renamed or mapped.
     Io {
@@ -143,7 +143,7 @@ fn publish_snapshot(
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let temp = image.with_file_name(format!(".carboy-{}-{id}.partial", std::process::id()));
+    let temp = image.with_file_name(format!(".poet-vm-{}-{id}.partial", std::process::id()));
     let file = File::create_new(&temp).map_err(|e| io_error(&temp, e))?;
     let sink = FileSink::new(file);
     match build(&sink) {

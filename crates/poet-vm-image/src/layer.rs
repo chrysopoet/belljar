@@ -24,7 +24,7 @@ use crate::format::{Kind, PAGE, u32_at, u64_at};
 use crate::image::{Entry, Image, Number, valid_name};
 
 /// The layer format's magic.
-pub const LAYER_MAGIC: [u8; 8] = *b"CARBOYLY";
+pub const LAYER_MAGIC: [u8; 8] = *b"POETVMLY";
 /// The layer format's version.
 pub const LAYER_VERSION: u32 = 2;
 
@@ -34,7 +34,7 @@ const NONE: u32 = u32::MAX;
 const PAGE_US: usize = PAGE as usize;
 /// A checkpoint's magic, and the length of its header: the magic, the image's root digest, five
 /// counts, and a keyed hash of the rest, so a damaged checkpoint is refused before it is used.
-const CP_MAGIC: [u8; 8] = *b"CARBOYCP";
+const CP_MAGIC: [u8; 8] = *b"POETVMCP";
 const CP_HEADER: usize = 8 + 32 + 5 * 4 + 8;
 const CP_SUM: usize = 60;
 
@@ -289,7 +289,7 @@ pub enum LayerError {
 impl core::fmt::Display for LayerError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            LayerError::NotALayer => write!(f, "not a carboy layer over this image"),
+            LayerError::NotALayer => write!(f, "not a poet-vm layer over this image"),
             LayerError::Damaged => write!(f, "the layer is damaged"),
             LayerError::TooSmall => write!(f, "the memory is smaller than the layer's layout"),
             LayerError::NotFound => write!(f, "no such entry"),

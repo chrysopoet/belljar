@@ -1,7 +1,7 @@
 //! A file of extents: named runs of bytes, each on a 16 KiB boundary so a reader can map it, with
 //! one SHA-256 over them all.
 //!
-//! carboy stores and names the bytes, and knows nothing of what they mean: a name is a number its
+//! `poet-vm-image` stores and names the bytes, and knows nothing of what they mean: a name is a number its
 //! caller chooses, such as the address the bytes came from. The layout is fixed by the header's
 //! count and the table's lengths, so a reader checks it with arithmetic and trusts no stored
 //! offset, as it does an image's.
@@ -22,8 +22,8 @@ use core::fmt;
 use crate::format::PAGE;
 
 /// The bytes a file of extents starts with.
-pub const MAGIC: [u8; 8] = *b"CARBOYXT";
-/// The version of the layout this carboy reads and writes.
+pub const MAGIC: [u8; 8] = *b"POETVMXT";
+/// The version of the layout this poet-vm reads and writes.
 pub const VERSION: u32 = 1;
 /// The header's length.
 pub const HEADER: usize = 64;
@@ -31,16 +31,16 @@ pub const HEADER: usize = 64;
 pub const ROW: usize = 16;
 /// The most extents a file holds: its table then fits in 1 MiB.
 pub const MAX_EXTENTS: u64 = 1 << 16;
-/// The line the digest starts with, so it is never the digest of other bytes of carboy.
+/// The line the digest starts with, so it is never the digest of other bytes of poet-vm.
 #[cfg(feature = "std")]
-const DOMAIN: &[u8] = b"carboy extents 1\n";
+const DOMAIN: &[u8] = b"poet-vm extents 1\n";
 
 /// What is wrong with a file of extents. Each has a constant identity, its variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtentsError {
     /// The bytes do not start with the magic of a file of extents.
     NotExtents,
-    /// The file is of a version this carboy does not read.
+    /// The file is of a version this poet-vm does not read.
     UnsupportedVersion {
         /// The version in the file.
         found: u32,
@@ -65,7 +65,7 @@ pub enum ExtentsError {
 impl fmt::Display for ExtentsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ExtentsError::NotExtents => write!(f, "not a carboy file of extents"),
+            ExtentsError::NotExtents => write!(f, "not a poet-vm file of extents"),
             ExtentsError::UnsupportedVersion { found } => {
                 write!(f, "a file of extents of version {found}, not {VERSION}")
             }

@@ -1,4 +1,4 @@
-//! carboy's errors. Each has a constant identity, its variant; the text is for people.
+//! `poet-vm-image` errors. Each has a constant identity, its variant; the text is for people.
 
 use core::fmt;
 
@@ -30,7 +30,7 @@ pub enum Part {
 pub enum Error {
     /// The bytes do not start with an image's magic.
     NotAnImage,
-    /// The image is of a format version this carboy does not read.
+    /// The image is of a format version this poet-vm does not read.
     UnsupportedVersion {
         /// The version in the image.
         found: u32,
@@ -86,9 +86,12 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NotAnImage => write!(f, "not a carboy image"),
+            Error::NotAnImage => write!(f, "not a poet-vm image"),
             Error::UnsupportedVersion { found } => {
-                write!(f, "image format version {found} is not read by this carboy")
+                write!(
+                    f,
+                    "image format version {found} is not read by this poet-vm"
+                )
             }
             Error::NeedsBase { .. } => write!(f, "the image needs its base image"),
             Error::WrongBase { .. } => {

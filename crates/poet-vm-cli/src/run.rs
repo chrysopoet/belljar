@@ -8,9 +8,7 @@ use std::process::ExitCode;
 use poet_vm::{Cancel, Error, Platform, World};
 use poet_vm_hvf::HvfPlatform;
 
-use crate::args::{
-    Format, InputSource, LayerMode, RunOptions, SnapshotOptions, Usage, WorldOptions,
-};
+use crate::args::{InputSource, LayerMode, RunOptions, SnapshotOptions, Usage, WorldOptions};
 use crate::output::{emit_usage, emit_vm_error, report, report_snapshot};
 
 fn read_input(source: Option<&InputSource>) -> Result<Vec<u8>, Usage> {
@@ -76,7 +74,7 @@ fn open_platform(opts: &WorldOptions) -> Result<HvfPlatform, Error> {
 
 /// Run a fresh program or a clone from a snapshot over the selected image, base and optional layer.
 pub(crate) fn run(opts: RunOptions) -> ExitCode {
-    let json = opts.format != Format::Raw;
+    let json = opts.json;
     let input_bytes = match read_input(opts.world.input.as_ref()) {
         Ok(bytes) => bytes,
         Err(Usage(message)) => return emit_usage(&message, json),
@@ -118,7 +116,7 @@ pub(crate) fn run(opts: RunOptions) -> ExitCode {
         &mut io::stdout().lock(),
         &mut io::stderr().lock(),
         &outcome,
-        opts.format,
+        opts.json,
     )
 }
 

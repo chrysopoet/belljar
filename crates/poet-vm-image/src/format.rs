@@ -2,12 +2,16 @@
 //! reader checks and the builder writes. All integers are little-endian; every position is an offset
 //! from the start of the image, never an address.
 
+use crate::error::{Error, Part};
+
 /// The first eight bytes of every image.
-pub const MAGIC: [u8; 8] = *b"CARBOYIM";
-/// The format version this carboy reads and writes.
+pub const MAGIC: [u8; 8] = *b"POETVMIM";
+/// The format version this poet-vm reads and writes.
 pub const VERSION: u32 = 2;
 /// The size of the header.
 pub const HEADER_LEN: u64 = 256;
+/// The size of the fixed image header in bytes.
+pub const HEADER_SIZE: usize = HEADER_LEN as usize;
 /// The size of one row of the entry table.
 pub const ENTRY_LEN: u64 = 64;
 /// The size of one digest in the digest table.
@@ -200,6 +204,42 @@ impl Layout {
             total,
         })
     }
+
+    /// Parses and validates a 256-byte image header, returning its region [`Layout`].
+    ///
+    /// Checks [`MAGIC`], [`VERSION`], zeroed flags and reserved bytes, entry/number/slot/shared
+    /// invariants, base-data consistency, and layout overflow without reading the rest of the file.
+    pub fn from_header(header: &[u8; HEADER_SIZE]) -> Result<Layout, Error> {
+        if header[..8] != MAGIC {
+            return Err(Error::NotAnImage);
+        }
+        let version = u32_at(header, H_VERSION);
+        if version != VERSION {
+            return Err(Error::UnsupportedVersion { found: version });
+        }
+        if u32_at(header, H_FLAGS) != 0 || header[H_RESERVED..].iter().any(|&b| b != 0) {
+            return Err(Error::Damaged { part: Part::Header });
+        }
+        let count = u64::from(u32_at(header, H_COUNT));
+        let numbers = u64::from(u32_at(header, H_NUMBERS));
+        let paths_len = u64_at(header, H_PATHS_LEN);
+        let slots = u64_at(header, H_SLOTS);
+        let data_len = u64_at(header, H_DATA_LEN);
+        let shared = u64::from(u32_at(header, H_SHARED));
+        if count == 0
+            || shared > MAX_SHARED as u64
+            || numbers < count
+            || numbers > u64::from(MAX_NUMBERS)
+            || Some(slots) != slots_for(count)
+        {
+            return Err(Error::Damaged { part: Part::Header });
+        }
+        if header[H_BASE..H_BASE + 32] == [0; 32] && u64_at(header, H_BASE_DATA) != 0 {
+            return Err(Error::Damaged { part: Part::Header });
+        }
+        Layout::new(count, numbers, paths_len, slots, data_len, shared)
+            .ok_or(Error::Damaged { part: Part::Header })
+    }
 }
 
 #[inline]
@@ -219,4 +259,93 @@ pub fn u64_at(b: &[u8], at: usize) -> u64 {
     let mut w = [0u8; 8];
     w.copy_from_slice(&b[at..at + 8]);
     u64::from_le_bytes(w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_header(
+        count: u32,
+        numbers: u32,
+        paths_len: u64,
+        data_len: u64,
+        shared: u32,
+    ) -> [u8; HEADER_SIZE] {
+        let mut h = [0u8; HEADER_SIZE];
+        h[..8].copy_from_slice(&MAGIC);
+        h[H_VERSION..H_VERSION + 4].copy_from_slice(&VERSION.to_le_bytes());
+        h[H_COUNT..H_COUNT + 4].copy_from_slice(&count.to_le_bytes());
+        h[H_NUMBERS..H_NUMBERS + 4].copy_from_slice(&numbers.to_le_bytes());
+        h[H_PATHS_LEN..H_PATHS_LEN + 8].copy_from_slice(&paths_len.to_le_bytes());
+        let slots = slots_for(u64::from(count)).unwrap();
+        h[H_SLOTS..H_SLOTS + 8].copy_from_slice(&slots.to_le_bytes());
+        h[H_DATA_LEN..H_DATA_LEN + 8].copy_from_slice(&data_len.to_le_bytes());
+        h[H_SHARED..H_SHARED + 4].copy_from_slice(&shared.to_le_bytes());
+        h
+    }
+
+    #[test]
+    fn from_header_parses_valid_header_and_rejects_invalid_fields() {
+        let h = valid_header(5, 8, 123, 4096, 2);
+        let expected = Layout::new(5, 8, 123, slots_for(5).unwrap(), 4096, 2).unwrap();
+        assert_eq!(Layout::from_header(&h), Ok(expected));
+
+        // Bad magic.
+        let mut bad = h;
+        bad[0] ^= 1;
+        assert_eq!(Layout::from_header(&bad), Err(Error::NotAnImage));
+
+        // Unsupported version.
+        let mut bad = h;
+        bad[H_VERSION..H_VERSION + 4].copy_from_slice(&99u32.to_le_bytes());
+        assert_eq!(
+            Layout::from_header(&bad),
+            Err(Error::UnsupportedVersion { found: 99 })
+        );
+
+        // Non-zero flags or reserved bytes.
+        let mut bad = h;
+        bad[H_FLAGS] = 1;
+        assert_eq!(
+            Layout::from_header(&bad),
+            Err(Error::Damaged { part: Part::Header })
+        );
+        let mut bad = h;
+        bad[HEADER_SIZE - 1] = 1;
+        assert_eq!(
+            Layout::from_header(&bad),
+            Err(Error::Damaged { part: Part::Header })
+        );
+
+        // Too many shared images.
+        let mut bad = h;
+        bad[H_SHARED..H_SHARED + 4].copy_from_slice(&((MAX_SHARED as u32) + 1).to_le_bytes());
+        assert_eq!(
+            Layout::from_header(&bad),
+            Err(Error::Damaged { part: Part::Header })
+        );
+
+        // Base data length without base digest.
+        let mut bad = h;
+        bad[H_BASE_DATA..H_BASE_DATA + 8].copy_from_slice(&16u64.to_le_bytes());
+        assert_eq!(
+            Layout::from_header(&bad),
+            Err(Error::Damaged { part: Part::Header })
+        );
+
+        // Zero count or mismatched slots.
+        let mut bad = h;
+        bad[H_COUNT..H_COUNT + 4].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            Layout::from_header(&bad),
+            Err(Error::Damaged { part: Part::Header })
+        );
+        let mut bad = h;
+        bad[H_SLOTS..H_SLOTS + 8].copy_from_slice(&4u64.to_le_bytes());
+        assert_eq!(
+            Layout::from_header(&bad),
+            Err(Error::Damaged { part: Part::Header })
+        );
+    }
 }

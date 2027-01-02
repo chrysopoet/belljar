@@ -136,7 +136,7 @@ fn a_file_that_is_not_an_image_is_refused() {
     let _turn = turn();
     let dir = scratch("notimage");
     let path = dir.join("not.img");
-    std::fs::write(&path, b"this is not a carboy image at all").expect("write");
+    std::fs::write(&path, b"this is not a poet-vm image at all").expect("write");
     let mut platform = HvfPlatform::new().expect("the hypervisor");
     let world = World::new(poet_vm_testkit::EXIT_STATUS.to_vec()).image(&path);
     assert!(matches!(

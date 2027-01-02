@@ -1,7 +1,6 @@
 /* Times, in the guest's own ticks, for diagnosis: pure arithmetic (the guest CPU's speed for
  * ordinary code), then 100,000 calls of each kind the sentry answers from the image. Prints one
- * JSON object, each value the ticks of 100,000 operations, so ledgerbook can record it
- * (measurements/belljar/step-4a/calls.toml). The image is ws-100000: d0000/f000.txt exists. */
+ * JSON object, each value the ticks of 100,000 operations. The image is ws-100000: d0000/f000.txt exists. */
 #include "sys.h"
 
 static inline u64 ticks(void) {

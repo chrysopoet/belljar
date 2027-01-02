@@ -10,7 +10,11 @@ work=${1:A}/'reader & inputs'
 mkdir "$work"
 cargo build --offline --locked --release -p poet-vm-cli --bin poet-vm
 cargo run -q --offline --locked -p poet-vm-testkit --example programs -- "$work/programs"
-cargo run -q --offline --locked -p poet-vm-hvf --example base_images -- "$work/images"
+mkdir -p "$work/images" "$work/tree-whole" "$work/tree-base"
+printf 'changed\n' > "$work/tree-whole/README.md"
+printf 'base\n' > "$work/tree-base/README.md"
+cargo run -q --offline --locked -p poet-vm-layer --example pack -- "$work/tree-whole" "$work/images/whole.img"
+cargo run -q --offline --locked -p poet-vm-layer --example pack -- "$work/tree-base" "$work/images/base.img"
 image="$work/images/whole.img"
 guest="$work/programs/cat.elf"
 app="$work/Reader.app"

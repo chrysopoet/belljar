@@ -204,7 +204,7 @@ pub fn replay(root: &Path, since: u64, limit: Duration) -> Option<Vec<Event>> {
             return None;
         }
         let queue =
-            dispatch_queue_create(c"carboy-fsevents".as_ptr() as *const u8, std::ptr::null());
+            dispatch_queue_create(c"poet-vm-fsevents".as_ptr() as *const u8, std::ptr::null());
         FSEventStreamSetDispatchQueue(stream, queue);
         let started = FSEventStreamStart(stream) != 0;
         // No flush here: FSEventStreamFlushSync blocks until the whole history since `since` is
@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn a_replay_stops_at_its_limit() {
         let dir =
-            std::env::temp_dir().join(format!("carboy-fsevents-limit-{}", std::process::id()));
+            std::env::temp_dir().join(format!("poet-vm-fsevents-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let t = std::time::Instant::now();
